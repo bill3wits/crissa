@@ -1,0 +1,2 @@
+# The knowledge module builds its own env from modules/knowledge/locks on first use
+# (python3 modules/knowledge/scripts/crissa-knowledge.py --install); nothing to pip install here.

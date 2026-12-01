@@ -39,4 +39,5 @@ def test_the_fallback_still_wears_it_and_the_kill_lists_it(tmp_path, monkeypatch
 
 def test_the_shipped_config_hides_the_classic_face():
     cfg = json.loads((ROOT / A.DEFAULT_SKIN_FILE).read_text())
-    assert cfg.get("hidden") == [A.DEFAULT_FACE] and cfg.get("key") == "crissa-desk-v2"
+    # 2026-11-30 (the User, the 1.0.23 pack): Lila rides only as her Setup lines' lips bank, so she is hidden too
+    assert cfg.get("hidden") == [A.DEFAULT_FACE, "lila"] and cfg.get("key") == "crissa-desk-v2"

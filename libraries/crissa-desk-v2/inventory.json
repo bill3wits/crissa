@@ -28,6 +28,11 @@
    "v2-fl-smile-screen",
    "v2-fl-glance-door",
    "v2-work-down"
+  ],
+  "stall": [
+   "v2-stall-keys",
+   "v2-stall-glance",
+   "v2-stall-smile"
   ]
  },
  "rack_categories": [
@@ -65,7 +70,10 @@
    "v2-walk-out",
    "v2-work-down",
    "v2-walk-in-casual",
-   "v2-walk-out-casual"
+   "v2-walk-out-casual",
+   "v2-stall-keys",
+   "v2-stall-glance",
+   "v2-stall-smile"
   ]
  },
  "child_paths": {},
@@ -653,6 +661,75 @@
    "_bow": "the User 10-28: the heads-down working harvest is the middle down band (mid bow), the bowed take the bottom",
    "tier": true,
    "_tier": "the User 10-28: a mouth tier; its span = its own picked tiles' pitch, measured (pose-bow-map --tiers)"
+  },
+  "v2-stall-keys": {
+   "file": "clip-v2-stall-keys.mp4",
+   "role": "flourish",
+   "label": "stall: eyes down to the keys and back",
+   "start": "down",
+   "end": "down",
+   "scheduled": false,
+   "element": true,
+   "idle": false,
+   "preload": "auto",
+   "rack": "crissa-desk-v2",
+   "category": "formal",
+   "mouth": [
+    350,
+    202,
+    42,
+    15
+   ],
+   "mouth_sidecar": "clip-v2-stall-keys.mouth.json",
+   "minted": "slide-intake-20261129-0735",
+   "note": "Bought from Imagine 2026-11-29 (grok-imagine-video-1.5, 10 s 720p, the plate pinned at 0 / 3.33 / 6.67 / 10 s), order class stall-segments, take sha256 aa4ad820 (request 0d5fe68e); cut losslessly at frames 0-80 of the take's 0-240 (24 fps) and taken in by pose-slide-intake.py (as is 1280x720, own ends 1.000/0.999 vs the plate, 8-frame ease + the hub still each end); passed by the owner's eye 2026-11-29.",
+   "speech": false
+  },
+  "v2-stall-glance": {
+   "file": "clip-v2-stall-glance.mp4",
+   "role": "flourish",
+   "label": "stall: around the screen, a glance up",
+   "start": "down",
+   "end": "down",
+   "scheduled": false,
+   "element": true,
+   "idle": false,
+   "preload": "auto",
+   "rack": "crissa-desk-v2",
+   "category": "formal",
+   "mouth": [
+    350,
+    202,
+    42,
+    15
+   ],
+   "mouth_sidecar": "clip-v2-stall-glance.mouth.json",
+   "minted": "slide-intake-20261129-0735",
+   "note": "Bought from Imagine 2026-11-29 (grok-imagine-video-1.5, 10 s 720p, the plate pinned at 0 / 3.33 / 6.67 / 10 s), order class stall-segments, take sha256 aa4ad820 (request 0d5fe68e); cut losslessly at frames 80-160 of the take's 0-240 (24 fps) and taken in by pose-slide-intake.py (as is 1280x720, own ends 0.999/0.999 vs the plate, 8-frame ease + the hub still each end); passed by the owner's eye 2026-11-29.",
+   "speech": false
+  },
+  "v2-stall-smile": {
+   "file": "clip-v2-stall-smile.mp4",
+   "role": "flourish",
+   "label": "stall: small smile and a slow blink",
+   "start": "down",
+   "end": "down",
+   "scheduled": false,
+   "element": true,
+   "idle": false,
+   "preload": "auto",
+   "rack": "crissa-desk-v2",
+   "category": "formal",
+   "mouth": [
+    350,
+    202,
+    42,
+    15
+   ],
+   "mouth_sidecar": "clip-v2-stall-smile.mouth.json",
+   "minted": "slide-intake-20261129-0735",
+   "note": "Bought from Imagine 2026-11-29 (grok-imagine-video-1.5, 10 s 720p, the plate pinned at 0 / 3.33 / 6.67 / 10 s), order class stall-segments, take sha256 aa4ad820 (request 0d5fe68e); cut losslessly at frames 160-240 of the take's 0-240 (24 fps) and taken in by pose-slide-intake.py (as is 1280x720, own ends 0.999/0.999 vs the plate, 8-frame ease + the hub still each end); passed by the owner's eye 2026-11-29.",
+   "speech": false
   }
  },
  "racks": [

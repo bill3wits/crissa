@@ -1410,6 +1410,7 @@ class State:
         self.frame_stamp = 0.0      # conductor's X-Frame-T of the FIRST arrival of these bytes
         self.frame_mouth = None     # conductor's X-Mouth-Box for these bytes (her mouth, left out of the exposure)
         self.frame_clip = None      # conductor's X-Clip for these bytes (key, frame, frames, role), round 13
+        self.frame_head = None      # conductor's X-Head-Box for these bytes: her drawn square (2026-11-30)
         self.lags: list = []        # ms, mouth picked -> the bg layer holds the picture
         self.distinct_at: list = []  # arrival times of the last 48 frames whose bytes changed
         self.fifo = collections.deque(maxlen=FILM_QUEUE_N)   # (jpeg, stamp, arrived, mouth) of the newest distinct frames
@@ -1444,7 +1445,8 @@ class State:
             return (time.time() - self.frame_no_at) > STALE_S
 
 
-_MJPG = {"t": 0.0, "mouth": None, "clip": None, "fp": None}   # X-Frame-T, X-Mouth-Box, X-Clip, X-Face-Point of the part
+_MJPG = {"t": 0.0, "mouth": None, "clip": None, "fp": None, "head": None}   # X-Frame-T, X-Mouth-Box, X-Clip, X-Face-Point,
+#                                                                             X-Head-Box (2026-11-30) of the part
 
 
 # HER FRAME IS DRAWN ABOUT THE FRAME'S OWN CLIP'S FACE POINT (round 45, .101: "2 of the last 130 pictures drawn fresh"
@@ -1516,6 +1518,7 @@ def _mjpg_take_one(buf: bytes) -> tuple[bytes | None, bytes]:
     mouth = None
     clip = None
     fp = None
+    head = None
     for line in header.split(b"\r\n"):
         if line.lower().startswith(b"content-length:"):
             try:
@@ -1533,7 +1536,10 @@ def _mjpg_take_one(buf: bytes) -> tuple[bytes | None, bytes]:
             clip = _clip_of(line.split(b":", 1)[1])
         elif line.lower().startswith(b"x-face-point:"):
             fp = _face_point(line.split(b":", 1)[1].strip())
+        elif line.lower().startswith(b"x-head-box:"):
+            head = wall_frame.head_box_of(line.split(b":", 1)[1].strip())   # her drawn square (2026-11-30)
     _MJPG["fp"] = fp
+    _MJPG["head"] = head
     _MJPG["t"] = stamp
     _MJPG["mouth"] = mouth
     _MJPG["clip"] = clip
@@ -1587,6 +1593,7 @@ def t_frames(st: State, fps: float):
                         if len(st.distinct_at) > 48:
                             del st.distinct_at[:-48]
                     st.frame = b
+                    st.frame_head = None            # a rest read names no drawn square (2026-11-30)
                     st.frame_at = t0
                     st.frame_seq += 1
                     st.frame_event.set()
@@ -1622,10 +1629,12 @@ def t_frames(st: State, fps: float):
                                     if len(st.distinct_at) > 48:
                                         del st.distinct_at[:-48]
                                     st.frame_stamp = _MJPG["t"]   # a repeat keeps the first stamp
-                                    st.fifo.append((jpeg, _MJPG["t"], now_f, _MJPG["mouth"], _MJPG["clip"]))
+                                    st.fifo.append((jpeg, _MJPG["t"], now_f, _MJPG["mouth"], _MJPG["clip"],
+                                                    _MJPG["head"]))   # + X-Head-Box (2026-11-30)
                                 st.frame = jpeg
                                 st.frame_mouth = _MJPG["mouth"]
                                 st.frame_clip = _MJPG["clip"]
+                                st.frame_head = _MJPG["head"]
                                 if _MJPG["clip"] and _MJPG["fp"]:
                                     st.fp_by_clip[_MJPG["clip"][0]] = _MJPG["fp"]
                                 st.frame_at = now_f
@@ -1645,10 +1654,11 @@ def t_frames(st: State, fps: float):
                     st.distinct_at.append(t0)
                     if len(st.distinct_at) > 48:
                         del st.distinct_at[:-48]
-                    st.fifo.append((b, 0.0, t0, None, None))
+                    st.fifo.append((b, 0.0, t0, None, None, None))
                 st.frame = b
                 st.frame_mouth = None
                 st.frame_clip = None
+                st.frame_head = None
                 st.frame_at = t0
                 st.frame_seq += 1
                 st.frame_event.set()
@@ -1929,6 +1939,89 @@ def beside_click_wins_on() -> bool:
     return os.environ.get("CRISSA_WALL_BESIDE_CLICK", "1").strip().lower() not in ("0", "off", "false", "no")
 
 
+# HER TILE STAYS SMALL WHILE SHE SHOWS A PAGE, AND HIS CLICK ALWAYS WORKS (the User 2026-11-28: "make the window size
+# smaller for display tool sequence. It defaults to huge and has never manually reduced when I click it"; "or could only
+# double from minimum in corner"). Beside a card her tile filled the player's whole box (round 27's "she stays in view",
+# 0.46 of the width: 1582 x 890 px on his 3440 x 1440 glass in ROOM mode, against her 409 x 230 corner). With
+# CRISSA_WALL_CARD_CAP = N (a number, the kit's launcher passes it; 2 = his "double from minimum in corner"):
+#   - beside a card her tile is at most N x her corner tile on each side, at its own shape, against the page;
+#   - a click on her tile there sends her to her corner for the WHOLE display sequence (every card until the page is
+#     down), a second click brings her back beside it (never the 570 px opened pop while a page is up);
+#   - that click is never thrown away as "the press that woke the chrome", and never taken as the closing click of an
+#     opened pop that the card box was hiding (his 11-27 16:1x click: 'ft: small', she stayed huge).
+# Unset / 0 = today (round 36's per-card click, the box's full size). A pack only (the house has no card box).
+def card_cap(env=None) -> float:
+    e = os.environ if env is None else env
+    if crissa_home.is_house():
+        return 0.0
+    try:
+        v = float(str(e.get("CRISSA_WALL_CARD_CAP", "") or "0").strip())
+    except ValueError:
+        return 0.0
+    if v != v or v <= 0:                                  # nan or off
+        return 0.0
+    return max(1.0, v)
+
+
+SEQ_HOME = ("sequence",)          # beside["sent_home"] while his click holds her home for the whole display sequence
+
+
+# ONE CLICK SENDS HER BIG RENDER TO HER CORNER, WHATEVER ELSE IS UP (the User 2026-11-28: "is there any way that the
+# desktop doesn't need to be fully cleared before I can click her render window to minimize? ... prob just a flag to make
+# it clickable in th ebackground to reduce size to corner with that animation we use"; "as of now any open window if not
+# minimized, even if not covering any portion of her window, prevent minimizing"). The Wall is the desktop layer and
+# takes a click only where its X input shape lets it; her tile is in that shape only while the chrome is awake
+# (render_chrome returns early when idle: "only the dock's tiles take clicks, the rest of the desk clicks through"), the
+# chrome wakes only on motion over the bare desktop (chrome_should_wake), and the press that woke it is thrown away. So a
+# click on her big render passed through to whatever lies under the Wall, or was swallowed. With CRISSA_WALL_ONE_CLICK_HOME=1
+# (kit: CRISSA_WALL_ONE_CLICK_HOME): while she is BIG (the opened pop) or BESIDE A PAGE her tile is always in the input
+# shape, chrome awake or not; the press on it is never swallowed; one click (a release that did not drag) sends her to
+# her corner with the shrink animation (BIG_ANIM_S, the pop's own curve; from beside a page too). Her corner tile behaves
+# as today. A window that COVERS her still takes the click: that is the window manager's stacking, not ours.
+def one_click_home_on(env=None) -> bool:
+    e = os.environ if env is None else env
+    if crissa_home.is_house():
+        return False
+    return str(e.get("CRISSA_WALL_ONE_CLICK_HOME", "0")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def one_click_box(big_which, beside_key, ft_hotspot):
+    """Her tile's box to keep in the input shape (x0, y0, x1, y1), or None: only while she is big or beside a page."""
+    if not ft_hotspot or len(ft_hotspot) < 4:
+        return None
+    if big_which == "ft" or beside_key is not None:
+        return tuple(int(v) for v in ft_hotspot[:4])
+    return None
+
+
+def one_click_name(name, x, y, box):
+    """The press's target: a press with no chrome hit (the chrome asleep) inside her kept box is a press on her tile."""
+    if name or not box:
+        return name
+    return "ft" if box[0] <= x <= box[2] and box[1] <= y <= box[3] else name
+
+
+
+def card_seq_click(sent_home, beside_now: bool, page_up: bool) -> tuple:
+    """His click on her tile during a display sequence (CRISSA_WALL_CARD_CAP on): (new sent_home, what to log).
+    Beside a card -> home for the sequence; held home while a page is still up -> beside it again; else (None, "")
+    and today's click runs."""
+    if beside_now:
+        return SEQ_HOME, "ft: her tile home on his click, until the page is down"
+    if sent_home == SEQ_HOME and page_up:
+        return None, "ft: her tile back beside the page on his click"
+    return sent_home, ""
+
+
+def card_seq_box(raw_box, sent_home) -> tuple:
+    """(the box her tile sits in, new sent_home) for the cap's sequence hold: the hold ends when the page is down."""
+    if sent_home == SEQ_HOME:
+        if raw_box is None:
+            return None, None
+        return None, SEQ_HOME
+    return raw_box, sent_home
+
+
 def layout_tile_box(lay: dict | None, W: int, H: int) -> tuple[int, int, int, int] | None:
     """(x, y, w, h) glass px of the player's layout box while her render is away from home, else None."""
     d = lay if isinstance(lay, dict) else {}
@@ -2094,6 +2187,25 @@ def open_her_page(url: str):
     else:
         log(f"her window did not open {url} ({got.get('why')}): your default browser"[:200])
     return None
+
+
+def krew_key_board_url() -> str:
+    """The board a pack's Krew key opens: the dashboard krew's own add-on manifest names (<state>/panel.d/krew.json, the
+    krew-dashboard tile) + the tile's own `board_path` (none = the dashboard's front page; no framework word in a shipped file). "" = no krew add-on (the key then opens the Control Panel's placeholder, as before).
+    The User 2026-11-16: "my krew button in crissa is CP. Please fix back to dashboard." Kill HOUSE_WALL_KREW_KEY_BOARD=0."""
+    if os.environ.get("HOUSE_WALL_KREW_KEY_BOARD", "1").strip().lower() in ("0", "false", "off", "no"):
+        return ""
+    try:
+        import urllib.parse
+        import crissa_panel_addons as addons
+        import crissa_panel_conf as conf
+        tiles = [t for t in (addons.view(conf.load(), []).get("tiles") or []) if t.get("href")]
+        for t in sorted(tiles, key=lambda t: 0 if "krew-dashboard" in str(t.get("unit") or "") else 1):
+            if str(t.get("unit") or "").endswith("dashboard.service"):
+                return urllib.parse.urljoin(str(t["href"]), str(t.get("board_path") or ""))
+    except Exception:  # noqa: BLE001 - no add-on = the panel, as before
+        pass
+    return ""
 
 
 def open_url(url: str) -> bool:
@@ -2642,6 +2754,9 @@ def run_glass(mode: str, fps: float, size: tuple[int, int] | None) -> int:
             lay_p = dict(st.layout or {})
             card_p = st.layout_card
         cb = layout_tile_box(lay_p, W, H) if render_beside_card_on() else None   # round 35: the player's box
+        cap_ = card_cap()
+        if cap_ and beside.get("sent_home") == SEQ_HOME:  # 11-28: his click holds her home until the page is down
+            cb, beside["sent_home"] = card_seq_box(cb, beside["sent_home"])
         if cb and home_fixed_on() and (tiledrag["on"] and tiledrag["moved"] or tiledrag.get("held") is not None):
             cb = None                                    # round 37: dragged beside this card: where he puts her, for it
         if cb and beside_click_wins_on() and beside.get("sent_home") is not None:
@@ -2655,12 +2770,41 @@ def run_glass(mode: str, fps: float, size: tuple[int, int] | None) -> int:
                 log("her tile beside the card: %s on a %dx%d glass (the player's layout %s)" % (cb, W, H, lay_p.get("box")))
             out["ft_card_box"] = cb                      # round 34: her render beside the card
             out["ft_card_right"] = beside_picture_right_on()   # round 37: her picture against the page
+            if cap_:
+                out["ft_card_cap"] = cap_                # 11-28: at most cap x her corner tile
         elif beside["key"] is not None:
             beside.update(key=None, box=None)
-            log("her tile back to its corner (%s)" % ("his click, until the next card" if beside.get("sent_home") is not None
-                                                     else "the card is down"))
+            _shrink_keys(out)
+            log("her tile back to its corner (%s)" % (
+                "his click, until the page is down" if beside.get("sent_home") == SEQ_HOME
+                else "his click, until the next card" if beside.get("sent_home") is not None
+                else "the card is down"))
+        else:
+            _shrink_keys(out)
         return out
+
+    def _shrink_keys(out: dict) -> None:
+        """11-28 (ONE_CLICK_HOME): while her shrink from beside a page runs, the box she shrinks from and how far."""
+        if shrink["from"] is None:
+            return
+        t_ = (time.time() - shrink["t0"]) / BIG_ANIM_S
+        if t_ >= 1.0:
+            shrink.update(**{"from": None, "t0": 0.0})
+            return
+        out["ft_shrink_from"] = tuple(shrink["from"])
+        out["ft_shrink_k"] = round(_ease_out_expo(max(0.0, t_)), 4)
+
+    def _shrink_start() -> None:
+        """11-28 (ONE_CLICK_HOME): she leaves the box beside the page for her corner on the pop's curve."""
+        hs_ = R.HOTSPOTS.get("ft")
+        if not one_click_home_on() or not hs_:
+            return
+        shrink.update(**{"from": (hs_[0], hs_[1], hs_[2] - hs_[0], hs_[3] - hs_[1]), "t0": time.time()})
+        if big["which"] == "ft":                         # an opened pop the card box hid: gone with her
+            big["which"] = None
+            big_anim.update(src=0.0, dst=0.0, t0=0.0)
     beside = {"key": None, "box": None, "sent_home": None}   # round 34: the card box; round 36: the card his click sent her home from
+    shrink = {"from": None, "t0": 0.0}                       # 11-28 (ONE_CLICK_HOME): her shrink from beside a page to her corner
     dock_pick = {"i": None, "wins": [], "hold": None}      # the dock's open window chooser (tile index, windows, close-after)
     # the corner's grow (camera / ft): k 0..1 on the page's .32 curve; t0=0 = settled at dst
     big_anim = {"src": 0.0, "dst": 0.0, "t0": 0.0}
@@ -3539,14 +3683,14 @@ def run_glass(mode: str, fps: float, size: tuple[int, int] | None) -> int:
                 need_full = True
             with st.lock:
                 frame, frame_at, frame_stamp, frame_mouth = st.frame, st.frame_at, st.frame_stamp, st.frame_mouth
-                frame_clip = st.frame_clip
+                frame_clip, frame_head = st.frame_clip, st.frame_head
                 quiet_now = not (st.on_air or st.zlevel > 0.02)
                 q_drop = 0
                 if queued and st.fifo:
                     while FILM_QUEUE_LAG_S and len(st.fifo) > 1 and t0 - st.fifo[0][2] > FILM_QUEUE_LAG_S:
                         st.fifo.popleft()                                         # too late: the next one
                         q_drop += 1
-                    frame, frame_stamp, frame_at, frame_mouth, frame_clip = st.fifo.popleft()   # the oldest frame not drawn yet
+                    frame, frame_stamp, frame_at, frame_mouth, frame_clip, frame_head = st.fifo.popleft()   # the oldest frame not drawn yet
                 elif not queued:
                     st.fifo.clear()
                 q_left = len(st.fifo)
@@ -3584,6 +3728,8 @@ def run_glass(mode: str, fps: float, size: tuple[int, int] | None) -> int:
                 shift_f, frame_f = _her_frame(house_f, own, hz, pref,
                                               frame_clip[0] if isinstance(frame_clip, tuple) else None)
                 mouth_f = frame_mouth if (own and _norm_mouth_on()) else None
+                # HER DRAWN SQUARE (2026-11-30, wall_frame.head_region_on; off = no box, today's request byte for byte)
+                head_f = frame_head if (own and frame_head is not None and wall_frame.head_region_on()) else None
                 t_bg = time.time()
                 bg_im = None
                 got = None
@@ -3599,7 +3745,7 @@ def run_glass(mode: str, fps: float, size: tuple[int, int] | None) -> int:
                                             # her film only: the door camera never repeats a picture
                                             cache=own and (ac_mode == "on" or (ac_mode == "fallback" and ac["engaged"])),
                                             mouth=mouth_f, clip=frame_clip if own else None, quiet=quiet_now,
-                                            norm=_norm_mouth_on() if own else None)
+                                            norm=_norm_mouth_on() if own else None, head=head_f)
                     if got is not None:
                         how = film.how or "today"
                         ac["how"][how] = ac["how"].get(how, 0) + 1
@@ -4240,6 +4386,7 @@ def run_glass(mode: str, fps: float, size: tuple[int, int] | None) -> int:
     ui = {"on": True, "until": time.time() + 8.0, "menu": False, "armed": time.time() + 0.5, "armed_xy": None,
           "rail_top": rail_top}
     chrome_sig = {"k": None}
+    ock_state = {"k": None}     # 11-28 (ONE_CLICK_HOME): the big / beside state the input shape was last made for
     click_gate = {"t": 0.0, "name": None}
     shape = InputShape()
     crissa_key: dict = {}          # the Crissa key (lib/crissa_wall_key): its box for the input shape, once it is up
@@ -4421,6 +4568,7 @@ def run_glass(mode: str, fps: float, size: tuple[int, int] | None) -> int:
         letter_box = _letter_input_box()
         sig = (ui["on"], ui["menu"], tuple(sorted((k, v) for k, v in p.items() if k != "ptr")), tuple(sorted(R.REGISTER_HITS.items())), tuple(sorted(R.INIT_HITS.items())),
                ptr, pip, ora, vt, md, ui["rail_top"], big["which"], cam_hs, ft_hs, letter_box)
+        ock_state["k"] = (big["which"], beside.get("key"), ft_hs)   # 11-28: read by on_idle (ONE_CLICK_HOME)
         if sig == chrome_sig["k"] and "chrome" in photos:
             return
         chrome_sig["k"] = sig
@@ -4455,6 +4603,10 @@ def run_glass(mode: str, fps: float, size: tuple[int, int] | None) -> int:
             boxes.append(box)
         if letter_box:
             boxes.append(letter_box)    # the whole letter takes the wheel (the User 2026-10-09)
+        if one_click_home_on():
+            ock_b = one_click_box(big["which"], beside.get("key"), R.HOTSPOTS.get("ft"))
+            if ock_b:
+                boxes.append(ock_b)     # 11-28: her big tile takes a click with the chrome asleep
         if crissa_key.get("box"):
             boxes.append(crissa_key["box"]())      # the Crissa key always takes its clicks (2026-10-10)
             if crissa_key.get("plate"):
@@ -4679,6 +4831,8 @@ def run_glass(mode: str, fps: float, size: tuple[int, int] | None) -> int:
         if motion_flag.is_set():
             motion_flag.clear()
             on_motion()
+        if one_click_home_on() and ock_state["k"] != (big["which"], beside.get("key"), tuple(R.HOTSPOTS.get("ft") or ())):
+            paint_ui()          # 11-28: she went big / beside a page with the chrome asleep: her tile joins the shape now
         if pops_away.is_set():
             pops_away.clear()
             closed = []
@@ -5132,6 +5286,9 @@ def run_glass(mode: str, fps: float, size: tuple[int, int] | None) -> int:
                     desk = os.environ.get("HOUSE_WALL_PANEL") or ""
                     if desk:
                         url = desk
+                    if name == "krew":
+                        # krew installed = its own dashboard (the User 2026-11-16); else the panel's add-on placeholder
+                        url = krew_key_board_url() or url
                 threading.Thread(target=open_url, args=(url,), daemon=True).start()
                 return
             def _front(url=url, name=name):
@@ -5336,10 +5493,27 @@ def run_glass(mode: str, fps: float, size: tuple[int, int] | None) -> int:
             # always back in the kit's corner; big is the centre
             tiledrag["held"] = None
             log("ft: a click drops the drag hold; her home is the corner")
+        if name == "ft" and card_cap() and render_beside_card_on():
+            # 11-28 (CRISSA_WALL_CARD_CAP): during a display sequence his click toggles corner <-> beside the page
+            with st.lock:
+                lay_c = dict(st.layout or {})
+            new_, said_ = card_seq_click(beside.get("sent_home"), beside.get("key") is not None,
+                                         layout_tile_box(lay_c, W, H) is not None)
+            if said_:
+                if new_ == SEQ_HOME:
+                    _shrink_start()
+                beside["sent_home"] = new_
+                if big["which"] == "ft":                  # an opened pop the card box hid: gone, nothing left behind
+                    big["which"] = None
+                    big_anim.update(src=0.0, dst=0.0, t0=0.0)
+                log(said_)
+                paint_ui()
+                return
         if name == "ft" and beside.get("key") is not None and beside_click_wins_on():
             with st.lock:
                 card_c = st.layout_card
             beside["sent_home"] = ("card", card_c)       # round 36: his click wins, until the next card
+            _shrink_start()                              # 11-28: with ONE_CLICK_HOME, on the pop's curve
             log("ft: her tile home on his click (beside the card), until the next card")
             paint_ui()
             return
@@ -5404,10 +5578,19 @@ def run_glass(mode: str, fps: float, size: tuple[int, int] | None) -> int:
 
     def on_click(ev):
         x, y = ev.x, ev.y
+        in_seq_ = bool(card_cap()) and (beside.get("key") is not None or beside.get("sent_home") == SEQ_HOME)
+        ock_ = one_click_box(big["which"], beside.get("key"), R.HOTSPOTS.get("ft")) if one_click_home_on() else None
+        if ock_ and beside.get("key") is not None:
+            in_seq_ = True                               # 11-28: beside a page her tile's click goes to _corner_toggle
         if click_is_wake(ui["armed"], ui.get("armed_xy"), x, y, time.time()):
-            log(f"click ({x},{y}) swallowed: the press that woke the chrome")
-            return "break"
+            if (in_seq_ or ock_) and one_click_name(pick_hit({**R.CHROME_HITS, **R.REGISTER_HITS, **R.INIT_HITS}, x, y),
+                                                     x, y, ock_) == "ft":
+                log(f"click ({x},{y}) on her tile during a page: kept (it woke the chrome too)")   # 11-28
+            else:
+                log(f"click ({x},{y}) swallowed: the press that woke the chrome")
+                return "break"
         name = pick_hit({**R.CHROME_HITS, **R.REGISTER_HITS, **R.INIT_HITS}, x, y)
+        name = one_click_name(name, x, y, ock_)           # 11-28: the chrome asleep, her big tile still takes the press
         now = time.time()
         # X server ms stamp and our clock, so a doubled press shows its gap.
         log(f"click ({x},{y}) -> {name or 'glass'} t={getattr(ev, 'time', 0)} +{int((now - click_gate['t']) * 1000)}ms")
@@ -5588,12 +5771,14 @@ def run_glass(mode: str, fps: float, size: tuple[int, int] | None) -> int:
             # click enlarges the bottom window; the next click closes it —
             # on the page's .32 curve both ways, not a pop (the User 2026-09-08:
             # "duplicate that open and close action for the PIP and Camera")
-            if name == "ft" and big["which"] == "ft" and not big_anim["t0"]:
+            if name == "ft" and big["which"] == "ft" and not big_anim["t0"] and not in_seq_:
+                # (11-28: not during a page with CRISSA_WALL_CARD_CAP on: the tile is beside the card, not the opened
+                # pop, so the press takes the tile's path below and the release reaches _corner_toggle)
                 # the opened pop: a press arms a drag; the release decides
                 # (no move = the closing click, see on_b1_release)
                 drag.update(on=True, x0=x, y0=y, dx0=big["dx"], dy0=big["dy"], moved=False)
                 return "break"
-            if name == "ft" and big["which"] != "ft" and os.environ.get("HOUSE_FT_TILE_DRAG", "1") != "0":
+            if name == "ft" and (big["which"] != "ft" or in_seq_) and os.environ.get("HOUSE_FT_TILE_DRAG", "1") != "0":
                 # the small tile: a press arms a drag anywhere on the glass (the User 2026-10-09); the release
                 # decides (no move = the opening click, see on_b1_release)
                 hs_ = R.HOTSPOTS.get("ft") or (x, y, x, y)

@@ -1,0 +1,83 @@
+{
+  "_what": "HER HOMOGRAPHS (lib/speakable.apply_homographs, HOUSE_SPEAK_HOMOGRAPHS=1): words written alike and said two ways. The voice models (Pocket, Turbo) take plain text and guess, so the kit decides first, from the words around, and hands the voice a respelling it says right. The usual first step in text-to-speech front ends is a small table of homographs with context rules (decision lists keyed on nearby words: Yarowsky 1996, 'Homograph disambiguation in text-to-speech synthesis'; Gorman, Mazovetskiy and Nikolaev 2018, 'Improving homograph disambiguation with supervised machine learning', LREC); a statistical tagger comes later. Respellings are chosen by listening on the voice itself (the scratch kit's Pocket), never by eye. Add a word here; no code change.",
+  "words": {
+    "read": {
+      "default": "reed",
+      "past": "red",
+      "past_after": [
+        "have",
+        "has",
+        "had",
+        "'ve",
+        "'d",
+        "was",
+        "were",
+        "been",
+        "be",
+        "is",
+        "are",
+        "already",
+        "just",
+        "never",
+        "ever"
+      ],
+      "_rule": "past ('red') when the word before is in past_after; otherwise 'reed' ('I read it yesterday' stays 'reed': an adverb after it is out of reach)"
+    },
+    "live": {
+      "default": null,
+      "long": "lyve",
+      "long_after": [
+        "drawn",
+        "going",
+        "go",
+        "goes",
+        "went",
+        "is",
+        "are",
+        "was",
+        "were",
+        "we're",
+        "you're",
+        "they're",
+        "she's",
+        "it's",
+        "i'm",
+        "streamed",
+        "shown",
+        "broadcast",
+        "coming"
+      ],
+      "long_before": [
+        "show",
+        "shows",
+        "stream",
+        "streams",
+        "music",
+        "demo",
+        "demos",
+        "view",
+        "feed",
+        "event",
+        "events",
+        "performance",
+        "broadcast",
+        "session",
+        "video",
+        "audio",
+        "chat",
+        "update",
+        "updates",
+        "coverage",
+        "concert",
+        "recording",
+        "version",
+        "wire",
+        "wires"
+      ],
+      "long_before_phrase": [
+        "on air"
+      ],
+      "_rule": "long i when the next words are 'on air', or the next word is in long_before, or the word before is in long_after; otherwise as written (short i: I live, they live in, live with)"
+    }
+  }
+}

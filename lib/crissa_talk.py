@@ -17,7 +17,7 @@ sentence (else a word), each its own line with its own mouth sheet; nothing is d
 WHEN HIS TURN ENDS AND HER MOUTH OPENS (round 17, 2026-10-13, the User: "yes cut the waits"). `turn.end_s` (0.6 s) is the
 silence that closes his utterance in a conversation (the ear's hangover, 2.0 s before); with `turn.speculate` her turn
 starts as his lands and is cancelled silently, then asked again with the whole utterance, if he goes on before her mouth
-opens; her mouth opens only after `turn.final_s` (2.0 s) without speech and `turn.gap_s` (0.3 s, 2.0 before) after his
+opens; her mouth opens only after `turn.final_s` (1.0 s since 2026-11-30, the quiet wait dial below) without speech and `turn.gap_s` (0.3 s, 2.0 before) after his
 turn reached the bridge. CRISSA_EAR_END_S, CRISSA_TURN_FINAL_S, CRISSA_SPEAK_GAP_S override; CRISSA_EAR_SPECULATE=0 (read
 by the ear and the bridge) turns speculation off and puts the 2.0 s hangover back.
 
@@ -62,7 +62,7 @@ FALLBACK = {
                  "quiet_hours": None, "voice": ""},
     "ear": {"wake": [], "variants": [], "gather_s": 1.2, "tail_s": 1.5, "follow_s": 20, "barge": True,
             "body_cues": True, "poll_s": 0.3},
-    "turn": {"speculate": True, "end_s": 0.6, "final_s": 2.0, "gap_s": 0.3},
+    "turn": {"speculate": True, "end_s": 0.6, "final_s": 1.0, "gap_s": 0.3},
     "barge": {"words_only": True, "words": ["stop", "wait", "hold on", "hang on", "one second", "one sec", "pause",
                                             "quiet", "enough", "cancel", "never mind", "excuse me"],
               "name": True, "names": [], "side_talk": True},
@@ -88,6 +88,37 @@ ENV = {("reply", "max_chars"): "CRISSA_REPLY_MAX_CHARS", ("reply", "timeout_s"):
        ("turn", "end_s"): "CRISSA_EAR_END_S", ("turn", "final_s"): "CRISSA_TURN_FINAL_S",
        ("turn", "gap_s"): "CRISSA_SPEAK_GAP_S"}
 _START_ENV = frozenset(os.environ)      # what the unit pinned before this module was imported
+
+# THE QUIET WAIT IS A DIAL, SHIPPED AT ITS FLOOR (the User 2026-11-30: "exclude forced pause from metric. Maybe that can
+# be a CP setting if someone is less halting than me in live speech"; "i think we insert 2s. Let's put lowest possible
+# with dials"; "(with CP dials set to mins)"). The forced pause before her answer is `turn.final_s`: her mouth opens only
+# after this much silence since the ear last heard him (crissa_bridge/speculate.py; her brain already runs during it).
+# FLOOR 1.0 s: the ear sees him start again 0.3-0.5 s after he does (a 0.3 s VAD frame, then the bridge's 0.2 s poll),
+# so a pause up to final_s - 0.5 inside his sentence is never answered; at 1.0 that is a 0.5 s comma or breath, and the
+# round-17 bench measured 0 of 4 paused sentences answered early at a 1.0 s pause (2 of 4 at 1.2 s; checkpoint
+# round17-waits-20261013). Below 1.0 a breath can be taken for his end. The owner raises it (the Control Panel's Ears
+# and mouth lane, POST /v1/quiet-wait, written to <state home>/talk.json; the bridge re-reads that file when it
+# changes, no restart). CRISSA_DIALS_AT_MIN=1 puts every latency dial at its minimum whatever the files say (the record
+# test's published first-word number is measured that way); `dials_to_min()` writes the minimums into talk.json.
+DIALS = {
+    "quiet_wait": {"section": "turn", "key": "final_s", "min": 1.0, "max": 3.0, "step": 0.1, "unit": "s",
+                   "label": "Quiet wait",
+                   "help": "How long she waits after you stop talking before she answers. Raise it if she answers "
+                           "while you are still thinking."},
+}
+DIALS_AT_MIN = "CRISSA_DIALS_AT_MIN"
+
+
+def dials_at_min_on(env: dict | None = None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get(DIALS_AT_MIN) or "").strip().lower() in ("1", "on", "true", "yes")
+
+
+def _dial_of(sec: str, key: str):
+    for name, d in DIALS.items():
+        if d["section"] == sec and d["key"] == key:
+            return name, d
+    return None, None
 
 
 def path(home: Path | None = None) -> Path:
@@ -123,6 +154,9 @@ def load(home: Path | None = None, env: dict | None = None) -> dict:
                 cfg[sec][k] = float(v)
             except ValueError:
                 pass
+    if dials_at_min_on(os.environ if env is None else env):
+        for d in DIALS.values():
+            cfg[d["section"]][d["key"]] = d["min"]
     return cfg
 
 
@@ -169,6 +203,9 @@ def validate(update: dict) -> dict:
                 v = str(v or "").strip()[:80]
             elif isinstance(FALLBACK[sec][k], bool):
                 v = bool(v)
+            elif _dial_of(sec, k)[1] is not None:
+                d = _dial_of(sec, k)[1]
+                v = round(_num(v, d["min"], d["max"], d["label"].lower() + " (" + what + ")"), 3)
             else:
                 v = _num(v, 0, 10 ** 7, what)
             out.setdefault(sec, {})[k] = v
@@ -187,6 +224,49 @@ def save(update: dict, home: Path | None = None) -> dict:
     tmp.write_text(json.dumps(cur, indent=1), encoding="utf-8")
     os.replace(tmp, p)
     return load(home)
+
+
+def dial_view(home: Path | None = None, env: dict | None = None) -> dict:
+    """Every dial: its value in force (shipped < talk.json < environment < CRISSA_DIALS_AT_MIN), its range, its words,
+    and who set it ("shipped", "you", "environment", "at minimum")."""
+    e = os.environ if env is None else env
+    cfg = load(home, env=e)
+    mine = _read(path(home))
+    shipped = _merge(FALLBACK, _read(SHIPPED))
+    out = {}
+    for name, d in DIALS.items():
+        sec, k = d["section"], d["key"]
+        var = ENV.get((sec, k))
+        if dials_at_min_on(e):
+            by = "at minimum"
+        elif var and str(e.get(var) or "").strip():
+            by = "environment"
+        elif isinstance(mine.get(sec), dict) and k in mine[sec]:
+            by = "you"
+        else:
+            by = "shipped"
+        out[name] = {"value": float(cfg[sec][k]), "min": d["min"], "max": d["max"], "step": d["step"],
+                     "unit": d["unit"], "label": d["label"], "help": d["help"], "shipped": float(shipped[sec][k]),
+                     "set_by": by, "setting": "%s.%s" % (sec, k)}
+    return out
+
+
+def dial_set(name: str, value, home: Path | None = None) -> dict:
+    """Set one dial (validated against its range) in <home>/talk.json; returns dial_view. Raises ValueError."""
+    d = DIALS.get(str(name or ""))
+    if d is None:
+        raise ValueError("%s is not a dial" % name)
+    save({d["section"]: {d["key"]: value}}, home)
+    return dial_view(home)
+
+
+def dials_to_min(home: Path | None = None) -> dict:
+    """Every dial at its minimum, written into <home>/talk.json (what the panel would write); returns dial_view."""
+    upd: dict = {}
+    for d in DIALS.values():
+        upd.setdefault(d["section"], {})[d["key"]] = d["min"]
+    save(upd, home)
+    return dial_view(home)
 
 
 def speak_env(cfg: dict | None = None, env: dict | None = None) -> dict:
@@ -284,3 +364,13 @@ def split_pieces(text: str, size: int) -> list[str]:
         out.append(t[:e].strip())
         t = t[e:].strip()
     return [p for p in out if p]
+
+
+if __name__ == "__main__":       # `python3 lib/crissa_talk.py --dials-at-min --home H`: the record test's minimum dials
+    import argparse
+    ap = argparse.ArgumentParser(description="her talk dials: show them, or write every one at its minimum")
+    ap.add_argument("--home", help="the state home (default: this install's)")
+    ap.add_argument("--dials-at-min", action="store_true", help="write every latency dial at its minimum")
+    a = ap.parse_args()
+    h = Path(a.home).expanduser() if a.home else None
+    print(json.dumps(dials_to_min(h) if a.dials_at_min else dial_view(h), indent=1))

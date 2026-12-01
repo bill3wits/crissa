@@ -65,7 +65,7 @@ def test_painter_wiring():
     i = src.index("# THE PITCH FOLD (the User 2026-10-16)")
     j = src.index('band_moved = band != getattr(self, "_pl_band", None)')
     assert i < j, "the fold sets bins before the rest-follow compare"
-    assert "station_lookup(self.lib.playlist(fold_key), fold_to or PITCH_FOLD_TO, vis)" in src  # round 28: the lift
+    assert "station_lookup(self.lib.playlist(fold_key), fold_to or PITCH_FOLD_TO, vis, **_ctx)" in src  # round 28: the lift (+ the class fold's context, 2026-11-05)
     # a fold with no desk tile falls back to the loop's own
     assert re.search(r"if self\._pl_hit is None:\n\s+fold_key = None\n\s+self\._pl_hit = playlist_lookup\(pl", src)
     # the fold never runs under a turn band

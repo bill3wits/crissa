@@ -55,14 +55,16 @@ def settings(home: Path | None = None) -> dict:
         return dict(DEFAULTS)
 
 
-def target(home: Path | None = None) -> tuple[str, str]:
-    """(engine, '') for the active GPU voice, or ('', why there is nothing to warm)."""
+def target(home: Path | None = None, rec: dict | None = None) -> tuple[str, str]:
+    """(engine, '') for the active GPU voice, or ('', why there is nothing to warm). `rec` is a tier record in hand (the
+    launcher's PLANNED tier at a first start, before Setup has written one); else the written record."""
     st = settings(home)
-    try:
-        import crissa_voice_tiers as VT
-        rec = VT.read(home) or {}
-    except Exception:  # noqa: BLE001
-        rec = {}
+    if not isinstance(rec, dict):
+        try:
+            import crissa_voice_tiers as VT
+            rec = VT.read(home) or {}
+        except Exception:  # noqa: BLE001
+            rec = {}
     main = str(rec.get("main") or "")
     on = st.get("on")
     if on is False or str(on).lower() in ("off", "0", "false", "no"):

@@ -56,7 +56,10 @@ def roles(poses_dir: str | os.PathLike | None = None, name: str | None = None) -
     key} from its manifest or library.json `roles` (walk_in, walk_out, glance, door, tool_work, nod, notes, shift, yawn,
     close, hello). {} when it names none; the player then plays a moment only if the library has the classic key."""
     r = (_manifest_for(poses_dir, name) or {}).get("roles")
-    return {str(k): str(v) for k, v in r.items() if v} if isinstance(r, dict) else {}
+    # A ROLE MAY NAME A POOL (the User 2026-11-13, his walks: "they should randomize in and out"): a list stays a list of keys
+    # (lib/conductor.Graph.role_pool); a single key reads as before
+    return ({str(k): ([str(x) for x in v if x] if isinstance(v, (list, tuple)) else str(v)) for k, v in r.items() if v}
+            if isinstance(r, dict) else {})
 
 
 def listen_loop(poses_dir: str | os.PathLike | None = None, name: str | None = None) -> str | None:

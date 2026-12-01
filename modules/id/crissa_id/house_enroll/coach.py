@@ -1590,7 +1590,7 @@ class CoachHub:
                     with log_path.open("ab") as log:
                         log.write(
                             f"\n--- start id={person_id} display={display!r} "
-                            f"op={operator_id} {time.strftime('%H:%M:%S')} ---\n".encode()
+                            f"op={operator_id} {time.strftime('%Y-%m-%d %H:%M:%S')} ---\n".encode()
                         )
                         log.flush()
                         proc = subprocess.Popen(

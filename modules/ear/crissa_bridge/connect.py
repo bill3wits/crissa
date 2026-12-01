@@ -73,7 +73,12 @@ def guest_endpoint(cfg: dict | None = None) -> tuple[str, str]:
 
 
 def session_header(cfg: dict | None = None) -> str:
+    """The header that keeps the agent's memory per conversation, "" = none. (11-28, his Wall: agent.json carried
+    "27b-Session-Id" on preset local, so every turn reached her brain with no earlier turns) her own engine on this machine
+    (preset local) keeps no memory of its own: it never gets one, whatever agent.json says."""
     cfg = config() if cfg is None else cfg
+    if str(cfg.get("preset") or "").strip() == "local":
+        return ""
     return str(cfg.get("session_header") or os.environ.get("EAR_BRIDGE_SESSION_HEADER") or "").strip()
 
 

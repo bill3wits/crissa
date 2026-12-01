@@ -181,6 +181,68 @@ def jaw_stretch(M: np.ndarray, src_pts: np.ndarray, dst_pts: np.ndarray, lo: flo
     return np.hstack([lin, t[:, None]])
 
 
+def chord(hull, centre, axis) -> "tuple[np.ndarray, np.ndarray] | None":
+    """The face's width square to `axis` through `centre`: where the closed polygon `hull` crosses that line, the two
+    crossings farthest apart (her face's own edge on each side; on a turn, what the picture shows of it)."""
+    try:
+        P = np.asarray(hull, dtype=np.float64).reshape(-1, 2)
+    except (TypeError, ValueError):
+        return None
+    if len(P) < 3:
+        return None
+    c = np.asarray(centre, dtype=np.float64).ravel()[:2]
+    v = np.asarray(axis, dtype=np.float64).ravel()[:2]
+    nv = float(np.linalg.norm(v))
+    if nv < 1e-9:
+        return None
+    v = v / nv
+    u = np.array([-v[1], v[0]])
+    d = (P - c) @ v
+    hits = []
+    for i in range(len(P)):
+        a, b = i, (i + 1) % len(P)
+        if (d[a] <= 0.0 < d[b]) or (d[b] <= 0.0 < d[a]):
+            t = d[a] / (d[a] - d[b])
+            hits.append(P[a] + t * (P[b] - P[a]))
+    if len(hits) < 2:
+        return None
+    s = [float((q - c) @ u) for q in hits]
+    return hits[int(np.argmin(s))], hits[int(np.argmax(s))]
+
+
+def segments_2x3(her: np.ndarray, tile_landed: np.ndarray, her_chord, tile_chord, lo: float = 0.5,
+                 hi: float = 2.0) -> "tuple[np.ndarray, float, float] | None":
+    """THE TILE SIZED TO HER SEGMENTS (the User 2026-11-01: "we just need to size to nose-chin segment ... stretch to ear
+    and lower corner jaw"): one anisotropic scale about her lip-line centre, after whichever landing drew the tile.
+    Along her nose->chin axis by her |nose-chin| over the landed tile's; square to it by her face chord over the landed
+    tile's (each a (left, right) pair, chord()). `her` / `tile_landed` are the five anchors (corners, lip centre, nose,
+    chin) in frame pixels. Each factor is bounded lo..hi against a bad mark; outside it that axis is left alone.
+    Returns (2x3, k_v, k_h) or None when the anchors cannot say."""
+    if her is None or tile_landed is None or len(her) < 5 or len(tile_landed) < 5:
+        return None
+    her = np.asarray(her, dtype=np.float64)
+    tl = np.asarray(tile_landed, dtype=np.float64)
+    v = her[4] - her[3]
+    lv = float(np.linalg.norm(v))
+    if lv < 1e-6:
+        return None
+    v = v / lv
+    u = np.array([-v[1], v[0]])
+    tv = float(np.dot(tl[4] - tl[3], v))
+    k_v = lv / tv if tv > 1e-6 else 1.0
+    k_h = 1.0
+    if her_chord is not None and tile_chord is not None:
+        hw = abs(float(np.dot(np.asarray(her_chord[1]) - np.asarray(her_chord[0]), u)))
+        tw = abs(float(np.dot(np.asarray(tile_chord[1]) - np.asarray(tile_chord[0]), u)))
+        if hw > 1e-6 and tw > 1e-6:
+            k_h = hw / tw
+    k_v = k_v if lo <= k_v <= hi else 1.0
+    k_h = k_h if lo <= k_h <= hi else 1.0
+    A = np.eye(2) + (k_v - 1.0) * np.outer(v, v) + (k_h - 1.0) * np.outer(u, u)
+    c = her[2]
+    return np.hstack([A, (c - A @ c)[:, None]]), float(k_v), float(k_h)
+
+
 def similarity(src: np.ndarray, dst: np.ndarray, scale: float | None = None) -> np.ndarray | None:
     """2x3 similarity (Umeyama, no reflection) taking src points onto dst, least squares. With `scale`
     the size is fixed and only rotation + translation are fitted (the lips landing takes its size from
@@ -234,7 +296,11 @@ def apply(M: np.ndarray, p) -> np.ndarray:
 def hull_points(marks: dict | None, scale: float = 1.0, origin=(0.0, 0.0)) -> np.ndarray | None:
     """Her face outline as an Nx2 array, (p - origin) * scale: lipmarks/3 `outline` (the mesh filled,
     concave), else the lipmarks/2 convex `hull`."""
-    h = (marks or {}).get("outline") or (marks or {}).get("hull")
+    m = marks or {}
+    h = None
+    if os.environ.get("HOUSE_LIP_OUTLINE_FIXED", "0") == "1":
+        h = m.get("oval")                 # the fixed-index outline: smoothed and interpolated per index, steady between frames
+    h = h or m.get("outline") or m.get("hull")
     if not h or len(h) < 3:
         return None
     return (np.asarray(h, dtype=np.float64) - np.asarray(origin, dtype=np.float64)) * float(scale)
@@ -268,6 +334,23 @@ def fill(shape_hw, polys) -> np.ndarray | None:
     return a
 
 
+# THE FOLD SKIN MATCH REPORTS ITS OWN GAINS (crissa-df, 1c + the User 2026-11-09: the clamp bounds are TUNED, measured per library at intake - scripts/fold-clamp-measure.py): with
+# HOUSE_FOLD_SKIN_GAIN_LOG=<file> every call appends one JSON line {"p": [[p1, p50, p99] per channel B, G, R], "lo", "hi"}: the UNCLAMPED per-pixel ratio of her skin to the tile's over the painted skin.
+# Default OFF (one env read at import); the painter's output is unchanged either way.
+import json as _json
+import os as _os
+_GAIN_LOG = _os.environ.get("HOUSE_FOLD_SKIN_GAIN_LOG", "").strip()
+_gains: list = []
+
+
+def _log_gain(three, lo, hi):
+    try:
+        with open(_GAIN_LOG, "a") as f:
+            f.write(_json.dumps({"p": [[round(x, 4) for x in g] for g in three], "lo": lo, "hi": hi}) + "\n")
+    except OSError:
+        pass
+
+
 def match_skin(warped: np.ndarray, base: np.ndarray, alpha: np.ndarray, lips: np.ndarray | None,
                sigma_px: float = 8.0, lo: float = 0.7, hi: float = 1.4) -> np.ndarray:
     """HER shading carried onto the landed tile (the User 2026-09-30, bun-wobble: a desk tile lit evenly on a
@@ -289,7 +372,11 @@ def match_skin(warped: np.ndarray, base: np.ndarray, alpha: np.ndarray, lips: np
         bn = cv2.GaussianBlur(base[..., c].astype(np.float32) * m, (0, 0), sg) / den
         wn = cv2.GaussianBlur(out[..., c] * m, (0, 0), sg) / den
         r = np.where(wn > 8.0, bn / np.maximum(wn, 1.0), 1.0)
+        if _GAIN_LOG:
+            _gains.append(np.percentile(r[sel], (1, 50, 99)).tolist() if sel.any() else [1.0, 1.0, 1.0])
         out[..., c] *= np.clip(r, lo, hi)
+    if _GAIN_LOG and len(_gains) >= 3:
+        _log_gain(_gains[-3:], lo, hi)
     return np.clip(out, 0, 255).astype(np.uint8)
 
 
@@ -611,24 +698,33 @@ def arch_eval(rp: dict, x):
 
 
 def bend_maps(shape_hw, rp: dict, anchor_her, v_her, front_her, s_her: float, anchor_tile, v_tile, front_tile,
-              s_tile: float, k_along: float = 1.0, k_across: float = 1.0, lips_mask=None, reach_px: float = 0.0) -> tuple:
+              s_tile: float, k_along: float = 1.0, k_across: float = 1.0, lips_mask=None, reach_px: float = 0.0, roi=None) -> tuple:
     """Remap maps (x, y), dest -> tile: along her nose->chin line the tile is drawn at the head-size ratio; across
     it by the arch re-projection `rp`; both about the lip anchors. k_along / k_across resize the MOUTH only, as
-    lip_size_maps does (full over `lips_mask`, fading out by `reach_px`)."""
+    lip_size_maps does (full over `lips_mask`, fading out by `reach_px`).
+    roi = (y0, y1, x0, x1): evaluate ONLY that box of the frame (the maps come back box-shaped; every value is the one the full grid holds there,
+    the same float64 operations on the same coordinates - the 2026-11-09 cold-landing cut, HOUSE_BEND_ROI)."""
     import cv2
     H, W = int(shape_hw[0]), int(shape_hw[1])
+    if roi is not None:
+        ry0, ry1, rx0, rx1 = (int(v) for v in roi)
     a = np.asarray(anchor_her, dtype=np.float64).ravel()[:2]
     vh = np.asarray(v_her, dtype=np.float64)
     fh = np.asarray(front_her, dtype=np.float64)
     at = np.asarray(anchor_tile, dtype=np.float64).ravel()[:2]
     vt = np.asarray(v_tile, dtype=np.float64)
     ft = np.asarray(front_tile, dtype=np.float64)
-    yy, xx = np.mgrid[0:H, 0:W].astype(np.float64)
+    if roi is not None:
+        yy, xx = np.mgrid[ry0:ry1, rx0:rx1].astype(np.float64)
+    else:
+        yy, xx = np.mgrid[0:H, 0:W].astype(np.float64)
     px, py = xx - a[0], yy - a[1]
     al = px * vh[0] + py * vh[1]
     ac = px * fh[0] + py * fh[1]
     if lips_mask is not None and (float(k_along) != 1.0 or float(k_across) != 1.0):
         d = cv2.distanceTransform((np.asarray(lips_mask) == 0).astype(np.uint8), cv2.DIST_L2, 5)
+        if roi is not None:
+            d = d[ry0:ry1, rx0:rx1]
         w = np.clip(1.0 - d / max(1.0, float(reach_px)), 0.0, 1.0)
         w = w * w * (3.0 - 2.0 * w)
         al = al * (1.0 + w * (1.0 / max(1e-6, float(k_along)) - 1.0))
@@ -650,3 +746,41 @@ def bend_affine(rp: dict, anchor_her, v_her, front_her, s_her: float, anchor_til
     lin = ks * np.outer(vh, vt) + (ks / max(1e-6, c1)) * np.outer(fh, ft)
     t = np.asarray(anchor_her, dtype=np.float64).ravel()[:2] - lin @ np.asarray(anchor_tile, dtype=np.float64).ravel()[:2]
     return np.hstack([lin, t[:, None]])
+
+
+def one_resample(tile, first, M, post, maps, roi, wh, kernel):
+    """ONE RESAMPLE (house-conductor HOUSE_MOUTH_ONE_RESAMPLE, crissa-opus 2026-11-15): the landed picture drawn ONCE from the tile (ONE_RESAMPLE). `M` is the final affine (jaw, rot and T already in it);
+    `post` (3x3) is the jaw / rot / T composed after the first warp; `maps` (mx, my) are the bend / lip-size maps of the first
+    warp (over `roi` = (y0, y1, x0, x1) when the bend ran in its box), or None for the affine path; `first` is that first warp's
+    picture, read only for its footprint."""
+    import cv2
+    W, H = int(wh[0]), int(wh[1])
+    if maps is None:
+        return cv2.warpAffine(tile, np.asarray(M, dtype=np.float64)[:2], (W, H), flags=kernel,
+                              borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+    mx = np.asarray(maps[0], dtype=np.float32)
+    my = np.asarray(maps[1], dtype=np.float32)
+    oy, ox = (int(roi[0]), int(roi[2])) if roi else (0, 0)
+    f = np.asarray(first)
+    on = f.reshape(f.shape[0], f.shape[1], -1).any(axis=2)
+    rows = np.flatnonzero(on.any(axis=1))
+    cols = np.flatnonzero(on.any(axis=0))
+    if not len(rows):
+        return first
+    P = np.asarray(post, dtype=np.float64)
+    c = np.array([[cols[0] - 1, rows[0] - 1, 1.0], [cols[-1] + 2, rows[0] - 1, 1.0],
+                  [cols[0] - 1, rows[-1] + 2, 1.0], [cols[-1] + 2, rows[-1] + 2, 1.0]]).T
+    q = (P @ c)[:2]
+    bx0, bx1 = max(0, int(np.floor(q[0].min())) - 2), min(W, int(np.ceil(q[0].max())) + 3)
+    by0, by1 = max(0, int(np.floor(q[1].min())) - 2), min(H, int(np.ceil(q[1].max())) + 3)
+    out = np.zeros_like(f)
+    if bx1 <= bx0 or by1 <= by0:
+        return out
+    gx, gy = np.meshgrid(np.arange(bx0, bx1, dtype=np.float64), np.arange(by0, by1, dtype=np.float64))
+    Pi = np.linalg.inv(P)
+    px = (Pi[0, 0] * gx + Pi[0, 1] * gy + Pi[0, 2] - ox).astype(np.float32)
+    py = (Pi[1, 0] * gx + Pi[1, 1] * gy + Pi[1, 2] - oy).astype(np.float32)
+    mx2 = cv2.remap(mx, px, py, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=-1.0e5)
+    my2 = cv2.remap(my, px, py, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=-1.0e5)
+    out[by0:by1, bx0:bx1] = cv2.remap(tile, mx2, my2, kernel, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+    return out

@@ -59,10 +59,11 @@ ALLOW_LINES = [
     "Crissa works with any agent that speaks the OpenAI chat API, local or cloud. krew is a Hermes Agent plugin: it runs on its own as an operational crew, or plugs into Crissa."
 ]
 ALLOW_TEXT = [
+    "crissa@crissa.ai",
     "ding@rastersoft.com"
 ]
 # a pushed commit's author and committer address must be one of these (or a GitHub no-reply address)
-ALLOW_EMAILS = []
+ALLOW_EMAILS = ["crissa@crissa.ai"]
 GITHUB_NOREPLY = re.compile(r"^[\w.+-]+@users\.noreply\.github\.com$")
 PATTERNS = [
     ("key", re.compile(r"(?<![A-Za-z0-9])sk-(?:ant-|proj-)?[A-Za-z0-9_-]{24,}")),

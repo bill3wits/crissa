@@ -312,8 +312,71 @@ def join_speaker(old: dict[str, Any] | None, new: dict[str, Any] | None, uid: st
         keep = b
     else:
         u = _uid_now() if uid is None else str(uid or "")
-        keep = a if speaker_trust(b, u) > speaker_trust(a, u) else b
+        ta, tb = speaker_trust(a, u), speaker_trust(b, u)
+        if tb > ta:
+            keep = a
+        elif ta == tb == 2 and join_best_voice_on():
+            keep = better_user_voice(a, b)
+        else:
+            keep = b
     return {k: keep[k] for k in SPEAKER_FIELDS if k in keep}
+
+
+# HIS GATHERED TURN KEEPS HIS BEST VOICE (the User 2026-11-12; his talk 04:55:29-04:56:09: six pieces that passed as his
+# voice, then "It's our tool call, but." at 0.374, and the whole gathered turn was held silent, judged by its last piece).
+# Between two parts that both rank as the User (round 46's rank is untouched: a later part still never lends a MORE
+# trusted speaker), the part with the better voice verdict speaks for the turn: a part of JOIN_VERDICT_MIN_S or more
+# outranks a shorter one, and of two long parts the higher score wins (a tie, or two short parts: the later, as before).
+# Measured on 11-12 (voice_emb_p0.jsonl, his talk 04:51-04:59): his parts under 3 s scored 0.08-0.55, median 0.35-0.42,
+# 6 of 22 at the 0.48 bar; his parts of 3 s or more 0.38-0.63, 25 of 30 at the bar. A lone short part keeps its own
+# score (stamp.py's RAIL_VOICE_MIN_SEC 1.5 rule is unchanged). Kill: EAR_BRIDGE_JOIN_BEST_VOICE=0 (the later part, as
+# round 46 left it). EAR_BRIDGE_JOIN_VERDICT_MIN_S (3.0).
+def join_best_voice_on() -> bool:
+    import os
+
+    return os.environ.get("EAR_BRIDGE_JOIN_BEST_VOICE", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def join_verdict_min_s() -> float:
+    import os
+
+    try:
+        return float(os.environ.get("EAR_BRIDGE_JOIN_VERDICT_MIN_S", "3.0") or 3.0)
+    except ValueError:
+        return 3.0
+
+
+def _voice_part(meta: dict[str, Any]) -> tuple[float | None, float | None]:
+    """(seconds, voice score) of a part's stamp; None where it does not say."""
+    st = meta.get("stamp") if isinstance(meta.get("stamp"), dict) else {}
+    out = []
+    for key in (("speech_duration_s",), ("voice_emb_sim", "self_sim")):
+        v = None
+        for k in key:
+            if st.get(k) is not None:
+                v = st.get(k)
+                break
+        try:
+            out.append(float(v) if v is not None else None)
+        except (TypeError, ValueError):
+            out.append(None)
+    return out[0], out[1]
+
+
+def better_user_voice(old: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
+    """Of two parts that both rank as the User, the one whose voice verdict speaks for the joined turn."""
+    da, sa = _voice_part(old)
+    db, sb = _voice_part(new)
+    floor = join_verdict_min_s()
+    a_long = da is not None and da + 1e-9 >= floor and sa is not None
+    b_long = db is not None and db + 1e-9 >= floor and sb is not None
+    if a_long and not b_long:
+        return old
+    if b_long and not a_long:
+        return new
+    if a_long and b_long and sa > sb:
+        return old
+    return new
 
 
 def apply_join_speaker(joined: dict[str, Any], old: dict[str, Any] | None, new: dict[str, Any] | None,

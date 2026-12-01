@@ -49,7 +49,7 @@ from .home import HOME, EAR
 # the feed and the enroll coach by the house's ports; tests/test_crissa_loopback_guard.py holds the copy equal
 DEFAULT_PORTS = {"player": 8100, "asr": 8096, "stt": 8190, "align": 8195, "tts": 8189, "oracle": 8197, "turbo": 8186,
                  "multilingual": 8185, "audio8": 8187, "pocket": 8188, "presence": 8219, "camera": 8192,
-                 "enroll": 8196, "panel": 8097, "feed": 8099, "bridge": 8194, "comfy": 8184, "demo": 8124, "chip": 8218, "face_shell": 8088, "browser": 8183, "phone": 8226, "knowledge": 8227}
+                 "enroll": 8196, "panel": 8097, "feed": 8099, "bridge": 8194, "comfy": 8184, "demo": 8124, "chip": 8218, "face_shell": 8088, "browser": 8183, "phone": 8226, "knowledge": 8227, "stills": 8181, "flashhead": 8392}
 LEGACY_PORTS = {"player": "HOUSE_CONDUCTOR_PORT", "align": "CRISSA_ALIGN_PORT", "tts": "CRISSA_TTS_PORT",
                 "oracle": "CRISSA_ORACLE_PORT"}
 
@@ -188,7 +188,11 @@ def apply(env=None, path: Path | None = None) -> dict:
         if v is None or v == "":
             continue
         e.setdefault(var, str(v))
-    stt = str(cfg["stt_url"]).rstrip("/")
+    # THE GIVEN EAR WINS (2026-11-25, crissa-09; found by crissa-1d on a scratch bridge that polled her live ear
+    # for 13 minutes): every URL below is derived from the ear the bridge was GIVEN (--stt sets RAIL_STT_URL; the
+    # environment wins over ear.json, as for every key in TABLE), never from the port table behind its back. With none
+    # given, RAIL_STT_URL was just seeded from cfg above, so it is today's value byte for byte.
+    stt = str(e.get("RAIL_STT_URL") or cfg["stt_url"]).rstrip("/")
     e.setdefault("EAR_BRIDGE_TURNS", stt + "/v1/turns?n=30&via=ear,stt")
     e.setdefault("EAR_BRIDGE_STT_HEALTH", stt + "/health")
     e.setdefault("EAR_BRIDGE_VOICE_LOCK", stt + "/v1/house/voice")

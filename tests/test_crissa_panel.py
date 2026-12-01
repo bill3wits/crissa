@@ -25,7 +25,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 FAKE = ROOT / "tests" / "crissa_panel_fake"
 SHIPPED = ("lib/crissa_panel_conf.py", "lib/crissa_units.py", "lib/crissa_os_power.py", "lib/crissa_home.py",
-           "lib/crissa_panel_addons.py", "lib/crissa_voice_panel.py", "lib/crissa_guard.py",
+           "lib/crissa_panel_addons.py", "lib/crissa_panel_attention.py", "lib/crissa_panel_studio.py", "lib/crissa_voice_panel.py", "lib/crissa_guard.py", "lib/crissa_audit.py",
            "lib/glass_prefs.py", "lib/house_wall_prefs.py",
            "lib/crissa_watch.py", "config/crissa-watch.json", "lib/crissa_service.py",
            "lib/crissa_procs.py", "lib/crissa_addon_link.py", "lib/crissa_capability.py",
@@ -435,7 +435,8 @@ def test_without_systemd_the_panel_still_starts_and_says_why(tmp_path):
     m = Machine(tmp_path, {"user": {}}, unreachable=["user"])
     (m.unit_dir / "crissa-panel.service").write_text(
         f"[Service]\nExecStart=/usr/bin/python3 {root}/scripts/crissa-panel-server.py\n")
-    (m.unit_dir / "crissa-wall.service").write_text("[Service]\nExecStart=/usr/bin/true\n")
+    (m.unit_dir / "crissa-wall.service").write_text(        # its program in the install (strict discovery, 11-09)
+        f"[Service]\nExecStart=/usr/bin/python3 {root}/scripts/house-wall-ascii\n")
     s = Server(m)
     try:
         d = s.get("/v1/services")
@@ -469,10 +470,14 @@ def test_krew_panel_compat_routes_house_logs_security(server, machine):
     # voice lane: empty sources say so plainly (no house paths)
     voice = server.get("/v1/logs?lane=voice")
     assert voice["ok"] and voice["lane"] == "voice" and voice["lines"] == [] and "no feed" in (voice.get("note") or "")
+    # CP audit C (2026-11-12): no stub worded as a record; with no presence answering, the camera's kind is not known
+    # and the lane says so; the Security log is the panel's own dated records (none yet here)
     cam = server.get("/v1/logs?lane=camera")
-    assert cam["ok"] and cam["lines"] == [] and "no camera" in (cam.get("note") or "")
+    assert cam["ok"] and cam["lines"] == [] and "not known" in (cam.get("note") or "")
+    assert "no camera lane" not in (cam.get("note") or "")
     sec = server.get("/v1/logs?lane=security")
-    assert sec["ok"] and "house panel" in (sec.get("note") or "")
+    assert sec["ok"] and "house panel" not in (sec.get("note") or "")
+    assert sec.get("order") == "newest first" and "No records yet" in (sec.get("note") or "")
     bad = server.get("/v1/logs?lane=/etc/passwd")
     assert not bad["ok"] and bad["lines"] == []
     # with a Crissa voice log present, the lane returns it
@@ -482,7 +487,8 @@ def test_krew_panel_compat_routes_house_logs_security(server, machine):
     voice2 = server.get("/v1/logs?lane=voice")
     assert voice2["ok"] and any("heard: hello from ear" in ln for ln in voice2["lines"])
     summary = server.get("/v1/security/summary")
-    assert summary["ok"] and summary["incidents"] == 0 and "no security incident" in (summary.get("note") or "").lower()
+    assert summary["ok"] and summary["incidents"] == 0 and summary.get("locked") is False
+    assert "no incident store on this computer yet" in (summary.get("note") or "").lower()
 
 
 def test_glass_prefs_on_house_and_post(server, machine):

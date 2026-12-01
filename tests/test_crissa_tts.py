@@ -335,6 +335,10 @@ def test_audio8_streams_and_the_first_chunk_plays_before_the_stream_ends(monkeyp
     monkeypatch.delenv("CRISSA_AUDIO8_STREAM", raising=False)
     monkeypatch.setenv("CRISSA_HOME", str(tmp_path / "zh"))         # no rate note yet: the announcer streams
     monkeypatch.setenv("CRISSA_AUDIO8_STREAM_CHECK_S", "0.05")      # judge the rate on the first chunk alone
+    # The fake streams at 2x real time; a loaded CI box (cut B 2026-11-28: -j 4 in the strict sandbox) measured it at
+    # 0.88x, under the 0.9 line, so the line played whole. This test is about streaming, not the line (the slow-stream
+    # test below keeps the 0.9 default): 0.3 leaves the fake six times the room.
+    monkeypatch.setenv("CRISSA_AUDIO8_STREAM_MIN_RATE", "0.3")
     import importlib.util
     spec = importlib.util.spec_from_file_location("crissa_tts_fast_t", ROOT / "lib" / "crissa_tts.py")
     T = importlib.util.module_from_spec(spec)

@@ -472,7 +472,10 @@ def steps() -> list[dict[str, Any]]:
     # YOUR FILES (2026-11-01) is in the walk only when the knowledge module is installed and on: the six-step walk is
     # unchanged everywhere else (knowledge_step_on)
     rows = [s for s in rows if s.get("kind") != "knowledge" or knowledge_step_on()]
-    return rows or [{"id": sid, "kind": {"voice_id": "register"}.get(sid, sid)} for sid in WALK]
+    rows = rows or [{"id": sid, "kind": {"voice_id": "register"}.get(sid, sid)} for sid in WALK]
+    if extra_steps_on():                       # 2026-11-09: Start at power-on, Your phone, Security, after Your hours
+        rows = rows + [{"id": sid, "kind": "choice"} for sid in EXTRA_STEPS if sid not in {r.get("id") for r in rows}]
+    return rows
 
 
 def step_cfg(sid: str) -> dict[str, Any]:
@@ -1480,10 +1483,16 @@ def _connect_view() -> dict[str, Any]:
     try:
         import crissa_agent as za
         cfg = za.redacted(za.load())
-        offers = [{k: o.get(k) for k in ("id", "name", "url", "model", "by", "has_key", "no_prompt")}
-                  for o in za.offers() if o.get("ok")]
+        offers = [dict({k: o.get(k) for k in ("id", "name", "url", "model", "by", "has_key", "no_prompt")},
+                       pick=o.get("alive", True), **({"down": o["down"]} if o.get("down") else {}))
+                  for o in za.probe_offers([o for o in za.offers() if o.get("ok")])]
+        pre = {} if cfg.get("configured") else prefill_read()
+        if pre:
+            cfg = dict(cfg, url=pre.get("url", ""), model=pre.get("model", ""), preset=pre.get("preset", ""),
+                       has_key=bool(pre.get("key")))
         return {"source": "connect", "url": cfg.get("url") or "", "model": cfg.get("model") or "",
                 "preset": cfg.get("preset") or "", "has_key": bool(cfg.get("has_key")), "editable": True,
+                "prefilled": bool(pre),
                 "offers": offers, "key_ref": bool(cfg.get("key_ref")), "configured": bool(cfg.get("configured")),
                 # the kinds Connect offers (round 17: the Claude kind only while CRISSA_CONNECT_CLAUDE_PRESET is on)
                 "kinds": {k: {"url": v["url"], "model": v["model"], "label": v["label"]} for k, v in za.kinds().items()}}
@@ -1539,6 +1548,9 @@ def _plate(st: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
         view = files_view(fs, cfg)
         p.update(title=view["title"], body=view["body"], hint=view["hint"], keys=view["keys"],
                  files={k: view.get(k) for k in ("state", "folders", "chosen", "every_days", "lines")})
+    elif kind == "choice":
+        card = extra_card(str(st.get("step_id") or ""))
+        p.update(title=card.get("title") or "", body=card.get("body") or "", hint="", keys=[], extra=card)
     elif kind == "hours":
         hr = st.get("hours") or {}
         view = hours_view(hr, cfg)
@@ -1617,15 +1629,30 @@ def _reenter_stalled(st: dict[str, Any], now: Optional[float] = None) -> bool:
 
 
 def snapshot(st: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    """Setup's snapshot with the worn agent's name and pronouns in its lines (crissa_home.agent_tree; untouched with none worn)
+    and `worn_agent` for the page. First boot is always Crissa, so this only words an Add/Edit IDs run after a swap."""
+    out = crissa_home.agent_tree(_snapshot_raw(st), keys=crissa_home.INIT_TEXT_KEYS)
+    out["worn_agent"] = crissa_home.worn_agent_public()
+    return out
+
+
+def _snapshot_raw(st: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     st = st if st is not None else load_state()
     running = st.get("status") == "running"
     sid = st.get("step_id") or ""
     cfg = step_cfg(sid) if running else {}
+    try:                                        # 2026-11-12: a registration hold with no running IDs run is cleared
+        import crissa_registration
+        if crissa_registration.clear_orphan(_home(), st):
+            print("[init] a registration hold with no running Add/Edit IDs run was cleared", flush=True)
+    except Exception:  # noqa: BLE001
+        pass
     _her_stream_full(st)                        # round 38: Lila's films on Crissa's band (at most every 2 s)
     _reenter_stalled(st)                        # round 40 (N20): a current step never entered is entered
     return {
         "ok": True, "v2": True, "pack": True, "walker": walker_name(),
         "needed": needed(st),
+        "echo": {"unavailable": _ECHO_STATE["unavailable"]} if _ECHO_STATE["unavailable"] else {},
         "status": st.get("status") or "idle",
         "run_id": st.get("run_id") or "",
         "index": _shown_index(st) if running else 0,
@@ -1669,6 +1696,7 @@ def snapshot(st: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         # round 36: Add/Edit IDs and Room. None when no IDs run is on: the page tests `if (snap.ids)`, and an empty {}
         # is TRUE in JavaScript, so a first boot drew the IDs plate in place of the name (the trial cut, 2026-10-20)
         "ids": ids_view(st) if running and st.get("ids") else None,
+        "ids_end_why": "" if running else str(st.get("ids_end_why") or ""),   # 2026-11-12: why an IDs run saved nothing
         # round 37 (.101 round 36, the User's walk-in): the team's end is on and she is not seated yet - the desk Wall
         # draws no middle plate and keeps her tile off over her walk-in (house_wall_ascii, init_v2_render)
         "ending": ending_view(),
@@ -1951,10 +1979,9 @@ def setup_wall_film_on(env: dict | None = None) -> bool:
 
 
 def ids_wall_key(fid: str) -> str:
-    """The Wall's copy of a Setup film, or '' when the library has none."""
+    """The Wall's copy of a Setup film, or '' when neither the worn library nor Setup's has one (setup_row)."""
     key = IDS_WALL_PREFIX + str(fid or "")
-    clips = _load_json(_poses_dir() / "inventory.json").get("clips") or {}
-    return key if key in clips else ""
+    return key if setup_row(key)[0] else ""
 
 
 # THE RUN'S END IS THE END OF HER CUES (round 46, .101 round 45 R45-1): an IDs run's Wall film queued her loop behind it
@@ -2225,6 +2252,9 @@ def one_page_sections(st: dict[str, Any]) -> dict[str, Any]:
     out["files"] = {"done": "files" in sd, "summary": (("%d folder%s, read again every %s days" % (
         len(fs.get("folders") or []), "" if len(fs.get("folders") or []) == 1 else "s", fs.get("every_days") or "?"))
         if fs.get("state") == "saved" else "Skipped: none of your files are read") if "files" in sd else ""}
+    if extra_steps_on():
+        for sid in EXTRA_STEPS:
+            out[sid] = {"done": sid in sd, "summary": extra_summary(sid, (st.get("extra") or {}).get(sid) or {}) if sid in sd else ""}
     return out
 
 
@@ -2256,6 +2286,8 @@ def one_page_view(st: dict[str, Any]) -> dict[str, Any]:
             "face_section": not no_face_section(),   # round 34: the counts carry the photos (the User)
             "files_section": knowledge_step_on(),     # 2026-11-01: Your files, with the knowledge module installed
             "files_defaults": files_defaults() if knowledge_step_on() else {},
+            "extra": ({"on": True, "sections": [{"id": sid, "title": EXTRA_TITLES[sid]} for sid in EXTRA_STEPS]}
+                      if extra_steps_on() else {}),
             "name_taken": bool((st.get("machine") or {}).get("name_taken")),
             "krew": krew_here(),                  # round 23: the note under her picture shows only without krew
             "krew_url": krew_url(),
@@ -2408,8 +2440,9 @@ def _question_listener(run_id: str) -> None:
     dev = audio_sink.capture_source(src)            # .101 round 30: Lila's own lines are not a question
     if dev != src:
         print("[init] the question listener hears %s (the ear's echo canceller)" % dev, flush=True)
-    proc = subprocess.Popen(["parec", "--device=" + dev, "--raw", "--format=s16le", "--rate=16000", "--channels=1",
-                             "--latency-msec=40"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    import crissa_audio_child        # G16b: the listener's parec dies with the launcher, whatever ends it
+    proc = crissa_audio_child.popen(["parec", "--device=" + dev, "--raw", "--format=s16le", "--rate=16000", "--channels=1",
+                                     "--latency-msec=40"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     try:
         while True:
             frame = proc.stdout.read(n) if proc.stdout else b""
@@ -2667,6 +2700,7 @@ def done_view(st: dict[str, Any]) -> dict[str, Any]:
             "person_only": person_only,
             "name": reg.get("display") or "", "mic": m, "login": login_view(),
             "phone": None if person_only else phone_access_view(),
+            "security_line": "" if person_only else crissa_home.security_pending_line(_home()),
             "voice_id_again": reg.get("state") != "done" and not (st.get("only") or []),
             "desk": desk_present(),
             "mic_line": ("Microphone: on. She hears you; say \"Hey Crissa\"." if m["on"] else
@@ -2739,13 +2773,18 @@ def phone_access_view() -> Optional[dict[str, Any]]:
 
 
 def login_view() -> dict[str, Any]:
-    """START CRISSA WHEN I LOG IN, the last step's choice (lib/crissa_service LOGIN_*: off unless chosen)."""
+    """START CRISSA WHEN THIS COMPUTER TURNS ON, the last step's choice (lib/crissa_service LOGIN_*: off unless chosen). On
+    macOS launchd runs her at login, so the words say so there (the User 2026-11-08: power-on is Linux's linger)."""
+    label = "Start Crissa when this computer turns on"
     try:
         import crissa_service
-        return {"on": bool(crissa_service.login_wanted(_home())), "why": crissa_service.LOGIN_WHY,
-                "label": "Start Crissa when I log in"}
+        if crissa_service.manager() != "systemd":
+            label = "Start Crissa when I log in"
+        rec = crissa_service._read(_home() / crissa_service.LOGIN_FILE)
+        return {"on": bool(crissa_service.login_wanted(_home())), "why": crissa_service.LOGIN_WHY, "label": label,
+                "linger": bool(rec.get("linger_by_crissa") or rec.get("linger_was"))}
     except Exception as e:  # noqa: BLE001
-        return {"on": False, "why": "", "label": "Start Crissa when I log in", "error": type(e).__name__}
+        return {"on": False, "why": "", "label": label, "error": type(e).__name__}
 
 
 def login(on: bool) -> dict[str, Any]:
@@ -2853,13 +2892,16 @@ def abort(run_id: str = "", why: str = "", by: str = "") -> dict[str, Any]:
                     p.unlink()                    # her window opens Setup again next time; and never an older run's
                 except OSError:                   # file put back (.101 round 34: the old page after a cancel)
                     pass
+        pre = prefill_read()                      # the Connect screen's choice outlives the cancel (CRISSA_SETUP_PREFILL)
         restore_before(rid, keep=True)            # init-run.json goes with the rest: no record of the walk
+        prefill_write(pre)
         unopened()
         _CANCELLED["home"] = str(_home())
 
         def again() -> None:
             _sleep(CANCEL_SECOND_PASS_S)
             restore_before(rid)                   # what the routine wrote as its cancel landed; then the copy goes
+            prefill_write(pre)
             unopened()
         if SYNC:
             again()
@@ -2924,6 +2966,131 @@ def _reg_cancel(st: dict[str, Any]) -> None:
         set_register_glass({"phase": "idle"})
 
 
+# ── THREE MORE WALKED STEPS: Start at power-on, Your phone, Security (the User 2026-11-09, ~02:00: "I just finished the
+# init page with the start on boot click and the phone ip setup. I only accidentally saw those. Can we drive those AND the
+# security on/off at init?") ──────────────────────────────────────────────────────────────────────────────────────────
+# They were rows on the Done plate (login_view, phone_access_view), after the walk, where he found them by accident. Now
+# each is a step of its own after Your hours, a plain choice and a Skip, on the one page (kind `choice`). A step only
+# RECORDS the answer (st["extra"][id]); only a FINISHED Setup applies them (extra_apply from _finish), so a cancelled
+# Setup leaves no login unit, no security answer (a cancel keeps first boot). Power-on is the existing login(on); the
+# phone's Allow is the existing /v1/phone/allow (its own password prompt), the page posts it and then says `done`;
+# Security is crissa_home.security_choose (On pre-selected on a high-end machine with a turning camera; a chosen On
+# starts after her loops are built plus a delay, crissa_home.security_pending_tick). Skip = nothing is written (power-on
+# stays off, the security default stands). Lila stays on her plate through them, silent: no new film. A pack only, one
+# page only. Kill CRISSA_SETUP_EXTRA_STEPS=0 (the six-step walk, byte for byte).
+EXTRA_STEPS = ("power_on", "phone", "security")
+EXTRA_TITLES = {"power_on": "Start at power-on", "phone": "Your phone", "security": "Security"}
+
+
+def extra_steps_on() -> bool:
+    if crissa_home.is_house():
+        return False
+    if os.environ.get("CRISSA_SETUP_EXTRA_STEPS", "1").strip().lower() in ("0", "off", "false", "no"):
+        return False
+    return one_page_on()
+
+
+def extra_card(sid: str) -> dict[str, Any]:
+    """What a choice step shows: {title, body, options:[{value,label,about}], default, skip, ...}. Pure reads."""
+    if sid == "power_on":
+        lv = login_view()
+        return {"id": sid, "title": EXTRA_TITLES[sid], "body": lv.get("label") or "Start Crissa when this computer turns on",
+                "why": lv.get("why") or "", "options": [{"value": "on", "label": "Yes, start her when this computer turns on"},
+                                                        {"value": "off", "label": "No, I will start her myself"}],
+                "default": "on" if lv.get("on") else "off", "skip": "Skip (she starts when you start her)"}
+    if sid == "phone":
+        ph = phone_access_view()
+        if not ph or not ph.get("offer"):
+            return {"id": sid, "title": EXTRA_TITLES[sid], "body": "", "none": True}
+        return {"id": sid, "title": EXTRA_TITLES[sid], "allow": True, "label": ph.get("label") or "",
+                "body": "To enable the Mobile interface, allow your phone on your %s. It opens the phone port only; "
+                        "the desktop asks for your password." % (ph.get("where") or "network"),
+                "skip": "Not now"}
+    if sid == "security":
+        home = _home()
+        turns = crissa_home.camera_known_to_turn(home)
+        pos = list(crissa_home.SECURITY_POSITIONS if crissa_home.one_toggle() else crissa_home.SECURITY_MODES)
+        if not turns:
+            pos = [x for x in pos if x not in crissa_home.SECURE_POSITIONS]
+        pos.sort(key=lambda x: crissa_home.SECURITY_POSITIONS.index(x) if x in crissa_home.SECURITY_POSITIONS else 0, reverse=True)
+        opts = [{"value": x, "label": crissa_home.SECURITY_LABELS.get(x, x), "about": crissa_home.SECURITY_ABOUT.get(x, "")}
+                for x in pos]
+        mins = int(round(float(os.environ.get("CRISSA_SECURITY_DELAY_S", "600") or 600) / 60.0))
+        note = ("Security turns on %d minutes after Crissa finishes loading her loops." % mins) \
+            if crissa_home.after_loading_on() else ""
+        return {"id": sid, "title": EXTRA_TITLES[sid], "body": "How should Crissa know who is talking to her?",
+                "options": opts, "default": crissa_home.security_setup_default(home_dir=home), "note": note,
+                "skip": "Skip (keep what this computer starts with)"}
+    return {"id": sid, "title": sid, "body": ""}
+
+
+def extra_summary(sid: str, rec: dict[str, Any]) -> str:
+    st, val = str(rec.get("state") or ""), str(rec.get("value") or "")
+    if st == "skipped":
+        return rec.get("why") or "Skipped"
+    if sid == "power_on":
+        return "Starts when this computer turns on" if val == "on" else "Starts when you start her"
+    if sid == "phone":
+        return "Your phone is allowed" if val == "allowed" else "Skipped"
+    if sid == "security":
+        return "Security: %s" % crissa_home.SECURITY_LABELS.get(val, val)
+    return ""
+
+
+def choice_enter(run_id: str, sid: str) -> None:
+    card = extra_card(sid)
+    if card.get("none"):                        # no firewall in the way, no phone module: nothing to ask
+        _mutate(run_id, lambda s: s.setdefault("extra", {}).__setitem__(sid, {"state": "skipped", "why": "Nothing to allow on this computer"}))
+        print("[init] %s: nothing to ask here; the walk moves on" % sid, flush=True)
+        _advance(run_id, expect=sid)
+        return
+    _mutate(run_id, lambda s: s.setdefault("extra", {}).setdefault(sid, {"state": "ask"}))
+
+
+def choice_act(run_id: str, sid: str, body: dict[str, Any]) -> dict[str, Any]:
+    verb = str(body.get("verb") or "").strip().lower()
+    value = str(body.get("value") or "").strip().lower().replace("-", "_")
+    if verb == "skip":
+        rec = {"state": "skipped"}
+    elif verb in ("set", "done"):
+        if sid == "power_on" and value in ("on", "off"):
+            rec = {"state": "saved", "value": value}
+        elif sid == "phone" and verb == "done":
+            rec = {"state": "saved", "value": "allowed"}          # the page posted /v1/phone/allow, which answered ok
+        elif sid == "security" and value in [o["value"] for o in extra_card("security")["options"]]:
+            rec = {"state": "saved", "value": value}
+        else:
+            return {"ok": False, "error": "%r is not an answer for %s" % (value or verb, sid)}
+    else:
+        return {"ok": False, "error": "%s: say set, done or skip" % sid}
+    rec["at"] = _now()
+    _mutate(run_id, lambda s: s.setdefault("extra", {}).__setitem__(sid, rec))
+    print("[init] %s: %s%s" % (sid, rec["state"], (" " + rec["value"]) if rec.get("value") else ""), flush=True)
+    _advance(run_id, expect=sid)
+    return {"ok": True}
+
+
+def extra_apply(st: dict[str, Any]) -> None:
+    """A finished Setup's choices, written once. A skipped step writes nothing."""
+    ex = st.get("extra") or {}
+    if not ex:
+        return
+    po = ex.get("power_on") or {}
+    if po.get("state") == "saved":
+        try:
+            got = login(po.get("value") == "on")
+            print("[init] Start at power-on: %s (%s)" % (po.get("value"), "ok" if got.get("ok") else got.get("error")), flush=True)
+        except Exception as e:  # noqa: BLE001 - a choice that cannot be written never costs the end of Setup
+            print("[init] Start at power-on: not written (%s)" % type(e).__name__, flush=True)
+    sc = ex.get("security") or {}
+    if sc.get("state") == "saved":
+        try:
+            got = crissa_home.security_choose(str(sc.get("value")), by="Setup", home_dir=_home())
+            print("[init] Security: %s%s" % (sc.get("value"), " (after her loops are built)" if got.get("pending") else ""), flush=True)
+        except Exception as e:  # noqa: BLE001
+            print("[init] Security: not written (%s)" % type(e).__name__, flush=True)
+
+
 def _finish(run_id: str, landing: bool = True) -> None:
     """The walk is done. `landing` False (THE TEAM AT THE END): the team's end does its own landing, microphone and
     closing line around this."""
@@ -2932,9 +3099,11 @@ def _finish(run_id: str, landing: bool = True) -> None:
         st["finished_at"] = _now()
         st["ended_t"] = time.time()
         _note(st, "done")
+    prefill_forget()                               # it is agent.json now (a finished Setup keeps no prefill)
     st = _mutate(run_id, fn)
     if st is None:
         return
+    extra_apply(st)                                # 2026-11-09: only a FINISHED Setup writes the three choices
     _release_hold(st, why="done")
     if st.get("ids"):
         _ids_ended(st, cancelled=False)      # round 36
@@ -3333,7 +3502,7 @@ def _advance(run_id: str, expect: str | None = None) -> None:
     if lila_holds(st):
         if (st.get("steps_done") or [])[-1:] == ["connect"]:
             host_after_connect(run_id, st["step_id"])   # her welcome, now that Connect is done; she stays on
-    elif step_cfg(st["step_id"]).get("kind") not in LILA_KINDS:
+    elif step_cfg(st["step_id"]).get("kind") not in LILA_KINDS + ("choice",):
         host_leave(run_id)                     # her cards are done: she slides back off her plate
     _enter(run_id)
 
@@ -3358,10 +3527,63 @@ def _enter(run_id: str) -> None:
         hours_enter(_reg_io(run_id, sid, "hours"))
     elif kind == "knowledge":
         files_enter(_reg_io(run_id, sid, "files"))
+    elif kind == "choice":
+        choice_enter(run_id, sid)
     # connect waits for Test, Set up later or Continue
 
 
 # ── connect ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+# THE CONNECT CHOICE IS REMEMBERED FOR THE SCREEN (the User 2026-11-08: "we can remember the choice for the screen
+# though. esp if API"; a cancelled Setup DROPS the live connection, agent.json goes back to before). What was passed on
+# the Connect screen - its kind/preset, url, model and the typed key - is kept as a PREFILL in <home>/setup-prefill.json
+# (0600, atomic), so the next Setup's Connect screen starts filled in and the person presses Test. A key is kept the way
+# agent.json keeps a typed one (the file is 0600); it never shows in the view (has_key only) and never goes back into
+# agent.json until a Test passes. `connect_forget` clears it; a finished Setup deletes it (it is agent.json then).
+# Kill CRISSA_SETUP_PREFILL=0.
+PREFILL_FILE = "setup-prefill.json"
+PREFILL_FIELDS = ("url", "model", "preset", "key")
+
+
+def prefill_on() -> bool:
+    return os.environ.get("CRISSA_SETUP_PREFILL", "1").strip().lower() not in ("0", "off", "false", "no")
+
+
+def prefill_read() -> dict[str, str]:
+    if not prefill_on():
+        return {}
+    try:
+        d = json.loads((_home() / PREFILL_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {k: str(d[k]) for k in PREFILL_FIELDS if isinstance(d, dict) and d.get(k)}
+
+
+def prefill_write(d: dict[str, Any]) -> None:
+    if not prefill_on():
+        return
+    keep = {k: str(d[k]).strip() for k in PREFILL_FIELDS if d.get(k) and str(d[k]).strip()}
+    if not keep.get("url"):
+        return
+    p = _home() / PREFILL_FILE
+    tmp = p.with_name(p.name + ".tmp")
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(keep, f)
+        os.replace(tmp, p)
+        os.chmod(p, 0o600)
+    except OSError:
+        pass
+
+
+def prefill_forget() -> None:
+    try:
+        (_home() / PREFILL_FILE).unlink()
+    except OSError:
+        pass
+
+
 def _connect_cfg(body: dict[str, Any]) -> tuple[dict[str, Any], str]:
     """(the config Init's TEST uses, where it came from). Typed fields first; else the agent the Connect page just
     passed (its whole config, from this process's memory) when it is not the saved one; else the saved agent
@@ -3376,6 +3598,9 @@ def _connect_cfg(body: dict[str, Any]) -> tuple[dict[str, Any], str]:
         trial = {k: str(body[k]).strip() for k in ("url", "key", "model", "preset") if body.get(k)}
         if not trial.get("key") and same_host and cfg.get("key"):
             trial["key"] = cfg["key"]               # for the test call only; connect_test stores typed fields
+        pre = prefill_read()
+        if not trial.get("key") and pre.get("key") and pre.get("url", "").rstrip("/") == str(body["url"]).strip().rstrip("/"):
+            trial["key"] = pre["key"]               # the remembered key, for the same address, test call only
         if same_host:
             trial.update({k: cfg[k] for k in ("session_header", "no_prompt", "system_prompt") if cfg.get(k)})
         return trial, "typed"
@@ -3402,6 +3627,7 @@ def connect_test(run_id: str, body: dict[str, Any]) -> dict[str, Any]:
             if str(cfg.get("key") or "").strip() and (src == "connect page" or str(body.get("key") or "").strip()):
                 upd["key"] = str(cfg["key"]).strip()
             za.save(upd)
+            prefill_write(dict(upd, key=upd.get("key") or prefill_read().get("key") or ""))
 
     def fn(st: dict[str, Any]) -> None:
         c = st.setdefault("connect", {})
@@ -3582,6 +3808,114 @@ def _voice_tier() -> dict:
         return crissa_voice_tiers.ensure(_home(), faces_live=True)   # this walk's own state; the faces speak
     except Exception as e:  # noqa: BLE001  a probe that breaks never stops the walk
         return {"say": ["voice: the machine probe failed (%s); the default order runs" % type(e).__name__]}
+
+
+def _mouth_tier(run_id: str) -> dict:
+    """HER FACE'S TIER (2026-11-25, K4; his rule "two tiered for laptop and gpu with installs depending. That test sits in
+    init"): beside the voice pick, lib/crissa_mouth_tiers.ensure probes once, picks, installs the drawn head's parts only
+    when it is chosen, and keeps the pick in <state home>/mouth-tier.json for the launcher (HOUSE_W2L). A chosen drawn
+    head's lane is then asked to start, as a voice's is. Dark: CRISSA_MOUTH_TIER_INIT=1; the house never."""
+    try:
+        import crissa_mouth_tiers as MT
+        if not MT.wired() or _is_house_install():
+            return {}
+        mt = MT.ensure(_home(), library=_worn_library(),     # (2026-11-30) a long step's line shows while it runs
+                       progress=lambda line: _mutate(run_id, lambda s: _note(s, str(line)[:300])))
+    except Exception as e:  # noqa: BLE001  a probe that breaks never stops the walk: her tiles paint
+        mt = {"tier": "tiles", "say": ["face: the machine probe failed (%s); her stored tiles paint" % type(e).__name__]}
+
+    def _mt(s: dict[str, Any]) -> None:
+        s["mouth_tier"] = {"tier": mt.get("tier"), "conductor": mt.get("conductor"), "why": str(mt.get("why") or "")[:300],
+                           "install_ok": (mt.get("install") or {}).get("ok")}
+        for line in mt.get("say") or []:
+            _note(s, str(line)[:300])
+    _mutate(run_id, _mt)
+    if mt.get("conductor") == "flashhead" and (mt.get("install") or {}).get("ok"):
+        mod = _voice_install_mod()
+        start = mod.launcher_start(_home()) if mod is not None else None
+        if start is not None:
+            try:
+                if (mt.get("configure") or {}).get("changed"):
+                    import crissa_procs            # its config changed after install (FULL won): a running lane restarts
+                    crissa_procs.request(_home(), "flashhead", "restart")
+                else:
+                    start("flashhead")             # its lane (scripts/crissa.py), as a voice Init installed starts
+            except Exception:  # noqa: BLE001  the next start of the desk starts it anyway
+                start = None
+        if start is not None:
+            threading.Thread(target=_drawn_head_takes_over, args=(run_id,), name="init-drawn-head", daemon=True).start()
+        else:
+            _mutate(run_id, lambda s: _note(s, "face: the drawn head starts with the next start of Crissa; until then "
+                                               "her stored tiles paint"))
+    return mt
+
+
+DRAWN_READY_WAIT_S = 900.0       # the drawn head compiles for minutes on its first start
+DRAWN_QUIET_WAIT_S = 1800.0
+
+
+def _her_quiet(home: Path, now: float | None = None) -> bool:
+    """She is not speaking (the tts gate) and no Setup walk is on the screen."""
+    now = time.time() if now is None else now
+    try:
+        g = json.loads((home / "house-tts-gate.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        g = {}
+    if g.get("speaking") or float(g.get("air_until") or 0.0) > now - 2.0:
+        return False
+    return load_state().get("status") != "running"
+
+
+def _drawn_head_takes_over(run_id: str, *, health=None, quiet=None, request=None, sleep=time.sleep,
+                           ready_wait_s: float | None = None, quiet_wait_s: float | None = None) -> str:
+    """The drawn head Init just installed: once its service answers ready and she is quiet (no line on the air, no walk
+    on the screen), the player and the ear's bridge are restarted through the launcher's queue so they take its
+    switches (1d's launch_env). Until then her tiles paint, and the walk says so. Returns what happened."""
+    import crissa_ports
+    import crissa_procs
+    home = _home()
+    url = crissa_ports.url("flashhead") + "/health"
+
+    def _up() -> bool:
+        try:
+            with urllib.request.urlopen(url, timeout=2.0) as r:
+                return 200 <= r.status < 300
+        except Exception:  # noqa: BLE001
+            return False
+    health = health or _up
+    quiet = quiet or (lambda: _her_quiet(home))
+    request = request or (lambda name: crissa_procs.request(home, name, "restart"))
+    _mutate(run_id, lambda s: _note(s, "face: the drawn head is warming up (minutes on its first start); her stored "
+                                       "tiles paint until it is ready"))
+    end = time.time() + (DRAWN_READY_WAIT_S if ready_wait_s is None else ready_wait_s)
+    while not health():
+        if time.time() > end:
+            return "not ready"
+        sleep(5.0)
+    end = time.time() + (DRAWN_QUIET_WAIT_S if quiet_wait_s is None else quiet_wait_s)
+    while not quiet():
+        if time.time() > end:
+            return "never quiet"
+        sleep(2.0)
+    asked = [n for n in ("player", "bridge") if (request(n) or {}).get("ok")]
+    return "restarted " + ", ".join(asked) if asked else "no restart taken"
+
+
+def _worn_library() -> str:
+    """The poses folder she wears (crissa_avatar.pose_dir, the launcher's own read); '' when it cannot be read."""
+    try:
+        import crissa_avatar
+        return str(crissa_avatar.pose_dir(None, _home(), None, os.environ)[1] or "")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _is_house_install() -> bool:
+    try:
+        import crissa_home
+        return bool(crissa_home.is_house())
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _voice_install_mod():
@@ -3989,6 +4323,7 @@ def _standin_io(run_id: str, anywhere: bool = False) -> CardIO:
             for line in vt.get("say") or []:
                 _note(s, str(line)[:300])
         _mutate(run_id, _vt)
+        _mouth_tier(run_id)                        # 11-25 (K4, dark): her face's tier beside her voice's
         return res
 
     def done() -> None:
@@ -4963,6 +5298,17 @@ def wall_spoken_again(st: dict[str, Any] | None = None) -> bool:
     return spoken_again(st)
 
 
+REGISTER_REFUSAL = "Register needs User auth first"
+
+
+def refusal_said_by_routine(why: str) -> bool:
+    """The register's own refusal is said by the routine (its announcer, the kit's voice since 2026-11-12); the generic
+    'did not save' line after it said nothing new. Kill CRISSA_ANNOUNCER_KIT_FALLBACK=0 (the line as before)."""
+    if str(os.environ.get("CRISSA_ANNOUNCER_KIT_FALLBACK", "1")).strip().lower() in ("0", "off", "false", "no"):
+        return False
+    return str(why or "").startswith(REGISTER_REFUSAL)
+
+
 def _end_spoken_again(io: CardIO, s: dict[str, Any], pid: str, rc: Any, glass_error: str) -> None:
     n = _counts(pid)["voice"] if pid else 0
     failed = bool(s.get("cancelled") or rc not in (0, None) or glass_error or n < 1)
@@ -4971,7 +5317,13 @@ def _end_spoken_again(io: CardIO, s: dict[str, Any], pid: str, rc: Any, glass_er
                   "no recording was loud and long enough to use")[:200]
         io.put(state="failed", error=why)
         print("[init] Voice ID again (spoken) ended without a new print: %s" % why, flush=True)
-        if not s.get("cancelled"):
+        st0 = load_state()
+        if st0.get("ids") and ids_quiet_on() and not s.get("cancelled"):
+            # 2026-11-12 (his 08:46 redo: "she said nothing about why"): an IDs run that ends unsaved keeps its reason,
+            # and the page shows it after the run has ended (snapshot ids_end_why)
+            _mutate(str(st0.get("run_id") or ""), lambda x: x.update(ids_end_why=why))
+        if not s.get("cancelled") and not refusal_said_by_routine(why):
+            print("[init] says: %s" % SPOKEN_FAILED_LINE, flush=True)
             say(SPOKEN_FAILED_LINE, voice=cue_speaker())
     else:
         m = io.get() or {}
@@ -5566,14 +5918,40 @@ def _poses_dir() -> Path:
     return p if p.is_absolute() else REPO / p
 
 
+# SETUP'S ROWS WHATEVER SKIN IS WORN (2026-11-30, the cut at b2ede7f7a: ids-new-person, "the Wall did not show her film
+# vid-facing ... (the Wall: v2-listen-screen)"). Lila's Setup rows (lila-*) live in Setup's own library
+# (display/crissa-poses); the player borrows them by key whatever library is worn (house-conductor with_setup_films), but
+# this module read the WORN library's inventory alone, so with the desk Crissa worn (every pack since cut 9, and his own
+# Wall) an IDs run found no Wall copy of her films and the Wall held her listen loop. A row is the worn library's when
+# it has it, else Setup's for a lila-* key - the player's own rule, under the player's own kill
+# (CRISSA_SETUP_FILMS_FROM_KIT=0: the worn library alone, as before).
+SETUP_LIBRARY = Path("display") / "crissa-poses"
+
+
+def setup_row(key: str) -> tuple[dict, Path]:
+    """(row, the folder its files are in) for a library key: the worn library's row, else Setup's for a lila-* key the
+    worn one lacks; ({}, the worn folder) when neither has it."""
+    worn = _poses_dir()
+    row = (_load_json(worn / "inventory.json").get("clips") or {}).get(key)
+    if isinstance(row, dict) and row:
+        return row, worn
+    base = REPO / SETUP_LIBRARY
+    if (str(key or "").startswith("lila-") and base.resolve() != worn.resolve()
+            and os.environ.get("CRISSA_SETUP_FILMS_FROM_KIT", "1").strip().lower() not in ("0", "false", "off", "no")):
+        row = (_load_json(base / "inventory.json").get("clips") or {}).get(key)
+        if isinstance(row, dict) and row:
+            return row, base
+    return {}, worn
+
+
 def clip_seconds(key: str) -> float:
     """How long one of her clips runs: its frames (OpenCV, the player's own package), else the row's spoken window
     plus its tail, else 5 s. Cached per key."""
     if key in _HOST["secs"]:
         return _HOST["secs"][key]
     secs = 0.0
-    row = ((_load_json(_poses_dir() / "inventory.json").get("clips") or {}).get(key) or {})
-    f = _poses_dir() / str(row.get("file") or "")
+    row, base = setup_row(key)                 # a Setup film's row from Setup's library when the worn one lacks it
+    f = base / str(row.get("file") or "")
     if row.get("file") and f.is_file():
         try:
             import cv2
@@ -5764,6 +6142,13 @@ def _wait_said(text: str, cap_s: float = 25.0) -> None:
     # round 18: the line in flight, whoever's (`busy`: its house-speak alive), else "on air" as before. "On air" is the
     # painter's own flag and read False for every Lila line her mouth could not paint, so her lines were timed by
     # their length alone (round 17: the next one started while the last still played)
+    try:
+        _wait_said_inner(text, cap_s)
+    finally:
+        _echo_note("end", text)
+
+
+def _wait_said_inner(text: str, cap_s: float = 25.0) -> None:
     fn = _CFG.get("busy") or _CFG.get("speaking")
     est = min(cap_s, 1.0 + 0.068 * len(text))
     if not callable(fn):
@@ -6229,6 +6614,8 @@ def handoff(run_id: str, name: str = "") -> None:
         print("[init] Crissa: %s%s" % (OPENING_LINE, "" if drawn else " (her loop not seen drawn in time)"),
               flush=True)
         speak_turn(lambda: say(OPENING_LINE, voice="crissa"), what="Crissa's opening")
+    echo_ab()                                      # off by default (CRISSA_SETUP_ECHO_AB=1): the measured pick
+    echo_observed_write()                          # report-only: how much of her own lines the ear heard back
 
 
 def host_welcome(run_id: str) -> bool:
@@ -8258,6 +8645,23 @@ def ending_view() -> dict[str, Any]:
     return {"on": True, "seated": bool(_ENDING.get("seated"))}
 
 
+# THE TEAM END WALKS CRISSA IN TOO (the User 2026-11-09, the H night: Setup's end played `v2-listen-screen (forced)
+# (stay)` and she was on listen at once, with no entrance: the team path (krew present) did the landing by hand, only the
+# two-voice path (`_team_end_two`) ever called `_crissa_enters`). Now the team path walks her in as the other path does,
+# and puts her on her heads-up loop when the walk-in has played (`_entrance_then_up`). Never on the house
+# (`entrance_on`); kill CRISSA_TEAM_END_ENTRANCE=0 (the landing by hand, byte for byte). Returns (entered, drawn).
+def team_entrance_on() -> bool:
+    return entrance_on() and os.environ.get("CRISSA_TEAM_END_ENTRANCE", "1").strip().lower() not in ("0", "off", "false", "no")
+
+
+def _team_lands(run_id: str, voiced: bool) -> tuple[bool, bool]:
+    if voiced and team_entrance_on() and _crissa_enters(run_id):
+        return True, _entrance_then_up()
+    host_leave(run_id, wait=True)
+    _land_on_listen()
+    return False, (wait_drawn(_landing_key()) if voiced else False)
+
+
 def _team_end_walk(run_id: str) -> None:
     if two_voices_on():
         _team_end_two(run_id)
@@ -8289,9 +8693,7 @@ def _team_end_walk(run_id: str) -> None:
     if not _running(run_id):
         return                                                                 # cancelled meanwhile
     _team_phase(run_id, "crissa")                                              # 3
-    host_leave(run_id, wait=True)
-    _land_on_listen()
-    drawn = wait_drawn(_landing_key()) if voiced else False
+    entered, drawn = _team_lands(run_id, voiced)
     _finish(run_id, landing=False)                                             # 4
     _team_phase(run_id, "done")
     _close_setup_window()                                                      # 5
@@ -8390,12 +8792,167 @@ def play(key: str, *, stay: bool = False, keep_line: bool = False) -> bool:
     return ok
 
 
+def _echo_turns() -> list[dict[str, Any]]:
+    """The ear's turn list (GET /v1/turns), for the echo observer; any failure is an empty list."""
+    try:
+        with crissa_egress.urlopen(crissa_ports.url("stt") + "/v1/turns", 3.0, "Init: the echo check") as r:
+            got = json.loads(r.read(4_000_000).decode("utf-8", "replace") or "{}")
+        return [t for t in (got.get("turns") or []) if isinstance(t, dict)]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+ECHO_MODULE = "crissa_echo_check"
+_ECHO_STATE: dict[str, Any] = {"unavailable": ""}
+
+
+def _echo_mod():
+    """The echo-check module, or None. A module the build claims but does not carry is NEVER swallowed silently (it was once:
+    the kit shipped without it and the observer did nothing, 2026-11-08): Setup logs it once and the snapshot says it
+    (`echo.unavailable`), the exc.name check the demo modules use. Any other import error is a plain failure of that module."""
+    try:
+        import crissa_echo_check as ec
+        return ec
+    except ImportError as exc:
+        if str(getattr(exc, "name", "") or "").endswith("echo_check"):
+            if not _ECHO_STATE["unavailable"]:
+                _ECHO_STATE["unavailable"] = "echo check unavailable: %s missing from this build" % (exc.name or ECHO_MODULE)
+                print("[init] " + _ECHO_STATE["unavailable"], flush=True)
+        else:
+            print("[init] echo check unavailable: %s" % str(exc)[:120], flush=True)
+        return None
+
+
+def _echo_note(kind: str, text: str) -> None:
+    """Setup's echo check (lib/crissa_echo_check, report-only; kill CRISSA_SETUP_ECHO_CHECK=0): where the ear stood when a
+    line began, and when it left the air. Never raises, never holds a line."""
+    ec = _echo_mod()
+    if ec is None:
+        return
+    try:
+        if kind == "start":
+            ec.note_start(text, lambda: len(_echo_turns()))
+        else:
+            ec.note_end(text, lambda: len(_echo_turns()), _sleep)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+ECHO_AB_LINES = ("Let me check how my voice sounds in this room.", "And once more, so I can compare.")
+
+
+def _echo_force(mode: str | None) -> None:
+    """Hold the ear's echo canceller on/off for a measured line (POST the ear's /panel/aec-force); None gives it back."""
+    req = urllib.request.Request(crissa_ports.url("stt") + "/panel/aec-force", method="POST",
+                                 data=json.dumps({"mode": mode}).encode(), headers={"Content-Type": "application/json"})
+    with crissa_egress.urlopen(req, 8.0, "Init: the echo check") as r:
+        r.read(2000)
+
+
+def _echo_aec():
+    """The ear's echo-cancel module (its level reader and the canceller's own names), or None."""
+    for name in ("crissa_ear", "crissa_ear"):
+        try:
+            import importlib
+            return importlib.import_module(name + ".aec")
+        except ImportError:
+            continue
+    return None
+
+
+def _echo_probe_default():
+    """seconds -> dB of the source the ear reads right now (its mic, or the canceller's source while that is up)."""
+    aec = _echo_aec()
+    if aec is None:
+        return None
+
+    def probe(seconds: float):
+        try:
+            with crissa_egress.urlopen(crissa_ports.url("stt") + "/health", 3.0, "Init: the echo check") as r:
+                mic = str(json.loads(r.read(200000).decode("utf-8", "replace") or "{}").get("mic") or "")
+        except Exception:  # noqa: BLE001
+            return None
+        return aec._rms_db(aec.capture_source(mic), seconds) if mic else None
+    return probe
+
+
+def _echo_follows_default():
+    """Does her voice play on the canceller's own sink right now (the sink rule: the 'on' arm counts only then)?"""
+    aec = _echo_aec()
+    if aec is None:
+        return None
+
+    def follows() -> bool:
+        try:
+            import audio_sink
+            return str(audio_sink.speak_sink()) == str(aec.NODE_SINK)
+        except Exception:  # noqa: BLE001
+            return False
+    return follows
+
+
+def echo_ab(say_fn=None, turns_fn=None, force_fn=None, wait_fn=None, probe_fn=None, follows_fn=None) -> dict[str, Any]:
+    """Two short probe lines, one with echo cancel off and one on; writes <home>/echo-check.json with the numbers and the pick.
+    ARMED ONLY BY CRISSA_SETUP_ECHO_AB=1 (default off: it adds two spoken lines to Setup). The pick is applied
+    only when CRISSA_SETUP_ECHO_CHECK=1; otherwise report-only. A person's own setting is never overridden."""
+    if os.environ.get("CRISSA_SETUP_ECHO_AB", "0").strip().lower() not in ("1", "true", "yes", "on"):
+        return {}
+    ec = _echo_mod()
+    if ec is None:
+        return {"skipped": _ECHO_STATE["unavailable"] or "echo check unavailable"}
+    turns_fn, force_fn = turns_fn or _echo_turns, force_fn or _echo_force
+    wait_fn = wait_fn or _wait_said
+    base = {"n": 0}
+
+    def say_line(line: str) -> tuple[float, float]:
+        base["n"] = len(turns_fn())
+        t0 = time.time()
+        (say_fn or (lambda s: say(s, voice="lila")))(line)
+        wait_fn(line)
+        return t0, time.time()
+
+    res = ec.run(ECHO_AB_LINES, say=say_line, turns=lambda since: turns_fn()[base["n"]:],
+                 apply_mode=lambda m: force_fn(m if m in ("on", "off") else None), sleep=_sleep,
+                 probe=None if probe_fn is False else (probe_fn or _echo_probe_default()),
+                 on_follows_kit_sink=follows_fn or _echo_follows_default())          # probe_fn=False: by transcript only
+    if not res.get("skipped"):
+        ec.write(res, _home())
+        if ec.mode() == "apply" and res.get("chosen") in ("on", "off"):
+            try:
+                force_fn(res["chosen"])
+            except Exception:  # noqa: BLE001
+                pass
+    return res
+
+
+def echo_observed_write() -> dict[str, Any]:
+    """Score the lines Setup said and write <home>/echo-check.json (observed, under the current setting). Report-only."""
+    ec = _echo_mod()
+    if ec is None:
+        return {}
+    try:
+        if ec.mode() == "off":
+            return {}
+        try:
+            st = bool(json.loads((_home() / "aec.json").read_text(encoding="utf-8")).get("on"))   # the ear's own state file
+        except (OSError, ValueError, AttributeError):
+            st = False
+        res = ec.observe(_echo_turns, "on" if st else "off/auto")
+        if res.get("lines"):
+            ec.write(res, _home())
+        return res
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def say(text: str, voice: str = "crissa", wav: str = "") -> None:
     """A live line through the pack's own voice when one is configured; the plate carries the words either way.
     `wav` (round 40 N22): the line already rendered (her opener), played with its whole sheet."""
     fn = _CFG.get("speak")
     if fn is None or os.environ.get("CRISSA_INIT_SILENT", "").strip().lower() in ("1", "true", "yes", "on"):
         return
+    text = crissa_home.agent_text(text)                      # the worn agent's name and pronouns in a spoken line (none worn: unchanged)
+    _echo_note("start", text)
     try:
         if wav:
             try:
@@ -8532,12 +9089,40 @@ def ids_collapse_edit_on() -> bool:
     return os.environ.get("CRISSA_IDS_COLLAPSE_EDIT", "1").strip().lower() not in ("0", "off", "false", "no")
 
 
+# HIS OWN FILE IS NOT A FIRST MEETING (the User 2026-11-12, 08:46, a refused redo of his voice and face: "she never
+# initiated it only the opener which likely should not play here as is not relevant for register ID"): the one page's
+# line order opens with Lila's welcome film ("Hi, I'm Lila. I'll set Crissa up with you on this page...") whenever none
+# was said, so an Add/Edit IDs run on his own file played her first-meeting intro after his Ready. On his file the page
+# skips it (`no_welcome`); a new person's run still meets her. Kill CRISSA_IDS_REDO_NO_WELCOME=0.
+def ids_redo_no_welcome_on(env: dict | None = None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_IDS_REDO_NO_WELCOME", "1")).strip().lower() not in ("0", "off", "false", "no")
+
+
+# NO INTRO AFTER THE FIRST RUN (the User 2026-11-12, ~09:25: "No short script only applied to register new ID after first
+# run flag is disabled. Init id good so leave that as is. I only mean for these where you run just one portion, play the
+# scripts for only that section. She needs no intro aftert the initial run. She just sits and waits. Maybe add the
+# scripted render of her saying she will wait for Use to select ready button if they click nothing when they open it.
+# Maybe make the Ready button blink after 10sec and the tope sections buttons blink if none are clicked when Continue is
+# clicked. Just helpful for User to know they need to initiate the section"; ~09:35: "Normal section scripts: the same
+# voice and face scripts init uses, just without the intro"). Every Add/Edit IDs run (new ID or redo): the chosen
+# sections' own scripts as init has them, and nothing else - no welcome film, no "already", no "done" hand-off film, no
+# opener (the routine's no_intro_after_first_run). Before Ready she sits and waits; after 10 s with nothing clicked she
+# says once that she will wait (her "wait" film) and Ready blinks; Ready on his file with no section chosen makes the
+# Redo keys blink. The snapshot's ids.quiet tells the page. First-boot Setup is untouched. Kill CRISSA_IDS_QUIET_SCRIPT=0.
+def ids_quiet_on(env: dict | None = None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_IDS_QUIET_SCRIPT", "1")).strip().lower() not in ("0", "off", "false", "no")
+
+
 def ids_view(st: dict[str, Any]) -> dict[str, Any]:
     ids = dict(st.get("ids") or {})
     if not ids:
         return {}
     out = {k: ids.get(k) for k in ("who", "name", "pid", "stage", "redo", "seat", "need_password", "why", "proof",
                                    "dup")}
+    out["quiet"] = ids_quiet_on()
+    out["no_welcome"] = bool((ids.get("who") == "me" and ids_redo_no_welcome_on()) or out["quiet"])
     out["sections"] = ["you", "vid"] + (["room", "hours"] if ids.get("who") == "me" or ids_collapse_edit_on() else [])
     out["labels"] = dict(IDS_LABELS)
     if ids.get("who") == "new" and ids_new_order_on():
@@ -9099,6 +9684,9 @@ def apply(action: str, body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     out: dict[str, Any] = {"ok": True}
     if act == "connect_test" and sid == "connect":
         out = connect_test(rid, body)
+    elif act == "connect_forget" and sid == "connect":
+        prefill_forget()
+        out = {"ok": True, "forgotten": True}
     elif act == "connect_adopt" and sid == "connect":
         out = connect_adopt(rid, str(body.get("id") or ""))
     elif act == "connect_continue" and sid == "connect":
@@ -9123,6 +9711,8 @@ def apply(action: str, body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         out = hours_act(_reg_io(rid, sid, "hours"), str(body.get("verb") or ""), body)
     elif act == "files" and step_cfg(sid).get("kind") == "knowledge":
         out = files_act(_reg_io(rid, sid, "files"), str(body.get("verb") or ""), body)
+    elif act == "choice" and step_cfg(sid).get("kind") == "choice":
+        out = choice_act(rid, sid, body)
     else:
         out = {"ok": False, "error": f"{act} is not an action for {sid or 'this step'}"}
     return dict(snapshot(), **{k: v for k, v in out.items() if k != "plate"})

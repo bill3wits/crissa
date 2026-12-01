@@ -653,17 +653,64 @@ def cheeks_dest_solve(dst: dict, wh: tuple[int, int], scale: float = 1.0) -> dic
             "vd_norm": float(np.linalg.norm(vd)), "wh": (W, H)}
 
 
-def cheeks_maps_from_solve(solve: dict | None, src: dict, dst: dict
+# THE PITCH TERM (crissa-opus 2026-11-16; the User 03:30: "Why don't I see convincing attempts to tilt the warp to fit up angles? ... Nothing
+# seems to shift the tilt on pixel shift"; 03:45 "we needed three x,y,z for effective pinning"). The Bezier warp follows yaw (the bend) and roll
+# (both curves are measured on their own frames) but scaled the tile's height UNIFORMLY along nose->chin, so a tile cut at one pitch kept that
+# pitch's lip spacing on a frame at another. Measured on her own Mobile films (5,035 front-facing closed-lip frames, mesh478), in THE WARP'S OWN
+# UNITS: the head track's `nose` is her nose BASE (mesh 2, within 1-3 px), so nose base -> chin = 1. Per +1 deg chin-up the upper-lip top moves
+# -0.00411, the lip line -0.00283, the lower-lip bottom -0.00428 (r -0.53..-0.63), and the corners drop +0.00498 against the lip line (r 0.54).
+# PITCH_KNOTS = (name, at pitch 0, per degree); the nose base (0) and the chin (1) stay where the pins put them.
+PITCH_KNOTS = (("upper_lip", 0.1925, -0.00411), ("stomion", 0.3091, -0.00283), ("lower_lip", 0.4804, -0.00428))
+PITCH_CORNER_DROP = 0.00498
+PITCH_TERM_CLAMP = 20.0
+PITCH_TERM_SRC_RANGE = (-25.0, 5.0)        # the measured span; a tile's own pitch is read inside it
+
+
+def pitch_term_dh(t: np.ndarray, h: np.ndarray, dst: dict, p_tile: float, p_frame: float,
+                  k: float = 1.0, kc: float = 1.0, tc: float = 0.30) -> np.ndarray | None:
+    """dh (DEST pixels) to add to the height off the curve, so a tile cut at pitch p_tile lands its lip spacing and corner line as her face shows
+    them at p_frame. Zero at p_tile == p_frame. Per pixel, per frame, unsmoothed (photons do not smooth). None = nothing to do."""
+    d = float(np.clip(float(p_frame) - float(p_tile), -PITCH_TERM_CLAMP, PITCH_TERM_CLAMP))
+    if abs(d) < 1e-6 or (k == 0.0 and kc == 0.0):
+        return None
+    Nd = np.asarray(dst["nose"], dtype=np.float64)
+    vd = np.asarray(dst["v"], dtype=np.float64)
+    nd = vd / (np.linalg.norm(vd) + 1e-12)
+    H = float(np.dot(np.asarray(dst["chin"], dtype=np.float64) - Nd, nd))
+    if H < 8.0:
+        return None
+    Ld, Pd, Rd = bezier_pins(dst)
+    omt = 1.0 - t
+    Bd = (omt * omt)[..., None] * Ld + (2.0 * omt * t)[..., None] * Pd + (t * t)[..., None] * Rd
+    Y = (((Bd - Nd) * nd).sum(axis=-1) + h) / H                 # height below her nose base, in nose->chin units
+    ps = float(np.clip(float(p_tile), *PITCH_TERM_SRC_RANGE))
+    S = [0.0] + [b + m * ps for _, b, m in PITCH_KNOTS] + [1.0]
+    D = [0.0] + [b + m * ps + k * m * d for _, b, m in PITCH_KNOTS] + [1.0]
+    if any(D[i + 1] <= D[i] for i in range(len(D) - 1)):
+        return None
+    w = np.minimum(((2.0 * t - 1.0) / (2.0 * tc - 1.0)) ** 2, 1.5)
+    g = np.clip(1.0 - np.abs(Y - D[2]) / 0.18, 0.0, 1.0)        # the lip band, around the lip line
+    Yq = Y - kc * PITCH_CORNER_DROP * d * w * g                  # the dest corner sits lower: it samples the source higher up
+    Ys = np.interp(Yq, D, S)
+    Ys = np.where((Yq < 0.0) | (Yq > 1.0), Yq, Ys)               # above the nose base / below the chin: no knot shift
+    return (Ys - Y) * H
+
+
+def cheeks_maps_from_solve(solve: dict | None, src: dict, dst: dict, pitch: tuple | None = None
                            ) -> tuple[np.ndarray, np.ndarray] | None:
     """The SOURCE half: dest-sized remap maps for one tile on a dest solve.
     Same ruler rule as warp_cheeks_maps (None when the two frames' cheeks
-    came off different rulers)."""
+    came off different rulers). `pitch` = (p_tile, p_frame, k, kc, tc) adds THE PITCH TERM (pitch_term_dh); None = today, byte for byte."""
     if solve is None or cheek_source(src) != cheek_source(dst):
         return None
     Ls, Ps, Rs = bezier_pins(src)
     vs = np.asarray(src["v"], dtype=np.float64)
     ns = vs / (np.linalg.norm(vs) + 1e-12)
     t = np.asarray(solve["t"], dtype=np.float64)
+    if pitch is not None:
+        _dh = pitch_term_dh(t, np.asarray(solve["h"], dtype=np.float64), dst, *pitch)
+        if _dh is not None:
+            solve = dict(solve, h=np.asarray(solve["h"], dtype=np.float64) + _dh)
     omt = 1.0 - t
     h = np.asarray(solve["h"], dtype=np.float64)
     scale_h = float(np.linalg.norm(vs) / (float(solve["vd_norm"]) + 1e-12))
@@ -1598,11 +1645,16 @@ def dest_nose_keep(xx, yy, dst: dict, scale: float = 1.0) -> np.ndarray:
     nose = np.asarray(dst["nose"], dtype=np.float64).ravel()
     s = float(dst.get("s") or 100.0) * float(scale)
     r = max(4.0, NOSE_KEEP_S * s)
+    # THE NOSE STANDS OUT ON A TURNED HEAD (the User 2026-11-08, "lips and nose protrude"): her nose underside and wing hang
+    # below the tracked tip by about depth x head size x sin(yaw), so painting from tip+2 down cut a hard notch into it. The
+    # landing sets `nose_grow_px` (the measured turn, scripts/house-conductor.py nose_keep_grow_px); the tip cap and the line
+    # below which the tile may paint both move by it. Absent / 0 = the cap as it always was.
+    gp = float(dst.get("nose_grow_px") or 0.0)
     nx, ny = float(nose[0]), float(nose[1])
     dx = np.asarray(xx, dtype=np.float64) - nx
     dy = np.asarray(yy, dtype=np.float64) - ny
-    on_tip = (dx * dx + dy * dy) < (r * r)
-    below = np.asarray(yy, dtype=np.float64) > (ny + 2.0)
+    on_tip = (dx * dx + dy * dy) < ((r + gp) * (r + gp))
+    below = np.asarray(yy, dtype=np.float64) > (ny + 2.0 + gp)
     return (~on_tip) | below
 
 

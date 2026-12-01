@@ -383,34 +383,80 @@ def full_volume_of(pids: set[int]) -> list[tuple[int, float]]:
     return out
 
 
+def _route(explicit: str | None = None) -> "tuple[str, str, str, str]":
+    """(sink, route, why, wanted): the sink her voice plays on and HOW it was chosen. The return value is what speak_sink always
+    returned; the route and the words are new (G16, 2026-11-08): named | aec | house-aec | dongle | default | fallback | blind."""
+    sinks = _sink_names()
+    dongle = dongle_analog_sink(sinks)
+    wanted = (explicit or os.environ.get("VOICE_SINK") or "").strip()
+    pa = pack_aec_sink(sinks, wanted)
+    if pa:
+        return pa, "aec", "her voice plays on the ear's echo canceller sink", wanted
+    missing = ""
+    if wanted and wanted not in ("", AEC_SINK or "auto", "auto"):
+        if wanted in sinks and not _is_mic(wanted):
+            return wanted, "named", "the speaker named in VOICE_SINK", wanted
+        missing = wanted
+    cause = ""
+    if missing:
+        cause = ("the sound server did not answer (no sinks listed: pactl down, or its 64-client cap)" if not sinks
+                 else "it is not among this machine's sinks (unplugged, or the sound server restarted)")
+        cause = "the named speaker %s is missing: %s; " % (missing, cause)
+    if AEC_SINK and AEC_SINK in sinks:
+        return AEC_SINK, "house-aec", "the house's echo canceller sink", wanted
+    if dongle:
+        return dongle, ("fallback" if missing else "dongle"), cause + "the speaker dongle", wanted
+    default = _default_sink()
+    if default and default in sinks and not _is_mic(default):
+        return default, ("fallback" if missing else "default"), cause + "the system default output", wanted
+    for cand in (wanted, default, AEC_SINK, DEFAULT_SINK):
+        if cand and cand not in ("auto",) and not _is_mic(cand):
+            return cand, ("blind" if not sinks else "fallback"), cause + "no sink could be verified: handing the sound server %s" % cand, wanted
+    return DEFAULT_SINK, "blind", cause + "no sink could be verified: handing the sound server its own default", wanted
+
+
+def speaker_record_path() -> Path:
+    return crissa_home.HOME / "speaker.json"
+
+
+def note_route(sink: str, route: str, why: str, wanted: str, *, house: bool | None = None) -> bool:
+    """NEVER SILENTLY (the User 2026-11-08, G16: "the kit must name the fallback it took"): write where her voice is going and why to
+    <state home>/speaker.json when it CHANGES (one line on stderr too), so a missing Nommo or a restarted sound server is a sentence,
+    not a quiet default. A pack only: the house keeps its own. Kill CRISSA_SPEAKER_RECORD=0. True = written."""
+    if os.environ.get("CRISSA_SPEAKER_RECORD", "1").strip().lower() in ("0", "off", "false", "no"):
+        return False
+    try:
+        if (crissa_home.is_house() if house is None else house):
+            return False
+        p = speaker_record_path()
+        try:
+            last = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            last = {}
+        if (last.get("sink"), last.get("route"), last.get("wanted")) == (sink, route, wanted):
+            return False
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps({"sink": sink, "route": route, "why": why, "wanted": wanted, "at": round(time.time(), 3)}) + "\n", encoding="utf-8")
+        os.replace(tmp, p)
+        print("[speaker] %s: %s (%s)" % (route, sink, why), file=sys.stderr)
+        return True
+    except Exception:  # noqa: BLE001 - a note that cannot be written never stops her voice
+        return False
+
+
 def speak_sink(explicit: str | None = None) -> str:
     """Sink for her voice / PA / announcer.
 
     When this machine's echo canceller is up, play through its sink (AEC_SINK) so STT's
     canceller source has a loopback of the mouth (the User 2026-08-20); its ``sink_master``
     is the speaker dongle. Never the mic array. A pack names none of these: the system
-    default sink, else PulseAudio's own ``@DEFAULT_SINK@``.
+    default sink, else PulseAudio's own ``@DEFAULT_SINK@``. The route taken and why is
+    recorded in <state home>/speaker.json when it changes (note_route): a fallback is named.
     """
-    sinks = _sink_names()
-    dongle = dongle_analog_sink(sinks)
-    wanted = (explicit or os.environ.get("VOICE_SINK") or "").strip()
-    pa = pack_aec_sink(sinks, wanted)
-    if pa:
-        return pa
-    if wanted and wanted not in ("", AEC_SINK or "auto", "auto"):
-        if wanted in sinks and not _is_mic(wanted):
-            return wanted
-    if AEC_SINK and AEC_SINK in sinks:
-        return AEC_SINK
-    if dongle:
-        return dongle
-    default = _default_sink()
-    if default and default in sinks and not _is_mic(default):
-        return default
-    for cand in (wanted, default, AEC_SINK, DEFAULT_SINK):
-        if cand and cand not in ("auto",) and not _is_mic(cand):
-            return cand
-    return DEFAULT_SINK
+    sink, route, why, wanted = _route(explicit)
+    note_route(sink, route, why, wanted)
+    return sink
 
 
 # paplay / pacat. The Composer's duck (HOUSE_SPEAK_DUCK_PCT=50) used to hit

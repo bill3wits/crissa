@@ -29,8 +29,9 @@ def test_an_ask_with_her_name_gets_no_yeah_and_words_over_her_line_go_to_her_mod
 
 
 def test_three_words_not_hers_cut_her():
+    """Round 29's rule stays, behind its switch: CRISSA_BARGE_WORDS_TO_CUT=3. Since cut 7 the DEFAULT is 0 (round 18: only a stop word or her name cuts)."""
     src = (ROOT / "modules" / "ear" / "crissa_ear" / "barge.py").read_text()
-    assert 'n_cut = int(_f("CRISSA_BARGE_WORDS_TO_CUT", 3))' in src
+    assert 'n_cut = int(_f("CRISSA_BARGE_WORDS_TO_CUT", 0))' in src
 
 
 def test_face_only_drags_from_the_windows_own_bounds():

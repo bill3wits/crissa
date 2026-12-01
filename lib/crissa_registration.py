@@ -57,3 +57,24 @@ def held(home: Path, now: float | None = None) -> dict[str, Any] | None:
     if (now if now is not None else time.time()) - since > float(rec.get("max_s") or HOLD_MAX_S):
         return None
     return rec
+
+
+def orphan_clear_on(env: dict | None = None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_REG_HOLD_ORPHAN_CLEAR", "1")).strip().lower() not in ("0", "off", "false", "no")
+
+
+def clear_orphan(home: Path, st: dict[str, Any] | None) -> bool:
+    """A hold whose run is not the running Add/Edit IDs run is cleared (2026-11-12): since a hold keeps the User's auth
+    from expiring, a crashed or restarted player must not leave it standing until its 20 min cap. True = cleared.
+    Kill CRISSA_REG_HOLD_ORPHAN_CLEAR=0 (the cap alone, as before)."""
+    if not orphan_clear_on():
+        return False
+    rec = held(home)
+    if rec is None:
+        return False
+    st = st if isinstance(st, dict) else {}
+    live = st.get("status") == "running" and bool(st.get("ids")) and str(st.get("run_id") or "") == str(rec.get("run_id") or "")
+    if live:
+        return False
+    return clear_hold(home)

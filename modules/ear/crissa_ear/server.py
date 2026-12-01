@@ -242,6 +242,18 @@ def attach_stamp(
                 st["rms_db"] = float(result.rms_db)
         except Exception:
             pass
+        # THE ASR'S OWN DOUBT ON THE STAMP (conversation step 3, 2026-11-12, report-only): the transcript's confidence, its best
+        # candidate's score and its decode time ride the stamp as asr_* (the stamp's `confidence` is the SPEAKER id's), so the
+        # bridge's consider_features row can log how sure the ear was. Copied, never computed; off with CRISSA_CONSIDER=off.
+        if os.environ.get("CRISSA_CONSIDER", "report").strip().lower() != "off":
+            try:
+                st["asr_confidence"] = round(float(getattr(result, "confidence", 0.0) or 0.0), 3)
+                st["asr_decode_ms"] = round(float(getattr(result, "decode_ms", 0.0) or 0.0), 1)
+                cands = getattr(result, "candidates", None) or {}
+                scores = [float(c.get("score")) for c in cands.values() if isinstance(c, dict) and c.get("score") is not None]
+                st["asr_score"] = round(max(scores), 3) if scores else None
+            except Exception:
+                pass
 
         # Always feed media-vs-person gate on every ear turn
         try:
@@ -915,6 +927,24 @@ def make_handler(cfg: Config):
                         {"ok": True, "action": "reset", **mg.status()},
                     )
                 return self._json(200, {"ok": True, **mg.status()})
+            if path in ("/panel/aec-force", "/v1/panel/aec-force"):
+                # Setup's echo check holds the canceller on/off for one measured line ({"mode": "on"|"off"|null});
+                # local only, in memory only (crissa_ear.aec.force). The change is applied at once, not at the next watch.
+                peer = (self.client_address or ("",))[0]
+                if peer not in ("127.0.0.1", "::1", "localhost"):
+                    return self._json(403, {"ok": False, "error": "aec_force_local_only"})
+                try:
+                    obj = json.loads(raw.decode() or "{}") if raw else {}
+                except Exception:
+                    obj = {}
+                from . import aec as _aecf
+                got = _aecf.force(obj.get("mode"))
+                try:
+                    mic = cfg.mic if str(cfg.mic) == "page" else audio_mod.resolve_mic(cfg.mic)
+                    st = _aecf.ensure(mic)
+                except Exception as e:  # noqa: BLE001
+                    st = {"on": False, "why": "%s: %s" % (type(e).__name__, str(e)[:80])}
+                return self._json(200, {"ok": True, "forced": got, "aec": st})
             if path in ("/panel/voice", "/v1/panel/voice", "/v1/house/voice"):
                 from .house_voice import write_state
 

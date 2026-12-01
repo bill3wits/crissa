@@ -1,0 +1,77 @@
+{
+ "note": "THE PEG's migration list (house-rails-opus 2026-11-16): private reads of her head per file today. tests/test_peg_only.py fails when any count RISES; move a read to lib/pose_peg and LOWER its count here in the same commit. Counted on the merged player code (fold2, 2026-11-16).",
+ "patterns": {
+  "mesh478 sidecar": "mesh478\\.json|mesh_frames\\(",
+  "pose.json": "\\.pose\\.json",
+  "tilt.json": "\\.tilt\\.json",
+  "head track": "\\.head\\.json|\\.head\\(|unpack_head\\(",
+  "pose angles": "\\[\\s*[\\\"'](pitch|yaw|roll)[\\\"']\\s*\\]|\\.get\\(\\s*[\\\"'](pitch|yaw|roll)[\\\"']",
+  "lipmarks": "lipmarks"
+ },
+ "counts": {
+  "scripts/house-conductor.py": {
+   "mesh478 sidecar": 21,
+   "pose.json": 7,
+   "tilt.json": 4,
+   "head track": 70,
+   "pose angles": 34,
+   "lipmarks": 38
+  },
+  "lib/mouth_playlist.py": {
+   "mesh478 sidecar": 0,
+   "pose.json": 2,
+   "tilt.json": 3,
+   "head track": 0,
+   "pose angles": 10,
+   "lipmarks": 0
+  },
+  "lib/front3d.py": {
+   "mesh478 sidecar": 4,
+   "pose.json": 0,
+   "tilt.json": 0,
+   "head track": 0,
+   "pose angles": 0,
+   "lipmarks": 0
+  },
+  "lib/harvest_pick.py": {
+   "mesh478 sidecar": 0,
+   "pose.json": 0,
+   "tilt.json": 0,
+   "head track": 4,
+   "pose angles": 22,
+   "lipmarks": 2
+  },
+  "lib/mouth_pins.py": {
+   "mesh478 sidecar": 0,
+   "pose.json": 0,
+   "tilt.json": 0,
+   "head track": 0,
+   "pose angles": 4,
+   "lipmarks": 4
+  },
+  "lib/head_frame.py": {
+   "mesh478 sidecar": 0,
+   "pose.json": 0,
+   "tilt.json": 0,
+   "head track": 0,
+   "pose angles": 0,
+   "lipmarks": 0
+  },
+  "lib/turn_rules.py": {
+   "mesh478 sidecar": 0,
+   "pose.json": 0,
+   "tilt.json": 0,
+   "head track": 2,
+   "pose angles": 1,
+   "lipmarks": 0
+  },
+  "lib/pose_frames.py": {
+   "mesh478 sidecar": 1,
+   "pose.json": 6,
+   "tilt.json": 0,
+   "head track": 0,
+   "pose angles": 13,
+   "lipmarks": 0
+  }
+ }
+}

@@ -226,7 +226,7 @@ def render_shift(path: Path | None = None) -> tuple[float, float] | None:
 
 
 def _luma_grid(src: Image.Image, g: Geom, crissa_own: bool, hole_zoom: float | None = None,
-               shift: tuple[float, float] | None = None, mouth=None, frame=None):
+               shift: tuple[float, float] | None = None, mouth=None, frame=None, expo=None, expo_out=None):
     """Return a float grid (ROWS x COLS) in 0..1 following renderAscii.
 
     crissa_own      : ZFRAME crop filling the grid, bokeh + face metering (crissaOwnFrame)
@@ -240,12 +240,15 @@ def _luma_grid(src: Image.Image, g: Geom, crissa_own: bool, hole_zoom: float | N
                     a mouth step changes only the cells around the mouth. None is today's grid, byte for byte.
     frame         : None = the kiosk frame above (today's, byte for byte); ("whole", zoom, fx, fy) = the whole film,
                     right-anchored and never stretched, zoomed about her face (lib/wall_frame.py, 2026-10-12)
+    expo          : her film's exposure GIVEN, (lo, hi) as numpy scalars (see EXPOSURE GIVEN below): the percentiles
+                    are not read, this one is used. None = today's, byte for byte. Her own film only.
+    expo_out      : a list: the exposure this grid used, (lo, hi), is appended (her own film only). Reads only.
     """
     COLS, ROWS = g.COLS, g.ROWS
     iw, ih = src.size
     crop_px = None
     if crissa_own and frame is not None and frame[0] == "whole":
-        return _luma_grid_whole(src, g, frame, mouth)
+        return _luma_grid_whole(src, g, frame, mouth, expo=expo, expo_out=expo_out)
     if crissa_own:
         # THE KIOSK'S FRAMING (renderAscii crissaOwnFrame): the ZFRAME crop of
         # the clip fills the WHOLE grid — sx,sy,sw,sh = ZFRAME; dx=dy=0,
@@ -296,19 +299,26 @@ def _luma_grid(src: Image.Image, g: Geom, crissa_own: bool, hole_zoom: float | N
         r1 = min(r1, int(math.ceil(dy + dh * (ZFOCUS["y"] + 0.22))))
         c0 = max(c0, int(dx + dw * (ZFOCUS["x"] - 0.16)))
         c1 = min(c1, int(math.ceil(dx + dw * (ZFOCUS["x"] + 0.16))))
-    box = lv[r0:r1, c0:c1]
-    if box.size == 0:
-        box = lv
-    elif crissa_own and mouth is not None and crop_px is not None:
-        box = norm_cells(box, (r0, r1, c0, c1), (dx, dy, dw, dh), crop_px, mouth)
-    if crissa_own:
+    if crissa_own and expo is not None:
+        lo, hi = expo                                  # EXPOSURE GIVEN: the loop frame's own (wall_ascii_cache)
+    elif crissa_own:
+        box = lv[r0:r1, c0:c1]
+        if box.size == 0:
+            box = lv
+        elif mouth is not None and crop_px is not None:
+            box = norm_cells(box, (r0, r1, c0, c1), (dx, dy, dw, dh), crop_px, mouth)
         lo, hi = np.percentile(box, 2), np.percentile(box, 98)
         if hi - lo < 0.04:
             hi = lo + 0.04
     else:
+        box = lv[r0:r1, c0:c1]
+        if box.size == 0:
+            box = lv
         lo, hi = float(box.min()), float(box.max())
         if hi - lo <= 0.04:
             hi = lo + 0.04
+    if crissa_own and expo_out is not None:
+        expo_out.append((lo, hi))
 
     v = _exposure(small_u8, lv, lo, hi)
     if crissa_own and ZFADE > 0:
@@ -360,7 +370,7 @@ def _focus_mask_film(size, cx: float, cy: float, rx: float, ry: float):
     return mask
 
 
-def _luma_grid_whole(src: Image.Image, g: Geom, frame, mouth=None):
+def _luma_grid_whole(src: Image.Image, g: Geom, frame, mouth=None, expo=None, expo_out=None):
     """_luma_grid's `whole` frame (the User 2026-10-12): the whole film, never stretched, right-anchored, zoomed about
     her face; the bokeh, the metering box and the room's fade follow her face point; a spare side blends into the
     ground. Same exposure rules as the kiosk frame (2nd/98th percentile of the metering box, the floor, the gamma)."""
@@ -381,15 +391,20 @@ def _luma_grid_whole(src: Image.Image, g: Geom, frame, mouth=None):
         return None, (dx, dy, dw, dh)
     small_u8 = np.asarray(small, dtype=np.uint8)
     lv = small_u8.astype(np.float32) / 255.0
-    c0, c1, r0, r1 = L["meter"]
-    box = lv[r0:r1, c0:c1]
-    if box.size == 0:
-        box = lv
-    elif mouth is not None:
-        box = norm_cells(box, (r0, r1, c0, c1), (dx, dy, dw, dh), (sx0, sy0, sx1, sy1), mouth)
-    lo, hi = np.percentile(box, 2), np.percentile(box, 98)
-    if hi - lo < 0.04:
-        hi = lo + 0.04
+    if expo is not None:
+        lo, hi = expo                                  # EXPOSURE GIVEN: the loop frame's own (wall_ascii_cache)
+    else:
+        c0, c1, r0, r1 = L["meter"]
+        box = lv[r0:r1, c0:c1]
+        if box.size == 0:
+            box = lv
+        elif mouth is not None:
+            box = norm_cells(box, (r0, r1, c0, c1), (dx, dy, dw, dh), (sx0, sy0, sx1, sy1), mouth)
+        lo, hi = np.percentile(box, 2), np.percentile(box, 98)
+        if hi - lo < 0.04:
+            hi = lo + 0.04
+    if expo_out is not None:
+        expo_out.append((lo, hi))
     v = _exposure(small_u8, lv, lo, hi)
     if ZFADE > 0:
         # the kiosk's room fade, from her face instead of ZFOCUS: left of her face less 0.10 of the glass, to 40 %
@@ -421,6 +436,42 @@ NORM_SKIP_UP = 0.0
 NORM_SKIP_DOWN = 0.0
 NORM_SKIP_PX = 16.0
 NORM_KEEP_MIN = 0.25
+
+# EXPOSURE GIVEN (2026-11-30, the User: "use the cached frames in here too" / "just like tiles" / "just collect the loops
+# and repaint the rendered piece"). While she speaks with the drawn head, the player pastes her drawn square over the
+# loop frame that is playing, and that square sits inside the focus box: its pixels moved the 2nd / 98th percentile, so
+# glyphs flipped over 73 % of the glass and the Wall drew each speaking frame whole. With the loop frame's OWN exposure
+# (the (lo, hi) its idle picture was drawn with) given to _luma_grid, only the cells her square reaches change (25 % of
+# the glass at 3440x1440 d3.15, measured 11-30), and the ASCII cache lays that as a region over the loop frame's cached
+# picture (lib/wall_ascii_cache.py, HOUSE_WALL_HEAD_REGION). An exposure is two numpy scalars exactly as the
+# percentile step made them (their dtype matters: numpy promotes a float32 grid against a numpy float64 scalar but
+# not against a Python float), carried as [[dtype, value], [dtype, value]] in JSON and as expo_key() in a key.
+
+
+def expo_pack(expo) -> list | None:
+    """An exposure (lo, hi) as JSON: [[dtype, value], [dtype, value]] (exact: a float32 or float64 is a JSON float)."""
+    try:
+        return [[np.asarray(v).dtype.name, float(v)] for v in expo][:2] if expo is not None and len(expo) == 2 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def expo_unpack(raw):
+    """expo_pack's list back to (lo, hi) numpy scalars of their own dtype, else None (never a fault)."""
+    try:
+        (d0, v0), (d1, v1) = raw
+        out = (np.dtype(str(d0)).type(v0), np.dtype(str(d1)).type(v1))
+    except (TypeError, ValueError):
+        return None
+    if not all(o == o for o in out) or not float(out[1]) > float(out[0]):
+        return None
+    return out
+
+
+def expo_key(expo) -> tuple | None:
+    """An exposure as a hashable key that tells two dtypes apart: ((dtype, value), (dtype, value))."""
+    got = expo_pack(expo)
+    return tuple(tuple(x) for x in got) if got else None
 
 
 def norm_skip_rect(mouth) -> tuple[float, float, float, float] | None:
@@ -477,18 +528,174 @@ def cell_px(g: Geom) -> tuple[int, int]:
 
 
 def ascii_idx(src: Image.Image | None, g: Geom, crissa_own: bool, t: float, hole_zoom: float | None = None,
-              shift: tuple[float, float] | None = None, mouth=None, frame=None):
+              shift: tuple[float, float] | None = None, mouth=None, frame=None, expo=None, expo_out=None):
     """The glyph index of every cell (ROWS x COLS, 0..len(RAMP)-1): everything the picture knows about the frame.
-    `t` matters only when there is no frame (the slow field). `mouth`: see _luma_grid. Needs numpy."""
+    `t` matters only when there is no frame (the slow field). `mouth`, `expo`, `expo_out`: see _luma_grid. Needs
+    numpy."""
     COLS, ROWS = g.COLS, g.ROWS
     v = None
     if src is not None:
-        v, _ = _luma_grid(src, g, crissa_own, hole_zoom, shift, mouth=mouth, frame=frame)
+        if expo is None and expo_out is None:
+            v, _ = _luma_grid(src, g, crissa_own, hole_zoom, shift, mouth=mouth, frame=frame)
+        else:
+            v, _ = _luma_grid(src, g, crissa_own, hole_zoom, shift, mouth=mouth, frame=frame, expo=expo,
+                              expo_out=expo_out)
     if v is None:
         x = np.arange(COLS)[None, :] / max(1, COLS - 1)
         y = np.arange(ROWS)[:, None] / max(1, ROWS - 1)
         v = 0.12 + 0.07 * np.sin(x * 3.1 + t * 0.13) * np.cos(y * 2.3 - t * 0.09)
     return np.rint(np.clip(v, 0, 1) * (len(RAMP) - 1)).astype(np.int64)
+
+
+# THE GRID ONLY INSIDE HER SQUARE (2026-11-30, stage 2 of THE HEAD RULE, lib/wall_ascii_cache.py; kill
+# HOUSE_WALL_HEAD_GRID=0). A drawn-head frame drawn with its loop frame's exposure differs from that loop frame's picture
+# only where her square reaches, so its glyph grid is the loop frame's grid with those cells computed again. The full
+# grid's steps (_luma_grid_whole) and why each is exact on a crop:
+#   - the film's decode: the player's frame is its loop frame plus the pasted square, the same raw pixels and encoder
+#     outside it, so outside the square's 16 px JPEG blocks (+ chroma upsampling) the decoded pixels are the same. This
+#     is the one thing taken on trust (the player sends X-Head-Box only for such a frame); a ring of cells just outside
+#     the reach is computed too and must equal the loop frame's, and the cache compares a whole grid now and then
+#     (wall_ascii_cache), so a frame that breaks it falls back to the full grid;
+#   - the luma convert, the focus composite: per pixel;
+#   - the bokeh (GaussianBlur(2)): reaches HEAD_BLUR_REACH px; computed on a crop HEAD_BLUR_MARGIN px wider than what is
+#     read (a crop edge on the frame's own edge clamps as the whole frame's does);
+#   - the LANCZOS resize: PIL's two passes, horizontal then vertical, each a function of (input size, box, output size)
+#     per output index: the horizontal pass alone on the rows that are read (an image of those rows, the full width,
+#     the same x box) and the vertical pass alone on the columns that are read (an image of the full height, the same y
+#     box) give the one call's outputs byte for byte (checked against the one call at first use, HEAD_GRID_SELF);
+#   - the exposure table, the room's fade, the blend: per cell, from the whole-grid arrays (sliced, never recomputed on
+#     a slice: numpy's power is not the same per element on every array length).
+# The kiosk frame keeps the full grid. Anything unexpected: None (the caller draws the full grid).
+HEAD_JPEG_BLOCK = 16           # the JPEG's MCU; the square's reach is rounded out to it
+HEAD_CHROMA_PX = 2             # fancy chroma upsampling reads one chroma sample (2 px) past a block
+HEAD_BLUR_REACH = 8            # GaussianBlur(2)'s reach, checked by _blur_reach() at first use (5 on Pillow 12.3)
+HEAD_BLUR_MARGIN = 16          # the crop the bokeh is computed on is this much wider than what is read
+HEAD_RESIZE_PAD = 2            # source px added to every resize tap's bounds (the bounds are mirrored, not read)
+HEAD_RING = 2                  # cells past the reach computed again and checked against the loop frame's
+_HG: dict = {"blur_reach": None, "self": {}}
+
+
+def _blur_reach() -> int:
+    """GaussianBlur(2)'s true reach in px (an impulse), once; HEAD_BLUR_REACH must cover it."""
+    if _HG["blur_reach"] is None:
+        im = Image.new("L", (64, 1), 0)
+        im.putpixel((32, 0), 255)
+        a = np.asarray(im.filter(ImageFilter.GaussianBlur(2)))[0]
+        nz = np.flatnonzero(a)
+        _HG["blur_reach"] = int(max(32 - nz[0], nz[-1] - 32)) if nz.size else 0
+    return _HG["blur_reach"]
+
+
+def _tap_bounds(in_size: int, in0: float, in1: float, out_size: int):
+    """PIL's LANCZOS tap bounds per output index (Resample.c precompute_coeffs: (xmin, xmin + xmax)), padded by
+    HEAD_RESIZE_PAD on both sides: an int array (out_size, 2)."""
+    f0, f1 = np.float32(in0), np.float32(in1)
+    scale = float(np.float32(f1 - f0)) / out_size
+    support = 3.0 * max(1.0, scale)
+    c = float(f0) + (np.arange(out_size, dtype=np.float64) + 0.5) * scale
+    lo = np.clip(np.trunc(c - support + 0.5), 0, in_size) - HEAD_RESIZE_PAD
+    hi = np.clip(np.trunc(c + support + 0.5), 0, in_size) + HEAD_RESIZE_PAD
+    return np.stack([np.clip(lo, 0, in_size), np.clip(hi, 0, in_size)], axis=1).astype(np.int64)
+
+
+@lru_cache(maxsize=8)
+def _whole_cell_factors(cols: int, rows: int, face_col: float, place: tuple, blend: tuple):
+    """The whole grid's per-cell factors after the exposure (the room's fade, then the blend), as _luma_grid_whole
+    makes them for the whole grid: (fade (1 x cols) or None, blend (rows x cols) or None)."""
+    fade = None
+    if ZFADE > 0:
+        edge = face_col / max(1, cols - 1) - 0.10
+        if edge > 0:
+            xr = np.arange(cols, dtype=np.float32)[None, :] / max(1, cols - 1)
+            kf = np.clip((edge - xr) / edge, 0.0, 1.0)
+            fade = 1.0 - ZFADE * np.power(kf, 1.25)
+    bw = wall_frame.blend_weights(cols, rows, place, blend) if any(blend) else None
+    return fade, bw
+
+
+def _span(bounds, lo: int, hi: int):
+    """Output indices whose taps read any of [lo, hi): (first, end), or None."""
+    hit = np.flatnonzero((bounds[:, 0] < hi) & (bounds[:, 1] > lo))
+    return (int(hit[0]), int(hit[-1]) + 1) if hit.size else None
+
+
+def head_grid_splice(src: Image.Image, g: Geom, frame, expo, base_idx, head, why=None):
+    """THE GRID ONLY INSIDE HER SQUARE (above): the glyph grid (ROWS x COLS uint8) of `src` drawn with exposure `expo`,
+    from `base_idx` (the loop frame's grid with that exposure) and the cells `head` (x, y, w, h film px) can reach, or
+    None (draw the full grid). `why`: a list told the reason of a None."""
+    def no(reason):
+        if why is not None:
+            why.append(reason)
+        return None
+    if np is None or src is None or expo is None or not (isinstance(frame, tuple) and frame and frame[0] == "whole"):
+        return no("not the whole frame")
+    if not CURVE_TABLE:
+        return no("the exposure curve is not by table")
+    if _blur_reach() > HEAD_BLUR_REACH:
+        return no("the bokeh reaches %d px" % _blur_reach())
+    COLS, ROWS = g.COLS, g.ROWS
+    base = np.asarray(base_idx)
+    if base.shape != (ROWS, COLS):
+        return no("the loop frame's grid is another size")
+    iw, ih = src.size
+    L = wall_frame.layout(iw, ih, COLS, ROWS, frame[1], (frame[2], frame[3]), *cell_glass(g))
+    sx0, sy0, sx1, sy1 = L["crop"]
+    dx, dy, dw, dh = L["place"]
+    if dw <= 0 or dh <= 0:
+        return no("no film on the glass")
+    # the film pixels that may differ: the square, out to its JPEG blocks, + chroma, + the bokeh's reach
+    hx, hy, hw, hh = (int(v) for v in head)
+    B, reach = HEAD_JPEG_BLOCK, HEAD_CHROMA_PX + HEAD_BLUR_REACH
+    fx0, fy0 = max(0, (hx // B) * B - reach), max(0, (hy // B) * B - reach)
+    fx1, fy1 = min(iw, -(-(hx + hw) // B) * B + reach), min(ih, -(-(hy + hh) // B) * B + reach)
+    if fx1 <= fx0 or fy1 <= fy0:
+        return no("the square is outside the film")
+    bh = _tap_bounds(iw, sx0, sx1, dw)                      # resize output column -> film columns it reads
+    bv = _tap_bounds(ih, sy0, sy1, dh)                      # resize output row -> film rows it reads
+    cs, rs = _span(bh, fx0, fx1), _span(bv, fy0, fy1)
+    if cs is None or rs is None:
+        return base.astype(np.uint8, copy=True)             # the square reaches no cell
+    J0, J1 = max(0, cs[0] - HEAD_RING), min(dw, cs[1] + HEAD_RING)
+    I0, I1 = max(0, rs[0] - HEAD_RING), min(dh, rs[1] + HEAD_RING)
+    # what those cells read: film columns [xa, xb) of rows [ra, rb)
+    xa, xb = int(bh[J0:J1, 0].min()), int(bh[J0:J1, 1].max())
+    ra, rb = int(bv[I0:I1, 0].min()), int(bv[I0:I1, 1].max())
+    # the luma and the bokeh on a crop HEAD_BLUR_MARGIN wider (clamped to the film: its edge blurs as the whole's does)
+    M = HEAD_BLUR_MARGIN
+    ca, cb, ta, tb = max(0, xa - M), min(iw, xb + M), max(0, ra - M), min(ih, rb + M)
+    lum = src.crop((ca, ta, cb, tb)).convert("L")
+    blurred = lum.filter(ImageFilter.GaussianBlur(2))
+    fcx, fcy, frx, fry = L["focus"]
+    mask = _focus_mask_film((iw, ih), round(fcx + sx0, 2), round(fcy + sy0, 2), round(frx, 2), round(fry, 2))
+    comp = Image.composite(lum, blurred, mask.crop((ca, ta, cb, tb)))
+    # the horizontal pass alone, on rows [ra, rb) at the film's full width (only columns [xa, xb) are read)
+    hin = Image.new("L", (iw, rb - ra), 0)
+    hin.paste(comp.crop((xa - ca, ra - ta, xb - ca, rb - ta)), (xa, 0))
+    hout = hin.resize((dw, rb - ra), Image.Resampling.LANCZOS, box=(sx0, 0, sx1, rb - ra))
+    # the vertical pass alone, on columns [J0, J1) at the film's full height (only rows [ra, rb) are read)
+    vin = Image.new("L", (J1 - J0, ih), 0)
+    vin.paste(hout.crop((J0, 0, J1, rb - ra)), (0, ra))
+    vout = vin.resize((J1 - J0, dh), Image.Resampling.LANCZOS, box=(0, sy0, J1 - J0, sy1))
+    sub_u8 = np.asarray(vout, dtype=np.uint8)[I0:I1]
+    lo, hi = expo
+    v = _exposure(sub_u8, None, lo, hi)
+    fade, bw = _whole_cell_factors(COLS, ROWS, float(L["face"][0]), tuple(L["place"]), tuple(L["blend"]))
+    gr0, gr1, gc0, gc1 = dy + I0, dy + I1, dx + J0, dx + J1
+    if fade is not None:
+        v = v * fade[:, gc0:gc1]
+    if bw is not None:
+        v = v * bw[gr0:gr1, gc0:gc1]
+    sub = np.rint(np.clip(np.clip(v, 0, 1), 0, 1) * (len(RAMP) - 1)).astype(np.int64).astype(np.uint8)
+    # the ring: cells past the reach, computed again, must be the loop frame's (else this frame is not its loop frame
+    # plus a square, and the full grid is drawn)
+    inner = np.zeros(sub.shape, dtype=bool)
+    inner[rs[0] - I0:rs[1] - I0, cs[0] - J0:cs[1] - J0] = True
+    old = base[gr0:gr1, gc0:gc1]
+    if not np.array_equal(sub[~inner], old.astype(np.uint8)[~inner]):
+        return no("the ring around her square differs from the loop frame's")
+    out = base.astype(np.uint8, copy=True)
+    out[gr0:gr1, gc0:gc1] = sub
+    return out
 
 
 def mask_from_idx(idx, g: Geom) -> Image.Image:
@@ -1698,15 +1905,15 @@ def palette_for(brightness: float | None) -> bytes:
 
 
 def coverage_fresh(src: Image.Image | None, g: Geom, crissa_own: bool, t: float, hole_zoom: float | None = None,
-                   shift: tuple[float, float] | None = None, mouth=None, frame=None) -> Image.Image:
+                   shift: tuple[float, float] | None = None, mouth=None, frame=None, expo=None) -> Image.Image:
     """render_background's coverage (L, before the palette) with the glow made for THIS frame: no memo, no
     reuse, so a pure function of the frame and the dials. render_background with _GLOW cleared first is this
-    through palette_for(brightness)."""
+    through palette_for(brightness). `expo`: an exposure given (see _luma_grid), None = today's."""
     from PIL import ImageChops
     if np is None:
         im = Image.new("L", (g.W, g.H), 0)
     else:
-        im = mask_from_idx(ascii_idx(src, g, crissa_own, t, hole_zoom, shift, mouth=mouth, frame=frame), g)
+        im = mask_from_idx(ascii_idx(src, g, crissa_own, t, hole_zoom, shift, mouth=mouth, frame=frame, expo=expo), g)
         if crissa_own or src is not None:
             im = ImageChops.screen(im, glow_from_small(glow_small(im, g), g))
     return ImageChops.multiply(im, _vignette_inv(g.W, g.H))
@@ -1743,8 +1950,19 @@ def ft_box(g: Geom, p: dict | None = None) -> tuple[int, int, int, int]:
     p = p or {}
     cb = p.get("ft_card_box")
     if isinstance(cb, (list, tuple)) and len(cb) == 4:
-        return ft_in_box(cb, str(p.get("ft_mode") or "ft"),     # round 34: beside the card, while it is up
+        tile = ft_in_box(cb, str(p.get("ft_mode") or "ft"),     # round 34: beside the card, while it is up
                          right=bool(p.get("ft_card_right")))        # round 37: against the page's side of the box
+        cap = p.get("ft_card_cap")
+        if cap:                                                     # 11-28: never past cap x her corner tile
+            corner = ft_box(g, dict(p, ft_card_box=None, ft_card_cap=None, ft_big=False, ft_k=None, ft_tile=None))
+            tile = ft_capped(tile, cb, corner[2:], float(cap), right=bool(p.get("ft_card_right")))
+        return tile
+    sf, sk = p.get("ft_shrink_from"), p.get("ft_shrink_k")
+    if isinstance(sf, (list, tuple)) and len(sf) == 4 and sk is not None and 0.0 <= float(sk) < 1.0:
+        # 11-28 (CRISSA_WALL_ONE_CLICK_HOME): his click from beside a page: she shrinks to her corner on the pop's curve
+        a = ft_box(g, dict(p, ft_shrink_from=None, ft_shrink_k=None))
+        k = float(sk)
+        return tuple(int(round(float(sf[i]) + (a[i] - float(sf[i])) * k)) for i in range(4))
     size = float(p.get("ft_size") or 1.0)
     k = p.get("ft_k")
     if k is not None and 0.0 < float(k) < 1.0:
@@ -1815,6 +2033,31 @@ def ft_in_box(box, mode: str = "ft", right: bool = False) -> tuple[int, int, int
     return int(round(x)), int(round(by + (bh - h) / 2)), int(round(w)), int(round(h))
 
 
+def ft_capped(tile, box, corner_wh, cap: float, right: bool = False) -> tuple[int, int, int, int]:
+    """(x, y, w, h): `tile` (ft_in_box's) shrunk at its own shape to at most cap x the corner tile's width and height
+    (CRISSA_WALL_CARD_CAP, the User 2026-11-28: "could only double from minimum in corner"), against the box's page side
+    (`right`) or centred, at the box's vertical centre. A tile already inside the cap is returned as it is."""
+    x, y, w, h = (float(v) for v in tile)
+    cw, ch = (float(v) for v in corner_wh)
+    if cap <= 0 or w <= 0 or h <= 0 or cw <= 0 or ch <= 0:
+        return tuple(int(round(v)) for v in (x, y, w, h))
+    s = min(1.0, cap * cw / w, cap * ch / h)
+    if s >= 1.0:
+        return tuple(int(round(v)) for v in (x, y, w, h))
+    bx, by, bw, bh = (float(v) for v in box)
+    nw, nh = w * s, h * s
+    nx = (x + w - nw) if right else (bx + (bw - nw) / 2)
+    ny = by + (bh - nh) / 2
+    return int(round(nx)), int(round(ny)), int(round(nw)), int(round(nh))
+
+
+def ft_anchor_on(env=None) -> bool:
+    """11-28 (CRISSA_FLASHHEAD_SIZE_TIERS=1, read by the ear bridge's flashhead_size): her tile's box on the glass is
+    published as the anchor `ft_box`. Off = the anchors file as before."""
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_FLASHHEAD_SIZE_TIERS", "0")).strip().lower() in ("1", "true", "yes", "on")
+
+
 def ft_tile_from_xy(g: Geom, x: float, y: float, p: dict | None = None) -> tuple[float, float]:
     """The small tile's top-left (glass px) as the fractions ft_box reads."""
     _x, _y, w, h = ft_box(g, dict(p or {}, ft_big=False, ft_k=None, ft_tile=None, ft_card_box=None))
@@ -1839,6 +2082,54 @@ def ft_src_box(w: int, h: int, env=None) -> tuple[int, int, int, int]:
     return x0, y0, min(w, x0 + int(round(bw))), min(h, y0 + int(round(bh)))
 
 
+# ROOM MODE NEVER STRETCHES A PORTRAIT LIBRARY (the User 2026-11-09, Crissa Mobile worn on the Wall: "FT is perfect. Just
+# needs not to stretch or fill in 16:9 (Room) mode"): the room tile is a 16:9 box and drew the WHOLE film resized to it, so a
+# 720x1280 portrait film was squashed to 16:9. Now a film whose aspect differs from the box's by more than ROOM_FIT_TOL is
+# scaled to fit INSIDE the box, its own aspect kept, centred on GREY bars (CRISSA_ROOM_BAR, the wall's INK3 #4A5163: the User 2026-11-09 "the grey bars on the sides to keep 9:16 Room AR height"), so the whole
+# picture shows, pillarboxed. A film at the box's own aspect (desk v2, 1280x720) is resized exactly as before. FT mode (a
+# crop, perfect) and the ASCII glass are not touched. Kill CRISSA_ROOM_PILLARBOX=0 (the stretch, byte for byte).
+ROOM_FIT_TOL = 0.03
+
+
+def room_pillarbox_on(env=None) -> bool:
+    return str((os.environ if env is None else env).get("CRISSA_ROOM_PILLARBOX", "1")).strip().lower() not in (
+        "0", "off", "false", "no")
+
+
+ROOM_BAR_DEFAULT = "#4A5163"       # the house wall's own grey (INK3, the palette's mid slate); the User 11-09: grey bars, not black
+
+
+def room_bar_colour(env=None) -> tuple:
+    v = str((os.environ if env is None else env).get("CRISSA_ROOM_BAR", ROOM_BAR_DEFAULT)).strip().lstrip("#")
+    try:
+        return tuple(int(v[i:i + 2], 16) for i in (0, 2, 4)) + (255,)
+    except (ValueError, IndexError):
+        return INK3 + (255,)
+
+
+def room_fit_rect(pw: float, ph: float, bw: float, bh: float, tol: float = ROOM_FIT_TOL):
+    """(dx, dy, dw, dh) of a pw x ph picture fitted inside a bw x bh box, or None when its aspect is the box's own (within
+    `tol`): then it fills the box as before. Rounding is floor(x + 0.5), the page's roomFitRect in JavaScript
+    (display/voiceonly-home.html) the same, and a test holds the two to the same numbers."""
+    box = bw / max(1.0, bh)
+    if abs(pw / max(1.0, ph) - box) / box <= tol:
+        return None
+    k = min(bw / pw, bh / ph)
+    dw, dh = max(1, int(math.floor(pw * k + 0.5))), max(1, int(math.floor(ph * k + 0.5)))
+    return int(math.floor((bw - dw) / 2)), int(math.floor((bh - dh) / 2)), dw, dh
+
+
+def room_fit(im: Image.Image, bw: int, bh: int, env=None) -> Image.Image:
+    """`im` as the ROOM tile's picture, bw x bh: resized to the box when its aspect matches, else fitted inside it on bars."""
+    rect = room_fit_rect(im.width, im.height, bw, bh) if room_pillarbox_on(env) else None
+    if rect is None:
+        return im.resize((bw, bh), Image.Resampling.LANCZOS)
+    dx, dy, dw, dh = rect
+    out = Image.new("RGBA", (bw, bh), room_bar_colour(env))
+    out.paste(im.convert("RGBA").resize((dw, dh), Image.Resampling.LANCZOS), (dx, dy))
+    return out
+
+
 def render_ft(crissa: Image.Image, g: Geom, p: dict | None = None) -> tuple[Image.Image, tuple[int, int]]:
     """The FaceTime pop, bottom-right: her face (FT) or the room (ROOM), blurred
     when Blur is lit (#ftPop.blur #ftCan: the sepia grade + blur(7px)).
@@ -1847,10 +2138,10 @@ def render_ft(crissa: Image.Image, g: Geom, p: dict | None = None) -> tuple[Imag
     p = p or {}
     bx, by, ftw, fth = ft_box(g, p)
     if str(p.get("ft_mode") or "ft") == "room":
-        crop = crissa
+        crop = room_fit(crissa, ftw, fth)
     else:
         crop = crissa.crop(ft_src_box(crissa.width, crissa.height))
-    crop = crop.resize((ftw, fth), Image.Resampling.LANCZOS)
+        crop = crop.resize((ftw, fth), Image.Resampling.LANCZOS)
     if not p.get("ft_big"):          # kiosk #pipwrap.big: filter none
         crop = _ft_filter(crop)
     if p.get("blur"):
@@ -2273,6 +2564,8 @@ def render_hud(house: dict, presence: dict, cam: Image.Image | None, g: Geom,
         HOTSPOTS["pip_fold"] = (px, py + ph - 24, px + pw, py + ph)
     fbx, fby, fbw, fbh = ft_box(g, ft_prefs)
     HOTSPOTS["ft"] = (fbx, fby, fbx + fbw, fby + fbh)
+    if ft_anchor_on():
+        ANCHORS["ft_box"] = [float(fbx), float(fby), float(fbw), float(fbh)]   # 11-28: the drawn square's size tier
     write_anchors()
 
     if stale:

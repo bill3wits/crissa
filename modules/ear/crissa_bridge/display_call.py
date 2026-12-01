@@ -57,6 +57,8 @@ def take_down_on() -> bool:
 def take_down_heard(text: str) -> bool:
     """A short ask to take the page down (TAKE_DOWN), not a longer sentence that happens to hold the words."""
     t = " ".join(str(text or "").split())
+    if wide_keep_on() and NEGATED_DOWN.search(t):          # 11-28: "don't take it down" is a keep, never a take-down
+        return False
     return bool(t) and take_down_on() and len(t.split()) <= TAKE_DOWN_MAX_WORDS and bool(TAKE_DOWN.search(t))
 
 
@@ -66,10 +68,37 @@ KEEP_UP = re.compile(
     r"\b(?:leave|keep)\s+%s\s+(?:up|posted|on(?:\s+(?:the\s+)?(?:screen|display))?|there|showing|open)\b" % _THING, re.I)
 
 
+# MORE WAYS TO SAY "KEEP IT" (2026-11-28, with ear_bridge's EAR_BRIDGE_SESSION_CLEAR: the page now clears at the end of
+# the conversation unless he asks): "keep it there", "leave that for me", "keep the document around", "leave it on
+# display", "don't take it down", "do not clear the screen", a bare "leave it" / "keep it", "keep it up for now". And a
+# "don't take it down" is never taken for "take it down" (TAKE_DOWN found the words inside it). Off: today's KEEP_UP only.
+_NOT = r"(?:don'?t|do\s+not|never|no\s+need\s+to)"
+KEEP_UP_WIDE = re.compile(
+    r"\b(?:leave|keep)\s+%s\s+(?:up|posted|there|showing|open|around|on\s+(?:the\s+)?(?:screen|display)|on\s+display"
+    r"|for\s+(?:me|now|later|a\s+(?:bit|while|minute)))\b"
+    r"|\b%s\s+(?:take|put|bring|pull)\s+%s\s+(?:down|away|off)\b"
+    r"|\b%s\s+(?:take|put|bring|pull)\s+(?:down|away|off)\s+%s\b"
+    r"|\b%s\s+(?:remove|close|hide|clear|dismiss)\s+(?:%s|(?:the\s+)?(?:screen|display|sheet))\b"
+    % (_THING, _NOT, _THING, _NOT, _THING, _NOT, _THING), re.I)
+KEEP_BARE = re.compile(r"^\W*(?:(?:please|no|ok(?:ay)?|actually)\W+)?(?:leave|keep)\s+(?:it|that|this)"
+                       r"(?:\s+(?:please|thanks|thank\s+you))?\W*$", re.I)
+NEGATED_DOWN = re.compile(r"\b%s\s+(?:\w+\s+){0,2}(?:take|put|bring|pull|remove|close|hide|clear|dismiss|get\s+rid)\b"
+                          % _NOT, re.I)
+
+
+def wide_keep_on(env=None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get("EAR_BRIDGE_SESSION_CLEAR", "0")).strip().lower() in ("1", "true", "yes", "on")
+
+
 def keep_heard(text: str) -> bool:
     """The User asks her to leave what she showed up (KEEP_UP), in a short line."""
     t = " ".join(str(text or "").split())
-    return bool(t) and on() and len(t.split()) <= TAKE_DOWN_MAX_WORDS + 4 and bool(KEEP_UP.search(t))
+    if not (bool(t) and on() and len(t.split()) <= TAKE_DOWN_MAX_WORDS + 4):
+        return False
+    if KEEP_UP.search(t):
+        return True
+    return wide_keep_on() and bool(KEEP_UP_WIDE.search(t) or KEEP_BARE.match(t))
 
 
 def take_down(conductor_url: str, *, post=None) -> tuple[bool, str]:
@@ -105,18 +134,158 @@ def tools(url: str = "") -> list:
     zd = _lib()
     out = list(zd.tools()) if zd is not None else []
     from . import own_tools                             # cut 15: her own tools beside display (own_tools.py)
+    if own_tools.web_read_show_on():
+        out = [_show_display(t) for t in out]           # 2026-11-29 (EAR_BRIDGE_WEB_READ_SHOW): the sheet is read for her
     return out + own_tools.tools()
+
+
+# EAR_BRIDGE_WEB_READ_SHOW=1 (2026-11-29, own_tools.py): the display tool's closing rule. "never read the whole page
+# aloud" said the opposite of what the bridge does with a page he asked to hear (EAR_BRIDGE_SHOWN_READ_ASKED /
+# EAR_BRIDGE_READ_FROM_SHOWN read it from the sheet), so her brain re-typed the text as her reply.
+DISPLAY_AFTER_OLD = "After it, say one short line about what is up; never read the whole page aloud."
+DISPLAY_AFTER_NEW = ("After it, say one short line about what is up. If the User asked you to read it, it is read aloud "
+                     "from the sheet for you: do not repeat the text.")
+
+
+# ... and its ask-first rule: on the owner's own "show me Genesis and read it" a careful brain asked "Which chapter?"
+DISPLAY_ASK_OLD = ("If the User has not said which one (\"a recipe\" with no dish named), ask which first and show "
+                   "nothing yet.")
+DISPLAY_ASK_NEW = ("If the User has not said which one (\"a recipe\" with no dish named), ask which first and show "
+                   "nothing yet; a book named with no chapter is not a missing choice: start at chapter 1.")
+
+
+def _show_display(t: dict) -> dict:
+    f = (t or {}).get("function") or {}
+    d = str(f.get("description") or "")
+    if f.get("name") != "display" or DISPLAY_AFTER_OLD not in d or DISPLAY_ASK_OLD not in d:
+        return t
+    d = d.replace(DISPLAY_AFTER_OLD, DISPLAY_AFTER_NEW).replace(DISPLAY_ASK_OLD, DISPLAY_ASK_NEW)
+    return dict(t, function=dict(f, description=d))
 
 
 def refused(url: str) -> None:
     _REFUSED.add(url)
 
 
+# HER WORDS BEFORE THE SHEET (2026-11-25, crissa-09; dd's go after the measurement: on her brain the display call came
+# FIRST, before any word, on 9 of 15 display turns with today's description, and her whole document is the call's
+# arguments, so her first clause waited 4-13 s). When a display call streams in before she has said anything, the bridge
+# gets her one short spoken line at once: B1 asks her brain for it on the side (one sentence, no tool), B2 falls back to
+# a line from the call's own title if B1 has not answered within INTRO_FALLBACK_S. Dark: EAR_BRIDGE_DISPLAY_INTRO=1.
+INTRO_FALLBACK_S = float(os.environ.get("EAR_BRIDGE_DISPLAY_INTRO_FALLBACK_S", "0.5") or 0.5)
+INTRO_ASK = ("(Before it goes on the screen: say ONE short spoken sentence telling him only what you are putting up for "
+             "him, starting with the action, e.g. \"Putting a short pancake recipe up for you.\" Never the answer or any "
+             "fact from it. Never start with I'll, I will or Let me. No list, no details, no tool.)")
+
+
+# ANY OTHER TOOL (2026-11-25, dd: 12 of 135 answered turns since 11-09 opened with recall / web_read before any word,
+# her first clause 0.7-4.5 s late): B1 only - a side ask for one sentence that answers or acknowledges his ask while she
+# looks; no stock filler (he ruled fillers out on 11-12): no line within TOOL_INTRO_WAIT_S = today's behaviour.
+# Dark: EAR_BRIDGE_TOOL_INTRO=1 (its own switch, judged apart from the display intro).
+TOOL_INTRO_WAIT_S = float(os.environ.get("EAR_BRIDGE_TOOL_INTRO_WAIT_S", "1.0") or 1.0)
+TOOL_INTRO_ASK = ("(Before you look anything up: say ONE short spoken sentence saying only what you are about to do for "
+                  "him, starting with the action, e.g. \"Looking up the Fresnel lens for you.\" NEVER the answer and no "
+                  "facts: you have not read anything yet. Never start with I'll, I will or Let me. No list, no tool.)")
+
+
+def _readable(words: str) -> str:
+    """Words a person can hear as his topic ('' when not): letters, 3-60 characters, at least one word of 3+ letters,
+    no long id or hex run."""
+    t = " ".join(re.sub(r"[_+]", " ", str(words or "")).split()).strip(" .,:;-/")
+    if not (3 <= len(t) <= 60) or not re.search(r"[A-Za-z]{3}", t) or re.search(r"[0-9a-f]{12,}|\d{5,}", t, re.I):
+        return ""
+    return t
+
+
+def _the(t: str) -> str:
+    w = t.split()[0].lower()
+    return t if w in ("a", "an", "the", "my", "your", "how", "what", "why", "when", "where", "who", "which") else "the " + t
+
+
+def tool_topic_line(name: str, calls) -> str:
+    """The fallback for a non-display tool (dd, 11-25): his topic, named from the call's own arguments; claims nothing.
+    web_read: the page's title from its address ('Looking up the Fresnel lens for you.'); recall: its query. '' when the
+    arguments carry nothing readable (then today's behaviour)."""
+    import urllib.parse
+    if calls is None:
+        return ""
+    if name == "web_read":
+        url = calls.partial_arg("web_read", "url")
+        try:
+            path = urllib.parse.urlparse(url).path
+        except ValueError:
+            return ""
+        seg = [x for x in path.split("/") if x]
+        if not seg:
+            return ""
+        title = _readable(re.sub(r"\.(html?|php|aspx?)$", "", urllib.parse.unquote(seg[-1]), flags=re.I).replace("-", " "))
+        return "Looking up %s for you." % _the(title) if title else ""
+    if name == "recall":
+        q = _readable(calls.partial_arg("recall", "query"))
+        return "Checking my notes on %s." % q if q else ""
+    return ""
+
+
+def tool_intro_on() -> bool:
+    return str(os.environ.get("EAR_BRIDGE_TOOL_INTRO", "0")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def intro_on() -> bool:
+    return str(os.environ.get("EAR_BRIDGE_DISPLAY_INTRO", "0")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def intro_from_title(title: str) -> str:
+    """B2: her line from the call's title ('Putting up a sheet on pancakes for you.'); a plain line with none."""
+    t = " ".join(str(title or "").split()).strip(" .:-")
+    if not t:
+        return "Putting that up on the screen for you."
+    w0 = t.split()[0]
+    if t[:1].isupper() and (not w0.isupper() or w0 in ("A", "I")) and w0 != "I":
+        t = t[0].lower() + t[1:]
+    return "Putting up a sheet on %s for you." % t
+
+
+# THE LINE SAYS WHAT SHE IS ABOUT TO DO, NEVER AN ANSWER (2026-11-25, 1d's case 7: the side ask answered "named after
+# the German optician Carl Frise..." before any page was read - wrong, and stated as fact). Only a line that OPENS with an
+# action is used; anything else is dropped (display: its title line; any other tool: today's behaviour).
+_ACTION = re.compile(r"^(looking|checking|reading|searching|pulling|opening|finding|putting|getting|grabbing|fetching|"
+                     r"digging|bringing|setting)\b", re.I)
+
+
+def says_action(line: str) -> bool:
+    return bool(_ACTION.match(str(line or "").strip()))
+
+
+def clean_intro(text: str) -> str:
+    """B1's answer as one spoken sentence: no think tags, no markup, the first sentence only."""
+    t = re.sub(r"<think>[\s\S]*?</think>|</?think>", " ", str(text or ""))
+    t = re.sub(r"<[^>]{1,40}>", " ", t)
+    t = " ".join(t.split()).strip()
+    m = re.match(r"(.+?[.!?])(\s|$)", t)
+    t = (m.group(1) if m else t).strip()
+    from .ttfs import is_planning_clause         # "I'll ..." is taken for her planning and never spoken first
+    return t if 3 <= len(t) <= 160 and not is_planning_clause(t) and says_action(t) else ""
+
+
 class Calls:
     """Tool calls folded from an OpenAI-style stream (pieces) or a whole message: {index: {id, name, args}}."""
 
-    def __init__(self) -> None:
+    def __init__(self, on_first=None) -> None:
         self.calls: dict = {}
+        self.on_first = on_first          # 11-25: called once with the first call's name, as soon as it streams in
+        self._first_seen = False
+
+    def partial_arg(self, name: str, key: str) -> str:
+        """A string argument of the first `name` call, read from its arguments so far (they may still be streaming)."""
+        for c in self.calls.values():
+            if c.get("name") == name:
+                m = re.search(r'"%s"\s*:\s*"((?:[^"\\]|\\.)*)"' % re.escape(key), c.get("args") or "")
+                if m:
+                    try:
+                        return json.loads('"%s"' % m.group(1)).strip()
+                    except ValueError:
+                        return m.group(1).strip()
+        return ""
 
     def __bool__(self) -> bool:
         return any(c.get("name") for c in self.calls.values())
@@ -134,6 +303,12 @@ class Calls:
             fn = tc.get("function") or {}
             if fn.get("name"):
                 c["name"] = str(fn["name"])
+                if not self._first_seen and self.on_first is not None:
+                    self._first_seen = True
+                    try:
+                        self.on_first(c["name"])
+                    except Exception:  # noqa: BLE001 - a hook never breaks the read
+                        pass
             if fn.get("arguments"):
                 a = fn["arguments"]
                 c["args"] += a if isinstance(a, str) else json.dumps(a)
@@ -172,35 +347,67 @@ def run(calls: Calls, conductor_url: str, *, timeout: float = 20.0, post=None) -
             args = json.loads(c["args"] or "{}")
         except ValueError:
             args = {}
+        if own_tools.wants_show(c["name"], args):      # 2026-11-29 (EAR_BRIDGE_WEB_READ_SHOW): the kit shows what it read
+            out.append(_web_read_show(c, args, conductor_url, timeout=timeout, post=post))
+            continue
         if own_tools.handles(c["name"]):               # cut 15: her own tools run here, not at the conductor
             out.append(dict(c, result=str(own_tools.run(c["name"], args if isinstance(args, dict) else {}))[:8000]))
             continue
         body = {"name": c["name"], "arguments": args if isinstance(args, dict) else {}}
-        try:
-            if post is not None:
-                r = post(conductor_url, body)
-            else:
-                req = urllib.request.Request(conductor_url, data=json.dumps(body).encode(),
-                                             headers={"Content-Type": "application/json"}, method="POST")
-                with urllib.request.urlopen(req, timeout=timeout) as resp:
-                    r = json.loads(resp.read().decode() or "{}")
-            result = str((r or {}).get("result") or (r or {}).get("error") or "NOT DONE: no answer")
-        except Exception as exc:  # noqa: BLE001
-            result = "NOT DONE: %s" % type(exc).__name__
-        out.append(dict(c, result=result[:4000]))
+        out.append(dict(c, result=_post_tool(conductor_url, body, timeout=timeout, post=post)[:4000]))
     return out
 
 
-def follow_up(messages: list, said: str, ran: list[dict]) -> list:
-    """The messages for the ask after the tool: hers with the calls, then each result."""
+def _post_tool(conductor_url: str, body: dict, *, timeout: float, post=None) -> str:
+    """One call at the conductor (POST /v1/display-tool): its result line, a failure as NOT DONE."""
+    try:
+        if post is not None:
+            r = post(conductor_url, body)
+        else:
+            req = urllib.request.Request(conductor_url, data=json.dumps(body).encode(),
+                                         headers={"Content-Type": "application/json"}, method="POST")
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                r = json.loads(resp.read().decode() or "{}")
+        return str((r or {}).get("result") or (r or {}).get("error") or "NOT DONE: no answer")
+    except Exception as exc:  # noqa: BLE001
+        return "NOT DONE: %s" % type(exc).__name__
+
+
+def _web_read_show(c: dict, args: dict, conductor_url: str, *, timeout: float, post=None) -> dict:
+    """web_read show=true: fetch as web_read does, put the text on the sheet by the display tool's own document call
+    (the same POST a display what=document makes), and give her brain one short line back. The ran entry carries the
+    shown document (shown_doc, display_args) so the shown-read / read-from-shown path sees an ordinary shown document.
+    A failed fetch: today's failure text, nothing shown."""
+    from . import own_tools
+    fail, doc = own_tools.web_read_doc(str(args.get("url") or ""), find=str(args.get("find") or ""),
+                                       title=str(args.get("title") or ""))
+    if doc is None:
+        return dict(c, result=str(fail)[:8000])
+    dargs = {"what": "document", "title": doc["title"], "text": doc["text"]}
+    res = _post_tool(conductor_url, {"name": "display", "arguments": dargs}, timeout=timeout, post=post)
+    if not res.startswith("shown"):
+        return dict(c, result=res[:4000])            # the screen refused it: her brain hears why, nothing is read
+    from .own_tools import SHOW_LINE
+    return dict(c, result=SHOW_LINE % (doc["title"], len(doc["text"].splitlines())), shown_doc=doc,
+                display_args=json.dumps(dargs), display_result=res)
+
+
+def follow_up(messages: list, said: str, ran: list[dict], *, shown_note: str | None = None, note: str = "") -> list:
+    """The messages for the ask after the tool: hers with the calls, then each result.
+    shown_note (2026-11-27, todo_carry.SHOWN_READ_NOTE when he asked her to read it): the note a shown page carries in
+    place of SHOWN_NOTE; note (todo_carry.after_tool_note): added to the LAST result. Both unset = as before."""
     msgs = list(messages) + [{"role": "assistant", "content": said or None, "tool_calls": [
         {"id": c["id"], "type": "function", "function": {"name": c["name"], "arguments": c["args"] or "{}"}}
         for c in ran]}]
     for c in ran:
         res = c["result"]
-        if str(res).startswith("shown"):
-            res += SHOWN_NOTE
+        if c.get("shown_doc"):
+            res += shown_note or ""                     # 2026-11-29: the kit's own line; no "do not read it" note
+        elif str(res).startswith("shown"):
+            res += SHOWN_NOTE if shown_note is None else shown_note
         msgs.append({"role": "tool", "tool_call_id": c["id"], "content": res})
+    if note and ran:
+        msgs[-1] = dict(msgs[-1], content=str(msgs[-1]["content"]) + note)
     return msgs
 
 

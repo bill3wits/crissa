@@ -18,8 +18,9 @@
     "HOUSE_SPEECH_HOLD_CLIPS": "flourish-yawn-work,flourish-stretch-*,flourish-bun-wobble-work",
     "HOUSE_SPEECH_TAIL_HOLD_S": "3",
     "HOUSE_MOUTH_IDLE_REST": "0",
-    "CRISSA_LIPSYNC_DEFAULT_MS": "375",
-    "CRISSA_LIPSYNC_SETUP_WRITES": "0"
+    "CRISSA_LIPSYNC_DEFAULT_MS": "208.333",
+    "CRISSA_LIPSYNC_SETUP_WRITES": "0",
+    "CRISSA_LIPSYNC_GLASS_FOLLOW": "0"
   },
   "faces": {
     "lila": {
@@ -30,5 +31,7 @@
   },
   "_note_r23": "Round 23 (the User 2026-10-15, .101's round-22 trial: \"smoothing should ship with those settings as defaults. perfect run in that respect\"): the semiframe grid, a 20 ms mouth poll, a 1-semiframe crossfade (20.833 ms, over the lock's 42), warp-map caches of 1024, and no stamp hold (\"Hold off. I feel it is perfect.\"). The Wall's 48 and the paint cores are in their own modules.",
   "_note_r36_lipsync": "Round 36 (the User 2026-10-20, via crissa-b3: \"yes go with +375 as the start\"): a machine with no lip-sync.json starts at +375 ms (18 half frames; .101 set it by hand on rounds 33-35 and his eye was happy there), and Setup's measurement is a report and a suggestion in the menu, never written, until it matches his eye on two machines. His own menu value still wins and survives a restart.",
-  "_note_r23_bag": "Round 23 (the User 2026-10-15, .101: \"no yawns/stretches under speech\"): yawn and the stretches wait for a pause; 3 s after a line still counts as speaking, so a reading's pages are one turn and she stays on her talking loop through it."
+  "_note_r23_bag": "Round 23 (the User 2026-10-15, .101: \"no yawns/stretches under speech\"): yawn and the stretches wait for a pause; 3 s after a line still counts as speaking, so a reading's pages are one turn and she stays on her talking loop through it.",
+  "_note_20261130_glass_follow": "2026-11-30 (the User, 09:48: \"agree to those defaults\"): the lip-sync lead no longer follows the Wall's display lag (lib/crissa_lipsync.glass_follow): under heavy card load it drifted up to its 600 ms ceiling within one reading. The set value alone. CRISSA_LIPSYNC_GLASS_FOLLOW=1 restores the follow.",
+  "_note_20261130_lipsync_start": "2026-11-30: the kit's start 375 -> 208.333 ms (his hand and word 10:10, 10 half frames; follow off). A machine with no lip-sync.json starts here; his menu value still wins."
 }

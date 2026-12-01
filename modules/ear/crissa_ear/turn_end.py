@@ -30,7 +30,7 @@ from .home import HOME
 
 PACK_ROOT = Path(__file__).resolve().parents[3]      # modules/ear/crissa_ear -> the pack (or the source tree)
 # what config/crissa-talk.json `turn` says when nothing can be read (lib/crissa_talk.FALLBACK holds the same)
-DEFAULTS = {"speculate": True, "end_s": 0.6, "final_s": 2.0, "gap_s": 0.3}
+DEFAULTS = {"speculate": True, "end_s": 0.6, "final_s": 1.0, "gap_s": 0.3}
 _CACHE: dict = {"key": None, "v": None}
 _LAST = {"speech_at": 0.0}
 _LOCK = threading.Lock()

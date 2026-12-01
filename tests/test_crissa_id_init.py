@@ -45,7 +45,10 @@ def test_the_shipped_sequence_is_the_short_walk():
     data = json.loads(SHIPPED.read_text(encoding="utf-8"))
     core = json.loads((ROOT / "config" / "init-sequence-pack.json").read_text(encoding="utf-8"))
     assert data["schema"] == "init_sequence/v2"
-    assert data["steps"] == core["walk"], "the id module's copy and the player's are one walk"
+    # the knowledge module's "files" step (2026-11-01) is the player's alone, shown only when knowledge_step_on(); the id
+    # module's copy is the rest of the walk, word for word (it had fallen behind on 10-26's "Voice and Face ID")
+    walk = [s for s in core["walk"] if s.get("kind") != "knowledge"]
+    assert data["steps"] == walk, "the id module's copy and the player's are one walk"
     assert [s["id"] for s in data["steps"]] == ["connect", "machine", "voice_id", "face", "room", "hours"]
     text = SHIPPED.read_text(encoding="utf-8")
     for gone in ("welcome", "regulars_roster", "room_scan", "room_clock", "mornings", "news", "rehearsal", "crissa_seat",

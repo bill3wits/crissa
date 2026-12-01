@@ -43,7 +43,7 @@ import crissa_panel_conf as conf  # noqa: E402
 
 KINDS = (".service", ".timer", ".path", ".socket")
 SHOW_PROPS = ("Id", "LoadState", "ActiveState", "SubState", "Type", "FragmentPath", "User", "ExecStart",
-              "TriggeredBy", "Triggers", "UnitFileState", "RemainAfterExit", "Description", "Result")
+              "TriggeredBy", "Triggers", "UnitFileState", "RemainAfterExit", "Description", "Result", "PartOf", "BindsTo")
 ENABLED_STATES = ("enabled", "enabled-runtime", "linked", "linked-runtime", "alias", "generated")
 WATCHED_ROLES = ("service", "timer", "path", "socket", "job", "manual")
 
@@ -63,6 +63,7 @@ class Rules:
     state_dir: str = ""
     note_days: int = 7
     addon_units: tuple = ()           # (pattern, add-on id): units an installed add-on's tiles name (crissa_panel_addons)
+    strict_prefix: bool = False       # a name prefix claims a unit only when its program is in an exec marker's folder
     user: str = field(default_factory=lambda: os.environ.get("USER") or Path.home().name)
 
     @classmethod
@@ -79,7 +80,8 @@ class Rules:
                    notes=str(r.get("notes") or ""),
                    state_dir=str(r.get("state_dir") or ""),
                    note_days=int(r.get("note_days") or 7),
-                   addon_units=_addon_units(cfg))
+                   addon_units=_addon_units(cfg),
+                   strict_prefix=bool(r.get("strict_prefix")))
 
     @property
     def registry_file(self) -> Path:
@@ -195,25 +197,41 @@ def transient_app_unit(name: str, env: dict | None = None) -> bool:
     return n.startswith("app-") and ("@" in n or n.endswith(".scope"))
 
 
+def strict_on(env: dict | None = None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_UNITS_STRICT", "1")).strip().lower() not in ("0", "off", "false", "no")
+
+
+def exec_marker_hit(ex: str, markers) -> str:
+    """The first marker the program line runs into, or ''. Path boundary so /opt/crissa does not claim /opt/crissa-dev
+    (same / rule as unit_dir below); a marker that ends with "-" or "_" stays an intentional prefix match."""
+    for m in markers or []:
+        if not m:
+            continue
+        hit = (m in ex) if m[-1] in "-_" else ((m.rstrip("/") + "/") in (ex.rstrip("/") + "/"))
+        if hit:
+            return m
+    return ""
+
+
 def install_reason(scope: str, name: str, p: dict, notes: dict, rules: Rules) -> str:
     """Why this unit is this install's, or '' when it is not. First matching rule wins."""
     if transient_app_unit(name):
         return ""
+    ex = p.get("ExecStart") or ""
+    marker = exec_marker_hit(ex, rules.exec_markers)
     for x in rules.name_prefixes:
         if name.startswith(x):
+            # A NAME IS NOT ENOUGH (CP-AUDIT-20261026; the attention plan 2026-11-09): on a machine that also runs the
+            # house, the house's own crissa-phone-* / crissa-v01-* units carry the kit's prefix and read as the kit's,
+            # red. Strict (the kit's shipped rules: registry.strict_prefix): the prefix AND the program in this
+            # install's folder, when the rules name a folder and systemd says where the program is. The house's own
+            # rules claim by name on purpose and stay as they were. Kill CRISSA_UNITS_STRICT=0.
+            if rules.strict_prefix and strict_on() and ex and [m for m in rules.exec_markers if m] and not marker:
+                break
             return f"name {x}*"
-    ex = p.get("ExecStart") or ""
-    for m in rules.exec_markers:
-        if not m:
-            continue
-        # Path boundary so /opt/crissa does not claim /opt/crissa-dev (same / rule as unit_dir below).
-        # Markers that end with "-" or "_" stay intentional prefix matches.
-        if m[-1] in "-_":
-            hit = m in ex
-        else:
-            hit = (m.rstrip("/") + "/") in (ex.rstrip("/") + "/")
-        if hit:
-            return f"exec into {m}"
+    if marker:
+        return f"exec into {marker}"
     frag = p.get("FragmentPath") or ""
     if rules.unit_dir_rule and scope == "user" and rules.unit_dir and frag.startswith(rules.unit_dir.rstrip("/") + "/"):
         return f"installed in {rules.unit_dir}"
@@ -261,6 +279,7 @@ def _row(scope: str, uid: str, why: str, p: dict, notes: dict, **extra) -> dict:
          "active": p.get("ActiveState") or "unknown", "sub": p.get("SubState") or "",
          "type": p.get("Type") or "", "file_state": p.get("UnitFileState") or "",
          "triggered_by": (p.get("TriggeredBy") or "").split(),
+         "part_of": ((p.get("PartOf") or "") + " " + (p.get("BindsTo") or "")).split(),
          "description": (p.get("Description") or "")[:200]}
     r.update(extra)
     return r
@@ -468,6 +487,17 @@ def notes_without_units(reg: dict, notes: dict) -> list:
     return sorted(u for u in (notes.get("notes") or {}) if u not in have)
 
 
+# A DOWN CHILD IS A TILE, NOT A GAP (the attention plan 2026-11-09): the kit's own units are static and started by the
+# launcher (PartOf=crissa-launcher.service), so the manual rule above hid one the moment it failed or stopped - a failed
+# ear vanished instead of lighting red. A manual unit that FAILED, or is tied (PartOf / BindsTo) to a unit running now,
+# stays a tile. Kill CRISSA_UNITS_KEEP_TIED=0.
+def kept_down(r: dict, live: set, env: dict | None = None) -> bool:
+    e = os.environ if env is None else env
+    if str(e.get("CRISSA_UNITS_KEEP_TIED", "1")).strip().lower() in ("0", "off", "false", "no"):
+        return False
+    return r.get("active") == "failed" or any(p in live for p in r.get("part_of") or [])
+
+
 def panel_tiles(reg: dict, notes: dict, *, tiled: set = frozenset(), default_section: str = "Services",
                 new_section: str = "New · not yet sorted") -> list:
     """Every long-running service of this install the curated tiles do not cover, as tiles. A unit found in
@@ -475,9 +505,10 @@ def panel_tiles(reg: dict, notes: dict, *, tiled: set = frozenset(), default_sec
     `default_section`. Timers and jobs are listed on the registry card, not as tiles."""
     nd = notes.get("notes") or {}
     out = []
+    live = {r["unit"] for r in reg.get("units") or [] if r.get("active") == "active"}
     for r in units(reg, roles=("service", "manual")):
         if r.get("role") == "manual" and r.get("active") not in ("active", "activating") \
-                and r.get("systemd") != "unreachable":     # unread state: show it, never hide it
+                and r.get("systemd") != "unreachable" and not kept_down(r, live):   # unread state: show it
             continue
         b = conf.bare(r["unit"])
         if b in tiled or r["unit"] in tiled:

@@ -1,0 +1,523 @@
+{
+ "made_by": "house-rails-ed 2026-11-21: ec28e803b's _line_jobs_flush (before the paint-ahead refactor) on the fixed synthetic tile line in tests/test_paint_ahead_off_20261121.py",
+ "rows": [
+  {
+   "key": "crissa-phone-listen",
+   "i": 29,
+   "class": "rest-open",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 30,
+   "class": "rest-open",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 31,
+   "class": "rest-open",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 30,
+   "class": "OH",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 31,
+   "class": "OH",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 32,
+   "class": "OH",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 32,
+   "class": "rest-open",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 33,
+   "class": "OH",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 32,
+   "class": "KG",
+   "ctx": {
+    "following": [
+     "EE",
+     "TDN",
+     "Ah",
+     "MBP",
+     "L",
+     "EH",
+     "SH/CH",
+     "R",
+     "rest-open"
+    ],
+    "preceding": [
+     "rest-open",
+     "OH"
+    ]
+   },
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 33,
+   "class": "KG",
+   "ctx": {
+    "following": [
+     "EE",
+     "TDN",
+     "Ah",
+     "MBP",
+     "L",
+     "EH",
+     "SH/CH",
+     "R",
+     "rest-open"
+    ],
+    "preceding": [
+     "rest-open",
+     "OH"
+    ]
+   },
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 34,
+   "class": "KG",
+   "ctx": {
+    "following": [
+     "EE",
+     "TDN",
+     "Ah",
+     "MBP",
+     "L",
+     "EH",
+     "SH/CH",
+     "R",
+     "rest-open"
+    ],
+    "preceding": [
+     "rest-open",
+     "OH"
+    ]
+   },
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 34,
+   "class": "OH",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 33,
+   "class": "EE",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 34,
+   "class": "EE",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 35,
+   "class": "EE",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 35,
+   "class": "KG",
+   "ctx": {
+    "following": [
+     "EE",
+     "TDN",
+     "Ah",
+     "MBP",
+     "L",
+     "EH",
+     "SH/CH",
+     "R",
+     "rest-open"
+    ],
+    "preceding": [
+     "rest-open",
+     "OH"
+    ]
+   },
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 36,
+   "class": "EE",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 37,
+   "class": "EE",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 35,
+   "class": "TDN",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 36,
+   "class": "TDN",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 37,
+   "class": "TDN",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 38,
+   "class": "TDN",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 36,
+   "class": "Ah",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 37,
+   "class": "Ah",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 38,
+   "class": "Ah",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 39,
+   "class": "Ah",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 40,
+   "class": "Ah",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 41,
+   "class": "Ah",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 39,
+   "class": "MBP",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 40,
+   "class": "MBP",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 41,
+   "class": "MBP",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 42,
+   "class": "MBP",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 40,
+   "class": "L",
+   "ctx": {
+    "following": [
+     "EH",
+     "SH/CH",
+     "R",
+     "rest-open"
+    ],
+    "preceding": [
+     "rest-open",
+     "OH",
+     "KG",
+     "EE",
+     "TDN",
+     "Ah",
+     "MBP"
+    ]
+   },
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 41,
+   "class": "L",
+   "ctx": {
+    "following": [
+     "EH",
+     "SH/CH",
+     "R",
+     "rest-open"
+    ],
+    "preceding": [
+     "rest-open",
+     "OH",
+     "KG",
+     "EE",
+     "TDN",
+     "Ah",
+     "MBP"
+    ]
+   },
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 42,
+   "class": "L",
+   "ctx": {
+    "following": [
+     "EH",
+     "SH/CH",
+     "R",
+     "rest-open"
+    ],
+    "preceding": [
+     "rest-open",
+     "OH",
+     "KG",
+     "EE",
+     "TDN",
+     "Ah",
+     "MBP"
+    ]
+   },
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 43,
+   "class": "L",
+   "ctx": {
+    "following": [
+     "EH",
+     "SH/CH",
+     "R",
+     "rest-open"
+    ],
+    "preceding": [
+     "rest-open",
+     "OH",
+     "KG",
+     "EE",
+     "TDN",
+     "Ah",
+     "MBP"
+    ]
+   },
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 41,
+   "class": "EH",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 42,
+   "class": "EH",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 43,
+   "class": "EH",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 44,
+   "class": "EH",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 45,
+   "class": "EH",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 43,
+   "class": "SH/CH",
+   "look": "narrow",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 44,
+   "class": "SH/CH",
+   "look": "narrow",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 45,
+   "class": "SH/CH",
+   "look": "narrow",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 46,
+   "class": "SH/CH",
+   "look": "narrow",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 45,
+   "class": "R",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 46,
+   "class": "R",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 47,
+   "class": "R",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 47,
+   "class": "SH/CH",
+   "look": "narrow",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 48,
+   "class": "R",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 47,
+   "class": "rest-open",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 48,
+   "class": "rest-open",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 49,
+   "class": "rest-open",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 49,
+   "class": "R",
+   "ctx": null,
+   "role": "loop"
+  },
+  {
+   "key": "crissa-phone-listen",
+   "i": 50,
+   "class": "rest-open",
+   "ctx": null,
+   "role": "loop"
+  }
+ ]
+}

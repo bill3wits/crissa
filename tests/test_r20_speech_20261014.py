@@ -247,7 +247,8 @@ def test_4_the_signal_posts_the_cut_in_a_pack_only(monkeypatch):
                 return type("R", (), {"close": lambda self: None})()
     air = type("A", (), {"air_at": 123.0})()
     ns = {"os": os, "time": time, "json": json, "urllib": _U, "_HOUSE": False, "MOUTH_URL": "http://m/v1/mouth",
-          "_LIVE_AIR": {"air": air}, "_AIR_WHO": "crissa", "_LINE": {}}
+          "_LIVE_AIR": {"air": air}, "_AIR_WHO": "crissa", "_LINE": {},
+          "_FLASHHEAD": {}}            # 11-25: with the drawn head's READY on, the cut is posted for it on the house too
     _take(SPEAK, ("cut_sheet_on", "_mouth_cut"), ns)
     monkeypatch.delenv("HOUSE_SPEAK_CUT_SHEET", raising=False)
     ns["_mouth_cut"]()
@@ -256,10 +257,21 @@ def test_4_the_signal_posts_the_cut_in_a_pack_only(monkeypatch):
     ns["_HOUSE"] = True
     ns["_mouth_cut"]()
     assert not posted, "the house never sends a cut"
+    ns["_FLASHHEAD"] = {"ready": True}
+    ns["_mouth_cut"]()
+    assert posted and posted[0]["cut"] is True, "the drawn head (READY, 11-25) is told of a cut on the house too"
+    posted.clear()
+    ns["_FLASHHEAD"] = {}
     ns["_HOUSE"] = False
     monkeypatch.setenv("HOUSE_SPEAK_CUT_SHEET", "0")
     ns["_mouth_cut"]()
     assert not posted, "the kill switch"
     term = SPEAK.split("def _air_sigterm(", 1)[1].split("\ndef ", 1)[0]
-    assert "_mouth_cut()" in term and term.index("_mouth_cut()") < term.index("os._exit(143)")
+    # the FlashHead branch (2026-11-24, prepare and hold) exits FIRST, before any mouth cut, only for a held line cancelled
+    # before its release: such a line never posted a mouth (nothing to cut); every line on the air still cuts its mouth
+    # before the exit
+    assert "_mouth_cut()" in term and term.index("_mouth_cut()") < term.rindex("os._exit(143)")
+    if term.index("os._exit(143)") < term.index("_mouth_cut()"):
+        early = term[:term.index("os._exit(143)")]
+        assert "if _hold_waiting():" in early and "prep.cancel()" in early
     assert '_LIVE_AIR["air"] = self' in SPEAK

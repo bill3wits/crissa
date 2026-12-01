@@ -80,6 +80,21 @@ MOMENT_ROLES = {"crissa-walk-in": "walk_in", "crissa-walk-out": "walk_out", "cri
 
 def moment_roles_on() -> bool:
     return os.environ.get("CRISSA_MOMENT_ROLES", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def role_pools_on() -> bool:
+    """THE WALKS ARE POOLS (the User 2026-11-13: "they should randomize in and out respecting Secure flag only"; "randomize from all when
+    secure and randomize from only refs when not"): a role names a LIST of clips in library.json (the single-key form still reads), the
+    pick is random with no immediate repeat, and the ONLY filter is Secure - a casual row is eligible only while the graph is `secure`,
+    formal rows always. Kill HOUSE_ROLE_POOLS=0 (the single key, and `<role>_casual` alone under Secure, as before)."""
+    return os.environ.get("HOUSE_ROLE_POOLS", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def _role_keys(v) -> list:
+    """a role's value from library.json: one key or a list of keys"""
+    if isinstance(v, (list, tuple)):
+        return [str(x) for x in v if x]
+    return [str(v)] if v else []
 WORK_GLANCE_ALIASES = frozenset({WORK_GLANCE_KEY, "work-active-listen", "work-talk-glance"})
 # Name-call from work (Law 4). Laptop-closeup stays desk FT, not this.
 # Unauthed stand-in. Familiar ~1 s clip is vocative-up when AUTH already held.
@@ -379,6 +394,27 @@ COMMS_CORES: tuple[str, ...] = tuple(
 )
 
 
+# A LILA HOST HUB HAS A WAY HOME ON A KIT (the User 2026-11-09, Crissa Mobile worn on his Wall: Lila's Setup film
+# lila-reg-turn looped on `lila_listen` and every home, wake and cue was refused - "no way home from lila_listen", "lives
+# on down and there is no slide from lila_listen" - because Mobile's graph has no edge from Lila's host hub). The same
+# fix as the 2026-09-16 guest-host one below (`no way home from None`), for a guest hub the graph DOES know: a hub named
+# `lila*` is Lila hosting on Crissa's glass, so it takes the desk rest like an unknown hub. A kit only (the house keeps
+# its own graph); CRISSA_LILA_HUB_HOME=0 (or 1) forces it off (on).
+def lila_hub_home_on() -> bool:
+    v = os.environ.get("CRISSA_LILA_HUB_HOME", "").strip().lower()
+    if v:
+        return v not in ("0", "false", "off", "no")
+    try:
+        import crissa_home
+        return not crissa_home.is_house()
+    except Exception:  # noqa: BLE001 - no manifest to read: the house's behaviour
+        return False
+
+
+def guest_hub(hub: str | None) -> bool:
+    return bool(hub) and str(hub).startswith("lila") and lila_hub_home_on()
+
+
 # THE CORE LOOPS ROTATE (the User 2026-10-29, the anchor model: "the hubs were very long but we split into shorter ones
 # for variation ... 1. randomize the core hub players 2. each flourish attaches to all hubs"; "she is stuck in forward
 # even when paused"): a library whose pools name a listen set and a work set rests on a random loop of the set that
@@ -623,6 +659,62 @@ def viseme_at(frames: list, now: float, stale_s: float = 0.5) -> str | None:
         if len(row) < 3:
             return None
         return viseme_of(row[2])
+    except (TypeError, ValueError, IndexError):
+        return None
+
+
+def coming_classes(frames: list, now: float, stale_s: float = 0.5, ahead: int = 24, back: int = 8) -> tuple[list, list] | None:
+    """THE CLASS FOLD (2026-11-05): the run classes AFTER and BEFORE the note under `now` on a `/v1/mouth` sheet, as names,
+    one per run (consecutive same-class hops collapsed), at most `ahead` / `back` runs - what mouth_viseme.inherit_key
+    reads to give an inheriting class (KG H Y L) the coming vowel's opener. None when the sheet was NOT read (empty,
+    stale, or `now` before its prep window) - the caller then hands the painter no context and the class paints its own
+    chain; a read sheet always answers two lists, empty or not (a KNOWN neighbourhood). The prep window is viseme_at's
+    (now within the lead before the first row reads row 0: that is where the line's first inheriting run is looked up
+    and cached, so its context must be the first run's - review 2026-11-05). A None in the lists is a hop with no class
+    (a pause the sheet left blank)."""
+    from mouth_viseme import viseme_of
+
+    if not frames:
+        return None
+    try:
+        if float(frames[-1][0]) < now - stale_s:
+            return None
+        at = None
+        for j in range(len(frames) - 1, -1, -1):
+            if float(frames[j][0]) <= now:
+                at = j
+                break
+        if at is None:
+            # now is before the first stamp: the prep window (viseme_at's rule, the same lead) reads hop 0
+            try:
+                from mouth_playlist import viseme_lead_s
+                lead = viseme_lead_s()
+            except Exception:  # noqa: BLE001
+                lead = 0.1
+            if now < float(frames[0][0]) - lead:
+                return None
+            at = 0
+        cur = viseme_of(frames[at][2]) if len(frames[at]) > 2 else None
+        fol: list = []
+        last = cur
+        for j in range(at + 1, len(frames)):
+            k = viseme_of(frames[j][2]) if len(frames[j]) > 2 else None
+            if k != last:
+                fol.append(k)
+                last = k
+                if len(fol) >= ahead:
+                    break
+        pre: list = []
+        last = cur
+        for j in range(at - 1, -1, -1):
+            k = viseme_of(frames[j][2]) if len(frames[j]) > 2 else None
+            if k != last:
+                pre.append(k)
+                last = k
+                if len(pre) >= back:
+                    break
+        pre.reverse()
+        return fol, pre
     except (TypeError, ValueError, IndexError):
         return None
 
@@ -1055,8 +1147,8 @@ class Graph:
         if self.role(key) == "slide":
             return True
         there = self.start(key)
-        if here is None or there is None:
-            return True                       # unknown hub must not block
+        if here is None or there is None or guest_hub(here):
+            return True                       # unknown hub must not block; nor Lila hosting (a kit)
         return here == there
 
     def slide_between(self, here: str | None, there: str | None) -> str | None:
@@ -1085,6 +1177,29 @@ class Graph:
         # is (turned() advances when one plays). No `share` = first-found, so
         # every library without the field routes exactly as before.
         turns = self.__dict__.get("_share_turn", {})
+        # THE POOLED WALKS ON A HUB PAIR (role_pools_on): slides of one pooled role between the same two hubs offer only the pool's pick;
+        # a casual one is not offered at all unless Secure. Slides in no pool route as before.
+        if role_pools_on() and moment_roles_on() and self.roles:
+            pooled: dict[str, str] = {}
+            for r in {x[: -len("_casual")] if x.endswith("_casual") else x for x in self.roles}:
+                for k in self.role_pool(r):
+                    pooled.setdefault(k, r)
+            if pooled:
+                for a, outs in list(edges.items()):
+                    keep, seen_roles = [], {}
+                    for b, key in outs:
+                        r = pooled.get(key)
+                        if r is None:
+                            keep.append((b, key))
+                        else:
+                            seen_roles.setdefault((b, r), []).append(key)
+                    for (b, r), keys in seen_roles.items():
+                        elig = [k for k in keys if k in self.pool_eligible(r)]
+                        if not elig:
+                            continue
+                        pick = self.pool_pick(r)
+                        keep.append((b, pick if pick in elig else elig[0]))
+                    edges[a] = keep
         for a, outs in edges.items():
             picked: list[tuple[str, str]] = []
             groups: dict[tuple[str, str], list[str]] = {}
@@ -1124,20 +1239,60 @@ class Graph:
             k = (self.start(key), self.end(key), g)
             t[k] = t.get(k, 0) + 1
 
+    def role_pool(self, role: str) -> list[str]:
+        """Every clip the library names for `role`: its own list (or key) then `<role>_casual`'s, each once, present in this library
+        (as resolve always read them; travel adds compose_ok in path). Unfiltered by Secure (see pool_eligible)."""
+        out: list[str] = []
+        for k in _role_keys((self.roles or {}).get(role)) + _role_keys((self.roles or {}).get(role + "_casual")):
+            if k not in out and k in self.clips:
+                out.append(k)
+        return out
+
+    def pool_eligible(self, role: str) -> list[str]:
+        """The pool as Secure allows it: casual rows only while `secure`; formal rows always."""
+        sec = bool(getattr(self, "secure", False))
+        named_casual = set(_role_keys((self.roles or {}).get(role + "_casual")))      # listed as casual counts as casual, whatever the row says
+        return [k for k in self.role_pool(role) if sec or not (self.casual(k) or k in named_casual)]
+
+    def pool_pick(self, role: str, rng: random.Random | None = None) -> str:
+        """THE NEXT CLIP FOR A POOLED ROLE: random among the eligible, never the one this role played last (unless it is the only one).
+        The pick is held until a clip of the pool plays (pool_played), so asking twice before it plays gives the same answer."""
+        elig = self.pool_eligible(role)
+        if not elig:
+            return ""
+        held = self.__dict__.setdefault("_pool_next", {})
+        if held.get(role) in elig:
+            return held[role]
+        last = self.__dict__.get("_pool_last", {}).get(role)
+        choices = [k for k in elig if k != last] or elig
+        held[role] = (rng or random).choice(choices)
+        return held[role]
+
+    def pool_played(self, key: str) -> None:
+        """A clip played: every pooled role it belongs to remembers it (no immediate repeat) and draws afresh next time."""
+        for role in {r[: -len("_casual")] if r.endswith("_casual") else r for r in (self.roles or {})}:
+            if key in self.role_pool(role):
+                self.__dict__.setdefault("_pool_last", {})[role] = key
+                self.__dict__.setdefault("_pool_next", {}).pop(role, None)
+
     def resolve(self, key: str) -> str:
         """A moment key the worn library lacks -> its own clip for that role (MOMENT_ROLES / self.roles); else the key."""
         if not key or key in self.clips or not moment_roles_on():
             return key
         role = MOMENT_ROLES.get(key, "")
+        if role and role_pools_on():
+            pick = self.pool_pick(role)
+            if pick:
+                return pick
         # SECURE WEARS THE CASUAL TAKE (the User 2026-10-29: "Be sure Conductor gets Secure flag so it knows which
         # transitions/flourishes"): while the lamp is sage (apply_privacy sets `secure`), a role with a `<role>_casual`
         # clip in the library plays that one (v2's long-t-shirt walk-in / walk-out); amber keeps the formal one
         if getattr(self, "secure", False):
-            casual = self.roles.get(role + "_casual", "") if role else ""
+            casual = next((k for k in _role_keys(self.roles.get(role + "_casual", "")) if k in self.clips), "") if role else ""
             if casual and casual in self.clips:
                 return casual
-        target = self.roles.get(role, "")
-        return target if target and target in self.clips else key
+        target = next((k for k in _role_keys(self.roles.get(role, "")) if k in self.clips), "")     # the first of a list this library has
+        return target if target else key
 
     def core_set(self, hub: str | None, working: bool) -> list[str]:
         """THE CORE LOOPS OF A SET (the User 2026-10-29: "randomize the core hub players"; "paused" = working): the loops
@@ -1304,6 +1459,11 @@ class Sequencer:
         self.comms: bool = False
         self.comms_cores: tuple[str, ...] = COMMS_CORES
         self._core_wraps: int = 0
+        # THE WAIT BRIDGE'S CLIPS PASS THE HOLDS WHILE IN FLIGHT (2026-11-29, lib/tool_work_down: HOUSE_STALL_PLAY,
+        # HOUSE_TOOL_WORK_ROLES; both dark): a stall, a look_up or a back_to_work clip is a `speech: false` flourish that
+        # starts by the fade inside a conversation and inside the speech tail hold; it is let through while its key is
+        # here, and only then. Empty (nothing fills it with both switches off) = today.
+        self.wait_pass: set[str] = set()
 
     # ---- the insert lane -------------------------------------------------
     @property
@@ -1464,7 +1624,7 @@ class Sequencer:
                         "why": "%s is a gesture on %s; she is on %s and a face "
                                "does not scoot the chair" % (key, there, here)}
             hops = self.route(here, there)
-            if not hops:
+            if not hops and not guest_hub(here):          # Lila hosting on a kit cuts to the desk (guest_hub above)
                 return {"ok": False, "hops": [],
                         "why": "%s lives on %s and there is no slide from %s" % (key, there, here)}
             if not self.private and any(self.graph.casual(h) for h in hops):
@@ -1915,6 +2075,8 @@ class Sequencer:
             self.tour["since"] = time.time() if at is None else float(at)
         if self.graph.role(key) == "slide":
             self.graph.turned(key)
+        if role_pools_on():
+            self.graph.pool_played(key)            # a pooled walk played: no immediate repeat, the next draw is fresh
         if key in self.comms_cores:
             self._core_wraps = 0
         self._pending_hist = {
@@ -1992,6 +2154,8 @@ class Sequencer:
         """Is this a NEW flourish/glance pick that waits for comms to pause? (CONV_HOLD, 2026-10-01)"""
         if not (CONV_HOLD and self.conversation):
             return False
+        if getattr(self, "wait_pass", None) and key in self.wait_pass:     # (2026-11-29) a stall / look_up / back_to_work in flight
+            return False
         # the worn library's own clip for each counts too (Fable's review of cut 13: v2's door glance is v2-fl-turn-door)
         if key in (WORK_GLANCE_KEY, self.graph.resolve(WORK_GLANCE_KEY)):    # the tool cut: multitasking during comms
             return False
@@ -2021,6 +2185,8 @@ class Sequencer:
 
     def speech_ok(self, key: str) -> bool:
         """May this clip start, or keep playing, while she speaks?"""
+        if getattr(self, "wait_pass", None) and key in self.wait_pass:     # (2026-11-29) in flight: its own state ends it on the real air
+            return True
         if self.graph.role(key) in ("loop", "slide"):
             return True
         return FLOURISH_SPEECH and (self.graph.row(key) or {}).get("speech") is not False and not speech_held(key)
@@ -2403,6 +2569,7 @@ class Sequencer:
             and self.here != HOME
             and not self.graph.path(self.here, HOME)
             and not from_webcam
+            and not guest_hub(self.here)
         ):
             return {"taken": False, "why": "no way home from %s" % self.here,
                     "at_home": False, "queue": self.queued(),

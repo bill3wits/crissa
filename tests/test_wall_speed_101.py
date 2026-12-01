@@ -320,10 +320,12 @@ def test_the_norm_switch_is_on_in_a_pack_off_on_the_house_and_the_file_names_it(
 def test_the_wall_hands_the_box_to_the_film_and_to_its_own_fallback():
     src = (ROOT / "lib" / "house_wall_ascii.py").read_text(encoding="utf-8")
     reader = src.split("def t_frames", 1)[1].split("\ndef ", 1)[0]
-    assert 'st.fifo.append((jpeg, _MJPG["t"], now_f, _MJPG["mouth"], _MJPG["clip"]))' in reader   # round 13: + X-Clip
-    assert "st.fifo.append((b, 0.0, t0, None, None))" in reader                                    # round 13: + X-Clip
+    # round 13: + X-Clip; 2026-11-30: + X-Head-Box (tests/test_wall_head_region_20261130.py)
+    assert ('st.fifo.append((jpeg, _MJPG["t"], now_f, _MJPG["mouth"], _MJPG["clip"],\n'
+            '                                                    _MJPG["head"]))') in reader
+    assert "st.fifo.append((b, 0.0, t0, None, None, None))" in reader
     worker = src.split("def render_worker", 1)[1].split("threading.Thread(target=render_worker", 1)[0]
-    assert "frame, frame_stamp, frame_at, frame_mouth, frame_clip = st.fifo.popleft()" in worker   # round 13: + X-Clip
+    assert "frame, frame_stamp, frame_at, frame_mouth, frame_clip, frame_head = st.fifo.popleft()" in worker
     assert "mouth_f = frame_mouth if (own and _norm_mouth_on()) else None" in worker
     assert worker.count("mouth=mouth_f") == 2
 

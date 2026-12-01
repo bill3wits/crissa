@@ -329,6 +329,39 @@ def _names_re(names: tuple[str, ...]):
     return re.compile(r"\b(?:%s)\s+(?:%s|%s)\b|^(?:%s)\b|\b(?:%s)$" % (greet, alt, form, alt, alt))
 
 
+# HER NAME WITH A STRAY SOUND STILL CALLS HER (the User 2026-11-12, 04:57:43: he said her name over her 42 s apology and the
+# ear wrote "Ecrissa."; the name list is matched as whole words, so it was side talk and she spoke on). A heard word that
+# is one of her name's spellings of NEAR_NAME_MIN letters or more with at most NEAR_NAME_EXTRA letters stuck on
+# ("ecrissa", "crissah", "acrissa") counts as her name, in the same vocative places as the list (first or last word heard,
+# or after a greeting), and never while she is saying it. Short spellings ("chris", "krisa") never grow ("christ",
+# "krisas"). Kill: CRISSA_BARGE_NEAR_NAME=0.
+NEAR_NAME_MIN = 6
+NEAR_NAME_EXTRA = 2
+
+
+def near_name_on() -> bool:
+    return str(os.environ.get("CRISSA_BARGE_NEAR_NAME", "1")).strip().lower() not in ("0", "false", "no", "off")
+
+
+def near_name(words: list[str], names, hset=frozenset()) -> str | None:
+    """The heard word that is her name with a stray sound stuck on, in a vocative place, else None."""
+    if not near_name_on() or not words:
+        return None
+    long_names = [n for n in names if " " not in n and len(n) >= NEAR_NAME_MIN]
+    if not long_names:
+        return None
+    places = {0, len(words) - 1}
+    places |= {i + 1 for i, w in enumerate(words[:-1]) if w in GREETINGS}
+    for i in sorted(places):
+        w = words[i]
+        if w in hset or w in names:
+            continue
+        for n in long_names:
+            if n in w and 0 < len(w) - len(n) <= NEAR_NAME_EXTRA:
+                return w
+    return None
+
+
 def judge_interrupt(words: list[str], heard: str, her: list[str], flags: list[bool] | None,
                     out: dict) -> dict[str, Any]:
     """Round 18's verdict on a look: 2 (cut) for an interrupt word or her name she is not saying, 1 ("prefix") for the
@@ -345,6 +378,9 @@ def judge_interrupt(words: list[str], heard: str, her: list[str], flags: list[bo
             own = [w for w in words if w in names or w in GREETING_ONLY_NAMES]
             if not any(w in hset for w in own if w not in GREETINGS):
                 return {**out, "strength": 2, "why": "named", "own": own}
+        near = near_name(words, names, hset) if names else None
+        if near:
+            return {**out, "strength": 2, "why": "named_near", "own": [near]}
     padded = " %s " % norm
     for heard_as, listed in interrupt_words(cfg):
         if " %s " % heard_as not in padded or " %s " % heard_as in hers_padded:
@@ -362,8 +398,8 @@ def judge_interrupt(words: list[str], heard: str, her: list[str], flags: list[bo
     # .101 round 28 (the User 2026-10-17: "build the three word barge rights ... Pause only to resume when quiet if was
     # not to her"): three or more words of someone's (not hers, not a listener's "mm-hmm") cut her like an interrupt
     # word; the bridge then asks her model whether they were to her, and she goes on by herself on quiet when they were
-    # not. Fewer stay side talk. CRISSA_BARGE_WORDS_TO_CUT (3; 0 = round 18's interrupt words only).
-    n_cut = int(_f("CRISSA_BARGE_WORDS_TO_CUT", 3))
+    # not. Fewer stay side talk. CRISSA_BARGE_WORDS_TO_CUT (3 = this rule; 0, the default since cut 7, = round 18's interrupt words only: the User 2026-11-10: a stop word or her name cuts her; "oh wow look at that" over her does not).
+    n_cut = int(_f("CRISSA_BARGE_WORDS_TO_CUT", 0))
     if n_cut > 0:
         bc = backchannel_words()
         theirs = [w for w, f in zip(words, flags) if not f and w not in bc]

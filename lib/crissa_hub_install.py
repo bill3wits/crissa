@@ -30,6 +30,7 @@ import crissa_home
 SCHEMA = "crissa-hub/1"
 INVENTORY = "inventory.json"
 RECEIPT = "pack.json"
+KINDS = ("agent", "visitor", "look")      # pack.json `kind` (optional; S1 stage 1)
 LIBRARIES_DIR = "libraries"           # the picker's folder (lib/crissa_avatar.LIBRARIES_DIR)
 _KEY = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 
@@ -78,7 +79,8 @@ def _check_source(src: Path) -> int:
 
 
 def install(src: str | os.PathLike, key: str, home: Path | None = None, *, order: str = "", name: str = "",
-            replace: bool = False, now: float | None = None, move: bool = False) -> dict:
+            replace: bool = False, now: float | None = None, move: bool = False, kind: str = "", face: str = "",
+            host: dict | None = None, clips: dict | None = None, seal: dict | None = None) -> dict:
     """Copy the finished library `src` to <state home>/libraries/<key>/ with its pack.json; answer what landed.
     `move`: the source is a staged folder of our own on the same disk (a whole agent pack, 1.5-2 GB): moved, not
     copied, so the install needs no second copy's room."""
@@ -110,6 +112,22 @@ def install(src: str | os.PathLike, key: str, home: Path | None = None, *, order
     if old.is_file():                     # a library that already carried a receipt keeps it under its own name
         receipt["previous"] = RECEIPT + ".orig"
         os.replace(old, part / receipt["previous"])
+    # optional library-object fields (S1 stage 1, docs/plans/LIBRARY-OBJECTS-20261106.md §2): written only when given,
+    # so a receipt made without them is byte for byte what it was
+    if kind:
+        if kind not in KINDS:
+            raise Refused("kind %r: one of %s" % (kind, ", ".join(KINDS)))
+        receipt["kind"] = kind
+    if face:
+        face = str(face).strip().lower()
+        if not _KEY.match(face):
+            raise Refused("face %r: lower-case letters, digits and dashes, 1-64 long" % face)
+        receipt["face"] = face
+    for fld, val in (("host", host), ("clips", clips), ("seal", seal)):
+        if val:
+            if not isinstance(val, dict):
+                raise Refused("%s: an object" % fld)
+            receipt[fld] = val
     (part / RECEIPT).write_text(json.dumps(receipt, indent=1) + "\n", encoding="utf-8")
     if name and not (part / "library.json").is_file():
         (part / "library.json").write_text(json.dumps({"name": str(name)}) + "\n", encoding="utf-8")

@@ -265,3 +265,66 @@ def frame_for(own: bool, zoom, face, *, hole_zoom=None, shift=None, env=None):
         return None
     fx, fy = face_of(face)
     return ("whole", clamp_zoom(zoom), fx, fy)
+
+
+# ---- her drawn square, repainted alone (2026-11-30) ----------------------------------------------------------------------
+# THE WALL REPAINTS ONLY HER DRAWN SQUARE (the User 2026-11-30: "use the cached frames in here too" / "just like tiles" /
+# "just collect the loops and repaint the rendered piece"). While she speaks with the drawn head, the player pastes her
+# drawn square over the loop frame that is playing; the desk Wall drew every such frame whole (its exposure moved with
+# the square: "the change is 0.73 of the glass (a region is at most 0.16)", 17-20 of her 25 frames a second). With the
+# switch on: the player names the square on every frame that carries it (X-Head-Box "x,y,w,h", frame pixels), the Wall
+# hands it to its film child, and the child's ASCII cache draws that frame with its LOOP FRAME's own exposure, as a
+# region over the loop frame's cached picture (house_wall_ascii_render "EXPOSURE GIVEN", wall_ascii_cache "THE HEAD
+# RULE"). Inside her square the picture no longer breathes in brightness with the drawn face (a look change: his eye).
+# HOUSE_WALL_HEAD_REGION = 1 | 0 (0 is a kill); the live switch file <state home>/wall-head-region, while present, names
+# it (on | off; empty = on), read at most once a second. Unset and no file: OFF (the function itself). The kit ships it
+# ON in config/crissa-wall-defaults.json (the User 2026-12-01: the cached ASCII is what makes build 23 keep up): the
+# launcher sets HOUSE_WALL_HEAD_REGION=1 where nothing else is set. The player and the Wall each read it: off = no
+# header sent, no box passed, today's pictures byte for byte.
+HEAD_REGION_FILE = crissa_home.HOME / "wall-head-region"
+_HR = {"at": -1.0, "on": False}
+_HR_LOCK = threading.Lock()
+_HR_OFF = ("0", "off", "false", "no")
+
+
+def head_region_on(env=None, now=None) -> bool:
+    """Is the drawn-square region on? (see above). Re-read at most once a second."""
+    env = os.environ if env is None else env
+    raw = str(env.get("HOUSE_WALL_HEAD_REGION", "")).strip().lower()
+    if raw in _HR_OFF:
+        return False
+    now = time.monotonic() if now is None else now
+    with _HR_LOCK:
+        if now - _HR["at"] < 1.0 and _HR["at"] >= 0.0:
+            return _HR["on"]
+        _HR["at"] = now
+        try:
+            words = HEAD_REGION_FILE.read_text(encoding="utf-8").split()
+            on = not (words and words[0].lower() in _HR_OFF)
+        except OSError:
+            on = raw in ("1", "on", "true", "yes")
+        _HR["on"] = on
+        return on
+
+
+def head_box_value(box) -> str:
+    """X-Head-Box's value "x,y,w,h" (whole frame pixels) for a drawn square, '' for none."""
+    try:
+        x, y, w, h = (int(round(float(v))) for v in box)
+    except (TypeError, ValueError):
+        return ""
+    if w <= 0 or h <= 0 or x < 0 or y < 0:
+        return ""
+    return "%d,%d,%d,%d" % (x, y, w, h)
+
+
+def head_box_of(raw) -> tuple | None:
+    """X-Head-Box "x,y,w,h" (bytes or str) -> (x, y, w, h) ints, else None (a bad box is no box, never a fault)."""
+    try:
+        txt = raw.decode("ascii") if isinstance(raw, (bytes, bytearray)) else str(raw)
+        v = tuple(int(p) for p in txt.strip().split(","))
+    except (UnicodeDecodeError, ValueError, AttributeError, TypeError):
+        return None
+    if len(v) != 4 or v[2] <= 0 or v[3] <= 0 or v[0] < 0 or v[1] < 0 or max(v) > 100000:
+        return None
+    return v

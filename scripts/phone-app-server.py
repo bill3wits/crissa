@@ -103,6 +103,15 @@ PERSONA = ("You are Crissa, a warm, quick-witted assistant who lives on the user
            "Answer in one to three short spoken sentences, plain words, no lists, no markdown, no emoji.")
 
 
+def _worded(text: str) -> str:
+    """The persona in the worn agent's name and pronouns (crissa_home.agent_text); unchanged with none worn / no lib."""
+    try:
+        import crissa_home
+        return crissa_home.agent_text(text)
+    except Exception:  # noqa: BLE001
+        return text
+
+
 def pack_manifest(name: str = "") -> dict:
     p = Path(CFG["packs"]) / (name or CFG["pack"]) / "manifest.json"
     try:
@@ -391,7 +400,7 @@ def _chat(text: str, history: list, say: bool = True) -> dict:
             out = _say(got["reply"])
             out["reply"] = got["reply"]
             return out
-    msgs = [{"role": "system", "content": PERSONA}]
+    msgs = [{"role": "system", "content": _worded(PERSONA)}]
     for h in (history or [])[-8:]:
         if isinstance(h, dict) and h.get("role") in ("user", "assistant") and isinstance(h.get("content"), str):
             msgs.append({"role": h["role"], "content": h["content"][:MAX_TEXT]})

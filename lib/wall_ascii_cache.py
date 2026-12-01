@@ -72,6 +72,39 @@ VERIFY_EVERY = int(os.environ.get("HOUSE_WALL_ASCII_CACHE_VERIFY", "64") or 0)
 # close-up's mouth paint reaches 13-14 % of the glass with its jaw (pose_mouth.hide_clip_jaw), and measured under the
 # .101-like budget at 3440x1440 d2.08 such a region is 15.9 ms against 32.7 ms whole.
 REGION_MAX = 0.16
+# THE HEAD RULE (2026-11-30, the User: "use the cached frames in here too" / "just like tiles" / "just collect the loops
+# and repaint the rendered piece"; dark: HOUSE_WALL_HEAD_REGION, lib/wall_frame.head_region_on). While she speaks with
+# the drawn head, a frame is the loop frame that is playing with her drawn square pasted in (X-Head-Box). Its own
+# exposure moved with the square, so its glyphs differed from the loop frame's cached picture over 73 % of the glass and
+# it was drawn whole (17-20 of her 25 frames a second at 3440x1440 d3.15). A frame that names its square, and whose loop
+# frame's own exposure is remembered here (EXPOSURES: the (lo, hi) of every picture drawn for a clip frame without a
+# square, kept beside the pictures and never emptied by their eviction, and read back from the disk tier's entries,
+# which carry it from now on), is drawn WITH that exposure (house_wall_ascii_render "EXPOSURE GIVEN"): only the cells
+# her square reaches change (25 % of the glass measured 11-30, 28 % padded), so it is a REGION over the loop frame's
+# picture up to HEAD_REGION_MAX of the glass. Exact as ever: its check is a whole render made with the same exposure;
+# the rule is in every key (the JPEG's and the disk's), so a picture made under one rule is never handed out under the
+# other; a picture made under it is never written to the disk tier (the loop frame's own entry stays the idle one).
+# No square, or no remembered exposure: today's path, byte for byte. Dial: HOUSE_WALL_HEAD_REGION_MAX (0.35).
+try:
+    HEAD_REGION_MAX = float(os.environ.get("HOUSE_WALL_HEAD_REGION_MAX", "0.35"))
+except ValueError:
+    HEAD_REGION_MAX = 0.35
+EXPOSURES_KEEP = 65536     # remembered loop-frame exposures (a few dozen bytes each; 19 loops are ~4,900 frames)
+# STAGE 2, THE GRID ONLY INSIDE HER SQUARE (2026-11-30; house_wall_ascii_render.head_grid_splice): under the head rule,
+# when the loop frame's own picture is in memory WITH the exposure it was drawn with, the frame's glyph grid is that
+# picture's grid with only the cells her square can reach computed again (about 5 ms instead of about 9.5 at 3440x1440
+# d3.15). Exact or not at all: the splice computes a ring of cells past the reach and gives up (the full grid) when the
+# ring differs from the loop frame's; the first HEAD_GRID_SELF spliced frames of each frame (framing + face point) and
+# 1 in HEAD_GRID_CHECK_EVERY after are also drawn as the full grid and compared - a difference turns stage 2 off (only
+# it) until the Wall restarts, and says so; the cache's own VERIFY compares with a whole render from the FULL grid.
+# Kill: HOUSE_WALL_HEAD_GRID=0 (on whenever the head rule is: the Wall's HOUSE_WALL_HEAD_REGION sends the square).
+HEAD_GRID_SELF = 4
+# THE GLYPHS OF A REGION ARE LOOKED UP ONCE (2026-11-30, measured on her drawn-head regions at 3440x1440 d3.15: the region
+# draw was 13.7 ms, 5.2 of them the glyph pixels of the changed 8x8 blocks (the glow's input) and 6.4 the glyph pixels of
+# the output box, which contains those blocks). _Geo.mask is a per-pixel lookup, so the blocks' pixels are a crop of the
+# box's: one lookup, the same bytes. Every region (her mouth tiles' too). Kill: HOUSE_WALL_ASCII_MASK_ONCE=0.
+MASK_ONCE = os.environ.get("HOUSE_WALL_ASCII_MASK_ONCE", "1").strip().lower() not in ("0", "false", "no", "off")
+HEAD_GRID_CHECK_EVERY = 64
 BANDS = 12                 # the grid's row bands, for finding a remembered picture that differs in a few
 # ... bands at most. 6 since 2026-10-11 (was 3): the close-up's jaw paint spans 4-5 of the 12 bands, so its own film
 # frame was never found as a base and every speaking picture there was drawn whole. More slack only tries more
@@ -531,6 +564,11 @@ class AsciiCache:
         self.fk_now = None                          # the framing on the glass (the last picture asked for)
         self.clip_now = None                        # the clip on the glass (X-Clip's key), round 13
         self.by_clip: dict = {}                     # (framing, clip, frame) -> serial of a kept picture, round 13
+        self.expo: OrderedDict = OrderedDict()      # (framing, clip, frame) -> (lo, hi): THE HEAD RULE's exposures
+        self.expo_pic: OrderedDict = OrderedDict()  # (framing, clip, frame) -> (serial, (lo, hi)): a kept picture and
+        #                                             the exposure its grid was drawn with (stage 2's base)
+        self.head_grid_dead = ""                    # stage 2 off until restart (a full-grid check differed)
+        self.head_grid_seen: dict = {}              # frame (framing + face point) -> spliced frames checked so far
         self.zmem = zmem_enabled(self.env)          # hold pictures as zstd-1 bytes (round 17)
         self._z = _Zstd() if self.zmem else None    # this thread's (the film child's) zstd
         self._wref = weakref.ref(self) if self.zmem else None   # what a picture holds: no cycle, freed as before
@@ -853,16 +891,92 @@ class AsciiCache:
         return p
 
     def picture(self, jpeg: bytes | None, g, own: bool, t: float, hole_zoom=None, shift=None, prev: Pic | None = None,
-                mouth=None, frame=None, clip=None):
-        """_picture (below), with ZMEM's zstd bytes swapped in first and the picture handed out remembered."""
+                mouth=None, frame=None, clip=None, head=None):
+        """_picture (below), with ZMEM's zstd bytes swapped in first and the picture handed out remembered. `head`: her
+        drawn square on this frame (X-Head-Box), THE HEAD RULE above; None = today's."""
         if self.zmem:
             self._drain()
-        got = self._picture(jpeg, g, own, t, hole_zoom, shift, prev, mouth, frame, clip)
+        got = self._picture(jpeg, g, own, t, hole_zoom, shift, prev, mouth, frame, clip, head)
         self.last = got[0]
         return got
 
+    def _expo_put(self, k, expo) -> None:
+        """Remember a clip frame's exposure (THE HEAD RULE): the newest EXPOSURES_KEEP."""
+        if expo is None:
+            return
+        self.expo[k] = expo
+        self.expo.move_to_end(k)
+        while len(self.expo) > EXPOSURES_KEEP:
+            self.expo.popitem(last=False)
+
+    def _expo_pic_put(self, k, p, expo) -> None:
+        """Stage 2's base: picture p (kept) was drawn with exposure `expo` for clip frame k."""
+        if expo is None or p is None or not p.kept:
+            return
+        self.expo_pic[k] = (p.serial, expo)
+        self.expo_pic.move_to_end(k)
+        while len(self.expo_pic) > EXPOSURES_KEEP:
+            self.expo_pic.popitem(last=False)
+
+    def _head_grid_on(self) -> bool:
+        return not self.head_grid_dead and str(self.env.get("HOUSE_WALL_HEAD_GRID", "1")).strip().lower() not in (
+            "0", "false", "no", "off")
+
+    def _head_expo(self, g, clip, head, jpeg):
+        """THE HEAD RULE: (exposure this frame is drawn with or None (today's path), stage 2's base picture or None).
+        A loop frame whose exposure is not remembered but whose picture is on the disk tier is read from there first
+        (its entry carries it). A kept picture with its own exposure is preferred: its exposure is the one used."""
+        if head is None or clip is None or not jpeg:
+            return None, None
+        k = (self.fk_now, clip[0], clip[1])
+        self.n["head"] = self.n.get("head", 0) + 1
+        got = self.expo_pic.get(k)
+        if got is not None and got[0] in self.pics:
+            return got[1], self.pics[got[0]]
+        hr = self.expo.get(k)
+        if hr is None and self.disk is not None and k not in self.by_clip:
+            self.disk.framing(self.fk_now)
+            ent = self.disk.lookup(clip[0], clip[1])
+            if ent is not None:
+                self._from_disk(g, clip, ent)         # remembers the entry's exposure (and keeps it as the base)
+                got = self.expo_pic.get(k)
+                if got is not None and got[0] in self.pics:
+                    return got[1], self.pics[got[0]]
+                hr = self.expo.get(k)
+        if hr is None:
+            self.n["head_noexpo"] = self.n.get("head_noexpo", 0) + 1
+        return hr, None
+
+    def _head_grid(self, src, g, own, t, hole_zoom, shift, mouth, frame, hr, gbase, head):
+        """Stage 2: the grid from gbase's grid and the cells her square reaches, checked as HEAD_GRID_SELF says; None =
+        draw the full grid."""
+        if gbase is None or not self._head_grid_on() or src is None:
+            return None
+        if gbase.nidx != g.ROWS * g.COLS:
+            return None
+        why: list = []
+        base2d = np.frombuffer(gbase.idx, np.uint8).reshape(g.ROWS, g.COLS)
+        sp = R.head_grid_splice(src, g, frame, hr, base2d, head, why)
+        if sp is None:
+            self.n["head_grid_full"] = self.n.get("head_grid_full", 0) + 1
+            self._head_grid_why = why[0] if why else ""
+            return None
+        fk = (self.fk_now, tuple(frame) if isinstance(frame, tuple) else frame)
+        seen = self.head_grid_seen.get(fk, 0)
+        self.head_grid_seen[fk] = seen + 1
+        if seen < HEAD_GRID_SELF or (HEAD_GRID_CHECK_EVERY > 0 and seen % HEAD_GRID_CHECK_EVERY == 0):
+            full = R.ascii_idx(src, g, own, t, hole_zoom, shift, mouth=mouth, frame=frame, expo=hr).astype(np.uint8)
+            self.n["head_grid_checked"] = self.n.get("head_grid_checked", 0) + 1
+            if not np.array_equal(full, sp):
+                self.head_grid_dead = "a spliced grid differed from the full grid in %d cells" % int((full != sp).sum())
+                self.log("ascii cache: head grid: MISMATCH - %s; the grid inside her square is off until the wall "
+                         "restarts (the head rule draws the full grid)" % self.head_grid_dead)
+                return full
+        self.n["head_grid"] = self.n.get("head_grid", 0) + 1
+        return sp
+
     def _picture(self, jpeg: bytes | None, g, own: bool, t: float, hole_zoom=None, shift=None, prev: Pic | None = None,
-                 mouth=None, frame=None, clip=None):
+                 mouth=None, frame=None, clip=None, head=None):
         """(Pic, how, region) for this frame; how = bytes | grid | region | full | disk | disk-region (round 13: the
         disk tier answered the bytes, or gave the region its base). `clip`: X-Clip's (key, frame, frames, role). `prev` (the last picture handed
         out) is a base for a region; `region` is the output box when the picture is `prev` outside it, else None.
@@ -878,9 +992,12 @@ class AsciiCache:
                        tuple(frame[:2]) if isinstance(frame, tuple) else frame)
         clip = clip if (own and isinstance(clip, tuple) and len(clip) == 4) else None
         self.clip_now = clip[0] if clip else None
+        # THE HEAD RULE (above): hr = the loop frame's exposure this frame is drawn with, hk its mark in every key
+        hr, gbase = self._head_expo(g, clip, head, jpeg) if head is not None else (None, None)
+        hk = (("head",) + R.expo_key(hr),) if hr is not None else ()
         jk = None
         if jpeg:
-            jk = ((g.W, g.H, g.density, bool(own), hole_zoom, shift_k, mouth_k, frame),
+            jk = ((g.W, g.H, g.density, bool(own), hole_zoom, shift_k, mouth_k, frame) + hk,
                   hashlib.blake2b(jpeg, digest_size=16).digest())
             got = self.by_jpeg.get(jk)
             if got is not None and got[0] == jpeg:
@@ -889,7 +1006,7 @@ class AsciiCache:
                     self.by_jpeg.move_to_end(jk)
                     self.n["bytes"] += 1
                     return self._checked(self._touch(p), "bytes", jpeg, g, own, t, hole_zoom, shift, mouth,
-                                         frame) + (None,)
+                                         frame, expo=hr) + (None,)
         # THE DISK TIER (round 13): this clip frame's picture, if one was drawn before in this framing - the same
         # bytes (her idle loop's every lap after a restart) or, for a speaking frame, its own idle picture as a base
         disk_ent = disk_base = None
@@ -900,7 +1017,7 @@ class AsciiCache:
             s_ = self.by_clip.get((self.fk_now, clip[0], clip[1]))
             mem_base = self.pics.get(s_) if s_ is not None else None
         if self.disk is not None and clip is not None and jk is not None:
-            ekey = hashlib.blake2b(jk[1] + repr((mouth_k, frame)).encode(), digest_size=12).hexdigest()
+            ekey = hashlib.blake2b(jk[1] + repr((mouth_k, frame) + hk).encode(), digest_size=12).hexdigest()
             self.disk.framing(self.fk_now)
             disk_ent = self.disk.lookup(clip[0], clip[1])
             if disk_ent is not None and mem_base is None:
@@ -911,25 +1028,43 @@ class AsciiCache:
                     self.n["disk"] += 1
                     self.disk.n["hits"] += 1
                     return self._checked(self._touch(q), "disk", jpeg, g, own, t, hole_zoom, shift, mouth,
-                                         frame) + (None,)
+                                         frame, expo=hr) + (None,)
                 disk_base = q
                 # round 45: an entry drawn about another face point (a live picture drawn in the half second the Wall
                 # still held the previous clip's point, and stored over the build's) is replaced like a pre-fill's
-                swap = (bool(self._disk_prefill) or self._other_point(frame)) and self._replace_on()
+                # (never by a picture made under the head rule: the loop frame's entry stays its idle picture)
+                swap = (bool(self._disk_prefill) or self._other_point(frame)) and self._replace_on() and not hk
         src = R._open(jpeg) if jpeg else None
         glow = bool(own or src is not None)
         gk = (g.W, g.H, g.density, glow)
-        idx2d = R.ascii_idx(src, g, own, t, hole_zoom, shift, mouth=mouth, frame=frame).astype(np.uint8)
+        # the exposure a clip frame without a drawn square is drawn with, remembered for THE HEAD RULE (reads only)
+        used = [] if (hr is None and head is None and clip is not None and src is not None) else None
+        idx2d = self._head_grid(src, g, own, t, hole_zoom, shift, mouth, frame, hr, gbase, head) if hr is not None \
+            else None
+        if idx2d is not None:
+            pass                                    # stage 2: the loop frame's grid with her square drawn again
+        elif hr is None and used is None:
+            idx2d = R.ascii_idx(src, g, own, t, hole_zoom, shift, mouth=mouth, frame=frame).astype(np.uint8)
+        else:
+            idx2d = R.ascii_idx(src, g, own, t, hole_zoom, shift, mouth=mouth, frame=frame, expo=hr,
+                                expo_out=used).astype(np.uint8)
+        expo_now = used[0] if used else None
+        if expo_now is not None:
+            self._expo_put((self.fk_now, clip[0], clip[1]), expo_now)
         idx = idx2d.tobytes()
         s = self.by_idx.get((gk, hashlib.blake2b(idx, digest_size=16).digest()))
         p = self.pics.get(s) if s is not None else None
         if p is not None and p.idx == idx:
             self.n["grid"] += 1
+            if expo_now is not None:
+                self._expo_pic_put((self.fk_now, clip[0], clip[1]), p, expo_now)
             self._remember_jpeg(jk, jpeg, p)
-            return self._checked(self._touch(p), "grid", jpeg, g, own, t, hole_zoom, shift, mouth, frame) + (None,)
+            return self._checked(self._touch(p), "grid", jpeg, g, own, t, hole_zoom, shift, mouth, frame,
+                                 expo=hr) + (None,)
         geo = self._geo(g)
         if glow and geo.region_ok:
-            got = self._region(gk, idx2d, idx, geo, g, prev, extra=disk_base or mem_base)
+            got = self._region(gk, idx2d, idx, geo, g, prev, extra=gbase or disk_base or mem_base,
+                               limit=HEAD_REGION_MAX if hr is not None else None)
             if got is not None:
                 q, base, box = got
                 via_disk = base is disk_base and disk_base is not None
@@ -937,17 +1072,19 @@ class AsciiCache:
                 if via_disk:
                     self.disk.n["bases"] += 1
                 q.clip = (clip[0], clip[1], clip[3]) if clip else None
+                if hr is not None:
+                    self.n["head_region"] = self.n.get("head_region", 0) + 1
                 if swap and q.small is not None:  # the live picture takes the pre-fill's place on disk (round 32)
                     self.disk.store(clip[0], clip[1], ekey, g.W, g.H, g.ROWS, g.COLS, idx, q.small.size,
                                     q.small.tobytes(), jpeg, mouth_k, q.px, wframe=frame, role=clip[3],
-                                    density=g.density, replace=True)
+                                    density=g.density, replace=True, expo=R.expo_pack(expo_now))
                 # round 40 N16: which base the region was laid over, named in a MISMATCH line (.101 round 38's cause
                 # is not found; the next one says where its base came from)
                 self._rbase = "%s base, box %s, cells changed over serial %s" % (
                     ("disk pre-fill" if self._disk_prefill else "disk") if via_disk else
                     ("clip-frame" if base is mem_base else ("previous" if base is prev else "band")),
                     tuple(box[:4]) if box is not None else None, base.serial)
-                q, how = self._checked(q, "region", jpeg, g, own, t, hole_zoom, shift, mouth, frame)
+                q, how = self._checked(q, "region", jpeg, g, own, t, hole_zoom, shift, mouth, frame, expo=hr)
                 self._rbase = ""
                 if via_disk and how == "region":
                     how = "disk-region"
@@ -956,7 +1093,9 @@ class AsciiCache:
         # whole: the fresh render's own stages
         if fresh_why_on(self.env):
             fresh_why(self.log, clip, self._why_whole(jpeg, clip, disk_ent, disk_base, mem_base, mouth_k, frame, glow,
-                                                     geo), self.env)
+                                                     geo) + ("; drawn square, its loop frame's exposure" if hk else
+                                                             ("; drawn square, no exposure remembered for its loop "
+                                                              "frame" if head is not None else "")), self.env)
         mask = R.mask_from_idx(idx2d, g)
         small = None
         if glow:
@@ -966,16 +1105,20 @@ class AsciiCache:
         p = self._new(gk, idx, cov, small, g.ROWS)
         p.clip = (clip[0], clip[1], clip[3]) if clip else None
         self._keep(p)
+        if expo_now is not None:
+            self._expo_pic_put((self.fk_now, clip[0], clip[1]), p, expo_now)
+        if hk and mem_base is not None and mem_base.kept:
+            self.by_clip[(self.fk_now, clip[0], clip[1])] = mem_base.serial   # the loop frame's base stays its own
         self._remember_jpeg(jk, jpeg, p)
         self.n["full"] += 1
         # ZMEM: a kept picture is packed off the film path - by the disk writer when it stores this one (it packs it
         # anyway and hands the bytes back), else by the squeeze thread
         hook = self._writer_done(p) if (self.zmem and p.kept and self._writer_packs()) else None
         stored = False
-        if ekey is not None and (disk_ent is None or swap) and small is not None:
+        if ekey is not None and (disk_ent is None or swap) and small is not None and not hk:
             stored = self.disk.store(clip[0], clip[1], ekey, g.W, g.H, g.ROWS, g.COLS, idx, small.size,
                                      small.tobytes(), jpeg, mouth_k, p.px, wframe=frame, role=clip[3],
-                                     density=g.density, done=hook, replace=swap)
+                                     density=g.density, done=hook, replace=swap, expo=R.expo_pack(expo_now))
         if self.zmem and p.kept and not (stored and hook is not None):
             self._squeeze_later(p)
         return p, "full", None
@@ -1046,6 +1189,9 @@ class AsciiCache:
             return None
         self._disk_prefill = bool(hd.get("prefill"))
         self._disk_hdr = (hd.get("frame"), hd.get("mouth"), got.get("jpeg"))   # round 45: what a key miss differs in
+        expo_hd = R.expo_unpack(hd.get("expo")) if "expo" in hd else None   # THE HEAD RULE (entries from 11-30 on)
+        if expo_hd is not None:
+            self._expo_put((self.fk_now, clip[0], clip[1]), expo_hd)
         small = Image.frombytes("L", tuple(hd["small"]), got["small"])
         q = self._new((g.W, g.H, g.density, True), got["idx"], (got["px"], (g.W, g.H)), small, g.ROWS)
         q.clip = (clip[0], clip[1], clip[3])
@@ -1053,6 +1199,8 @@ class AsciiCache:
             q.z = got["zpx"]                        # held as the file's own zstd bytes: nothing to pack
             q.nbytes += len(q.z) - len(q._raw)
         self._keep(q)
+        if expo_hd is not None:
+            self._expo_pic_put((self.fk_now, clip[0], clip[1]), q, expo_hd)
         if self.zmem and q.kept:
             if q.z is not None:
                 self._raw_add(q)                    # about to be drawn, or a mouth step's base: keep it unpacked
@@ -1127,7 +1275,8 @@ class AsciiCache:
                 out.append(self.pics[s])
         return out
 
-    def _region(self, gk, idx2d, idx: bytes, geo: _Geo, g, prev: Pic | None, extra: Pic | None = None):
+    def _region(self, gk, idx2d, idx: bytes, geo: _Geo, g, prev: Pic | None, extra: Pic | None = None, limit=None):
+        limit = REGION_MAX if limit is None else float(limit)
         best = None
         tried, least = 0, None
         self._region_why = ""
@@ -1145,12 +1294,12 @@ class AsciiCache:
             area = (box[2] - box[0]) * (box[3] - box[1])
             tried += 1
             least = area if least is None else min(least, area)
-            if area <= REGION_MAX * geo.W * geo.H and (best is None or area < best[0]):
+            if area <= limit * geo.W * geo.H and (best is None or area < best[0]):
                 best = (area, base, box)
         if best is None:
             self._region_why = ("no base picture to lay a region over" if not tried else
                                 "the change is %.2f of the glass (a region is at most %.2f)"
-                                % (least / float(geo.W * geo.H), REGION_MAX))
+                                % (least / float(geo.W * geo.H), limit))
             return None
         _, base, box = best
         cov, small = self._draw_region(geo, g, idx2d, base, box)
@@ -1181,8 +1330,14 @@ class AsciiCache:
         q = R.GLOW_Q
         ox0, oy0, ox1, oy1, sx0, sy0, sx1, sy1 = box
         SWs, SHs = geo.W // q, geo.H // q
+        once = MASK_ONCE and ox0 <= sx0 * q and oy0 <= sy0 * q and sx1 * q <= ox1 and sy1 * q <= oy1
+        boxmask = geo.mask(idx2d, ox0, ox1, oy0, oy1) if once else None
         # the glow's input: base's, with the changed 8x8 blocks boxed again from the new glyphs
-        blocks = Image.fromarray(np.ascontiguousarray(geo.mask(idx2d, sx0 * q, sx1 * q, sy0 * q, sy1 * q)), "L")
+        if once:
+            blocks = Image.fromarray(np.ascontiguousarray(
+                boxmask[sy0 * q - oy0:sy1 * q - oy0, sx0 * q - ox0:sx1 * q - ox0]), "L")
+        else:
+            blocks = Image.fromarray(np.ascontiguousarray(geo.mask(idx2d, sx0 * q, sx1 * q, sy0 * q, sy1 * q)), "L")
         small = base.small.copy()
         small.paste(_box_down(blocks, sx1 - sx0, sy1 - sy0), (sx0, sy0))
         # the glow over the box: blur a crop wide enough that its edges do not reach what is used, upsample a crop
@@ -1198,7 +1353,7 @@ class AsciiCache:
         # fails the self-check below and turns regions off
         up = R.glow_up(lit, ((gx1 - gx0) * q, (gy1 - gy0) * q))
         glow = up.crop((ox0 - gx0 * q, oy0 - gy0 * q, ox1 - gx0 * q, oy1 - gy0 * q))
-        mask = Image.fromarray(np.ascontiguousarray(geo.mask(idx2d, ox0, ox1, oy0, oy1)), "L")
+        mask = Image.fromarray(np.ascontiguousarray(boxmask if once else geo.mask(idx2d, ox0, ox1, oy0, oy1)), "L")
         part = ImageChops.multiply(ImageChops.screen(mask, glow), geo.vinv.crop((ox0, oy0, ox1, oy1)))
         # straight into the new picture's bytes: one copy of base, the box's rows laid in (round 12: the old
         # copy + paste + tobytes was three passes over the whole picture; the bytes are the same)
@@ -1254,19 +1409,27 @@ class AsciiCache:
             yield None
         yield True
 
-    def _checked(self, p: Pic, how: str, jpeg, g, own, t, hole_zoom, shift, mouth=None, frame=None):
-        """1 in VERIFY_EVERY answers (and a geometry's first 4 regions) against the fresh render; a mismatch turns
-        the cache off until restart."""
+    def _checked(self, p: Pic, how: str, jpeg, g, own, t, hole_zoom, shift, mouth=None, frame=None, expo=None):
+        """1 in VERIFY_EVERY answers (and a geometry's first 4 regions, and the first 4 head-rule regions) against the
+        fresh render - made with the same exposure (`expo`, THE HEAD RULE; None = today's); a mismatch turns the cache
+        off until restart."""
         if VERIFY_EVERY <= 0:
             return p, how
         geo = self.geos.get((g.W, g.H, g.density))
         first = how == "region" and geo is not None and geo.verified < 4
+        head_first = expo is not None and how == "region" and self.n.get("head_verified", 0) < 4
         self.verify_n += 1
-        if not first and self.verify_n % VERIFY_EVERY:
+        if not first and not head_first and self.verify_n % VERIFY_EVERY:
             return p, how
         if geo is not None and how == "region":
             geo.verified += 1
-        want = R.coverage_fresh(R._open(jpeg) if jpeg else None, g, own, t, hole_zoom, shift, mouth=mouth, frame=frame)
+        if expo is not None:
+            self.n["head_verified"] = self.n.get("head_verified", 0) + 1
+            want = R.coverage_fresh(R._open(jpeg) if jpeg else None, g, own, t, hole_zoom, shift, mouth=mouth,
+                                    frame=frame, expo=expo)
+        else:
+            want = R.coverage_fresh(R._open(jpeg) if jpeg else None, g, own, t, hole_zoom, shift, mouth=mouth,
+                                    frame=frame)
         self.n["verified"] += 1
         if want.tobytes() != p.px:
             self.dead = "a %s answer differed from the fresh render at %dx%d" % (how, g.W, g.H)

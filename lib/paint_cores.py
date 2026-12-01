@@ -19,6 +19,16 @@ How many: HOUSE_PAINT_CORES = auto (default in a pack) | 0/off (default on the h
 player's, the Wall's), one from 6 (the player's; the Wall stays on the
 rest), none below 6. The reserved cores are the highest-numbered ones (the second cache group on a two-group chip).
 
+ONE MACHINE, MANY CONDUCTORS (crissa-77, 2026-11-13: his Composer bench "stalls on every run down to 20 or so mps";
+RESULTS-20261113-bench-stall): `plan` was written for one conductor per machine, so EVERY conductor pinned its paint to the same
+highest core - his bench, the Wall, the house bench and two scratch benches shared CPUs 14,30 at ~90 % busy while the machine sat
+40 % idle. Now each paint lane CLAIMS its physical core machine-wide (an flock on <claim dir>/core-<cpu>.lock, held for the life of
+the process, so a dead conductor frees its core by itself): the Wall (any role but "bench") takes the reserved cores as before, or
+the next free one below; a BENCH (HOUSE_CONDUCTOR_ROLE=bench) never takes the reserved cores (they are the Wall's, whoever starts
+first) and claims the highest free core below them for its player lane, else none (its paint then runs on the rest, unpinned). One
+conductor on a machine (a pack) gets exactly what it got before. Claim dir: HOUSE_PAINT_CORES_CLAIM_DIR, else $XDG_RUNTIME_DIR/
+paint-cores, else /tmp/paint-cores-<uid>. Kill HOUSE_PAINT_CORES_CLAIM=0 (every conductor takes the same reserved cores, as before).
+
 macOS cannot pin a thread (an affinity tag is a hint Apple Silicon ignores): the same calls set the paint threads'
 QoS to user-interactive, which keeps them on the performance cores; nothing else changes there.
 """
@@ -31,6 +41,71 @@ from pathlib import Path
 PAINT_LANES = ("player", "wall")
 _SYS = Path("/sys/devices/system/cpu")
 _DONE: dict = {}
+_CLAIMS: dict = {}        # (claim dir, first cpu of a physical core) -> the open file holding its lock, for the life of the process
+_PLANS: dict = {}         # one plan per (mode, role, cores, dir): a claim is made once and kept
+
+
+def claim_on(env=None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get("HOUSE_PAINT_CORES_CLAIM", "1")).strip().lower() not in ("0", "off", "false", "no")
+
+
+def claim_dir(env=None) -> Path:
+    e = os.environ if env is None else env
+    got = str(e.get("HOUSE_PAINT_CORES_CLAIM_DIR", "")).strip()
+    if got:
+        return Path(got).expanduser()
+    run = str(e.get("XDG_RUNTIME_DIR", "")).strip()
+    return Path(run) / "paint-cores" if run else Path("/tmp") / ("paint-cores-%d" % os.getuid())
+
+
+def _claim(d: Path, core) -> bool:
+    """Take the machine-wide lock of one physical core (non-blocking). True = ours (now or already)."""
+    k = (str(d), min(core))
+    if k in _CLAIMS:
+        return True
+    try:
+        import fcntl
+        d.mkdir(parents=True, exist_ok=True)
+        f = open(d / ("core-%d.lock" % min(core)), "a+")
+        try:
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            f.close()
+            return False
+        f.seek(0)
+        f.truncate()
+        f.write("%d %s\n" % (os.getpid(), " ".join(str(c) for c in sorted(core))))
+        f.flush()
+        _CLAIMS[k] = f
+        return True
+    except Exception:  # noqa: BLE001 - no lock to take (no fcntl, no dir): behave as one conductor per machine
+        return True
+
+
+def _claimed_plan(cores: list, k: int, role: str, d: Path) -> dict | None:
+    """The claim version of plan's core choice: (player, wall) cores, each a physical core this process now holds."""
+    every = set().union(*map(set, cores))
+    reserved = cores[-k:]
+    if role == "bench":
+        player = next((c for c in reversed(cores[:-k]) if _claim(d, c)), None)
+        if player is None:
+            return None
+        player, wall = set(player), None
+    else:
+        want_p = cores[-k]
+        want_w = cores[-1] if k >= 2 else None
+        pool = [c for c in reversed(cores) if c not in (want_p, want_w)]
+        player = want_p if _claim(d, want_p) else next((c for c in pool if _claim(d, c)), None)
+        if player is None:
+            return None
+        wall = None
+        if want_w is not None:
+            wall = want_w if _claim(d, want_w) else next((c for c in pool if c != player and _claim(d, c)), None)
+        player, wall = set(player), (set(wall) if wall else None)
+    rest = every - player - (wall or set())
+    return {"player": player, "wall": wall, "rest": rest, "reserved": len(reserved) if role != "bench" else 1,
+            "claim": {"dir": str(d), "role": role}}
 
 
 def mode(env=None) -> str:
@@ -87,6 +162,7 @@ def plan(env=None, cores: list | None = None) -> dict | None:
         return None
     if sys.platform == "darwin" and cores is None:
         return {"qos": True}
+    real = cores is None
     cores = physical_cores() if cores is None else [tuple(c) for c in cores]
     n = len(cores)
     if m == "auto":
@@ -95,6 +171,17 @@ def plan(env=None, cores: list | None = None) -> dict | None:
         k = int(m) if n >= int(m) + 2 else 0
     if k <= 0:
         return None
+    e = os.environ if env is None else env
+    # a claim is made on the machine's own topology, or on given cores only with an explicit claim dir (a test's)
+    if claim_on(env) and len(cores) > k and (real or str(e.get("HOUSE_PAINT_CORES_CLAIM_DIR", "")).strip()):
+        role = "bench" if str(e.get("HOUSE_CONDUCTOR_ROLE", "")).strip().lower() == "bench" else "wall"
+        d = claim_dir(env)
+        mk = (m, role, tuple(tuple(c) for c in cores), str(d))
+        if mk not in _PLANS:
+            _PLANS[mk] = _claimed_plan(cores, k, role, d)
+        got = _PLANS[mk]
+        return None if got is None else dict(got, player=set(got["player"]), rest=set(got["rest"]),
+                                              wall=set(got["wall"]) if got["wall"] else None)
     every = set().union(*map(set, cores))
     player = set(cores[-k])
     wall = set(cores[-1]) if k >= 2 else None
@@ -173,7 +260,12 @@ def state(env=None) -> dict:
         return {"mode": mode(env), "on": True, "qos": True}
     out = {"mode": mode(env), "on": True, "reserved": p["reserved"], "player": sorted(p["player"]),
            "wall": sorted(p["wall"]) if p["wall"] else None, "rest": len(p["rest"])}
-    if not p["wall"]:
+    if p.get("claim"):
+        out["claim"] = dict(p["claim"])
+    if not p["wall"] and (p.get("claim") or {}).get("role") == "bench":
+        out["wall_on"] = "none"
+        out["wall_why"] = "a bench has no wall lane; its player claimed a core below the Wall's reserved ones"
+    elif not p["wall"]:
         # round 20 (.101 round 19 read `wall None` as a miss): by design below 8 physical cores (12 before round 23)
         out["wall_on"] = "rest"
         out["wall_why"] = "one core is reserved below 8 physical cores, and it is the player's paint"

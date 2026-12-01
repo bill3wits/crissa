@@ -37,8 +37,10 @@ A leftover closed rest in the same gap was the open/closed pump.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
+from pathlib import Path
 
 from mouth_viseme import (
     REST,
@@ -372,6 +374,39 @@ def hops_scheduled(word_visemes, audio, sr, hop_ms: float = 20,
     return [class_index(c) for c in names]
 
 
+# PHONE SHARES (the User 2026-10-30, via crissa-6a: "if the script spells sounds phonetically, then the tuner tunes
+# it"): HOUSE_MOUTH_PHONE_SHARES names a learned file (phone-shares/1: a weight per v2 class, a multiplier per place in
+# the word) and each word's phones split its span by those weights instead of evenly. Unset (the default) = the even
+# split, unchanged. A file that does not read is the even split too. Measured leave-one-film-out on 53 takes: 69.9 % ->
+# 70.6 % of frames on the aligner's class (store robust/phone-share-20261030/RESULTS.md); this is the tuner's A/B arm.
+_SHARES: dict = {}
+
+
+def phone_shares() -> dict | None:
+    p = os.environ.get("HOUSE_MOUTH_PHONE_SHARES", "").strip()
+    if not p:
+        return None
+    if p not in _SHARES:
+        try:
+            d = json.loads(Path(p).read_text(encoding="utf-8"))
+            _SHARES[p] = {"weights": dict(d["weights"]), "position": dict(d.get("position") or {})}
+        except (OSError, ValueError, KeyError, TypeError):
+            _SHARES[p] = None
+    return _SHARES[p]
+
+
+def share_cuts(vis, shares: dict) -> list[float]:
+    """the word's phones' cumulative ends as fractions of the word: weight of the class x the place multiplier"""
+    k = len(vis)
+    place = lambda j: "only" if k == 1 else "first" if j == 0 else "last" if j == k - 1 else "mid"  # noqa: E731
+    w = [float(shares["weights"].get(str(c), 1.0)) * float(shares["position"].get(place(j), 1.0)) for j, c in enumerate(vis)]
+    tot, acc, out = sum(w) or 1.0, 0.0, []
+    for x in w:
+        acc += x
+        out.append(acc / tot)
+    return out
+
+
 def hops_phoned(word_visemes, audio, sr, hop_ms: float = 20, word_spans=None, text: str | None = None,
                 span_hop_ms: float | None = None) -> list[int] | None:
     """THE PHONE SHEET (round 40, HOUSE_MOUTH_PHONES=1): each word's phones (mouth_viseme's whole-line espeak
@@ -405,9 +440,40 @@ def hops_phoned(word_visemes, audio, sr, hop_ms: float = 20, word_spans=None, te
         h0 = lambda t: first + (t - a0) / span_len * (last - first)   # noqa: E731
     bounds = [(int(round(h0(s))), int(round(h0(e)))) for s, e in zip(starts, ends)]
     seq = [TIMED_REST] * n
-    for (s, e), vis in zip(bounds, word_visemes):
+    shares = phone_shares()
+    # TH STANDS OUTSIDE THE VOICE (the User 2026-11-12: "all Th phonemes are left heavy. The setup swallows the sound everytime"; "a blind choice one
+    # frame before hit will work everytime"; "peharps the Th sound is not detected like the rest as it is high pitch with zero under it"): the aligner's
+    # word span starts where the VOICE starts, so a word's first TH took the first share of the vowel's own sound (measured 11-12 on talk-fvth-up:
+    # think 297-306, first voiced frame 297, TH painted 296-298). A word that starts with TH gives the TH the one film frame before its span (taken from
+    # the silence in front, never from the word before) and splits the span among its other sounds; a word that ends in TH ("both") gives it the
+    # frame after. No silence there: the word is split as before. Kill HOUSE_MOUTH_TH_OUTSIDE=0.
+    th_out = os.environ.get("HOUSE_MOUTH_TH_OUTSIDE", "1").strip().lower() not in ("0", "false", "off", "no")
+    th_hops = 2
+    spans = [(max(0, s0), min(n, max(e0, s0 + 1))) for s0, e0 in bounds]
+    for wi, ((s, e), vis) in enumerate(zip(bounds, word_visemes)):
         s, e = max(0, s), min(n, max(e, s + 1))
+        vis = list(vis)
+        if th_out and len(vis) > 1 and vis[0] == "TH":
+            prev_e = spans[wi - 1][1] if wi > 0 else 0
+            a = max(prev_e, s - th_hops)
+            if a < s and all(seq[h] == TIMED_REST for h in range(a, s)):
+                for h in range(a, s):
+                    seq[h] = "TH"
+                vis = vis[1:]
+        if th_out and len(vis) > 1 and vis[-1] == "TH":
+            next_s = spans[wi + 1][0] if wi + 1 < len(spans) else n
+            b = min(next_s, e + th_hops, n)
+            if b > e:
+                for h in range(e, b):
+                    seq[h] = "TH"
+                vis = vis[:-1]
         k = len(vis)
+        if shares:
+            cut = share_cuts(vis, shares)
+            for idx in range(e - s):
+                x = (idx + 0.5) / (e - s)
+                seq[s + idx] = vis[next((j for j, c in enumerate(cut) if x < c), k - 1)]
+            continue
         for idx in range(e - s):
             seq[s + idx] = vis[min(k - 1, idx * k // (e - s))]
     seq = edge_pad(seq, bounds, SENT_PAD, WORD_PAD, SENT_GAP)

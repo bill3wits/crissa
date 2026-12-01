@@ -370,6 +370,7 @@ def speak_announcer(text: str) -> bool:
     text = " ".join((text or "").split())
     if not text:
         return False
+    print(f"  announcer says: {text}", flush=True)       # 2026-11-12: what she said is read from the log, never inferred
     if text_only():
         print(f"  (text only, not spoken) {text}", flush=True)
         return True
@@ -417,8 +418,35 @@ def speak_announcer(text: str) -> bool:
                     os.unlink(f)
                 except OSError:
                     pass
+    except ModuleNotFoundError as e:
+        # A KIT HAS NO HOUSE ANNOUNCER (2026-11-12, his 08:46 redo: "Register needs User auth first" was never said):
+        # lib/house_announce is house-only, so every refusal in a kit was silent. Its own announcer says it instead
+        # (speak(): the site's voice, Pocket in a kit). Only the module's own absence falls back. Kill
+        # CRISSA_ANNOUNCER_KIT_FALLBACK=0 (silent, as before).
+        if getattr(e, "name", "") == "house_announce" and announcer_kit_fallback_on():
+            return _kit_announcer(text)
+        print(f"  announcer failed: {e!r}", flush=True)
+        return False
     except Exception as e:
         print(f"  announcer failed: {e!r}", flush=True)
+        return False
+
+
+def announcer_kit_fallback_on(env: dict | None = None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_ANNOUNCER_KIT_FALLBACK", "1")).strip().lower() not in ("0", "off", "false", "no")
+
+
+def _kit_announcer(text: str) -> bool:
+    """The kit's own announcer for a line the house announcer would have said: speak() with this machine's site."""
+    try:
+        from .site import load_site
+
+        speak(load_site(), text, also_print=False)
+        print("  announcer (kit voice): said", flush=True)
+        return True
+    except Exception as e:  # noqa: BLE001
+        print(f"  announcer (kit voice) failed: {e!r}", flush=True)
         return False
 
 

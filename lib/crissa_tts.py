@@ -217,10 +217,26 @@ SAY_MEN = ("Daniel", "Alex", "Fred", "Tom", "Oliver", "Aaron", "Arthur", "Gordon
            "Juan", "Luca", "Xander", "Yuri", "Maged")
 
 
+def _worn_front_desk(speaker: str):
+    """The worn non-Crissa agent's record when `speaker` is the front-desk key (crissa / crissa), else None. The agent record is
+    dark (CRISSA_AGENT_RECORD): none worn = None = today's plan, byte for byte."""
+    try:
+        import crissa_agent_record as ar
+        import crissa_home
+        if ar.is_front_desk(speaker):
+            return crissa_home._worn_agent()
+    except Exception:  # noqa: BLE001  a record that cannot be read is Crissa
+        pass
+    return None
+
+
 def she_voice(engine: str, speaker: str, voice: str) -> str:
     """`voice` for this face on `engine`, unless the face is a woman's (SHE_FACES) and `voice` is a man's: then her own
     voice on that engine (SHE_DEFAULT), with a line in the log. Anyone else's voice is returned as it is."""
     who = "crissa" if speaker == "default" else speaker
+    worn = _worn_front_desk(speaker)
+    if worn is not None and (worn.get("voice") or {}).get("sex") == "m":
+        return voice                       # the worn agent is a man: the SHE_FACES rule (a woman's voice for her face) does not apply to him
     if speaker not in SHE_FACES or not voice:
         return voice
     man = ((engine == "kokoro" and len(voice) > 1 and voice[1].lower() == "m")
@@ -235,6 +251,16 @@ def she_voice(engine: str, speaker: str, voice: str) -> str:
 
 
 def face_default(engine: str, speaker: str) -> str:
+    worn = _worn_front_desk(speaker)
+    if worn is not None:
+        import crissa_agent_record as ar
+        got = ar.engine_voice(worn, engine)
+        if got:
+            return got
+    return _face_default_plan(engine, speaker)
+
+
+def _face_default_plan(engine: str, speaker: str) -> str:
     """A face's voice on an engine from the tier table: settings.voices for the engine; for the announcer on Pocket,
     the stand-in for the Audio8 voice (announcer.pocket: anna -> anna); on Kokoro and say, announcer.kokoro / .say."""
     tab = _tiers_table()
@@ -363,7 +389,17 @@ def with_installed(seq: list[str], main: str = "", env: dict | None = None, inst
 
 def face_voice(speaker: str, engine: str) -> str:
     """The face's own voice for an engine, from avatars/<face>/manifest.json `tts` (card t_1169441e). ''
-    when the face or the key is absent; never raises (a line never fails on a manifest)."""
+    when the face or the key is absent; never raises (a line never fails on a manifest). The worn agent's own voice for this
+    engine (crissa_agent_record) comes first for the front-desk key."""
+    worn = _worn_front_desk(speaker)
+    if worn is not None:
+        try:
+            import crissa_agent_record as ar
+            got = ar.engine_voice(worn, engine)
+            if got:
+                return got
+        except Exception:  # noqa: BLE001
+            pass
     try:
         import avatar
         block = avatar.load(speaker).get("tts") or {}
@@ -401,6 +437,9 @@ def config(env: dict | None = None, home: Path | None = None, demand: bool = Fal
         # a pack that named a streamed voice: its own module server (or the url it named); the chain behind it
         rec = _tier_record(home) or {}
         cfg.update(engine=engine, url=str(cfg.get("url") or stream_url(engine, e)))
+        if engine == "pocket" and block.get("set_by") == "mouth-tier" and "backup" not in cfg:
+            cfg["backup"] = beside_drawn_backup(rec)
+            cfg["beside_drawn_head"] = True
         cfg.setdefault("backup", _backup_of(engine, rec))
         if engine != "pocket":
             cfg.setdefault("announcer", "pocket")     # Init's announcer voice; Kokoro speaks only when named
@@ -427,6 +466,28 @@ def config(env: dict | None = None, home: Path | None = None, demand: bool = Fal
         return {}
     cfg["engine"] = engine
     return cfg
+
+
+# THE VOICE BESIDE THE DRAWN HEAD (84's ruling 2026-11-28; lib/crissa_mouth_tiers.voice_beside names Pocket in agent.json,
+# marked "set_by": "mouth-tier"): when Pocket does not answer, the voices on the PROCESSOR stand in first, the graphics
+# card's voices only after them (a card voice beside the drawn head is the starvation the rule removes). Each stand-in is
+# said on screen and in the log as every stand-in is (cfg "passed", voice-state.json).
+CARD_VOICES = ("turbo", "multilingual", "turbo_mlx")
+
+
+def beside_drawn_backup(rec: dict) -> list[str]:
+    """Pocket's backups beside the drawn head: the rest of the tier chain, processor voices first, card voices last."""
+    chain = [c for c in (rec.get("chain") or []) if c in ENGINES and c != "pocket"]
+    if not chain:
+        try:
+            import crissa_voice_tiers
+            chain = [b for b in (crissa_voice_tiers.table()["tiers"].get("pocket") or {}).get("backup") or []
+                     if b in ENGINES and b != "pocket"]
+        except Exception:  # noqa: BLE001
+            chain = []
+    cpu = [c for c in chain if c not in CARD_VOICES]
+    card = [c for c in chain if c in CARD_VOICES]
+    return with_installed(cpu, "pocket") + card
 
 
 def _backup_of(main: str, rec: dict) -> list[str]:

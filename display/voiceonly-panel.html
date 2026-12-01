@@ -161,6 +161,18 @@ body{
   color:var(--lamp-g);
   transition:color .18s linear;
 }
+/* THE ATTENTION LAMP (2026-11-09, the kit panel's panel-attention-20261109, the 10-28 two-pages rule): one word, at most
+   three names that open their journal, then what is quiet. This page's rows carry no unit-file facts, so its rule is
+   systemd's own word: failed, a lane down, a restart loop; parked and between-runs are quiet. Kill: ?attention=0 or
+   window.HOUSE_PANEL_ATTENTION=false (the old down/warn count). */
+.master-asks{display:flex; flex-direction:column; gap:.1rem; margin-top:.55rem}
+.master-asks:empty{display:none}
+.ask-line{display:grid; grid-template-columns:minmax(0,max-content) minmax(0,1fr); gap:.7rem; align-items:baseline; text-align:left;
+  background:none; border:0; padding:.12rem .3rem .12rem 0; color:var(--ink); font-family:var(--readout); font-size:.86rem;
+  cursor:pointer; min-width:0}
+.ask-line:hover .nm,.ask-line:focus-visible .nm{text-decoration:underline; text-underline-offset:.2em}
+.ask-line .nm{white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.ask-line .why{color:var(--silk-2); font-size:.74rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
 .master-sub{
   font-family:var(--readout); font-size:.78rem; letter-spacing:.02em;
   color:var(--silk-2); margin-top:.5rem;
@@ -842,6 +854,36 @@ body.chrome #rail{transform:translate(-50%,0)}
   border-radius:2px;cursor:pointer}
 .sec-row .sec-key.on{border-color:var(--sage, #6a9a72)}
 .sec-row .sec-note{opacity:.7}
+/* ── THE DRILL-DOWN (2026-11-09, the kit panel's panel-attention-20261109): the areas of config/crissa-panel.json
+   (copied below as HOUSE_AREAS, pinned by tests/test_panel_house_look_20261028.py), one open at a time, asking first,
+   quiet folded; the tape slides in as a drawer while the house is not in Render (in Render the tape is the studio's).
+   Show Krew is this browser's own here (the feed keeps no panel settings). Kill: ?drill=0 or window.HOUSE_PANEL_DRILL=false. */
+#areaBar{display:flex; flex-wrap:wrap; gap:.45rem .5rem; align-items:center; margin:0 0 .9rem}
+#areaBar[hidden]{display:none}
+#areaChips{display:flex; flex-wrap:wrap; gap:.45rem; flex:1 1 auto; min-width:0}
+.chip{font-family:var(--silkface); font-weight:600; font-size:.8rem; letter-spacing:.11em; text-transform:uppercase; color:var(--silk);
+  padding:.38rem .75rem .38rem .6rem; border:1px solid #15171B; border-radius:3px; background:linear-gradient(180deg,#2D3137,#24272C);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.07), 0 1px 2px rgba(0,0,0,.5); cursor:pointer; display:inline-flex; align-items:center; gap:.5rem; line-height:1.2}
+.chip:hover{filter:brightness(1.15); color:var(--ink)}
+.chip .n{font-family:var(--readout); font-weight:400; letter-spacing:0; text-transform:none; font-size:.72rem; color:var(--silk-2)}
+.chip[aria-selected="true"]{color:var(--ink); background:linear-gradient(180deg,#24272C,#2B2F35); box-shadow:inset 0 2px 3px rgba(0,0,0,.55), inset 0 -.16em 0 var(--lamp-a)}
+.chip.off{color:var(--silk-2)}
+.chip.off .pip{background:transparent; box-shadow:inset 0 0 0 1px #545B65}
+#findBox{font-family:var(--readout); font-size:.8rem; color:var(--ink); background:var(--well); border:1px solid var(--edge); border-radius:3px;
+  padding:.38rem .6rem; width:13rem; max-width:100%}
+.area-note{font-family:var(--readout); font-size:.76rem; color:var(--silk-2); margin:.1rem 0 .6rem}
+.key[hidden],.chip[hidden]{display:none}
+body.drill:not(.render-studio) .deck,body.drill:not(.render-studio) .deck.tape-folded{grid-template-columns:minmax(0,1fr)}
+body.drill:not(.render-studio) #bTapeFold{display:none}
+body.drill:not(.render-studio) .tape{position:fixed; top:0; right:0; bottom:0; width:clamp(340px,30vw,720px); z-index:8; padding:1rem 1.1rem;
+  background:linear-gradient(180deg,#272A30 0%,#1F2228 100%); border-left:1px solid var(--edge); box-shadow:-.7rem 0 1.8rem rgba(0,0,0,.6);
+  transform:translateX(104%); visibility:hidden; transition:transform .18s ease-out, visibility 0s linear .18s}
+body.drill.drawer-open:not(.render-studio) .tape{transform:none; visibility:visible; transition:transform .18s ease-out, visibility 0s}
+body.drill:not(.render-studio) .deck.tape-folded .tape-body{display:block}
+#bDrawerClose{display:none}
+body.drill:not(.render-studio) #bDrawerClose{display:inline-flex}
+@media (max-width:900px){ body.drill:not(.render-studio) .tape{width:100%; padding:1rem 16px} }
+@media (prefers-reduced-motion:reduce){ body.drill .tape{transition:none !important} }
 </style>
 </head>
 <body>
@@ -854,6 +896,22 @@ body.chrome #rail{transform:translate(-50%,0)}
     <span class="crown-spacer"></span>
   </header>
 
+  <!-- HER VERSION AND THE UPDATE BUTTON (the User 2026-11-28: "Can we add an update button somewhere?"; lib/crissa_update.py,
+       GET / POST /v1/update, kit switch CRISSA_UPDATE=1). Hidden unless the server says it is on: the same block on both
+       panel pages (the 10-28 two-pages rule); the house's feed has no /v1/update, so there it stays hidden. -->
+  <section class="update" id="updBox" hidden style="margin:.4rem 0 .6rem; padding:.5rem .8rem; border:1px solid rgba(255,255,255,.08); border-radius:4px">
+    <div id="updRun" style="font-size:.85rem">—</div>
+    <div id="updLine" style="font-size:.85rem; margin-top:.25rem"></div>
+    <ul id="updNotes" style="margin:.25rem 0 .25rem 1.1rem; padding:0; font-size:.8rem"></ul>
+    <div class="acts" style="margin-top:.3rem">
+      <button type="button" class="key small" id="updInstall" hidden>Install</button>
+      <button type="button" class="key small" id="updInstallNow" hidden title="Install, and restart her at once even if she is talking or building mouths">Install and restart now</button>
+      <button type="button" class="key small" id="updBack" hidden>Go back to the previous build</button>
+    </div>
+    <div id="updState" role="status" style="font-size:.78rem; margin-top:.25rem; opacity:.85"></div>
+  </section>
+
+
   <section class="deck">
 
     <div class="col-left">
@@ -861,6 +919,7 @@ body.chrome #rail{transform:translate(-50%,0)}
     <section class="master">
     <div class="master-lamp" id="masterLamp">
       <div class="master-word" id="masterWord">Reading</div>
+      <div class="master-asks" id="masterAsks"></div>
       <div class="master-sub" id="svcFleet" title="Show every service log">the house has not answered yet</div>
     </div>
     <div class="occupancy" id="gpu">
@@ -994,6 +1053,10 @@ body.chrome #rail{transform:translate(-50%,0)}
           <div class="sub">house-janitor.timer · every 5 min</div></div>
         <div class="jpop" id="janPop"></div>
       </div>
+      <div id="areaBar" hidden>
+        <div id="areaChips" role="tablist" aria-label="Areas"></div>
+        <input id="findBox" type="search" placeholder="find a unit" aria-label="Find a unit by name" autocomplete="off" spellcheck="false"/>
+      </div>
       <div id="svcRow"></div>
     </div>
 
@@ -1004,6 +1067,7 @@ body.chrome #rail{transform:translate(-50%,0)}
         <span class="who" id="tapeWho">Tape</span>
         <span class="rule"></span>
         <span id="tapeActs"></span>
+        <button type="button" class="key small" id="bDrawerClose" title="Put the tape away (Esc)">Close</button>
         <button type="button" class="key small" id="bTapeFold" aria-expanded="true" title="Hide the tape (this browser remembers it)">Hide tape</button>
       </div>
       <div class="tape-body">
@@ -1269,6 +1333,7 @@ document.addEventListener("click", function(e){
       catch(err){}
     }
     openJournal(ur.getAttribute("data-unit"));
+    if(typeof openDrawer==="function"){ openDrawer(); keepUrl(ur.getAttribute("data-unit")); }   /* a click: the drawer */
     return;
   }
   var b=e.target.closest("button"); if(!b) return;
@@ -2051,7 +2116,7 @@ document.addEventListener("keydown", function(e){
   if(t && t.classList && t.classList.contains("unit") && t.getAttribute("data-unit")){
     e.preventDefault();
     studioAutoLog=false;
-    openJournal(t.getAttribute("data-unit"));
+    openJournal(t.getAttribute("data-unit")); openDrawer(); keepUrl(t.getAttribute("data-unit"));   /* a click: the drawer */
   }
 });
 
@@ -2095,9 +2160,57 @@ function osOffHeader(o){
        (list?("paused: "+list+" · "):"")+"only the Control Panel is on · Turn On All Services brings them back"
   };
 }
+/* the same rule as lib/crissa_panel_attention.verdict, from the fields this page's rows carry */
+var ATTENTION = window.HOUSE_PANEL_ATTENTION !== false && !/[?&]attention=0\b/.test(location.search);
+function askOf(s){
+  if(!s || s.hidden || s.link) return "skip";
+  if(isParked(s) || s.standby) return "parked";
+  var a=String(s.active||""), h=String(s.health||"");
+  if(a==="failed") return "ask";
+  if((a==="active"||a==="up") && h==="warn" && (s.restarts||0)>=3) return "ask";
+  if(a==="active"||a==="up"||a==="activating") return "run";
+  if(h==="bad" && /^(launcher|info|lane)/.test(String(s.scope||""))) return "ask";
+  if(h==="bad" && !a) return "ask";
+  return "quiet";
+}
+function plainWhy(w){ w=String(w||""); var i=w.lastIndexOf(" - ");
+  return (i>0 && /\b(python3?|systemctl|sudo|bash)\s+\S/.test(w.slice(i))) ? w.slice(0,i) : w; }
+function paintAttention(list){
+  var box=$("masterAsks"); if(!box) return false;
+  box.textContent="";
+  var asks=[], parked=0, quiet=0, run=0, launcher=null;
+  (list||[]).forEach(function(s){
+    var v=askOf(s);
+    if(v==="ask") asks.push(s); else if(v==="parked") parked++; else if(v==="quiet") quiet++; else if(v==="run") run++;
+  });
+  launcher=asks.find(function(s){ return s.unit==="launcher"; });
+  var waiting=launcher ? asks.filter(function(s){ return /^(lane|proc):/.test(String(s.unit||"")); }) : [];
+  if(waiting.length) asks=asks.filter(function(s){ return waiting.indexOf(s)<0; });     /* one cause, one hand */
+  if(!asks.length && !run && !quiet && !parked) return false;
+  var lampEl=$("masterLamp"), word=$("masterWord"), sub=$("svcFleet");
+  word.textContent = !asks.length ? "All quiet" : (asks.length===1 ? "1 needs a hand" : (asks.length+" need a hand"));
+  lampEl.classList.toggle("bad", !!asks.length); lampEl.classList.remove("warn");
+  asks.slice(0,3).forEach(function(s){
+    var b=document.createElement("button"); b.type="button"; b.className="ask-line";
+    var why=plainWhy(s.note||((s.active||"")+(s.sub?("/"+s.sub):"")));
+    if(s===launcher && waiting.length) why+=" · "+waiting.length+(waiting.length===1?" lane waits":" lanes wait")+" on it";
+    b.innerHTML='<span class="nm">'+esc(String(s.label||s.unit||"").split(" - ")[0].split(" — ")[0])+'</span><span class="why">'+esc(why)+'</span>';
+    b.onclick=function(e){ e.stopPropagation(); openJournal(s.unit); if(typeof openDrawer==="function") openDrawer(); };
+    box.appendChild(b);
+  });
+  var bits=[];
+  if(asks.length>3) bits.push("+"+(asks.length-3)+" more");
+  if(parked) bits.push(parked+" parked by design");
+  if(quiet) bits.push(quiet+" quiet");
+  bits.push(run+" running");
+  if(!asks.length) bits.push("nothing is asking for you");
+  if(sub) sub.textContent=bits.join(" · ");
+  return true;
+}
 function paintMaster(fl){
   var lampEl=$("masterLamp"), word=$("masterWord"), sub=$("svcFleet");
   if(!lampEl) return;
+  if($("masterAsks")) $("masterAsks").textContent="";
   var oo=osOff();
   if(oo.in_force){
     var h=osOffHeader(oo);
@@ -2107,6 +2220,9 @@ function paintMaster(fl){
     if(sub) sub.textContent=h.s;
     return;
   }
+  /* a hidden area's tiles are never counted (the kit's rule): the lamp reads what the drill-down shows */
+  var shownRows = (DRILL && SVC && (SVC.services||[]).length) ? drillRows().rows.map(function(r){ return r.s; }) : ((SVC&&SVC.services)||[]);
+  if(ATTENTION && paintAttention(shownRows)) return;
   var total=fl.total||0, warn=fl.warn||0, down=fl.down||0, parked=fl.parked||0;
   var mode=((HOUSE&&HOUSE.gpu)||{}).mode||"";
   var park = parked ? (parked+" parked for "+(mode?mode.charAt(0).toUpperCase()+mode.slice(1):"this mode")) : "";
@@ -2179,6 +2295,99 @@ function paintMonitorTips(){
     tip.innerHTML=esc(lead)+'<br><span class="mon">Monitors:</span><br>'+(rows.length?rows.join("<br>"):esc(b.getAttribute("data-monitors")));
   });
 }
+/* ── THE DRILL-DOWN (2026-11-09): the kit panel's areas, client side (this page's server is the feed, untouched) ── */
+var HOUSE_AREAS=[{"id":"her","title":"Her","units":["*-player","*-pocket","*-phone","*-question-vetter","proc:tts","proc:pocket","proc:player","proc:turbo*","lane:tts","lane:player"],"sections":["Voices"]},{"id":"senses","title":"Ears and eyes","units":["*-asr","*-stt","*-bridge","*-aligner","*-camera","*-oracle","*-presence","*-enroll","*-ear","lane:asr","lane:stt","lane:ear","lane:aligner","lane:presence","lane:camera","proc:asr","proc:stt","proc:ear","proc:aligner"],"sections":["Ear"]},{"id":"wall","title":"Wall and screens","units":["*-feed","*-wall","*-panel","*-faceshell","*-demo","*-window","*-launcher","launcher","lane:wall","lane:panel","build:*"],"sections":["Wall services","Crissa lanes"]},{"id":"render","title":"Render","units":["comfyui","*-render*","krew-render*","krew-engine@*"],"sections":["modes"],"studio":true},{"id":"krew","title":"Krew","addon":"krew","sections":["Krew","krew services"],"switch":"show_krew"}];
+var DRILL = window.HOUSE_PANEL_DRILL !== false && !/[?&]drill=0\b/.test(location.search);
+var AREA=null, FIND="", drillInit=false;
+function globHit(g, n){ return new RegExp("^"+g.replace(/[.+^${}()|[\]\\]/g,"\\$&").replace(/\*/g,".*").replace(/\?/g,".")+"$").test(n); }
+function areaOfRow(s){
+  var u=String(s.unit||""), b=u.replace(/\.service$/,"");
+  var hit=HOUSE_AREAS.find(function(a){ return (a.units||[]).some(function(g){ return globHit(g,u)||globHit(g,b); }); });
+  if(hit) return hit.id;
+  hit=HOUSE_AREAS.find(function(a){ return s.section && (a.sections||[]).indexOf(s.section)>=0; });
+  if(hit) return hit.id;
+  hit=HOUSE_AREAS.find(function(a){ return a.addon && s.addon===a.addon; });
+  return hit?hit.id:"also";
+}
+function showKrew(){ try{ return localStorage.getItem("crissa.housePanel.showKrew")==="1"; }catch(e){ return false; } }
+function setShowKrew(on){ try{ localStorage.setItem("crissa.housePanel.showKrew", on?"1":"0"); }catch(e){} paintServices(SVC); }
+function areaShown(a){ return !a.switch || showKrew(); }
+function drillRows(){
+  var out=[], held={}, seen={}, list=(SVC.services||[]).slice();
+  list.forEach(function(s){ seen[s.unit]=1; });
+  /* a summary group's part with no row of its own is a tile here too (its group's name is its section) */
+  (SVC.summary||[]).forEach(function(g){ Object.keys(g.parts||{}).forEach(function(u){
+    if(!seen[u]){ seen[u]=1; list.push({unit:u, label:u, health:(g.parts||{})[u]||"", section:g.label||g.id||""}); } }); });
+  list.forEach(function(s){
+    if(s.hidden) return;
+    var id=areaOfRow(s), a=HOUSE_AREAS.find(function(x){ return x.id===id; });
+    if(a && !areaShown(a)){ held[id]=(held[id]||0)+1; return; }
+    out.push({s:s, area:id, attn:askOf(s)});
+  });
+  return {rows:out, held:held};
+}
+function keepUrl(unit){
+  if(!window.history || !history.replaceState) return;
+  var q=location.search.replace(/[?&](area|unit)=[^&]*/g,"").replace(/^&/,"?");
+  var add=[]; if(AREA) add.push("area="+encodeURIComponent(AREA)); if(unit) add.push("unit="+encodeURIComponent(unit));
+  if(add.length) q=(q&&q!=="?"?q+"&":"?")+add.join("&");
+  try{ history.replaceState(null,"",location.pathname+(q==="?"?"":q)+location.hash); }catch(e){}
+}
+function openDrawer(){ if(document.body.classList.contains("drill")) document.body.classList.add("drawer-open"); }
+function closeDrawer(){ document.body.classList.remove("drawer-open"); keepUrl(""); }
+function paintDrill(box, block){
+  var dr=drillRows(), rows=dr.rows, bar=$("areaBar"), chips=$("areaChips");
+  document.body.classList.add("drill"); bar.hidden=false;
+  if(!drillInit){
+    drillInit=true;
+    var m=/[?&]area=([^&#]*)/.exec(location.search); AREA=m?decodeURIComponent(m[1]):null;
+    if(!AREA){ var hot=rows.find(function(r){ return r.attn==="ask"; }); AREA=hot?hot.area:null; }
+  }
+  var ids=HOUSE_AREAS.map(function(a){ return a.id; });
+  if(rows.some(function(r){ return r.area==="also"; })) ids.push("also");
+  var had=document.activeElement && document.activeElement.getAttribute && document.activeElement.getAttribute("data-area");
+  chips.textContent="";
+  ids.forEach(function(id){
+    var a=HOUSE_AREAS.find(function(x){ return x.id===id; })||{id:"also", title:"Also running"};
+    var mine=rows.filter(function(r){ return r.area===id; }), asks=mine.filter(function(r){ return r.attn==="ask"; }).length;
+    var hidden=a.switch && !areaShown(a);
+    var b=document.createElement("button"); b.type="button"; b.className="chip"+(hidden?" off":""); b.setAttribute("role","tab");
+    b.setAttribute("data-area", id); b.setAttribute("aria-selected", (AREA===id && !FIND)?"true":"false");
+    var lampCls=hidden?"":(asks?"bad":(mine.some(function(r){ return r.attn==="run"; })?"ok":""));
+    var n=hidden?((dr.held[id]||0)+" tiles · show"):(asks?(asks+" asking · "+mine.length):String(mine.length));
+    b.innerHTML='<i class="pip '+lampCls+'"></i>'+esc(a.title)+' <span class="n">'+esc(n)+'</span>';
+    b.onclick=function(){ AREA=(AREA===id && !FIND)?null:id; FIND=""; $("findBox").value=""; keepUrl(""); paintServices(SVC); };
+    chips.appendChild(b);
+  });
+  if(had){ var c=chips.querySelector('[data-area="'+had+'"]'); if(c) c.focus(); }
+  function bands(list, key){
+    var t=function(r){ var s=r.s; return r.attn==="quiet" ? Object.assign({}, s, {health:""}) : s; };
+    block("Asking for a hand", list.filter(function(r){ return r.attn==="ask"; }).map(t));
+    block("Running", list.filter(function(r){ return r.attn==="run" || r.attn==="skip"; }).map(t));
+    block("Quiet", list.filter(function(r){ return r.attn==="quiet" || r.attn==="parked"; }).map(t), true, "quiet:"+key);
+  }
+  if(FIND){
+    var f=FIND.toLowerCase();
+    bands(rows.filter(function(r){ return String(r.s.label||"").toLowerCase().indexOf(f)>=0 || String(r.s.unit||"").toLowerCase().indexOf(f)>=0; }), "find");
+    return;
+  }
+  var a=HOUSE_AREAS.find(function(x){ return x.id===AREA; }) || (AREA==="also"?{id:"also"}:null);
+  if(!a){ var p=document.createElement("p"); p.className="area-note"; p.textContent="Pick an area to see its units; the lamp above names anything asking for a hand."; box.appendChild(p); return; }
+  if(a.switch){
+    var k=document.createElement("button"); k.type="button"; k.className="key small"+(areaShown(a)?" sw-on":""); k.id="bShow_"+a.id;
+    k.textContent="Show "+a.title+" · "+(areaShown(a)?"on":"off");
+    k.title=areaShown(a)?("Hide "+a.title+"'s tiles: they leave this page and the lamp's count")
+                        :("Show "+a.title+"'s "+(dr.held[a.id]||0)+" tiles here (this browser remembers it)");
+    k.onclick=function(){ setShowKrew(!areaShown(a)); };
+    var row=document.createElement("div"); row.className="keys"; row.appendChild(k); box.appendChild(row);
+    if(!areaShown(a)){ var hp=document.createElement("p"); hp.className="area-note";
+      hp.textContent=a.title+"'s "+(dr.held[a.id]||0)+" tiles are hidden: they are "+a.title+"'s own services, and the lamp does not count them."; box.appendChild(hp); return; }
+  }
+  bands(rows.filter(function(r){ return r.area===a.id; }), a.id);
+}
+$("findBox").addEventListener("input", function(){ FIND=String($("findBox").value||"").trim(); paintServices(SVC); });
+$("bDrawerClose").addEventListener("click", closeDrawer);
+document.addEventListener("keydown", function(e){ if(e.key==="Escape" && document.body.classList.contains("drawer-open")){ e.preventDefault(); closeDrawer(); } });
 function paintServices(d){
   SVC=d||{};
   var box=$("svcRow");
@@ -2189,13 +2398,19 @@ function paintServices(d){
   (SVC.services||[]).forEach(function(s){ by[s.unit]=s; });
   var used={};
   box.textContent="";
-  function block(label, units, fold){
+  function block(label, units, fold, foldKey){
     units=units.filter(function(s){ return !s.hidden; });
     if(!units.length) return;
     var head=groupHead(label);
     var grid=document.createElement("div");
     grid.className="tiles";
-    if(fold){
+    if(fold && foldKey){                                 /* the drill-down's quiet band: folded until opened */
+      var o=!!secOpen[foldKey];
+      head.classList.add("fold"); head.classList.toggle("open", o);
+      head.setAttribute("data-fold", foldKey); head.setAttribute("role","button"); head.setAttribute("tabindex","0");
+      var qc=document.createElement("span"); qc.className="cnt"; qc.textContent=units.length+" · "+(o?"hide":"show");
+      head.insertBefore(qc, head.lastChild); grid.hidden=!o;
+    } else if(fold){
       /* a folded section: one line (count, worst lamp) until opened; a red tile opens it by itself */
       var worst=units.some(function(s){ return s.health==="bad" && !isParked(s); }) ? "bad"
               : (units.some(function(s){ return s.health==="warn" && !isParked(s); }) ? "warn" : "ok");
@@ -2214,6 +2429,13 @@ function paintServices(d){
     if(brainLane("crew") && units.some(function(s){ return s.unit==="crew"; })) grid.appendChild(brainTile("crew"));
     box.appendChild(grid);
   }
+  if(DRILL && (SVC.services||[]).length){
+    paintDrill(box, block); markLogSource();
+    var sub0=$("svcFleet"); if(sub0) sub0.onclick=function(){ openJournal("all"); openDrawer(); };
+    if(firstPaint){ firstPaint=false; lampTest(); }
+    return;
+  }
+  $("areaBar").hidden=true; document.body.classList.remove("drill","drawer-open");
   (SVC.summary||[]).forEach(function(g){
     var names=Object.keys(g.parts||{});
     if(!names.length) return;
@@ -3440,6 +3662,8 @@ function setScript(body){
     method:"POST", headers:{"Content-Type":"application/json"},
     body: JSON.stringify(body)
   }).then(function(r){return r.json();}).then(function(d){
+    /* a refusal says what to do (CP audit B10): the face gate's own line, never a bare code */
+    if(d && (d.face==="refused" || d.ok===false)){ toast((d.error||"Look at the camera for a moment."), true); pollScript(); return; }
     paintScript(d);
     if(body.mode===true) toast("Dev mode on. The demo stays off until you start it.");
     else if(body.mode===false) toast("Dev mode off. The scripted lap stays off.");
@@ -3837,6 +4061,48 @@ if($("bWanted")) $("bWanted").addEventListener("click", function(){
   }
   addEventListener("resize", lockRail);   /* a zoom change fires resize */
   lockRail();
+})();
+</script>
+<script>
+/* HER VERSION AND THE UPDATE BUTTON (2026-11-28, lib/crissa_update.py): the build that runs, when it was installed, the
+   newest gated release in her releases folder with its notes; his click is the install word (the server asks his face
+   while Security is On). Never installs by itself. The same script on both panel pages. */
+(function(){
+  var $u=function(id){return document.getElementById(id);};
+  var offer=null;
+  function txt(el,s){if(el) el.textContent=s||"";}
+  function paint(v){
+    var box=$u("updBox"); if(!box) return;
+    if(!v||!v.on){box.hidden=true; return;}
+    box.hidden=false;
+    var r=v.running||{};
+    txt($u("updRun"),"Crissa "+(r.version||"?")+(r.installed_at?" · installed "+r.installed_at:"")+(r.sha8?" · "+r.sha8:""));
+    offer=v.offer||null;
+    txt($u("updLine"),v.line||v.note||"");
+    var ul=$u("updNotes"); if(ul){ul.innerHTML="";
+      var rows=offer?[].concat((offer.notes||[]).map(function(n){return n;}),(offer.limits||[]).map(function(n){return "Known limit: "+n;})):[];
+      rows.forEach(function(n){var li=document.createElement("li"); li.textContent=n; ul.appendChild(li);});}
+    var st=v.state||{}, running=st.step&&!st.done;
+    $u("updInstall").hidden=!offer||running; $u("updInstallNow").hidden=!offer||running;
+    if(offer){txt($u("updInstall"),"Install "+offer.version);}
+    $u("updBack").hidden=!v.can_go_back||running;
+    txt($u("updState"),st.text?((st.ok===false?"Not done: ":"")+st.text):"");
+  }
+  function read(){fetch("/v1/update",{cache:"no-store"}).then(function(r){return r.ok?r.json():null;}).then(paint).catch(function(){paint(null);});}
+  function press(body,ask){
+    if(ask&&!window.confirm(ask)) return;
+    fetch("/v1/update",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})
+      .then(function(r){return r.json();}).then(function(o){txt($u("updState"),o.ok?"Started.":(o.error||o.note||"Not done."));read();})
+      .catch(function(){txt($u("updState"),"The panel did not answer.");});
+  }
+  function wire(){
+    var a=$u("updInstall"), n=$u("updInstallNow"), b=$u("updBack"); if(!a) return;
+    a.onclick=function(){if(offer) press({action:"install",sha8:offer.sha8},"Install "+offer.version+"? It installs beside the build that runs and restarts her when she is idle; a failed check puts the previous build back.");};
+    n.onclick=function(){if(offer) press({action:"install",sha8:offer.sha8,now:true},"Install "+offer.version+" and restart her now, even mid-sentence?");};
+    b.onclick=function(){press({action:"go-back"},"Go back to the previous build? She restarts on it when she is idle.");};
+    read(); setInterval(read,10000);
+  }
+  if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",wire); else wire();
 })();
 </script>
 </body>

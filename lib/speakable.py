@@ -430,6 +430,101 @@ def apply_name_phonetics(text: str) -> str:
     return t
 
 
+# HER HOMOGRAPHS (builder S for foreman ff, 2026-11-29; his ear on his Wall: "she needs to pronounce read as 'reed' she
+# doesnt know tenses by placement" and "live need Liive L-eye-v ... same reason face drawn 'liv' as i speak"). The voice
+# models take plain text and guess; the kit decides first. HOUSE_SPEAK_HOMOGRAPHS=1 (default 0 = today, byte for byte):
+# each word in config/speak-homographs.json (a table with context rules by the words around it, the usual first step of a
+# text-to-speech front end: Yarowsky 1996; Gorman et al. 2018) is respelled for the VOICE only, never for logs, type or
+# her own-words gate. Pocket and Turbo both get their text from for_speech / for_turbo_tts, so both are covered.
+_HOMO_CACHE: dict = {}
+_HOMO_WORD = re.compile(r"[A-Za-z]+(?:'[A-Za-z]+)?")
+
+
+def homographs_on() -> bool:
+    return os.environ.get("HOUSE_SPEAK_HOMOGRAPHS", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _homograph_table(path: str | None = None) -> dict:
+    import json  # noqa: PLC0415
+    from pathlib import Path  # noqa: PLC0415
+    p = Path(path or os.environ.get("HOUSE_SPEAK_HOMOGRAPHS_FILE") or
+             (Path(__file__).resolve().parent.parent / "config" / "speak-homographs.json"))
+    try:
+        mt = p.stat().st_mtime
+    except OSError:
+        return {}
+    hit = _HOMO_CACHE.get(str(p))
+    if hit and hit[0] == mt:
+        return hit[1]
+    try:
+        words = {str(k).lower(): v for k, v in (json.loads(p.read_text(encoding="utf-8")).get("words") or {}).items()
+                 if isinstance(v, dict)}
+    except (OSError, ValueError, AttributeError):
+        words = {}
+    _HOMO_CACHE[str(p)] = (mt, words)
+    return words
+
+
+def _homo_case(src: str, out: str) -> str:
+    if src.isupper() and len(src) > 1:
+        return out.upper()
+    return out[:1].upper() + out[1:] if src[:1].isupper() else out
+
+
+def _homo_pick(rule: dict, before: str, after: list) -> str | None:
+    """The respelling for one occurrence (None = as written)."""
+    b = (before or "").lower()
+    tail = "'" + b.split("'", 1)[1] if "'" in b else ""      # we've -> 've, they'd -> 'd: a listed ending counts
+    nxt = [w.lower() for w in after]
+    if "past" in rule:
+        past = [x.lower() for x in rule.get("past_after") or []]
+        if b in past or (tail and tail in past):
+            return rule["past"]
+    if "long" in rule:
+        two = " ".join(nxt[:2])
+        if any(two == ph.lower() for ph in rule.get("long_before_phrase") or []):
+            return rule["long"]
+        if nxt and nxt[0] in [x.lower() for x in rule.get("long_before") or []]:
+            return rule["long"]
+        if b in [x.lower() for x in rule.get("long_after") or []]:
+            return rule["long"]
+    return rule.get("default")
+
+
+def apply_homographs(text: str, table: dict | None = None) -> str:
+    """Respell the table's words by their context (the voice only). Off: the text as it is."""
+    if not text or (table is None and not homographs_on()):
+        return text
+    words = table if table is not None else _homograph_table()
+    if not words:
+        return text
+    toks = list(_HOMO_WORD.finditer(text))
+    out, last = [], 0
+    for i, m in enumerate(toks):
+        w = m.group(0)
+        rule = words.get(w.lower())
+        if not rule:
+            continue
+        # the word before, only when nothing but spaces sits between (a full stop or comma ends the context)
+        before = ""
+        if i > 0 and not text[toks[i - 1].end():m.start()].strip():
+            before = toks[i - 1].group(0)
+        after, j, pos = [], i + 1, m.end()
+        while j < len(toks) and len(after) < 2 and not text[pos:toks[j].start()].strip():
+            after.append(toks[j].group(0))
+            pos = toks[j].end()
+            j += 1
+        new = _homo_pick(rule, before, after)
+        if new:
+            out.append(text[last:m.start()])
+            out.append(_homo_case(w, str(new)))
+            last = m.end()
+    if not out:
+        return text
+    out.append(text[last:])
+    return "".join(out)
+
+
 def restore_name_spellings(text: str) -> str:
     """Undo mouth phonetics so display/logs show Ada / Crissa / Zoe."""
     t = text or ""
@@ -448,10 +543,22 @@ _RE_BRACKET_TAG = re.compile(r"\[([A-Za-z][\w-]*)\]")
 _TAG_PH = "zqxwtag{0}wxqz"
 
 
+def _less_sheet_tags(text: str) -> str:
+    """SHEET TAGS ARE FOR HER MOUTH, NEVER A VOICE (2026-11-14, lib/sheet_tags; dark: HOUSE_MOUTH_SHEET_TAGS): [loudly] [excitedly] [smile]
+    are taken out before a voice line is built or its tags are counted. Off (the default) = the text as it came, so an unknown [word] still
+    reaches Turbo and is logged, as before."""
+    try:
+        import sheet_tags
+        return sheet_tags.strip(text or "") if sheet_tags.on() else (text or "")
+    except Exception:  # noqa: BLE001
+        return text or ""
+
+
 def classify_bracket_tags(text: str) -> tuple[list[str], list[str]]:
     """Return (known_names, unknown_names) for every [tag] in text (lowercased)."""
     known: list[str] = []
     unknown: list[str] = []
+    text = _less_sheet_tags(text)
     for m in _RE_BRACKET_TAG.finditer(text or ""):
         name = m.group(1).lower()
         if name in TURBO_NATIVE_TAGS:
@@ -510,11 +617,13 @@ def for_turbo_tts(text: str, *, empty_fallback: str = "", max_chars: int | None 
     TTS text (not silently dropped) so the engine can try them; callers should
     log unknown_names.
     """
+    text = _less_sheet_tags(text)
     known, unknown = classify_bracket_tags(text or "")
     lifted, held = _lift_bracket_tags(text or "")
     t = strip_unspeakable(strip_thinking(lifted), spoken=True)
     t = _drop_bracket_tags(t, held)
     t = apply_name_phonetics(t)
+    t = apply_homographs(t)                                   # (HOUSE_SPEAK_HOMOGRAPHS) read / live by their context
     if not t.strip() and (text or "").strip():
         t = empty_fallback or "That part is better on a screen than out loud."
     if max_chars is not None:
@@ -571,6 +680,7 @@ def for_speech(
     clean, _k, _u = strip_bracket_tags(raw)
     t = strip_unspeakable(strip_thinking(clean), spoken=True)
     t = apply_name_phonetics(t)
+    t = apply_homographs(t)                                   # (HOUSE_SPEAK_HOMOGRAPHS) read / live by their context
     if not t and raw.strip():
         return empty_fallback or "That part is better on a screen than out loud."
     if max_chars is not None:

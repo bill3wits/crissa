@@ -1,0 +1,2782 @@
+#!/usr/bin/env python3
+"""FlashHead's drawing service: her voice's sound in, pictures of her head area out, on loopback (2026-11-24, slice 1,
+DARK: written and tested with a stand-in drawer; it has NOT been run on the card).
+
+WHERE IT RUNS. In FlashHead's OWN environment (its venv, with torch), never in the conductor. It is kept running and
+warm: the first drawing after a start takes 25 to 116 s (the model compiles), after that one chunk of 1.12 s of video
+(28 new pictures at 25 a second) takes about 1.1 s at the live setting.
+
+THE LIVE SETTING (measured on his card, 11-23 / 11-24): size 448, four drawing passes, sound guidance 2 on the first
+two passes, 28 new pictures a chunk at 25 a second. All of it from the config; nothing typed in the loop.
+
+WHAT IT SAYS ON THE WIRE (JSON over http://127.0.0.1:PORT; lib/flashhead_live.py is the other end):
+    GET  /health                    {"ok", "ready", "why", "fps", "size", "head_box", "frame_wh", "line", ...}
+    POST /line/feed                 {"line": id, "t0": wall time of the line's first sound, "sr": rate,
+                                     "rows": [[pts, base64 s16le], ...]}   a new line id drops the old line
+    POST /line/end                  {"line": id}   no more sound is coming: the last part chunk is drawn, then one quiet
+                                     chunk so her mouth closes
+    GET  /pictures?line=ID&after=K  {"line", "fps", "t0", "pictures": [{"k", "t", "jpg": base64 JPEG}, ...]}
+                                     picture k is shown at t0 + k / fps
+
+THE START GATE copies the voice service's (modules/voice/scripts/crissa-turbo.py room()): it refuses to start when the
+card's free memory, as Init counts it, is under vram_cap_gb + headroom_gb, and says why in plain words.
+
+INSTALL PATHS come from a config file (--config, else HOUSE_FLASHHEAD_CONFIG, else config/house-flashhead.json beside
+this script) and env keys that override it field by field (HOUSE_FLASHHEAD_REPO, _CKPT, _WAV2VEC, _LIBRARY, _PORT).
+No path is typed in this file. The head area is cut from the library's still at the box in <library>/flashhead.json.
+
+usage: <FlashHead venv>/bin/python scripts/flashhead-service.py [--config FILE] [--port N] [--check]
+       --check   read the config and the library's box, print what would run, and exit (no model, no card)
+Checkpoint: docs/checkpoints/flashhead-wall-mode-20261124/README.md.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import math
+import os
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+GiB = 1024 ** 3
+DEFAULTS = {
+    "host": "127.0.0.1", "port": 8392,
+    "repo": "", "ckpt_dir": "", "wav2vec_dir": "", "library": "", "work_dir": "",
+    "model_type": "pro", "size": 448, "steps": 4, "cfg": 2.0, "cfg_passes": 2, "seed": 42,
+    "vram_cap_gb": 11.0, "headroom_gb": 1.0,
+    "jpeg_quality": 92, "idle_s": 1.5, "tail_chunks": 1, "keep_pictures": 300,
+    # THE FAST CLEAN ROUTE (2026-11-24, measured in the 11-23 trial): the small decoder (TAEHV, MIT) makes the pictures that
+    # are SHOWN, the full decoder makes only the next chunk's lead-in from the last K latent frames (a chunk 1.10 -> 0.92 s
+    # at size 448, her skin stays clean). Empty = the full decoder alone. K = 0 is the small decoder's own lead-in: her skin
+    # speckles more and more through a line (twice confirmed): for tests only. It decodes all pictures at once: 13.3 GB
+    # peak measured at 448, so the card needs tiny_vram_cap_gb + headroom_gb with it.
+    "tiny_decoder": "", "tiny_lead_in_full": 3, "tiny_vram_cap_gb": 14.0,
+    # PREPARED LINES (2026-11-24, prepare-and-hold): her first line's sound arrives before it is scheduled, while his turn may
+    # still go on. Such a line is drawn at most prepare_ahead_s of video ahead, then waits for its schedule or its cancel;
+    # one nobody schedules within prepare_ttl_s is dropped.
+    "prepare_ahead_s": 3.0, "prepare_ttl_s": 30.0,
+    # THE FASTER BASE (G1, 2026-11-24; measured by af in ~/scratch/flashhead-nvfp4-af-20261124, run_quant.py): on a
+    # PyTorch 2.10+ / CUDA 13 environment with torchao, `squeeze` "mxfp8" puts the 30 drawing blocks' big Linear layers
+    # in MXFP8 (her look kept; NVFP4 everywhere shifted it, so it is not offered), and `rope_real` does the position step
+    # in plain float32 sine / cosine (the same maths; the compiler cannot make code for complex numbers). Both OFF = the
+    # service exactly as before. An environment without torchao refuses the squeeze in plain words and draws unsqueezed.
+    "squeeze": "off", "rope_real": False,
+    # THE QUIET LEAD (2026-11-24, the 1.12 s seam): every line's first chunk is drawn with the STILL as its lead-in and
+    # the second from her own drawn pictures; the change between them is the biggest picture change of the line (in the
+    # Wall frame 5.9-7.8 against a median of 1.6-1.9, at 1.0-1.1 s after her first sound), and one chunk of quiet before
+    # her first word hides it (1.7, like any later join). With quiet_lead_chunks = 1 the line's sound starts one chunk of
+    # silence BEFORE her first sound: that chunk is drawn and not shown (its pictures have k < 0), so the seam falls at
+    # her first sound, where the bench hands over from her film anyway. Her first sound is heard at the same moment; the
+    # first shown picture needs one more chunk drawn first, so the house's sound lead must grow by 1.12 s (or prepare and
+    # hold covers it). 0 = today, byte for byte.
+    "quiet_lead_chunks": 0,
+    # (a1) THE QUIET CHUNK DRAWN WHILE IDLE (2026-11-25, G2: a fixed 2.82 s sound lead per line). The quiet lead needs no
+    # sound: with prime_quiet_lead on (and quiet_lead_chunks > 0) the service, whenever no line is in hand, resets the
+    # drawer to the base still and draws the quiet chunk(s) at once, keeping the drawer's state; the next line that picks
+    # the base then starts at its first SHOWN chunk (no reset, no quiet chunk to wait for). Off = today.
+    "prime_quiet_lead": False,
+    # (builder S 11-29, his ear: "she stalled for the entire Hi Im crissa"; his ask "try to install a keep warm so she never
+    # skips") THE WARM START: every line on his Wall starts from the bare start still with no motion behind it (loop_no_lead),
+    # so its first chunk moves little and jumps at the seam into chunk 2; the quiet lead cures it but costs a chunk at the
+    # line's start. The quiet lead depends only on the start still (its sound is silence), so with warm_start on it is drawn
+    # ONCE per start still and decoder route while the card is idle (warm_idle_s after the last chunk), kept (the motion
+    # latents and the noise generator: what one chunk hands the next) and stored under <home>/flashhead/warm-starts/<library>/
+    # with a manifest (the still's sha, the model and the settings: a change makes it again); every line whose start still
+    # has one starts from it: chunk 1 has motion behind it, and nothing more is drawn at the line's start. Needs
+    # quiet_lead_chunks > 0 (the lead's length). False = today, byte for byte.
+    "warm_start": False, "warm_idle_s": 2.0,
+    # (b) A REPLY IS ONE DRAWING (2026-11-25, G2: a 3.5-4 s pause after her first clause). With join_lines on, the rest of a
+    # reply (house-speak, started while her clause plays) asks POST /line/join: its sound is placed in the line in hand at
+    # the clause's end + a gap, and the drawing carries on through the pause (no new line, no quiet chunk, no lead). To keep
+    # that possible, a chunk past the line's sound (the last part chunk, the quiet tail) is drawn only near its deadline
+    # (its first picture's time - the slowest recent draw - join_margin_s), never before the line is scheduled (but the
+    # first shown chunk). A join is refused when it would lengthen the gap by more than join_max_extra_s. Off = today.
+    "join_lines": False, "join_margin_s": 0.3, "join_max_extra_s": 1.2,
+    # (opus 11-27, case 8) BUSY ONLY WHILE HEARD: a prepared line was refused "busy" until the line in hand had had no sound
+    # for idle_s, but the player's own feed keeps posting that line's rows until her voice ends, so house-speak's one retry
+    # (offered when her clause is over) was refused again and her next piece played with no pictures. On = refused only
+    # while the line in hand is still being heard (its wall end). Off = today.
+    "busy_until_heard": False,
+    # (opus 11-27, the 1.0.20 gate's long-1) ONLY A FIRST POST OPENS A JOIN: a rest's later row posts carry no gap_s; one
+    # whose line was replaced (a new line came) was taken as a fresh join on the new line at ITS sound end (8.6 s late),
+    # the player's rows clashed, the line was let go and the next piece waited 9 s. Now refused. Kill =0.
+    "join_first_only": True,
+    # (opus 11-27, the 1.0.20 gate's cause D: the door eye-jump) THE ANCHORS' OWN FILM ONLY: the library's loop anchors are
+    # frames of ONE film (flashhead.json loop_anchors.loop); the clock names the film on the glass (its key). With this on, a
+    # line over any other film starts and ends as before B1 (no anchor), never on an unrelated frame of the same number
+    # (door / work films against listen-screen frames: a median change of 6.5-7.9 on the head square). ON by default: the guard
+    # for any film without its own set (an unknown key never borrows another film's frame). Kill HOUSE_FLASHHEAD_LOOP_KEY_MATCH=0.
+    "loop_key_match": True,
+    # (opus 11-27, S4: the opening seam, 1.2-2.1 s between her opening clause and the rest when the rest does not join) THE
+    # NEXT LINE PREPARED WHILE THIS ONE IS HEARD: a prepared line that comes while another is on the air is kept beside it
+    # (not refused "busy") and its first shown chunk is drawn in the line on the air's slack, the drawer's state saved and
+    # put back around it (FlashHeadDrawer.snapshot / restore); when it is scheduled (or the line on the air ends) it takes
+    # that line's place with its pictures and its drawer state. Off = today.
+    "prepare_next": False,
+    # (e4 11-28, his 10:14 reading: the 605-char piece's sound was in hand from 907.15, the service refused it "busy" while the
+    # 715 piece was HEARD (drawn by 934.01, heard to 942.73), house-speak offered it again only on its own turn, and it started
+    # cold at 942.78: the card idle 8.7 s, every piece after the first cold) A QUEUED PIECE IS PREPARED WHILE THE ONE BEFORE IS
+    # HEARD: queued_ahead turns on the S4 next line for it and makes it fit a piece that waits long: its loop start is aimed at
+    # the line on the air's end + queue_gap_s (house-speak's own guess is its first-bytes time, 36 s early for that piece), and
+    # its prepare_ttl_s counts from when the line before it ends (or from its promotion), not from when it came. A barge's
+    # cancel drops it as any prepared line. Off = today.
+    # The aim is in the service's own t0 frame: house-speak's stamp = her first sound minus its sheet lead (LineSound's buffer
+    # starts with the quiet lead, so wall_end() = t0 + her sound's length). His 10:14 pieces in that frame: 942.40 -> 943.17
+    # = 0.77 s between the end of one and the start of the next (air-to-air 0.90 s, sheet leads 0.333 / 0.458 s).
+    "queued_ahead": False, "queue_gap_s": 0.77,
+    # (e4 11-28, the design's rule 4 "run ahead by a set amount, no more", contract row 2) with queued_ahead: a queued piece is
+    # drawn ahead to queue_ahead_s of video (not prepare_ahead_s), and no line is drawn more than lead_cap_s ahead of its air
+    # (a cut-in throws away at most that much drawing; the card goes to the next piece instead)
+    "queue_ahead_s": 10.0, "lead_cap_s": 10.0,      # (84 11-28: no separate target; a held piece is drawn ahead to the cap)
+    # DECIDE AT THE LINE'S START (dd 11-25, G2 case 4: with her brain busy the drawing ran at 1.4-1.7 s a chunk and two lines
+    # were let go to her tiles MID-LINE, which his no-flash rule counts as a flash). With decline_slow_s > 0, when a line's
+    # first SHOWN chunk takes longer than that to draw, the line is DECLINED before any of its pictures is served: her tiles
+    # paint it from its first frame (the slot leaves it at takeover), nothing more is drawn for it, and house-speak stops
+    # waiting at once. Measured 11-25: first shown chunks 0.85-1.15 s normally, 1.38-1.72 s with her brain busy; 1.3 is the
+    # proposed line. A slowdown that starts mid-line is still the let-go's (once, never back). 0 = off (today).
+    "decline_slow_s": 0.0,
+    # SETTING C (his pick 11-25: "C but obviously so"): every line starts on the FULL decoder; with the small decoder set
+    # (tiny_decoder) it is loaded beside it, in hand as the under-load fallback (FlashHeadDrawer.use). "small" = the light route
+    # from the start (before 11-25). Only where both decoders are loaded; the full route alone is the full decoder anyway.
+    "decoder_start": "full",
+    # THE LIGHT FALLBACK (A6, dd 11-25; measured: through a 8 s and a 15 s burst on her brain the line stays drawn and in time,
+    # where the full decoder alone let it go to her tiles): when a chunk of a line on the air took longer to draw than it
+    # lasts, the drawer switches to the small decoder for the rest of that line, at the next QUIET chunk boundary (her sound
+    # under light_quiet_rms over light_quiet_s each side: her mouth is still there) or at once when the next chunk could
+    # otherwise be shown late (its first picture due within light_urgent_x of the last draw time). Back to the full decoder at
+    # the next line's start. Needs the small decoder loaded (tiny_decoder). The start-of-line decline stays the backstop.
+    # Off = today.
+    "light_fallback": False, "light_quiet_rms": 0.01, "light_quiet_s": 0.12, "light_urgent_x": 1.6,
+    "light_behind_x": 1.1,
+    # B1-B3, HIS DESIGN (dd 11-25): THE LINE STARTS ON THE LOOP FRAME ON THE GLASS AND ENDS ON THE ONE THAT WILL BE THERE.
+    # With loop_anchors on and the library's loop frames in the anchor set (scripts/flashhead-loop-anchors.py: "ro%03d" = loop
+    # frame with HIS rest-open tile landed by his painter, "pl%03d" = the plain loop frame, every Nth frame), a line whose feed
+    # carries the bench's loop clock ({"frame", "at", "fps", "frames"}) and its expected first-sound time (expected_t0, else
+    # its t0) is drawn from the rest-open loop frame on the glass then (no glide); when its sound is all drawn, the reference
+    # is cued to the PLAIN loop frame that will be on the glass at its last tail picture, and loop_tail_chunks quiet chunks are
+    # drawn (her mouth closes while her face settles onto the loop's). Off = today.
+    "loop_anchors": False, "loop_tail_chunks": 2,
+    # (B3a, dd 11-25) a loop-anchored line skips its quiet lead: it is drawn from the loop frame on the glass (the anchor IS
+    # the picture shown) and the dissolve covers the hand-over, so the chunk of silence before her first word is not drawn
+    # (it cost 0.8 s: a primed lead is primed on the base still, never on the anchor the line will need). Off = the lead.
+    "loop_no_lead": False,
+    # A7 (dd 11-25): while FlashHead draws, her brain on the same card runs at 50 tok/s instead of 122. THE THINK GATE: with
+    # think_gate on, the bridge says when her turn is being THOUGHT (POST /think {"on": true} at dispatch) and when her first
+    # clause is in hand ({"on": false}; a new line's sound does the same); in between nothing is primed, so her first clause is
+    # written on a card the drawing leaves alone. The gate lifts by itself after think_cap_s. Off = today.
+    # 09's signal (agreed 11-25): the bridge writes think_file (<CRISSA_HOME>/run/brain-busy.json, {"since", "token", "why"})
+    # at dispatch and removes it when her first clause is in hand / on cancel / turn end; a file older than think_cap_s is stale.
+    # (4d, opus 11-27, the 1.0.21 gate's step 6: on the full decoder the first two chunks of a line took 1.42-1.60 s while her
+    # brain wrote, the player let the line go at +1.46 s, and the fallback came at chunk 3, too late; from chunk 3 on the
+    # chunks were 0.86-1.07 s) THE LIGHT HEAD: with light_head_chunks > 0 and busy_url set (her brain's load page, e.g.
+    # http://127.0.0.1:8000/v1/loads, read every busy_poll_s, never waited on), a line that OPENS while her brain runs
+    # busy_reqs or more requests draws its first light_head_chunks chunks on the small decoder (decided before its first
+    # chunk), then the full decoder (unless it fell behind, the fallback's rule). busy_reqs 0 = EVERY line opens light. Needs light_fallback (both decoders in hand,
+    # the small one warmed). 0 = off (today).
+    "light_head_chunks": 0, "busy_url": "", "busy_reqs": 1, "busy_poll_s": 0.25,
+    # (4d, B-adaptive, opus 11-27: with her brain writing even the small decoder is about 1.0x real time, so a fixed light head
+    # of 2 built no lead and the first full chunk came late) light_head_ahead_s > 0: after its light_head_chunks the line
+    # goes back to the full decoder only when her brain is quiet or the next chunk is due at least light_head_ahead_s ahead;
+    # else it stays light and asks again at the next chunk. 0 = back to full after light_head_chunks (fixed).
+    "light_head_ahead_s": 0.0,
+    # (way 2 C, opus 11-28: his live reading 01:31-01:35, every long line's VOICE job (39-47 s of sound made in 10-12 s)
+    # slowed the full decoder to 1.17-1.23 s a chunk until the job ended; her brain was idle) light_hold_voice: on top of
+    # the adaptive hand-back above, the full decoder takes over only once the line's voice has made all of its sound
+    # (house-speak's /line/end with sound_s, the a2 prepared path) - while the voice job runs the line stays small. Never
+    # longer than light_hold_voice_cap_s of drawn video from the light head's start (a line whose voice end is never said
+    # still goes full). False = today (byte for byte).
+    "light_hold_voice": False, "light_hold_voice_cap_s": 20.0,
+    # (4e, opus 11-27: on his Wall the start error as aimed swung +56 / -28 frames on consecutive lines) two kinds of line
+    # feed the start bias: "ready" (her sound waits for the drawing: the guess is pinned on the draw time) and "plain"
+    # (it does not); one median over both over-corrects each kind with the other's error. loop_bias_by_kind keeps a
+    # median per kind. Off = one median (today).
+    "loop_bias_by_kind": False,
+    # (e4 2026-11-29, the record gate of 1.0.23, read10 r41892-0-p3) THE FIRST PIECE'S HOLD: a queued piece promoted with
+    # NO chunk drawn while the card is contested (the drawer's last chunk took first_piece_hold_busy_s or more per 1.12 s,
+    # e.g. her brain writing on the same card) starts with one chunk of pictures in hand: /line/state reports its shown
+    # pictures one chunk short (and "hold_s", which house-speak adds to its ready cap) until its SECOND chunk is drawn, never
+    # longer than first_piece_hold_cap_s after the first is in hand. Logged "held_for_first_picture" (line, seconds).
+    # The record's piece started with nothing in hand and fell 0.71 s behind while her brain wrote. False = today.
+    "first_piece_hold": False, "first_piece_hold_cap_s": 1.2, "first_piece_hold_busy_s": 1.0,
+    # (builder S for foreman ff, 2026-11-29, share DESIGN-20261129-wait-bridge-for-build-23.md R1) THE SIZED START: pre-check B's
+    # piece 3 (17.9 s) went on air with ONE chunk in hand while her brain wrote, its chunks lost 1.21 s against the clock and
+    # the slot let it go at 5.92 s. With sized_hold on, ANY prepared piece (fresh, queued and still "next", or promoted) that
+    # starts on a contested card goes on air with 1 + N chunks in hand, N = ceil((est_s x sized_hold_k + sized_hold_margin_s)
+    # / 1.12) in 1..sized_hold_max (est_s: house-speak's first feed, characters / 16.5, until the voice has said the whole
+    # length). Contested = the first piece hold's test (the drawer's last chunk, within 3 s, took first_piece_hold_busy_s or
+    # more) OR this line's own first shown chunk took sized_hold_light_busy_s or more on the light decoder (first_piece_hold_
+    # busy_s on the full). /line/state reports its shown pictures N chunks short, "hold_s" (N x sized_hold_chunk_cap_s, the
+    # hold's own cap from its first chunk, added to house-speak's ready cap) and "hold_wait_s" (the expected wait). Logged
+    # "sized_hold" (line, n, est_s, why) and "held_for_pictures" (line, n, est_s, held_s, in_hand_s, why). It supersedes the
+    # one-chunk first piece hold when both are on. False = today.
+    "sized_hold": False, "sized_hold_k": 0.08, "sized_hold_margin_s": 0.3, "sized_hold_max": 3,
+    "sized_hold_light_busy_s": 0.95, "sized_hold_chunk_cap_s": 1.4,
+    # (R1b) STAY LIGHT WHILE LIGHT IS SLOW: with a bigger lead the light head hands back to the FULL decoder at
+    # light_head_ahead_s ahead, on a contested card (1.49 s chunks), and burns 0.37 s before the fallback pulls it back. With
+    # light_stay on there is no hand-back while the line's last light chunk took light_stay_s or more. False = today.
+    "light_stay": False, "light_stay_s": 0.95,
+    # (R2) NO CARD FOR A DEAD LINE: the slot posts /line/let_go when it lets a line go; the service draws nothing more for
+    # it (no chunk, no tail) and turns to the queued piece at once (pre-check B: piece 3 was drawn 15 s past its let-go while
+    # piece 4 waited). Never a cancel: a cancel drops the queued piece too. A let-go for a line not on the air changes
+    # nothing. False = /line/let_go answers and does nothing (today).
+    "dead_line": False,
+    # (builder S 11-29, candidate A's pre-check: the one stall the "own" case needed was skipped, "its first chunk is drawn:
+    # its start is fixed") REDRAW FROM THE PLATE: with stall_redraw on, /line/recue {"redraw": true} also takes a PREPARED
+    # piece whose first chunks are drawn: what it has is thrown away (logged "redraw": chunks, video and card seconds lost),
+    # its start is re-cued (the stall's landing: listen-loop frame 0) and it is drawn again from there while the stall plays,
+    # its sized hold armed again. Never a piece on the air (scheduled). False = today ("its start is fixed").
+    "stall_redraw": False,
+    "think_gate": False, "think_cap_s": 8.0, "think_file": "",        # "slower than it lasts" with a margin: normal first chunks reach 1.15 s, busy ones 1.38+
+}
+FIRST_PIECE_HOLD_FRESH_S = 3.0     # (e4 11-29, 77's review) the slow chunk that marks the card contested ended this recently
+ENV_KEYS = {"repo": "HOUSE_FLASHHEAD_REPO", "ckpt_dir": "HOUSE_FLASHHEAD_CKPT", "wav2vec_dir": "HOUSE_FLASHHEAD_WAV2VEC",
+            "library": "HOUSE_FLASHHEAD_LIBRARY", "port": "HOUSE_FLASHHEAD_PORT", "work_dir": "HOUSE_FLASHHEAD_WORK",
+            "tiny_decoder": "HOUSE_FLASHHEAD_TINY", "tiny_lead_in_full": "HOUSE_FLASHHEAD_TINY_LEAD_IN",
+            "squeeze": "HOUSE_FLASHHEAD_SQUEEZE", "rope_real": "HOUSE_FLASHHEAD_ROPE_REAL",
+            "quiet_lead_chunks": "HOUSE_FLASHHEAD_QUIET_LEAD", "prime_quiet_lead": "HOUSE_FLASHHEAD_PRIME_LEAD",
+            "join_lines": "HOUSE_FLASHHEAD_JOIN", "decline_slow_s": "HOUSE_FLASHHEAD_DECLINE_SLOW_S",
+            "decoder_start": "HOUSE_FLASHHEAD_DECODER_START", "light_fallback": "HOUSE_FLASHHEAD_LIGHT_FALLBACK",
+            "loop_anchors": "HOUSE_FLASHHEAD_LOOP_ANCHORS", "think_gate": "HOUSE_FLASHHEAD_THINK_GATE",
+            "loop_no_lead": "HOUSE_FLASHHEAD_LOOP_NO_LEAD",
+            "think_file": "HOUSE_FLASHHEAD_THINK_FILE", "busy_until_heard": "HOUSE_FLASHHEAD_BUSY_UNTIL_HEARD",
+            "join_first_only": "HOUSE_FLASHHEAD_JOIN_FIRST_ONLY",
+            "loop_key_match": "HOUSE_FLASHHEAD_LOOP_KEY_MATCH", "prepare_next": "HOUSE_FLASHHEAD_PREPARE_NEXT", "queued_ahead": "HOUSE_FLASHHEAD_QUEUED_AHEAD",
+            "light_head_chunks": "HOUSE_FLASHHEAD_LIGHT_HEAD", "busy_url": "HOUSE_FLASHHEAD_BUSY_URL",
+            "busy_reqs": "HOUSE_FLASHHEAD_BUSY_REQS", "loop_bias_by_kind": "HOUSE_FLASHHEAD_LOOP_BIAS_BY_KIND",
+            "light_hold_voice": "HOUSE_FLASHHEAD_LIGHT_HOLD_VOICE", "first_piece_hold": "HOUSE_FLASHHEAD_FIRST_PIECE_HOLD",
+            "sized_hold": "HOUSE_FLASHHEAD_SIZED_HOLD", "light_stay": "HOUSE_FLASHHEAD_LIGHT_STAY",
+            "dead_line": "HOUSE_FLASHHEAD_DEAD_LINE", "stall_redraw": "HOUSE_FLASHHEAD_STALL_REDRAW",
+            "warm_start": "HOUSE_FLASHHEAD_WARM_START"}
+INT_KEYS = ("port", "tiny_lead_in_full", "quiet_lead_chunks", "light_head_chunks", "busy_reqs")
+BOOL_KEYS = ("rope_real", "prime_quiet_lead", "join_lines", "light_fallback", "loop_anchors", "think_gate", "loop_no_lead",
+             "busy_until_heard", "join_first_only", "loop_key_match", "prepare_next", "loop_bias_by_kind",
+             "light_hold_voice", "queued_ahead", "first_piece_hold", "sized_hold", "light_stay", "dead_line", "stall_redraw", "warm_start")
+CANCEL_TOMBSTONE_S = 5.0          # (dead_line) a cancelled line's late rows are dropped this long, never a line again
+RECUE_PIN_S = 0.8                  # (S4) how long a /line/recue pin keeps a line's first chunk back while the stall is asked
+SQUEEZES = ("off", "mxfp8", "nvfp4mid")
+# nvfp4mid (af's arm, 2026-11-24): NVFP4 on blocks 4-25 (the middle), MXFP8 on the first and last four, which keep her
+# look (NVFP4 on all 30 shifted her skin tone): about 8 % faster than MXFP8 in af's runner; not yet in the Wall frame
+SQUEEZE_MID = r"^blocks\.([4-9]|1\d|2[0-5])\."
+# the 30 blocks' big Linear layers (run_quant.py's "blocks" scope; a layer under 1024 wide stays bf16)
+SQUEEZE_PATTERN = r"^blocks\.\d+\.(self_attn\.[qkvo]|cross_attn\.[qo]|ffn\.[02])$"
+
+
+def say(event: str, **kv) -> None:
+    """One plain log line: what happened, then the details."""
+    print(json.dumps({"t": round(time.time(), 3), "svc": "flashhead", "event": event, **kv}), flush=True)
+
+
+# ---- config -------------------------------------------------------------------------------------------------------------
+
+def load_config(path: str | None = None, env: dict | None = None) -> dict:
+    e = os.environ if env is None else env
+    cfg = dict(DEFAULTS)
+    p = path or e.get("HOUSE_FLASHHEAD_CONFIG") or str(HERE.parent / "config" / "house-flashhead.json")
+    try:
+        d = json.loads(Path(p).read_text(encoding="utf-8"))
+        if isinstance(d, dict):
+            cfg.update({k: v for k, v in d.items() if k in DEFAULTS})
+    except (OSError, ValueError):
+        pass
+    for k, key in ENV_KEYS.items():
+        v = str(e.get(key) or "").strip()
+        if v:
+            cfg[k] = int(v) if k in INT_KEYS else (v.lower() in ("1", "true", "on", "yes")) if k in BOOL_KEYS else v
+    for k in BOOL_KEYS:
+        if isinstance(cfg.get(k), str):
+            cfg[k] = cfg[k].strip().lower() in ("1", "true", "on", "yes")
+    cfg["config_file"] = p
+    return cfg
+
+
+def choose_squeeze(cfg: dict, have_torchao: bool) -> tuple[str, str]:
+    """("off" | "mxfp8", plain note). Anything not offered, or no torchao in this environment, = off, said plainly."""
+    want = str(cfg.get("squeeze") or "off").strip().lower()
+    if want in ("", "off", "none", "0"):
+        return "off", "no squeeze: the drawing blocks in bf16 as shipped"
+    if want not in SQUEEZES:
+        return "off", "no squeeze: %r is not offered (only %s)" % (want, " | ".join(SQUEEZES))
+    if not have_torchao:
+        return "off", ("no squeeze: this environment has no torchao (the faster base needs PyTorch 2.10+ on CUDA 13 with "
+                       "torchao); the drawing blocks stay bf16")
+    if want == "nvfp4mid":
+        return want, "blocks 4-25 in NVFP4, the first and last four in MXFP8 (af's mixed arm)"
+    return want, "the 30 drawing blocks' big Linear layers in MXFP8 (the faster base)"
+
+
+def squeeze_mid(fqn: str) -> bool:
+    """Is this layer in the middle blocks (4-25) that nvfp4mid puts in NVFP4?"""
+    import re  # noqa: PLC0415
+    return re.match(SQUEEZE_MID, fqn) is not None
+
+
+def squeeze_filter(fqn: str, in_features: int, out_features: int) -> bool:
+    """Which Linear layers the squeeze takes: the blocks' attention and feed-forward, 1024 wide or more."""
+    import re  # noqa: PLC0415
+    return re.match(SQUEEZE_PATTERN, fqn) is not None and min(in_features, out_features) >= 1024
+
+
+def missing_paths(cfg: dict) -> list[str]:
+    """What the config does not point at, in plain words ([] = all there)."""
+    out = []
+    for k, what in (("repo", "FlashHead's code folder"), ("ckpt_dir", "FlashHead's weights folder"),
+                    ("wav2vec_dir", "the wav2vec sound model folder"), ("library", "her library folder")):
+        v = str(cfg.get(k) or "")
+        if not v:
+            out.append("%s is not set (config key %s or %s)" % (what, k, ENV_KEYS[k]))
+        elif not Path(v).is_dir():
+            out.append("%s is not there: %s" % (what, v))
+    return out
+
+
+def library_box(library: str) -> dict | None:
+    """<library>/flashhead.json: {"head_box": [x, y, w, h], "frame_wh": [W, H], "still": "anchor.png"}."""
+    try:
+        d = json.loads((Path(library) / "flashhead.json").read_text(encoding="utf-8"))
+        box = [int(round(float(v))) for v in d["head_box"][:4]]
+        fwh = d.get("frame_wh")
+        fwh = [int(fwh[0]), int(fwh[1])] if fwh and len(fwh) == 2 else None
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        return None
+    if len(box) != 4 or box[2] < 8 or box[3] < 8:
+        return None
+    out = {"head_box": box, "frame_wh": fwh, "still": str(Path(library) / str(d.get("still") or "anchor.png"))}
+    an = d.get("anchors")
+    if isinstance(an, dict) and an:
+        # THE ANCHOR SET (the face card's): named full-frame stills in the library, cut at the same box, loaded once
+        out["anchors"] = {str(k): str(Path(library) / str(v)) for k, v in an.items() if str(k) != "base" and v}
+    la = d.get("loop_anchors")
+    if isinstance(la, dict) and la.get("loop"):
+        out["anchor_loop"] = str(la["loop"])          # (cause D) the film the ro / pl anchors are frames of
+    # (cause D) a set per film: the first film's names "ro008", every other film's "<film>-ro008"
+    sets = {film_key(la["loop"]): ""} if isinstance(la, dict) and la.get("loop") else {}
+    for film, rec in (d.get("loop_anchor_sets") or {}).items() if isinstance(d.get("loop_anchor_sets"), dict) else []:
+        if isinstance(rec, dict) and isinstance(rec.get("prefix"), str) and rec["prefix"]:
+            sets[film_key(film)] = rec["prefix"]
+    if sets:
+        out["anchor_sets"] = sets
+    return out
+
+
+def film_key(x) -> str:
+    """One film's name either way: a loop clock's key ("v2-listen-door") or a library's loop ("clip-v2-listen-door")."""
+    x = str(x or "").strip()
+    return x[len("clip-"):] if x.startswith("clip-") else x
+
+
+def same_film(a, b) -> bool:
+    """A loop clock's key ("v2-listen-door") and a library's loop name ("clip-v2-listen-door") name the same film."""
+    return bool(film_key(a)) and film_key(a) == film_key(b)
+
+
+def cut_still(img: np.ndarray, box, size: int) -> np.ndarray:
+    """The head area of the library's still, at the model's size (size x size)."""
+    import cv2  # noqa: PLC0415
+    x, y, w, h = [int(v) for v in box]
+    H, W = img.shape[:2]
+    if x < 0 or y < 0 or x + w > W or y + h > H:
+        raise ValueError("the head box %s does not fit the still (%dx%d)" % (list(box), W, H))
+    crop = img[y:y + h, x:x + w]
+    interp = cv2.INTER_AREA if w > size else cv2.INTER_LANCZOS4
+    return cv2.resize(crop, (int(size), int(size)), interpolation=interp)
+
+
+# ---- the start gate (the voice service's, same terms) --------------------------------------------------------------------
+
+def room(free_now: int, own: int, cfg: dict) -> tuple[bool, str]:
+    """Init reads nvidia-smi's free memory before the service starts; torch can only ask once its own CUDA context is
+    on the card, so that context is added back. Returns (enough, plain reason). `cfg` is the route's (card_cfg)."""
+    need = float(cfg["vram_cap_gb"]) + float(cfg["headroom_gb"])
+    free = (free_now + own) / GiB
+    route = cfg.get("route_words") or ""
+    why = ("%.2f GiB of card memory free as Init counts it (%.2f after this process's own %.2f); the drawn head needs "
+           "%.1f (vram_cap_gb %s + headroom_gb %s)%s" % (free, free_now / GiB, own / GiB, need, cfg["vram_cap_gb"],
+                                                        cfg["headroom_gb"], (" " + route) if route else ""))
+    return free >= need, why
+
+
+def choose_decoder(cfg: dict) -> tuple[str, int, str]:
+    """("small" | "full", K, plain note). The small decoder only when its weights file and its taehv.py beside it are
+    there; anything else = the full decoder, said in plain words (her mouth never depends on an optional file)."""
+    path = str(cfg.get("tiny_decoder") or "").strip()
+    if not path:
+        return "full", 0, "the full decoder (no small decoder is set)"
+    w = Path(path)
+    if not w.is_file():
+        return "full", 0, "the full decoder: the small decoder's weights are not at %s" % w
+    if not (w.parent / "taehv.py").is_file():
+        return "full", 0, "the full decoder: the small decoder's code (taehv.py) is not beside %s" % w
+    try:
+        k = int(cfg.get("tiny_lead_in_full", 3))
+    except (TypeError, ValueError):
+        k = 3
+    if k <= 0:
+        return "small", 0, ("the small decoder alone, its own lead-in: THE SPECKLING SETTING (her skin speckles more and "
+                            "more through a line); for tests only")
+    return "small", k, "the small decoder for the pictures shown, the full decoder for the last %d latent frames (the lead-in)" % k
+
+
+def warm_fallback(cfg: dict, drawer) -> float:
+    """(A6, found on the card 11-25) with the light fallback on, the small decoder is warmed too BEFORE the full one takes
+    over: its first chunk otherwise compiles mid-line (11.5 s for one chunk, the line 11 s late). Seconds spent; 0 when off."""
+    if not cfg.get("light_fallback") or getattr(drawer, "decoder", "") != "small":
+        return 0.0
+    if str(cfg.get("decoder_start") or "full").strip().lower() != "full":
+        return 0.0
+    return float(drawer.warm())
+
+
+def start_decoder(cfg: dict, drawer) -> str:
+    """SETTING C: the decoder every line starts on ("full" by default, "small" = before 11-25). Switched before the warm-up, so
+    the warm-up compiles the decoder that draws. Returns the decoder in use."""
+    want = str(cfg.get("decoder_start") or "full").strip().lower()
+    if want == "full" and getattr(drawer, "decoder", "") == "small" and drawer.use("full"):
+        say("decoder_start", decoder="full", note="setting C: the full decoder draws; the small one is loaded beside it")
+    return getattr(drawer, "decoder", "")
+
+
+def card_cfg(cfg: dict, route: str) -> dict:
+    """The settings the card gate and the memory cap use for this route: the small decoder decodes every picture at once."""
+    out = dict(cfg)
+    if route == "small":
+        out["vram_cap_gb"] = float(cfg.get("tiny_vram_cap_gb", DEFAULTS["tiny_vram_cap_gb"]))
+        out["route_words"] = "with the small decoder"
+    else:
+        out["route_words"] = "with the full decoder"
+    return out
+
+
+def card_limit_fraction(cap_gb: float, total_bytes: int) -> float:
+    """torch's HARD per-process limit for the route's cap (vram_cap_gb, or tiny_vram_cap_gb with the small decoder): a
+    chunk that would need more raises torch's OutOfMemoryError instead of taking more card. The CUDA context (about
+    0.5 GiB) sits outside this limit, so nvidia-smi shows the whole process about that much higher (G5, 11-25: the full
+    route held 10 GiB live, 10,870 MiB in nvidia-smi)."""
+    return max(0.0, min(1.0, float(cap_gb) * GiB / float(total_bytes)))
+
+
+def is_out_of_memory(e: BaseException) -> bool:
+    """torch's OutOfMemoryError (by name: torch is never imported at the top of this file) or a CUDA 'out of memory'."""
+    return type(e).__name__ == "OutOfMemoryError" or "out of memory" in str(e).lower()
+
+
+def mix_lead_in(shown, tail, mfn: int):
+    """The composite that goes back into the pipeline: the small decoder's pictures, with the last `mfn` (the next
+    chunk's lead-in) taken from the full decoder's decode of the last K latent frames. Arrays shaped 1 C T H W; works on
+    torch tensors (the service) and numpy arrays (the tests)."""
+    out = shown.clone() if hasattr(shown, "clone") else shown.copy()
+    n = min(int(mfn), int(tail.shape[2]))
+    part = tail[:, :, -n:]
+    part = part.to(out.dtype) if hasattr(part, "to") else part.astype(out.dtype)
+    out[:, :, -n:] = part
+    return out
+
+
+def own_gpu_bytes(pid: int | None = None, run=subprocess.run) -> int:
+    """What this process holds on the card as nvidia-smi counts it; 0 when it cannot tell."""
+    pid = os.getpid() if pid is None else pid
+    try:
+        out = run(["nvidia-smi", "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"],
+                  capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return 0
+    for line in out.splitlines():
+        f = [x.strip() for x in line.split(",")]
+        if len(f) == 2 and f[0] == str(pid) and f[1].isdigit():
+            return int(f[1]) * 1024 * 1024
+    return 0
+
+
+# ---- requests ---------------------------------------------------------------------------------------------------------
+
+class BadRequest(ValueError):
+    pass
+
+
+def parse_feed(body: dict) -> tuple[str, float, int, list]:
+    """(line, t0, sr, [(pts, s16le bytes), ...]) or BadRequest with a plain reason."""
+    if not isinstance(body, dict):
+        raise BadRequest("the request is not a JSON object")
+    line = str(body.get("line") or "").strip()
+    if not line:
+        raise BadRequest("the request names no line")
+    try:
+        t0 = float(body["t0"])
+        sr = int(body.get("sr") or 24000)
+    except (KeyError, TypeError, ValueError):
+        raise BadRequest("the request has no usable t0 (the wall time of the line's first sound) or rate")
+    if sr < 8000 or sr > 96000:
+        raise BadRequest("the sound rate %d is not one this service takes" % sr)
+    rows = []
+    for row in body.get("rows") or []:
+        try:
+            pts, blob = float(row[0]), base64.b64decode(row[1])
+        except (TypeError, ValueError, IndexError):
+            continue
+        if len(blob) >= 2:
+            rows.append((pts, blob[: len(blob) // 2 * 2]))
+    return line, t0, sr, rows
+
+
+def picture_time(t0: float, k: int, fps: float) -> float:
+    """When picture k of a line is shown: the line's first sound plus k pictures."""
+    return round(float(t0) + int(k) / float(fps), 4)
+
+
+def chunk_samples(slice_len: int, fps: float, sr: int) -> int:
+    """How many sound samples at `sr` one chunk of `slice_len` new pictures covers (28 at 25 a second = 1.12 s)."""
+    return int(round(slice_len / float(fps) * sr))
+
+
+class LineSound:
+    """One line's sound, placed by its time stamps (a late row lands where it belongs, not where it arrived)."""
+
+    def __init__(self, line: str, t0: float, sr: int, clock=time.time, lead_s: float = 0.0) -> None:
+        self.line, self.t0, self.sr = line, float(t0), int(sr)
+        self.lead_s = float(lead_s)          # the quiet lead: the buffer starts this long BEFORE her first sound
+        self.buf = np.zeros(int(round(self.lead_s * self.sr)), np.float32)
+        self.seen: set = set()
+        self.clock = clock
+        self.last_feed = clock()
+        self.ended = False
+        self.unscheduled = False      # a prepared line not yet on the air: drawn up to prepare_ahead_s, no wall times
+        self.prepared = False
+        self.created = clock()
+        self.sound_n = 0              # the buffer's whole length once house-speak said how long her sound is (0 = not said)
+        self.aliases: set = set()     # the prepared name a line had before the player adopted it under its own
+        self.joins: dict = {}         # (b) join id -> {"t": wall time of its first sound, "end": wall time it reaches}
+
+    def place(self, pts: float, pcm: bytes) -> bool:
+        key = (round(pts, 4), len(pcm))
+        if key in self.seen:
+            return False
+        a = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0
+        at = int(round((pts - self.t0 + self.lead_s) * self.sr))
+        if at < 0:                       # sound from before the line's start is not part of it
+            a, at = a[-at:], 0
+        if a.size == 0:
+            return False
+        need = at + a.size
+        if need > self.buf.size:
+            self.buf = np.concatenate([self.buf, np.zeros(need - self.buf.size, np.float32)])
+        self.buf[at:need] = a
+        self.seen.add(key)
+        self.last_feed = self.clock()
+        return True
+
+    def have_s(self) -> float:
+        return self.buf.size / float(self.sr)
+
+    def final(self, idle_s: float) -> bool:
+        """No more sound is expected: told so (and, when its length was said, all of it is here), or none has come for
+        idle_s."""
+        if self.ended and self.buf.size >= self.sound_n:
+            return True
+        return (self.clock() - self.last_feed) >= idle_s
+
+    def wall_end(self) -> float:
+        """The wall time her sound reaches in this line (its said length when known, else what is here)."""
+        return self.t0 - self.lead_s + max(self.buf.size, self.sound_n) / float(self.sr)
+
+    def in_join(self, pts: float) -> bool:
+        """A row of the player's own feed inside a joined part: house-speak placed that sound itself (a copy, dropped)."""
+        return any(j["t"] - 0.005 <= pts < max(j["end"], j["t"] + 0.01) for j in self.joins.values())
+
+    def chunk(self, ci: int, ns: int, final: bool) -> np.ndarray | None:
+        """Chunk ci's sound (ns samples) once it is all here, or padded with quiet once the line is final; None when
+        it is not ready yet or the line has no sound left for it."""
+        a, b = ci * ns, (ci + 1) * ns
+        if self.buf.size >= b:
+            return self.buf[a:b].copy()
+        if final and self.buf.size > a:
+            seg = self.buf[a:]
+            return np.concatenate([seg, np.zeros(ns - seg.size, np.float32)])
+        return None
+
+
+# ---- the shared state between the web side and the drawer -----------------------------------------------------------
+
+class Hub:
+    """One line at a time: her speech. The web side feeds it; the drawer thread takes chunks and stores pictures."""
+
+    def __init__(self, fps: float, slice_len: int, size: int, box: dict | None, cfg: dict, clock=time.time,
+                 anchors: list | None = None) -> None:
+        self.fps, self.slice_len, self.size = float(fps), int(slice_len), int(size)
+        self.anchors = set(anchors or [])
+        self.box = box or {}
+        self.library = str(cfg.get("library") or "")      # (stored lines) /health names the library it draws, so a tool knows its kit
+        self.idle_s = float(cfg.get("idle_s", DEFAULTS["idle_s"]))
+        self.tail_chunks = int(cfg.get("tail_chunks", DEFAULTS["tail_chunks"]))
+        if bool(cfg.get("loop_anchors")):
+            self.tail_chunks = max(self.tail_chunks, int(cfg.get("loop_tail_chunks", DEFAULTS["loop_tail_chunks"])))
+        self.keep = int(cfg.get("keep_pictures", DEFAULTS["keep_pictures"]))
+        self.prepare_ahead_s = float(cfg.get("prepare_ahead_s", DEFAULTS["prepare_ahead_s"]))
+        self.prepare_ttl_s = float(cfg.get("prepare_ttl_s", DEFAULTS["prepare_ttl_s"]))
+        self.lead_chunks = max(0, int(cfg.get("quiet_lead_chunks", DEFAULTS["quiet_lead_chunks"]) or 0))
+        self.lead_k = self.lead_chunks * self.slice_len         # pictures of the quiet lead (k < 0, never shown)
+        self.prime_on = bool(cfg.get("prime_quiet_lead")) and self.lead_chunks > 0     # (a1)
+        self.warm_on = bool(cfg.get("warm_start")) and self.lead_chunks > 0            # (warm start)
+        self.warm_idle_s = float(cfg.get("warm_idle_s", DEFAULTS["warm_idle_s"]) or 0.0)
+        self.warm: dict = {}              # (anchor, route) -> the drawer's state after a quiet lead from that still
+        self.warm_saver = None            # main(): keeps a made warm start on disk
+        self.warm_failed: set = set()
+        self._warm_route_cfg = (bool(cfg.get("light_fallback")), int(cfg.get("light_head_chunks", 0) or 0),
+                                str(cfg.get("decoder_start") or "full"))
+        self.primed = None            # (a1) the anchor the drawer is primed on ("" = the base), None = not primed
+        self.last_sr = 24000
+        self.join_on = bool(cfg.get("join_lines"))                                     # (b)
+        self.join_margin_s = float(cfg.get("join_margin_s", DEFAULTS["join_margin_s"]))
+        self.busy_until_heard = bool(cfg.get("busy_until_heard"))
+        self.join_first_only = bool(cfg.get("join_first_only", True))
+        self.loop_key_match = bool(cfg.get("loop_key_match", True))                    # (cause D)
+        self.anchor_loop = str((box or {}).get("anchor_loop") or "") if isinstance(box, dict) else ""
+        self.anchor_sets = dict((box or {}).get("anchor_sets") or {}) if isinstance(box, dict) else {}
+        self.queued_ahead = bool(cfg.get("queued_ahead"))                              # (e4 11-28)
+        self.first_piece_hold = bool(cfg.get("first_piece_hold")) and self.queued_ahead   # (e4 11-29) the first piece's hold
+        self.first_piece_hold_cap_s = float(cfg.get("first_piece_hold_cap_s", DEFAULTS["first_piece_hold_cap_s"]) or 0.0)
+        self.first_piece_hold_busy_s = float(cfg.get("first_piece_hold_busy_s", DEFAULTS["first_piece_hold_busy_s"]) or 0.0)
+        self.sized_hold = bool(cfg.get("sized_hold"))                                  # (R1) the sized start
+        self.sized_hold_k = float(cfg.get("sized_hold_k", DEFAULTS["sized_hold_k"]))
+        self.sized_hold_margin_s = float(cfg.get("sized_hold_margin_s", DEFAULTS["sized_hold_margin_s"]))
+        self.sized_hold_max = max(1, int(cfg.get("sized_hold_max", DEFAULTS["sized_hold_max"]) or 1))
+        self.sized_hold_light_busy_s = float(cfg.get("sized_hold_light_busy_s", DEFAULTS["sized_hold_light_busy_s"]))
+        self.sized_hold_chunk_cap_s = float(cfg.get("sized_hold_chunk_cap_s", DEFAULTS["sized_hold_chunk_cap_s"]))
+        self.light_stay = bool(cfg.get("light_stay"))                                  # (R1b)
+        self.light_stay_s = float(cfg.get("light_stay_s", DEFAULTS["light_stay_s"]))
+        self.dead_line = bool(cfg.get("dead_line"))                                    # (R2)
+        self.stall_redraw = bool(cfg.get("stall_redraw"))                              # (redraw from the plate)
+        self.dead_lines: list = []        # (R2) names of lines the player let go (their late rows are dropped, never a new line)
+        self.cancelled_at: dict = {}      # (dead_line) name -> when it was cancelled: its late rows never make it a line again
+        self.queue_gap_s = float(cfg.get("queue_gap_s", DEFAULTS["queue_gap_s"]))
+        self.queue_ahead_s = float(cfg.get("queue_ahead_s", DEFAULTS["queue_ahead_s"]))
+        self.lead_cap_s = float(cfg.get("lead_cap_s", DEFAULTS["lead_cap_s"]))
+        self.prepare_next = bool(cfg.get("prepare_next")) or self.queued_ahead        # (S4)
+        self.next = None                 # (S4) the prepared line beside the one on the air
+        self.next_pictures: list = []
+        self.next_ci_n = 0
+        self.next_state = None           # the drawer's state for the next line (opaque; work_once keeps it here)
+        self.restore_state = None        # set at promotion: the next job puts the drawer back to the promoted line
+        self.join_max_extra_s = float(cfg.get("join_max_extra_s", DEFAULTS["join_max_extra_s"]))
+        self.decline_slow_s = float(cfg.get("decline_slow_s", 0.0) or 0.0)
+        self.fallback_on = bool(cfg.get("light_fallback"))                             # A6
+        self.light_quiet_rms = float(cfg.get("light_quiet_rms", DEFAULTS["light_quiet_rms"]))
+        self.light_quiet_s = float(cfg.get("light_quiet_s", DEFAULTS["light_quiet_s"]))
+        self.light_urgent_x = float(cfg.get("light_urgent_x", DEFAULTS["light_urgent_x"]))
+        self.light_behind_x = float(cfg.get("light_behind_x", DEFAULTS["light_behind_x"]))
+        self.light_head_n = max(0, int(cfg.get("light_head_chunks", 0) or 0))              # (4d) the light head
+        self.busy_url = str(cfg.get("busy_url") or "").strip()
+        br = cfg.get("busy_reqs", 1)
+        self.busy_reqs = max(0, int(1 if br is None else br))     # 0 = every line opens light (no brain check)
+        self.busy_poll_s = float(cfg.get("busy_poll_s", DEFAULTS["busy_poll_s"]) or 0.25)
+        self.light_head_ahead_s = float(cfg.get("light_head_ahead_s", 0.0) or 0.0)
+        self.light_hold_voice = bool(cfg.get("light_hold_voice"))                    # (way 2 C) small while the voice job runs
+        self.light_hold_voice_cap_s = float(cfg.get("light_hold_voice_cap_s", DEFAULTS["light_hold_voice_cap_s"]) or 0.0)
+        self.brain_busy_fn = None     # tests: a function -> requests running now; else the poller's last answer
+        self._brain_n, self._brain_at = 0, 0.0
+        if self.light_head_n and self.busy_url and self.busy_reqs > 0 and self.fallback_on:
+            threading.Thread(target=self._poll_brain, daemon=True, name="brain-load").start()
+        self.loop_on = bool(cfg.get("loop_anchors"))                                    # B1-B3
+        self.bias_by_kind = bool(cfg.get("loop_bias_by_kind"))                         # (4e)
+        self.think_on = bool(cfg.get("think_gate"))                                     # A7
+        self.think_cap_s = float(cfg.get("think_cap_s", DEFAULTS["think_cap_s"]))
+        self.thinking_until = 0.0
+        self.think_file = str(cfg.get("think_file") or "")
+        self.loop_tail_chunks = int(cfg.get("loop_tail_chunks", DEFAULTS["loop_tail_chunks"]))
+        self.loop_no_lead = self.loop_on and bool(cfg.get("loop_no_lead"))
+        self.light_now = False        # the drawer is on the small decoder for this line (the fallback)
+        self.behind = False           # a chunk of this line took longer to draw than it lasts
+        self._prev_tail = None        # the last light_quiet_s of the previous chunk's sound
+        self._fb_line = None          # the sound object the fallback state belongs to
+        self.clock = clock
+        self.lock = threading.Lock()
+        self.sound: LineSound | None = None
+        self.next_ci = 0
+        self.tails = 0
+        self.reset_due = True
+        self.pictures: list = []          # [{"k", "t", "jpg"}] of the current line
+        self.ready = False
+        self.why = "warming up (the first drawing after a start takes 25 s to 2 minutes)"
+        self.draw_s: list = []
+        self.counts = {"lines": 0, "chunks": 0, "pictures": 0}
+
+    def feed(self, body: dict) -> dict:
+        unscheduled = bool((body or {}).get("unscheduled")) if isinstance(body, dict) else False
+        if unscheduled and isinstance(body, dict) and body.get("t0") is None:
+            body = dict(body, t0=0.0)          # an unscheduled line's rows are stamped from its own start (0.0)
+        line, t0, sr, rows = parse_feed(body)
+        note = ""
+        with self.lock:
+            s0 = self.sound
+            if (self.dead_line and line in self.cancelled_at and not self._is(line)
+                    and not (self.next is not None and self.next.line == line)
+                    and self.clock() - self.cancelled_at[line] < CANCEL_TOMBSTONE_S):
+                # (builder S 11-29, candidate B's stall case, 09:52:36: a cancelled prepared piece's own last rows came in
+                # 0.0 s after its cancel and made it a line again; that zombie, "prepared and not yet on the air", refused
+                # the real next piece "busy" twice, and the real piece went to her tiles) a cancelled name stays dead
+                return {"ok": True, "line": line, "rows_taken": 0, "cancelled": True}
+            if (self.dead_line and line in self.dead_lines and not self._is(line)
+                    and not (self.next is not None and self.next.line == line)):
+                # (R2) the player let this line go: its later rows (the player's own feed, house-speak's prepare road) are
+                # dropped here, never taken as a new line (that would drop the queued piece)
+                return {"ok": True, "line": line, "rows_taken": 0, "dead": True}
+            stored_new = bool(body.get("stored")) if isinstance(body, dict) else False
+            if s0 is not None and getattr(s0, "stored", False) and s0.line != line:
+                # (stored lines, builder S 11-29) a line drawn ahead for later (scripts/flashhead-stored-lines.py) gives way
+                # AT ONCE to any other line: dropped whole, the real line starts as if the service were idle
+                self._line_done("another line came: the stored line gives way")
+                say("stored_line_yields", line=s0.line, to=line)
+                self.sound, self.pictures, self.next_ci, self.tails, self.reset_due = None, [], 0, 0, True
+                s0 = None
+            if stored_new and (self.next is not None or (s0 is not None and s0.line != line
+                                                         and not getattr(s0, "reported", False))):
+                raise BadRequest("busy: a line of hers is in hand; a stored line is drawn only while the service is idle")
+            if (self.queued_ahead and unscheduled and s0 is not None and s0.line == line and not s0.unscheduled):
+                # (e4 11-28, ONE ROAD) house-speak's prepare road carries a piece to its END: rows stamped from the line's own
+                # start (0.0) keep coming after /line/schedule made its t0 a wall time; each is placed by its own offset
+                rows = [(float(r[0]) + float(s0.t0), r[1]) for r in rows]
+            if (s0 is not None and s0.line != line and getattr(s0, "prepared", False) and not s0.unscheduled
+                    and abs(float(s0.t0) - float(t0)) < 0.01):
+                s0.aliases.add(s0.line)
+                s0.line = line                   # the player's own name for a prepared line it now plays (same start)
+            elif self.next is not None and self.next.line == line:
+                return self._feed_next(rows, sr)       # (S4) more of the next line's sound
+            elif self.sound is None or self.sound.line != line:
+                if (self.prepare_next and unscheduled and s0 is not None and not s0.unscheduled
+                        and (self.queued_ahead or not getattr(s0, "reported", False))
+                        and self.clock() < s0.wall_end() + self.idle_s):
+                    # (e4 11-28, queued_ahead) a piece offered while the line on the air is still HEARD is kept beside it even
+                    # once that line is drawn and reported (its last 10 s, under the lead cap); it was refused "busy" and cold
+                    if self.queued_ahead and self.next is not None and self.next.line != line:
+                        # (e4 11-28, contract row 11) ONE piece is held beside the line on the air; a third is refused (house-
+                        # speak offers it again under its same name once the held one is promoted), never a replacement
+                        raise BadRequest("busy: one piece is already held")
+                    return self._open_next(body, line, sr, rows)   # (S4) kept beside the line on the air, not refused
+                if unscheduled and s0 is not None and not s0.unscheduled and (
+                        (self.clock() < s0.wall_end()) if self.busy_until_heard else (
+                            not s0.final(self.idle_s)
+                            or ((self.join_on or self.prime_on) and self.clock() < s0.wall_end()))):
+                    # (2026-11-25, with a1 / b on: a line whose sound is all here is still being HEARD until its end)
+                    raise BadRequest("busy: a line is being drawn for her now; this one is not prepared")
+                if (unscheduled and s0 is not None and s0.unscheduled and (self.join_on or self.prime_on)
+                        and self.clock() - float(getattr(s0, "created", 0.0)) <= self.prepare_ttl_s):
+                    # (G2 drawn-3, 11-25) a second prepared line (the rest of her reply, started early) never drops the
+                    # first one, prepared for the clause before it: it waits (house-speak offers it again on its turn)
+                    raise BadRequest("busy: another of her lines is prepared and not yet on the air")
+                if not unscheduled and float(t0) < self.clock() - STALE_LINE_S:
+                    # (A, his live 1.0.18, 11-26: a line whose first sound was 54 s in the PAST took the drawer from the
+                    # line on the air, back and forth, and was drawn for 36 chunks nobody could paint) a new line must
+                    # start no more than STALE_LINE_S ago; an older one is refused and the line in hand is kept
+                    raise BadRequest("stale: this line's first sound was %.1f s ago; the line in hand is kept"
+                                     % (self.clock() - float(t0)))
+                self._new_line(line, t0, sr)
+                self.thinking_until = 0.0              # (A7) her clause is in hand: the think gate lifts
+                note = self._pick_anchor(body)
+                if self.loop_on:
+                    self._loop_start(body, t0, unscheduled)
+                self.sound.unscheduled = unscheduled
+                self.sound.prepared = unscheduled
+                self.sound.created = self.clock()
+                if stored_new:
+                    self.sound.stored = True           # (stored lines) it gives way to any other line
+                if self.sized_hold:
+                    self._note_est(self.sound, body)
+            s = self.sound
+            if s.sr != sr:
+                raise BadRequest("the sound rate changed inside a line (%d, then %d)" % (s.sr, sr))
+            if s.joins:                      # (b) the player's copy of a joined part: house-speak placed it already
+                rows = [(pts, pcm) for pts, pcm in rows if not s.in_join(pts)]
+            n = sum(1 for pts, pcm in rows if s.place(pts, pcm))
+            self.last_sr = s.sr
+            if self.sized_hold and s.unscheduled:
+                self._sized_check(s, "its sound came")       # (R1) a contested card at its start: held (once, logged)
+            out = {"ok": True, "line": line, "rows_taken": n, "sound_s": round(s.have_s(), 3),
+                   "chunks_drawn": self.next_ci}
+            if getattr(s, "anchor", None):
+                out["anchor"] = s.anchor
+            if note:
+                out["anchor_refused"] = note
+            return out
+
+    def _open_next(self, body: dict, line: str, sr: int, rows: list) -> dict:
+        """Lock held. (S4) a prepared line kept beside the one on the air: its own sound, anchor and loop start."""
+        if self.next is not None:
+            say("line_done", line=self.next.line, why="another next line came", chunks=self.next_ci_n)
+        nx = LineSound(line, 0.0, sr, clock=self.clock, lead_s=self.lead_k / self.fps)
+        nx.unscheduled = nx.prepared = True
+        nx.created = self.clock()
+        cur = self.sound
+        if self.queued_ahead and cur is not None:
+            # (e4 11-28) a queued piece is first heard when the line on the air ends (+ the gap between her pieces), not at
+            # house-speak's guess (its first-bytes time): its loop start is aimed there
+            try:
+                body = dict(body)
+                body["expected_t0"] = max(float(body.get("expected_t0") or 0.0), float(cur.wall_end()) + self.queue_gap_s)
+                nx.queued_aim = round(body["expected_t0"], 3)
+            except Exception:  # noqa: BLE001 - a line with no wall end yet keeps house-speak's guess
+                pass
+        self.sound = nx                                  # the anchor / loop-start helpers read the line in hand
+        try:
+            note = self._pick_anchor(body)
+            if self.loop_on:
+                self._loop_start(body, 0.0, True)
+        finally:
+            self.sound = cur
+        self.next, self.next_pictures, self.next_ci_n, self.next_state = nx, [], 0, None
+        say("line", line=line, next=True, beside=cur.line if cur is not None else None, arrived_at=round(self.clock(), 3))
+        if self.sized_hold:
+            self._note_est(nx, body)
+        out = self._feed_next(rows, sr)
+        if note:
+            out["anchor_refused"] = note
+        return out
+
+    def _feed_next(self, rows: list, sr: int) -> dict:
+        nx = self.next
+        if nx.sr != sr:
+            raise BadRequest("the sound rate changed inside a line (%d, then %d)" % (nx.sr, sr))
+        n = sum(1 for pts, pcm in rows if nx.place(pts, pcm))
+        if self.sized_hold:
+            self._sized_check(nx, "its sound came beside the line on the air")
+        out = {"ok": True, "line": nx.line, "rows_taken": n, "sound_s": round(nx.have_s(), 3), "next": True}
+        if getattr(nx, "anchor", None):
+            out["anchor"] = nx.anchor
+        return out
+
+    def _next_want(self) -> int:
+        """Lock held. How many chunks of the next line are drawn ahead: through its first SHOWN chunk; (e4 11-28, QUEUED_AHEAD)
+        up to queue_ahead_s of shown video, in the line on the air's slack (the design's lead target)."""
+        h = getattr(self.next, "hold", None) if self.next is not None else None
+        held = (self.lead_chunks + 1 + int(h["n"])) if (h and h.get("sized")) else 0      # (R1) the chunks it waits for
+        if self.queued_ahead:
+            return max(held, self.lead_chunks + max(1, int(math.ceil(self.queue_ahead_s * self.fps / float(self.slice_len) - 1e-9))))
+        return max(held, self.lead_chunks + 1)
+
+    def _slack_s(self, s) -> float:
+        """Lock held. How long the line on the air can wait for its next chunk (its deadline minus one drawing)."""
+        if s is None or getattr(s, "reported", False) or s.unscheduled:
+            return float("inf")
+        return self.chunk_wall(s, self.next_ci) - self.clock() - 2 * self._draw_est()
+
+    def _next_job(self) -> dict | None:
+        """Lock held. (S4) a chunk of the next line, when it has sound for it and still wants one."""
+        nx = self.next
+        if nx is None or self.next_ci_n >= self._next_want():
+            return None
+        if ((self.next_ci_n == 0 or getattr(nx, "redraw_pin", False))
+                and float(getattr(nx, "pin_until", 0.0) or 0.0) > self.clock()):
+            return None                  # (S4) its start may yet move onto her listening plate (a stall is being asked)
+        warm_job = None
+        if self.next_ci_n == 0 and self.warm_on:
+            st, key = self._warm_for(nx)
+            if st is not None:                       # (warm start) the queued piece starts warm too
+                self.next_ci_n, nx.drawn, nx.warm_from, warm_job = self.lead_chunks, self.lead_chunks, key, st
+                say("warm_start_used", line=nx.line, anchor=key[0], route=key[1], next=True)
+        if (warm_job is None and self.next_ci_n == 0 and self.loop_no_lead and self.lead_chunks
+                and getattr(nx, "loop_start_frame", None) is not None):
+            self.next_ci_n, nx.drawn, nx.no_lead = self.lead_chunks, self.lead_chunks, True
+        ns = chunk_samples(self.slice_len, self.fps, nx.sr)
+        seg = nx.chunk(self.next_ci_n, ns, nx.final(self.idle_s))
+        if seg is None:
+            return None
+        job = {"line": nx.line, "ci": self.next_ci_n, "samples": seg, "sr": nx.sr, "next": True, "sound": nx,
+               "reset": self.next_state is None, "state": self.next_state}
+        # ^ (e4 11-29, the promote-mid-chunk fix, 77's read) the drawer state this chunk continues from travels IN the job:
+        #   read at draw time, hub.next_state can already be None (a promotion between the handout and the draw)
+        if getattr(nx, "anchor", None):
+            job["anchor"] = nx.anchor
+        if warm_job is not None:
+            job["warm"] = warm_job
+        self.next_ci_n += 1
+        nx.handed = True                           # (S4) a chunk of it is with the drawer: its start is fixed
+        return job
+
+    def _promote_next(self, why: str) -> None:
+        """Lock held. (S4) the next line takes the place of the line on the air, with its pictures and drawer state."""
+        nx = self.next
+        if nx is None:
+            return
+        if self.sound is not None and not getattr(self.sound, "reported", False):
+            self._line_done(why)
+        self.sound, self.pictures = nx, list(self.next_pictures)
+        self.next_ci, self.tails = self.next_ci_n, 0
+        self.reset_due = self.next_ci_n == 0 or self.next_state is None
+        self.restore_state = None if self.reset_due else self.next_state
+        self.next, self.next_pictures, self.next_ci_n, self.next_state = None, [], 0, None
+        nx.promoted_at = self.clock()
+        self.counts["lines"] += 1
+        say("next_line_promoted", line=nx.line, chunks_ready=self.next_ci, why=why)
+        last = float(self.draw_s[-1]) if self.draw_s else 0.0
+        fresh = self.clock() - float(getattr(self, "draw_at", -1e9)) <= FIRST_PIECE_HOLD_FRESH_S   # (77's review) not an old chunk
+        if self.sized_hold:
+            if nx.unscheduled:
+                self._sized_check(nx, "promoted")        # (R1) the sized start supersedes the one-chunk hold
+            return
+        if (self.first_piece_hold and self.next_ci == 0 and nx.unscheduled and self.first_piece_hold_cap_s > 0
+                and last >= self.first_piece_hold_busy_s and fresh):
+            # (e4 11-29) nothing in hand on a contested card: its voice starts with one chunk of pictures in hand
+            nx.hold = {"first_at": None, "last_draw_s": round(last, 3)}
+            say("first_piece_hold", line=nx.line, last_draw_s=round(last, 3), cap_s=self.first_piece_hold_cap_s,
+                why="promoted with 0 chunks ready, the card contested (last chunk %.2f s)" % last)
+
+    def _store_promoted(self, line: str, ci: int, jpgs: list, draw_s: float, sound, state) -> int:
+        """Lock held. (e4 11-29, gate B pre-check read10 00:25:45 / 00:27:15) a chunk of the next line that finished AFTER
+        _promote_next made that line the one on the air: it is the current line's chunk (it was counted as handed out,
+        so the main drawer goes on from ci + 1), stored in the current pictures, its drawn count kept, and its drawer
+        state is the one chunk ci + 1 continues from. Before, it was dropped: a hole of 28 pictures, the slot let go,
+        and the rest of the piece went to her tiles."""
+        base = ci * self.slice_len - self.lead_k
+        for j, jpg in enumerate(jpgs):
+            k = base + j
+            if k >= 0:
+                self.pictures.append({"k": k, "t": picture_time(sound.t0, k, self.fps),
+                                      "jpg": base64.b64encode(jpg).decode("ascii")})
+        self.pictures = sorted(self.pictures, key=lambda p: p["k"])[-self.keep:]
+        sound.drawn = max(int(getattr(sound, "drawn", 0) or 0), ci + 1)
+        sound.draw_s = getattr(sound, "draw_s", []) + [round(draw_s, 3)]
+        self.draw_s = (self.draw_s + [round(draw_s, 3)])[-50:]; self.draw_at = self.clock()
+        if self.sized_hold and ci == self.lead_chunks and sound.unscheduled:
+            self._sized_check(sound, "its first chunk is drawn", own_draw_s=draw_s)
+        if self.next_ci == ci + 1:                 # no later chunk of it handed out yet: ci + 1 continues from ci
+            self.restore_state, self.reset_due = state, False
+        self.counts["chunks"] += 1
+        self.counts["pictures"] += len(jpgs)
+        self.counts["promoted_while_drawn"] = self.counts.get("promoted_while_drawn", 0) + 1
+        say("chunk_done", line=line, ci=ci, k_first=base, k_last=base + len(jpgs) - 1, draw_s=round(draw_s, 3),
+            unscheduled=bool(sound.unscheduled), promoted=True)
+        say("promoted_while_drawn", line=line, ci=ci, why="promoted while drawn: stored as current")
+        return len(jpgs)
+
+    def store_next(self, line: str, ci: int, jpgs: list, draw_s: float, sound, state) -> int:
+        """(S4) a drawn chunk of the next line, and the drawer's state after it (put back when it is promoted)."""
+        with self.lock:
+            if self.next is None or self.next is not sound:
+                if self.queued_ahead and sound is not None and self.sound is sound:
+                    return self._store_promoted(line, ci, jpgs, draw_s, sound, state)
+                say("chunk_dropped", line=line, ci=ci, why="the next line was dropped or promoted while it was drawn")
+                return 0
+            base = ci * self.slice_len - self.lead_k
+            for j, jpg in enumerate(jpgs):
+                k = base + j
+                if k >= 0:
+                    self.next_pictures.append({"k": k, "t": picture_time(sound.t0, k, self.fps),
+                                               "jpg": base64.b64encode(jpg).decode("ascii")})
+            sound.drawn = ci + 1
+            self.next_state = state
+            self.draw_s = (self.draw_s + [round(draw_s, 3)])[-50:]; self.draw_at = self.clock()
+            if self.sized_hold and ci == self.lead_chunks:
+                self._sized_check(sound, "its first chunk is drawn", own_draw_s=draw_s)
+            say("chunk_done", line=line, ci=ci, k_first=base, k_last=base + len(jpgs) - 1, draw_s=round(draw_s, 3),
+                unscheduled=True, next=True)
+            return len(jpgs)
+
+    def loop_bias(self, kind: str | None = None) -> float:
+        """(B) the median error of the last start predictions (actual first sound minus predicted), 0 until one is known.
+        (4e) with a kind ("ready" / "plain"), the median of that kind's own errors."""
+        errs = list(getattr(self, "loop_errs", [])) if kind is None else list(getattr(self, "loop_errs_kind", {}).get(kind, []))
+        return round(float(np.median(errs)), 3) if errs else 0.0
+
+    def loop_frame_at(self, clock: dict, t: float) -> int | None:
+        """The loop frame on the glass at wall time t, from the bench's loop clock (it keeps playing at its fps)."""
+        try:
+            n = int(clock["frames"])
+            return int(round(float(clock["frame"]) + (float(t) - float(clock["at"])) * float(clock.get("fps") or 24.0))) % n
+        except (KeyError, TypeError, ValueError, ZeroDivisionError):
+            return None
+
+    def loop_anchor(self, prefix: str, frame: int | None) -> str | None:
+        """The nearest anchor of the set named prefix + frame (every Nth loop frame), or None."""
+        if frame is None:
+            return None
+        have = sorted(int(a[len(prefix):]) for a in self.anchors if a.startswith(prefix) and a[len(prefix):].isdigit())
+        if not have:
+            return None
+        k = min(have, key=lambda f: abs(f - frame))
+        return "%s%03d" % (prefix, k)
+
+    def _loop_start(self, body: dict, t0: float, unscheduled: bool, bias: bool = True) -> None:
+        """Lock held, a new line (B1): drawn from the rest-open loop frame on the glass at its first sound."""
+        clock = body.get("loop_clock") if isinstance(body, dict) else None
+        if not isinstance(clock, dict):
+            return
+        s = self.sound
+        sets = dict(self.anchor_sets) or ({film_key(self.anchor_loop): ""} if self.anchor_loop else {})
+        pfx = sets.get(film_key(clock.get("key")))
+        if pfx is None:
+            if self.loop_key_match and sets:
+                # (cause D) a film with no set of its own is on the glass: its frame numbers are not any set's frames
+                say("loop_start_skipped", line=s.line, glass=clock.get("key"), sets=sorted(sets),
+                    why="no anchor set for the film on the glass: the line starts as before")
+                return
+            pfx = ""                                     # off, or a library that names no film: by number, as before
+        s.anchor_pfx = pfx
+        s.loop_clock = dict(clock)
+        when = body.get("expected_t0")
+        when = float(when) if isinstance(when, (int, float)) else (None if unscheduled else float(t0))
+        if when is None:
+            return
+        ready = None
+        expected_when = when                            # (4e) before the draw-time pin
+        pad = body.get("start_pad_s")
+        if unscheduled and isinstance(pad, (int, float)):
+            # (B3, found live 11-25: every line 2.0 s = 48 frames after the guess) a prepared line's sound waits for its
+            # first SHOWN chunk to be drawn (ready mode), so it cannot start before the quiet lead and that chunk are drawn
+            # from here, + the same pad after the release. The drawing, not the bridge, set every start of pack-b3.
+            draws = sorted(self.draw_s[-12:]) or [0.85]
+            try:                                          # (4d / 4e) her sound waits for this many shown chunks
+                want = max(1, int(body.get("ready_chunks") or 1))
+            except (TypeError, ValueError):
+                want = 1
+            n = (0 if self.loop_no_lead else self.lead_chunks) + want
+            ready = time.time() + n * draws[len(draws) // 2] + float(pad)
+            when = max(when, ready)
+        kind = "ready" if (ready is not None and ready > expected_when) else "plain"
+        s.loop_kind = kind                              # (4e) which median corrects this kind of line
+        raw = when
+        if unscheduled and bias:
+            when = when + self.loop_bias(kind if getattr(self, "bias_by_kind", False) else None)   # (B) corrected by the lines before
+        s.loop_start_raw = raw
+        f = self.loop_frame_at(clock, when)
+        name = self.loop_anchor(pfx + "ro", f)
+        if name:
+            s.anchor, s.loop_start_frame, s.loop_start_pred_at = name, f, round(when, 3)
+            say("loop_start", line=s.line, frame=f, anchor=name, expected_at=round(when, 3),
+                drawn_ready_at=None if ready is None else round(ready, 3))
+
+    def _pick_anchor(self, body: dict) -> str:
+        """Lock held, a new line: the anchor it names, when it is one of the set; else the base, and a plain reason."""
+        want = str((body or {}).get("anchor") or "").strip() if isinstance(body, dict) else ""
+        if not want or want == "base":
+            return ""
+        if want in self.anchors:
+            self.sound.anchor = want
+            return ""
+        return ("no anchor named %r (this library has: %s): the base is drawn"
+                % (want, ", ".join(sorted(self.anchors)) or "none"))
+
+    def _line_done(self, why: str) -> None:
+        """Lock held. One line in the log per line: how many chunks, how fast (the proof reads the speed here)."""
+        s = self.sound
+        if s is None or getattr(s, "reported", False):
+            return
+        s.reported = True
+        d = getattr(s, "draw_s", [])
+        say("line_done", line=s.line, why=why, chunks=len(d),
+            draw_s_median=(round(float(np.median(d)), 3) if d else None),
+            draw_s_max=(round(float(max(d)), 3) if d else None), chunk_video_s=round(self.slice_len / self.fps, 3),
+            **({"card": s.card_peak} if getattr(s, "card_peak", None) else {}))
+
+    def note_peak(self, sound, peak: dict) -> None:
+        """torch's own card peak for the line in hand (reset at each new line), reported once in its line_done."""
+        with self.lock:
+            if sound is not None and self.sound is sound and peak:
+                sound.card_peak = dict(peak)
+
+    def drop_line(self, sound, line: str, why: str) -> bool:
+        """A chunk could not be drawn (the card memory limit): the line is dropped whole, as a cancel is, so the conductor
+        lets go to her tiles ONCE (never a hole followed by drawn pictures again); the next line starts afresh."""
+        with self.lock:
+            same = (self.sound is not None and self.sound is sound) if sound is not None else \
+                (self.sound is not None and self.sound.line == line)
+            if not same:
+                return False
+            self._line_done(why)
+            self.sound, self.pictures, self.next_ci, self.tails, self.reset_due = None, [], 0, 0, True
+            return True
+
+    def _new_line(self, line: str, t0: float, sr: int) -> None:
+        self._line_done("a new line came")
+        if self.queued_ahead and self.next is not None:
+            # (e4 11-29, 77's read) a new line on the air (a cut-in's answer, a new reply) ends the old reply: its held
+            # next piece is dropped here, never promoted later and drawn for nobody
+            say("next_dropped", line=self.next.line, why="a new line came: the held piece of the reply before is dropped")
+            self.next, self.next_pictures, self.next_ci_n, self.next_state = None, [], 0, None
+        say("line", line=line, first_sound_heard_at=round(float(t0), 3), arrived_at=round(self.clock(), 3),
+            ahead_s=round(float(t0) - self.clock(), 3))
+        self.sound = LineSound(line, t0, sr, clock=self.clock, lead_s=self.lead_k / self.fps)
+        self.next_ci, self.tails, self.reset_due = 0, 0, True
+        self.pictures = []
+        self.counts["lines"] += 1
+
+    def schedule(self, body: dict) -> dict:
+        """A prepared line is going on the air: its first sound is heard at t0 (wall time). Its pictures keep their k."""
+        line = str((body or {}).get("line") or "")
+        try:
+            t0 = float((body or {})["t0"])
+        except (KeyError, TypeError, ValueError):
+            raise BadRequest("the schedule names no usable t0")
+        with self.lock:
+            if self.next is not None and self.next.line == line:
+                self._promote_next("a new line came")    # (S4) the next line goes on the air with what it has drawn
+            s = self.sound
+            if s is None or s.line != line:
+                raise BadRequest("not the line in hand (it may have been cancelled or replaced)")
+            if getattr(s, "hold", None) and s.hold.get("sized"):    # (R1) house-speak went on before the sized hold ended
+                self._end_sized(s, round(self._drawn_s(), 3), "scheduled before the hold ended")
+            elif getattr(s, "hold", None):                # (e4 11-29) house-speak went on before the hold ended
+                h, s.hold = s.hold, None
+                say("held_for_first_picture", line=line, held_s=round(self.clock() - h["first_at"], 3) if h["first_at"] else 0.0,
+                    in_hand_s=round(self._drawn_s(), 3), why="scheduled before the hold ended")
+            s.t0, s.unscheduled = t0, False
+            pred = getattr(s, "loop_start_raw", None)
+            if pred is not None:
+                # (B, his live 1.0.18, 11-26: every prepared line started 1.6 s = 38 loop frames EARLIER than predicted)
+                # the error is kept, and the next lines' start frames are corrected by its median
+                self.loop_errs = (getattr(self, "loop_errs", []) + [round(t0 - float(pred), 3)])[-LOOP_ERR_KEEP:]
+                kind = getattr(s, "loop_kind", "plain")
+                ek = getattr(self, "loop_errs_kind", {})
+                ek[kind] = (ek.get(kind, []) + [round(t0 - float(pred), 3)])[-LOOP_ERR_KEEP:]
+                self.loop_errs_kind = ek
+                aimed = getattr(s, "loop_start_pred_at", None)
+                say("loop_start_error", line=line, error_s=round(t0 - float(pred), 3),
+                    frames=round((t0 - float(pred)) * 24.0, 1), bias_now_s=self.loop_bias(), kind=kind,
+                    bias_kind_s=self.loop_bias(kind),
+                    aimed_error_s=None if aimed is None else round(t0 - float(aimed), 3),     # (4e) what lands on the glass
+                    aimed_frames=None if aimed is None else round((t0 - float(aimed)) * 24.0, 1))
+            for pic in self.pictures:
+                pic["t"] = picture_time(t0, pic["k"], self.fps)
+            say("scheduled", line=line, first_sound_heard_at=round(t0, 3), ahead_s=round(t0 - self.clock(), 3),
+                drawn_s=round(self._drawn_s(), 3))
+            return {"ok": True, "line": line, "drawn_s": round(self._drawn_s(), 3)}
+
+    def cancel(self, body: dict) -> dict:
+        """A prepared line will never be heard: drop it (its sound and pictures); the next line starts the drawer afresh."""
+        line = str((body or {}).get("line") or "")
+        # (e4 11-28, QUEUED_AHEAD) a cancel of NAME also drops house-speak's own split of that piece, NAME-s2, NAME-s3 ...
+        hit = (lambda n: n == line or (bool(line) and n.startswith(line + "-s"))) if self.queued_ahead else (lambda n: n == line)
+        dropped = False
+        with self.lock:
+            if self.dead_line and line:
+                now = self.clock()
+                self.cancelled_at = {n: t for n, t in self.cancelled_at.items() if now - t < CANCEL_TOMBSTONE_S}
+                self.cancelled_at[line] = now
+                for x in (self.next, self.sound):
+                    if x is not None and hit(x.line):
+                        self.cancelled_at[x.line] = now
+            if self.next is not None and hit(self.next.line):
+                say("line_done", line=self.next.line, why="cancelled", chunks=self.next_ci_n, next=True)
+                self.next, self.next_pictures, self.next_ci_n, self.next_state = None, [], 0, None
+                dropped = True
+                if not self.queued_ahead:
+                    return {"ok": True, "line": line, "dropped": True}
+            if self.sound is not None and hit(self.sound.line):
+                self._line_done("cancelled")
+                self.sound, self.pictures, self.next_ci, self.tails, self.reset_due = None, [], 0, 0, True
+                return {"ok": True, "line": line, "dropped": True}
+        return {"ok": True, "line": line, "dropped": dropped}
+
+    def let_go(self, body: dict) -> dict:
+        """(R2) POST /line/let_go {"line"}: the player let this line on the air go to her tiles. Nothing more is drawn for it
+        (no chunk, no tail); a queued piece beside it is KEPT and takes the card at once (never a cancel, which drops it).
+        A let-go for a line that is not on the air changes nothing."""
+        line = str((body or {}).get("line") or "")
+        with self.lock:
+            if not self.dead_line:
+                return {"ok": True, "line": line, "dead": False, "note": "dead_line is off here"}
+            s = self.sound
+            if s is None or not self._is(line) or s.unscheduled:
+                return {"ok": True, "line": line, "dead": False, "note": "not the line on the air"}
+            self.dead_lines = (self.dead_lines + [s.line] + sorted(s.aliases))[-16:]
+            s.dead = True
+            drawn = int(getattr(s, "drawn", 0) or 0)
+            self._line_done("let go by the player")
+            nx = self.next
+            self.counts["let_go"] = self.counts.get("let_go", 0) + 1
+            say("line_let_go", line=s.line, chunks_drawn=drawn, next=nx.line if nx is not None else None,
+                why="the player let it go: nothing more is drawn for it")
+            if nx is not None and self.prepare_next:
+                self._promote_next("the line before it was let go")
+            else:
+                self.sound, self.pictures, self.next_ci, self.tails, self.reset_due = None, [], 0, 0, True
+            return {"ok": True, "line": line, "dead": True, "next": nx.line if nx is not None else None}
+
+    def recue(self, body: dict) -> dict:
+        """(S4, the stall) POST /line/recue {"line", "pin" | "unpin" | "loop_clock" + "expected_t0"} for a PREPARED piece none
+        of whose chunks is handed to the drawer yet (else {"recued": false}: its start is fixed). "pin": its first chunk
+        waits up to RECUE_PIN_S while house-speak asks the player for a stall; "unpin": it goes on; a loop clock + expected
+        first sound: its start is chosen again (the rest-open loop frame on the glass then, e.g. her listening plate frame 0
+        where the stall lands), no start bias applied, and a queued piece's aim moves there too."""
+        line = str((body or {}).get("line") or "") if isinstance(body, dict) else ""
+        with self.lock:
+            nx = self.next
+            is_next = nx is not None and nx.line == line
+            tgt = nx if is_next else (self.sound if (self._is(line) and self.sound.unscheduled) else None)
+            if tgt is None:
+                return {"ok": True, "line": line, "recued": False, "recuable": False, "why": "not a prepared piece in hand"}
+            handed = bool(getattr(tgt, "handed", False)) or (is_next and self.next_ci_n > 0)
+            redraw = handed and self.stall_redraw and bool(body.get("redraw"))
+            if redraw and body.get("pin"):
+                tgt.pin_until, tgt.redraw_pin = self.clock() + RECUE_PIN_S, True     # no more chunks from its old start
+                say("recue_pin", line=line, for_s=RECUE_PIN_S, redraw=True, chunks_drawn=int(getattr(tgt, "drawn", 0) or 0))
+                return {"ok": True, "line": line, "recued": False, "recuable": True, "pinned": True, "redraw": True}
+            if handed and not redraw:
+                tgt.pin_until = 0.0
+                return {"ok": True, "line": line, "recued": False, "recuable": False,
+                        "why": "its first chunk is drawn: its start is fixed"}
+            if body.get("pin"):
+                tgt.pin_until = self.clock() + RECUE_PIN_S
+                say("recue_pin", line=line, for_s=RECUE_PIN_S)
+                return {"ok": True, "line": line, "recued": False, "recuable": True, "pinned": True}
+            clock = body.get("loop_clock")
+            exp = body.get("expected_t0")
+            if body.get("unpin") or not isinstance(clock, dict) or not isinstance(exp, (int, float)):
+                tgt.pin_until = 0.0
+                return {"ok": True, "line": line, "recued": False, "recuable": True, "unpinned": True}
+            if not self.loop_on:
+                tgt.pin_until = 0.0
+                return {"ok": True, "line": line, "recued": False, "recuable": True, "why": "loop anchors are off here"}
+            before = getattr(tgt, "anchor", None)
+            dropped = None
+            if redraw:
+                tgt, dropped = self._redraw(tgt, is_next)
+            was_pred = getattr(tgt, "loop_start_pred_at", None)
+            tgt.loop_start_pred_at = None
+            cur = self.sound
+            self.sound = tgt
+            try:
+                self._loop_start({"loop_clock": clock, "expected_t0": float(exp)}, 0.0, True, bias=False)
+            finally:
+                self.sound = cur
+            tgt.pin_until = 0.0
+            if tgt.loop_start_pred_at is None:        # no anchor for that frame: the start stays as it was
+                tgt.loop_start_pred_at = was_pred
+                return {"ok": True, "line": line, "recued": False, "recuable": True,
+                        "why": "no rest-open anchor for that loop frame"}
+            tgt.loop_start_raw = None                 # the stall's landing is not house-speak's guess: no bias error kept
+            if is_next and self.queued_ahead:
+                tgt.queued_aim = round(float(exp), 3)
+            tgt.pin_until = 0.0
+            moved = getattr(tgt, "anchor", None)
+            say("recued", line=line, anchor=moved, was=before, frame=getattr(tgt, "loop_start_frame", None),
+                expected_at=round(float(exp), 3), **({"redrawn": dropped} if dropped is not None else {}))
+            return {"ok": True, "line": line, "recued": True, "recuable": True, "anchor": moved,
+                    **({"redrawn": dropped} if dropped is not None else {}), **self._aim_field(tgt)}
+
+    def _redraw(self, tgt, is_next: bool):
+        """Lock held. (redraw from the plate) A prepared piece starts again: a fresh copy of its sound object (so a chunk of
+        the old start still with the drawer is dropped when it comes back), nothing drawn, its sized hold armed again.
+        Returns (the new object, chunks thrown away)."""
+        import copy  # noqa: PLC0415
+        ns = copy.copy(tgt)
+        ns.seen, ns.aliases, ns.joins = set(tgt.seen), set(tgt.aliases), dict(tgt.joins)
+        dropped = int(getattr(tgt, "drawn", 0) or 0)
+        card = round(float(sum(getattr(tgt, "draw_s", []) or [])), 3)
+        ns.drawn, ns.handed, ns.draw_s, ns.redraw_pin, ns.pin_until = 0, False, [], False, 0.0
+        for attr in ("no_lead", "primed_lead", "loop_cued", "judged"):
+            if hasattr(ns, attr):
+                setattr(ns, attr, False)
+        ns.light_head_to = None
+        if self.sized_hold:
+            n = max(int((getattr(tgt, "hold", None) or {}).get("n") or 0), self._sized_n(ns))
+            ns.hold, ns.hold_done = ({"first_at": None, "n": n, "sized": True, "since": self.clock(), "last_draw_s": 0.0}
+                                     if n > 0 else None), n <= 0
+        if is_next:
+            self.next, self.next_pictures, self.next_ci_n, self.next_state = ns, [], 0, None
+        else:
+            self.sound, self.pictures, self.next_ci, self.tails, self.reset_due = ns, [], 0, 0, True
+            self.restore_state, self.primed = None, None
+        self.counts["redraws"] = self.counts.get("redraws", 0) + 1
+        say("redraw", line=ns.line, chunks_dropped=dropped, video_dropped_s=round(dropped * self.slice_len / self.fps, 3),
+            card_dropped_s=card, next=is_next, why="the stall lands her on the plate: drawn again from there")
+        return ns, dropped
+
+    def _drawn_s(self) -> float:
+        """Lock held. Seconds of video drawn for the line in hand."""
+        n = int(getattr(self.sound, "drawn", 0) or 0) if self.sound is not None else 0
+        return n * self.slice_len / self.fps
+
+    def _is(self, line: str) -> bool:
+        """Lock held. The line in hand, by its name or the prepared name it had before the player adopted it."""
+        s = self.sound
+        return s is not None and bool(line) and (s.line == line or line in s.aliases)
+
+    def line_state(self, line: str) -> dict:
+        out = self._line_state(line)
+        with self.lock:
+            # (the stall's land, builder S 11-29) the loop frame this piece's drawing starts on, and its film: the player
+            # lands her there when its pictures are in hand (HOUSE_SPEAK_STALL_LAND); none when it started with no anchor
+            tgt = self.next if (self.next is not None and self.next.line == line) else (self.sound if self._is(line) else None)
+            f = getattr(tgt, "loop_start_frame", None) if tgt is not None else None
+            if f is not None:
+                out["start_frame"] = int(f)
+                out["start_loop"] = str((getattr(tgt, "loop_clock", None) or {}).get("key") or "")
+        return out
+
+    def _line_state(self, line: str) -> dict:
+        with self.lock:
+            nx = self.next
+            if nx is not None and nx.line == line:                # (S4) the next line, drawn ahead beside the one on the air
+                drawn = int(getattr(nx, "drawn", 0) or 0)
+                shown_n = max(0, drawn - self.lead_chunks) * self.slice_len / self.fps
+                if self.sized_hold:                               # (R1) a piece still "next" is held too
+                    self._sized_check(nx, "asked while next")
+                    held = self._held(nx, shown_n)
+                    if held:
+                        return {"line": line, "in_hand": True, "next": True, "unscheduled": True, **self._aim_field(nx),
+                                "drawn_s": round(drawn * self.slice_len / self.fps, 3), "sound_s": round(nx.have_s(), 3),
+                                "lead_chunks": self.lead_chunks, **self._hold_fields(nx, shown_n),
+                                "shown_drawn_s": round(max(0.0, shown_n - nx.hold["n"] * self.slice_len / self.fps), 3)}
+                return {"line": line, "in_hand": True, "next": True, "unscheduled": True,
+                        **self._aim_field(nx),
+                        "drawn_s": round(drawn * self.slice_len / self.fps, 3), "sound_s": round(nx.have_s(), 3),
+                        "lead_chunks": self.lead_chunks,
+                        "shown_drawn_s": round(shown_n, 3)}
+            s = self.sound
+            if not self._is(line):
+                return {"line": line, "in_hand": False, "drawn_s": 0.0}
+            drawn = int(getattr(s, "drawn", 0) or 0)
+            shown = max(0, drawn - self.lead_chunks) * self.slice_len / self.fps
+            if self.sized_hold and s.unscheduled:
+                self._sized_check(s, "asked")
+            held = self._held(s, shown)
+            if held and s.hold.get("sized"):
+                return {"line": line, "in_hand": True, "unscheduled": True, "drawn_s": round(self._drawn_s(), 3),
+                        **self._aim_field(s), "sound_s": round(s.have_s(), 3), "lead_chunks": self.lead_chunks,
+                        **({"declined": s.declined} if getattr(s, "declined", "") else {}),
+                        **self._hold_fields(s, shown),
+                        "shown_drawn_s": round(max(0.0, shown - s.hold["n"] * self.slice_len / self.fps), 3)}
+            return {"line": line, "in_hand": True, "unscheduled": bool(s.unscheduled), "drawn_s": round(self._drawn_s(), 3),
+                    **(self._aim_field(s) if s.unscheduled else {}),
+                    "sound_s": round(s.have_s(), 3), "lead_chunks": self.lead_chunks,
+                    **({"declined": s.declined} if getattr(s, "declined", "") else {}),
+                    **({"hold_s": self.first_piece_hold_cap_s} if held else {}),
+                    # (a2) what house-speak waits for: video drawn past the quiet lead (shown pictures)
+                    "shown_drawn_s": round(max(0.0, shown - (self.slice_len / self.fps if held else 0.0)), 3)}
+
+    # ---- (R1) the sized start ---------------------------------------------------------------------------------------
+    def _note_est(self, s, body: dict) -> None:
+        """Lock held. (R1) house-speak's estimate of the piece's length (its first feed: characters / 16.5)."""
+        try:
+            v = (body or {}).get("est_s") if isinstance(body, dict) else None
+            if v is not None and float(v) > 0:
+                s.est_s = float(v)
+        except (TypeError, ValueError):
+            pass
+
+    def _est_of(self, s) -> float:
+        """Lock held. (R1) The piece's length, best known: the length the voice said (/line/end), else the larger of
+        house-speak's estimate and the sound here so far."""
+        if getattr(s, "sound_n", 0):
+            return max(0.0, s.sound_n / float(s.sr) - s.lead_s)
+        return max(float(getattr(s, "est_s", 0.0) or 0.0), s.have_s() - s.lead_s)
+
+    def _sized_n(self, s) -> int:
+        """Lock held. (R1) N more chunks in hand at its start: ceil((est x k + margin) / chunk), 1..max, never more chunks
+        than the piece has after its first (0 = a piece too short to hold)."""
+        chunk = self.slice_len / self.fps
+        est = self._est_of(s)
+        n = int(math.ceil((est * self.sized_hold_k + self.sized_hold_margin_s) / chunk - 1e-9))
+        n = max(1, min(self.sized_hold_max, n))
+        whole = int(math.ceil(est / chunk - 1e-9))
+        return max(0, min(n, whole - 1))
+
+    def _card_contested(self) -> tuple[bool, float]:
+        """Lock held. The first piece hold's test: the drawer's last chunk, ended within FIRST_PIECE_HOLD_FRESH_S, took
+        first_piece_hold_busy_s or more."""
+        last = float(self.draw_s[-1]) if self.draw_s else 0.0
+        fresh = self.clock() - float(getattr(self, "draw_at", -1e9)) <= FIRST_PIECE_HOLD_FRESH_S
+        return (fresh and self.first_piece_hold_busy_s > 0 and last >= self.first_piece_hold_busy_s), last
+
+    def _sized_check(self, s, where: str, own_draw_s: float | None = None) -> None:
+        """Lock held. (R1) Hold a prepared piece that starts on a contested card (once per piece, never after its hold
+        ended, never when it already has the pictures it would wait for)."""
+        if (s is None or not s.unscheduled or getattr(s, "hold", None) is not None or getattr(s, "hold_done", False)):
+            return
+        chunk = self.slice_len / self.fps
+        if own_draw_s is not None:
+            light = bool(self.light_now)
+            line_s = self.sized_hold_light_busy_s if light else self.first_piece_hold_busy_s
+            if float(own_draw_s) < line_s:
+                return
+            why = "its own first chunk took %.2f s on the %s decoder" % (float(own_draw_s), "light" if light else "full")
+            last = float(own_draw_s)
+        else:
+            contested, last = self._card_contested()
+            if not contested:
+                return
+            why = "the card is contested (the last chunk took %.2f s)" % last
+        n = self._sized_n(s)
+        if n <= 0:
+            return
+        drawn = int(getattr(s, "drawn", 0) or 0)
+        if max(0, drawn - self.lead_chunks) * chunk + 1e-6 >= (1 + n) * chunk:
+            return                                                # already in hand: nothing to wait for
+        s.hold = {"first_at": None, "n": n, "sized": True, "since": self.clock(), "last_draw_s": round(last, 3)}
+        self.counts["sized_holds"] = self.counts.get("sized_holds", 0) + 1
+        say("sized_hold", line=s.line, n=n, est_s=round(self._est_of(s), 2), why=why, where=where,
+            cap_s=round(n * self.sized_hold_chunk_cap_s, 2))
+
+    def _end_sized(self, s, in_hand_s: float, why: str) -> None:
+        """Lock held. (R1) The sized hold ends (logged once)."""
+        h, s.hold, s.hold_done = s.hold, None, True
+        now = self.clock()
+        self.counts["held_for_pictures"] = self.counts.get("held_for_pictures", 0) + 1
+        say("held_for_pictures", line=s.line, n=h["n"], est_s=round(self._est_of(s), 2),
+            held_s=round(now - float(h["since"]), 3),
+            after_first_s=round(now - h["first_at"], 3) if h.get("first_at") is not None else None,
+            in_hand_s=round(in_hand_s, 3), why=why)
+
+    def _hold_fields(self, s, shown: float) -> dict:
+        """Lock held. (R1) What /line/state says of a sized hold: hold_s (the hold's cap, house-speak adds it to its ready
+        cap) and hold_wait_s (the expected wait from now: the chunks still to draw at the recent speed, and for a piece
+        still "next" the chunks the line on the air has left before it)."""
+        h = s.hold
+        chunk = self.slice_len / self.fps
+        rec = sorted(self.draw_s[-6:]) or [1.2]
+        per = max(chunk, float(rec[len(rec) // 2]))
+        todo = max(0.0, (1 + h["n"]) * chunk - shown) / chunk
+        before = 0.0
+        cur = self.sound
+        if s is self.next and cur is not None and not getattr(cur, "reported", False) and not cur.unscheduled:
+            ns = chunk_samples(self.slice_len, self.fps, cur.sr)
+            whole = int(math.ceil(max(cur.buf.size, cur.sound_n) / float(ns)))
+            before = max(0, whole + self.tail_chunks - self.next_ci)
+        # (the stall's land, builder S 11-29, round 4: both lands came 0.5 s late because hold_wait_s stays at whole chunks
+        # until a chunk lands) hold_due_s: when the pictures are due, erring EARLY (landing a few frames before them costs
+        # nothing; after them costs the difference): the quickest of the recent and this line's own chunk times, less
+        # what the chunk on the card has already drawn
+        quick = [float(x) for x in (self.draw_s[-4:] + list(getattr(s, "draw_s", None) or [])[-2:]) if x]
+        per_e = min([per] + quick)
+        ago = 0.0
+        if (getattr(self, "job_line", None) == s.line and float(getattr(self, "job_at", 0.0) or 0.0)
+                >= float(getattr(self, "draw_at", -1e9) or -1e9)):        # handed out at or after the last chunk stored
+            ago = min(per_e, max(0.0, self.clock() - float(self.job_at)))
+        due = max(0.0, math.ceil(todo - 1e-6) * per_e - ago) + before * per_e
+        return {"hold_s": round(h["n"] * self.sized_hold_chunk_cap_s, 3), "hold_n": h["n"], "hold_per_s": round(per, 3),
+                "hold_wait_s": round((todo + before) * per, 3), "hold_due_s": round(due, 3)}
+
+    def _held(self, s, shown: float) -> bool:
+        """Lock held. (e4 11-29) Is this line's first piece hold still on? It starts when its first shown chunk is in hand
+        and ends at its second, or first_piece_hold_cap_s later (each end logged once). (R1) a sized hold ends at 1 + N
+        chunks in hand, or N x sized_hold_chunk_cap_s after its first."""
+        h = getattr(s, "hold", None)
+        if not h or not s.unscheduled:
+            return False
+        chunk = self.slice_len / self.fps
+        now = self.clock()
+        if h.get("sized"):
+            h["n"] = max(int(h["n"]), self._sized_n(s))          # the length may have grown since (never fewer)
+            if shown + 1e-6 < chunk:
+                return True
+            if h["first_at"] is None:
+                h["first_at"] = now
+            waited = now - h["first_at"]
+            if shown + 1e-6 >= (1 + h["n"]) * chunk:
+                self._end_sized(s, shown, "%d chunks are in hand" % (1 + h["n"]))
+                return False
+            if waited >= h["n"] * self.sized_hold_chunk_cap_s:
+                self._end_sized(s, shown, "the cap (%.1f s)" % (h["n"] * self.sized_hold_chunk_cap_s))
+                return False
+            return True
+        if shown + 1e-6 < chunk:
+            return True                                          # the first chunk is not in hand yet
+        if h["first_at"] is None:
+            h["first_at"] = now
+        waited = now - h["first_at"]
+        if shown + 1e-6 >= 2 * chunk or waited >= self.first_piece_hold_cap_s:
+            s.hold = None
+            self.counts["held_for_first_picture"] = self.counts.get("held_for_first_picture", 0) + 1
+            say("held_for_first_picture", line=s.line, held_s=round(waited, 3), in_hand_s=round(shown, 3),
+                why="its second chunk is drawn" if shown + 1e-6 >= 2 * chunk else "the cap (%.1f s)" % self.first_piece_hold_cap_s)
+            return False
+        return True
+
+    def _aim_field(self, s) -> dict:
+        """(e4 11-28, contract row 4, QUEUED_AHEAD only) {"aim_t0": ...}: where the service aims this queued piece's start, in the
+        service's OWN t0 frame = house-speak's stamp = her first sound MINUS the sheet lead (house-speak takes air_at = aim_t0 +
+        sheet_lead_s()); null when it has no aim. Absent with QUEUED_AHEAD off (byte-identical to today)."""
+        if not self.queued_ahead:
+            return {}
+        aim = getattr(s, "queued_aim", None)
+        return {"aim_t0": None if aim is None else round(float(aim), 3)}
+
+    def end(self, body: dict) -> dict:
+        """No more sound is coming. `sound_s` (house-speak, at its voice's end): how long her sound is, so the line is final
+        only once all of it is here (the player's copy of the rest may still be on its way)."""
+        line = str((body or {}).get("line") or "")
+        with self.lock:
+            nx = self.next
+            if nx is not None and nx.line == line:                # (S4) the next line's whole sound is here
+                nx.ended = True
+                try:
+                    if (body or {}).get("sound_s") is not None:
+                        nx.sound_n = int(round(nx.lead_s * nx.sr)) + int(round(float(body["sound_s"]) * nx.sr))
+                except (TypeError, ValueError):
+                    pass
+                return {"ok": True, "line": line, "next": True}
+            if self._is(line):
+                s = self.sound
+                s.ended = True
+                try:
+                    if (body or {}).get("sound_s") is not None:
+                        s.sound_n = int(round(s.lead_s * s.sr)) + int(round(float(body["sound_s"]) * s.sr))
+                except (TypeError, ValueError):
+                    pass
+                return {"ok": True, "line": s.line}
+        return {"ok": True, "line": line, "note": "not the line in hand"}
+
+    def _draw_est(self) -> float:
+        """Lock held. How long a chunk takes to draw, cautiously: the slowest of the last few, else 1 s."""
+        return float(max(self.draw_s[-8:])) if self.draw_s else 1.0
+
+    def chunk_wall(self, s, ci: int) -> float:
+        """Lock held. The wall time chunk ci's first picture is shown."""
+        return float(s.t0) - s.lead_s + ci * self.slice_len / self.fps
+
+    def _hold_for_join(self, s, ns: int) -> bool:
+        """Lock held. (b) A chunk past the line's sound waits while a joining rest may still fill it: never before the line
+        is scheduled (but its first shown chunk, which house-speak waits for), else until its deadline."""
+        if not self.join_on:
+            return False
+        if s.unscheduled:
+            return self.next_ci != self.lead_chunks
+        return self.clock() < self.chunk_wall(s, self.next_ci) - self._draw_est() - self.join_margin_s
+
+    def join(self, body: dict) -> dict:
+        """(b) THE REST OF HER REPLY JOINS THE LINE IN HAND. {"join": id, "sr", "rows": [[offset s, b64], ...], "gap_s"} the
+        first time: its sound is placed from T = the line's sound end + gap_s (later when the chunk there is drawn already
+        or could not be drawn in time), and T is returned (wall time, the line's own clock): house-speak plays her rest so
+        it is heard exactly then. Later posts with the same id add rows; {"join": id, "end": true, "sound_s"} says it is
+        all here. BadRequest = not joined (she plays it as its own line)."""
+        if not isinstance(body, dict):
+            raise BadRequest("the request is not a JSON object")
+        jid = str(body.get("join") or "").strip()
+        if not jid:
+            raise BadRequest("the request names no join")
+        try:
+            sr = int(body.get("sr") or 24000)
+        except (TypeError, ValueError):
+            raise BadRequest("the request has no usable rate")
+        rows = []
+        for row in body.get("rows") or []:
+            try:
+                off, blob = float(row[0]), base64.b64decode(row[1])
+            except (TypeError, ValueError, IndexError):
+                continue
+            if len(blob) >= 2:
+                rows.append((off, blob[: len(blob) // 2 * 2]))
+        with self.lock:
+            s = self.sound
+            j = s.joins.get(jid) if s is not None else None
+            if j is None:
+                if not self.join_on:
+                    raise BadRequest("joining is off here (join_lines)")
+                if self.join_first_only and "gap_s" not in body:
+                    # a later post of a rest whose line is no longer in hand (a new line came): never a fresh join there
+                    raise BadRequest("the line this rest joined was replaced: it is drawn as its own line")
+                if s is None or getattr(s, "reported", False):
+                    raise BadRequest("no line in hand to join")
+                if s.unscheduled:
+                    raise BadRequest("the line in hand is not on the air yet")
+                if s.sr != sr:
+                    raise BadRequest("the rest's sound rate (%d) is not the line's (%d)" % (sr, s.sr))
+                now = self.clock()
+                if not (s.ended or now - s.last_feed >= 0.25):
+                    raise BadRequest("the line's own sound is still coming")
+                try:
+                    gap = max(0.0, float(body.get("gap_s", 0.4)))
+                except (TypeError, ValueError):
+                    gap = 0.4
+                want = s.wall_end() + gap
+                if now > want:
+                    # a REPLY BOUNDARY: only the rest of the reply on the air follows straight on (the bridge starts it
+                    # while her clause plays); anything later is a new line, drawn from her anchor still (reset)
+                    raise BadRequest("her line on the air ended %.2f s ago: a new line starts from her anchor"
+                                     % (now - s.wall_end()))
+                chunk_s = self.slice_len / self.fps
+                t = max(want, self.chunk_wall(s, self.next_ci))
+                est = self._draw_est()
+                # (opus 11-27, the 4d arms: the service HUNG holding its lock) the chunk index is stepped as an integer: it
+                # was re-derived from epoch-sized float times each round (floor(... + 1e-9) with ~2e-7 s of float error),
+                # which gave the same chunk again about half the time, so a join that was not in time at once never moved on
+                ci = max(self.next_ci, int(math.floor((t - self.chunk_wall(s, 0)) / chunk_s + 1e-6)))
+                while t - want <= self.join_max_extra_s + 1e-9:
+                    if now + (ci - self.next_ci + 1) * est <= self.chunk_wall(s, ci):
+                        break
+                    ci += 1
+                    t = self.chunk_wall(s, ci)
+                if t - want > self.join_max_extra_s + 1e-9:
+                    raise BadRequest("too late to join: the drawing could not carry on in time (%.2f s more pause)"
+                                     % (t - want))
+                j = s.joins[jid] = {"t": round(t, 4), "end": round(t, 4), "n": 0}
+                s.ended = False
+                s.sound_n = 0
+                say("joined", line=s.line, join=jid, heard_at=round(t, 3), gap_s=round(t - want + gap, 3),
+                    ahead_s=round(t - now, 3))
+            for off, pcm in rows:
+                if s.place(j["t"] + off, pcm):
+                    j["end"] = max(j["end"], j["t"] + off + len(pcm) / 2.0 / s.sr)
+            if body.get("end"):
+                s.ended = True
+                try:
+                    j["end"] = max(j["end"], j["t"] + float(body.get("sound_s")))
+                except (TypeError, ValueError):
+                    pass
+                s.sound_n = int(round((j["end"] - (s.t0 - s.lead_s)) * s.sr))
+            return {"ok": True, "line": s.line, "join": jid, "t_join": j["t"], "sound_until": round(s.wall_end(), 4)}
+
+    def unjoin(self, body: dict) -> dict:
+        """(b) A joined rest will never be heard (cut before it played, or it could not keep its time): its sound and any
+        pictures from its start are dropped and the line ends there."""
+        jid = str((body or {}).get("join") or "")
+        with self.lock:
+            s = self.sound
+            j = s.joins.pop(jid, None) if s is not None else None
+            if j is None:
+                return {"ok": True, "join": jid, "dropped": False}
+            cut = max(0, int(round((j["t"] - (s.t0 - s.lead_s)) * s.sr)))
+            s.buf = s.buf[:cut]
+            s.ended, s.sound_n = True, 0
+            ns = chunk_samples(self.slice_len, self.fps, s.sr)
+            if self.next_ci * ns > cut:
+                self.tails = self.tail_chunks      # the drawer went past the cut: nothing more is drawn for this line
+            self.pictures = [p for p in self.pictures if p["t"] < j["t"]]
+            say("unjoined", line=s.line, join=jid, heard_at=j["t"])
+            return {"ok": True, "join": jid, "dropped": True, "sound_until": round(s.wall_end(), 4)}
+
+    def _poll_brain(self) -> None:
+        """(4d) her brain's load page, read every busy_poll_s on its own thread (the drawer never waits on it)."""
+        while True:
+            try:
+                with urllib.request.urlopen(self.busy_url, timeout=0.3) as r:
+                    d = json.loads(r.read() or b"{}")
+                n = sum(int(x.get("num_running_reqs") or 0) + int(x.get("num_waiting_reqs") or 0)
+                        for x in (d.get("loads") or []))
+                self._brain_n, self._brain_at = n, time.time()
+            except Exception:  # noqa: BLE001 - no answer: not busy (the line starts as before)
+                self._brain_n = 0
+            time.sleep(self.busy_poll_s)
+
+    def brain_busy(self) -> int:
+        """(4d) requests her brain runs now when at or over busy_reqs (a fresh answer, within 1 s), else 0."""
+        if self.busy_reqs == 0:
+            return 1                                   # (4d) every line: no brain check
+        if self.brain_busy_fn is not None:
+            n = int(self.brain_busy_fn() or 0)
+        else:
+            n = self._brain_n if time.time() - self._brain_at < 1.0 else 0
+        return n if n >= self.busy_reqs else 0
+
+    def _voice_running(self, s) -> bool:
+        """Lock held. (way 2 C) Is this line's voice job still making its sound? True until house-speak says the line's
+        whole length (/line/end), and never past light_hold_voice_cap_s of drawn video from the light head's start."""
+        if s.ended:
+            return False
+        held_s = (self.next_ci - int(getattr(s, "light_head_from", self.next_ci))) * self.slice_len / float(self.fps)
+        if self.light_hold_voice_cap_s > 0 and held_s >= self.light_hold_voice_cap_s:
+            if not getattr(s, "_hold_voice_capped", False):
+                s._hold_voice_capped = True
+                say("light_hold_voice_cap", line=s.line, ci=self.next_ci, held_s=round(held_s, 2))
+            return False
+        if not getattr(s, "_hold_voice_said", False):
+            s._hold_voice_said = True
+            say("light_hold_voice", line=s.line, ci=self.next_ci)
+        return True
+
+    def _fallback_use(self, s, seg) -> str | None:
+        """Lock held. (A6) "small" when this chunk is where the drawer goes light, "full" at a new line after a fallback,
+        else None. (4d) the light head: "small" at a new line her brain is busy at, "full" again after its first chunks."""
+        out = None
+        if self._fb_line is not s:                 # a new line: back to the full decoder, nothing behind yet
+            self._fb_line, self.behind, self._prev_tail = s, False, None
+            n_busy = self.brain_busy() if (self.light_head_n and (self.busy_reqs == 0 or self.busy_url or self.brain_busy_fn)) else 0
+            if n_busy:
+                s.light_head_to = self.next_ci + self.light_head_n
+                s.light_head_from = self.next_ci                       # (way 2 C) where the cap counts from
+                if not self.light_now:
+                    out = "small"
+                self.light_now = True
+                say("light_head", line=s.line, ci=self.next_ci, chunks=self.light_head_n, brain_reqs=n_busy)
+            elif self.light_now:
+                self.light_now, out = False, "full"
+        elif getattr(s, "light_head_to", None) is not None and self.next_ci >= s.light_head_to:
+            ahead = (self.chunk_wall(s, self.next_ci) - self.clock()) if not s.unscheduled else float("inf")
+            if self.light_head_ahead_s > 0 and not self.behind and self.brain_busy() and ahead < self.light_head_ahead_s:
+                return None                        # (B-adaptive) her brain still writes and no chunk in hand: stay light
+            if self.light_hold_voice and not self.behind and self._voice_running(s):
+                return None                        # (way 2 C) her voice is still making this line's sound: stay light
+            if self.light_stay and self.light_now:
+                mine = getattr(s, "draw_s", None) or []
+                last_light = float(mine[-1]) if mine else (float(self.draw_s[-1]) if self.draw_s else 0.0)
+                if last_light >= self.light_stay_s:
+                    if not getattr(s, "_light_stay_said", False):
+                        s._light_stay_said = True
+                        say("light_stay", line=s.line, ci=self.next_ci, last_light_s=round(last_light, 3),
+                            why="the light decoder is slow (her brain on the card): no hand-back to the full one")
+                    return None                    # (R1b) light is slow: the full decoder would be slower still
+            s.light_head_to = None
+            if not self.behind:
+                self.light_now, out = False, "full"
+                say("light_head_end", line=s.line, ci=self.next_ci, ahead_s=round(min(ahead, 99.0), 3))
+        elif self.behind and not self.light_now and not s.unscheduled:
+            n = max(1, int(self.light_quiet_s * s.sr))
+            head = seg[:n]
+            quiet = (float(np.sqrt(np.mean(head ** 2))) if head.size else 0.0) < self.light_quiet_rms and (
+                self._prev_tail is None or float(np.sqrt(np.mean(self._prev_tail ** 2))) < self.light_quiet_rms)
+            last = float(self.draw_s[-1]) if self.draw_s else 1.0
+            urgent = self.chunk_wall(s, self.next_ci) - self.clock() < self.light_urgent_x * last
+            if quiet or urgent:
+                self.light_now, out = True, "small"
+                say("light_fallback", line=s.line, ci=self.next_ci, why="a quiet moment" if quiet else "the next chunk would be late",
+                    last_draw_s=round(last, 3))
+        n = max(1, int(self.light_quiet_s * s.sr))
+        self._prev_tail = seg[-n:].copy() if seg.size else None
+        return out
+
+    def primed_done(self, anchor: str = "") -> None:
+        with self.lock:
+            self.primed = anchor
+
+    def _think_file_says(self) -> bool:
+        """(A7) the bridge's brain-busy file is there and fresh (its 'since' within think_cap_s); stale or unreadable = no."""
+        if not self.think_file:
+            return False
+        try:
+            with open(self.think_file) as f:
+                since = float(json.load(f).get("since") or 0)
+        except (OSError, ValueError, TypeError, AttributeError):
+            return False
+        return 0 <= time.time() - since < self.think_cap_s
+
+    def think(self, body: dict) -> dict:
+        """(A7) POST /think {"on": bool, "why"?}: her turn is being thought (no priming) / her first clause is in hand."""
+        on = bool((body or {}).get("on"))
+        with self.lock:
+            self.thinking_until = (self.clock() + self.think_cap_s) if (on and self.think_on) else 0.0
+        say("think", on=on, gate=self.think_on, why=str((body or {}).get("why") or "")[:80])
+        return {"ok": True, "gate": self.think_on, "thinking": on and self.think_on}
+
+    # ---- (warm start) -------------------------------------------------------------------------------------------------
+    def warm_routes(self) -> list:
+        """Lock held. The decoder routes a line may START on: the light head opens every line small when busy_reqs is 0;
+        with a brain check either may; else the configured start."""
+        fb, lh, start = self._warm_route_cfg
+        if fb and lh:
+            return ["small"] if self.busy_reqs == 0 else ["small", "full"]
+        return [start if start in ("small", "full") else "full"]
+
+    def warm_names(self) -> list:
+        """Lock held. The start stills a line can begin from: the base and the rest-open loop anchors (pl* are end cues)."""
+        names = sorted(a for a in self.anchors if a == "base" or not a.startswith("pl"))
+        return names or [""]
+
+    def _warm_route_now(self, s) -> str:
+        """Lock held. The route this line's first chunk will be drawn on (the light head's own rule)."""
+        fb, lh, start = self._warm_route_cfg
+        if fb and lh and (self.busy_reqs == 0 or self.brain_busy()):
+            return "small"
+        return start if start in ("small", "full") else "full"
+
+    def _warm_for(self, s):
+        if not self.warm_on or s is None:
+            return None, None
+        key = (getattr(s, "anchor", None) or ("base" if self.anchors else ""), self._warm_route_now(s))
+        return self.warm.get(key), key
+
+    def _warm_missing(self):
+        for r in self.warm_routes():
+            for a in self.warm_names():
+                if (a, r) not in self.warm and (a, r) not in self.warm_failed:
+                    return a, r
+        return None
+
+    def _warm_job(self, miss) -> dict:
+        """Lock held. The job that draws one start still's quiet lead (anchor, route) = miss: by the idle drawer, or by
+        Setup's --make-warm (Init, 2026-11-30) before the first exchange."""
+        return {"warm_make": True, "anchor": miss[0], "route": miss[1], "chunks": self.lead_chunks,
+                "sr": self.last_sr, "back_route": "small" if self.light_now else "full",
+                "samples": np.zeros(chunk_samples(self.slice_len, self.fps, self.last_sr), np.float32)}
+
+    def store_warm(self, anchor: str, route: str, state, draw_s: float) -> None:
+        with self.lock:
+            self.warm[(anchor, route)] = state
+            self.counts["warm_starts"] = len(self.warm)
+        say("warm_start_made", anchor=anchor, route=route, draw_s=round(draw_s, 3), have=len(self.warm))
+        if callable(self.warm_saver):
+            try:
+                self.warm_saver(anchor, route, state)
+            except Exception as e:  # noqa: BLE001 - kept in memory anyway
+                say("warm_start_not_saved", anchor=anchor, route=route, why="%s: %s" % (type(e).__name__, str(e)[:120]))
+
+    def next_job(self) -> dict | None:
+        """The next chunk to draw, or None. {"line", "ci", "samples", "sr", "reset"}. (the stall's land, 11-29) the line
+        and the time a chunk is handed to the drawer are kept: a held piece's forecast counts its chunk in progress."""
+        job = self._pick_job()
+        if isinstance(job, dict) and job.get("line"):
+            with self.lock:
+                self.job_line, self.job_at = job.get("line"), self.clock()
+        return job
+
+    def _pick_job(self) -> dict | None:
+        with self.lock:
+            s = self.sound
+            thinking = self.think_on and (self.clock() < self.thinking_until or self._think_file_says())
+            if (self.warm_on and self.ready and not thinking and self.next is None
+                    and (s is None or getattr(s, "reported", False))
+                    and self.clock() - float(getattr(self, "draw_at", -1e9) or -1e9) >= self.warm_idle_s):
+                miss = self._warm_missing()
+                if miss is not None:
+                    # (warm start) idle: one start still's quiet lead, drawn now and kept for every line that starts from it
+                    return self._warm_job(miss)
+            if (self.prime_on and self.ready and self.primed is None and not thinking
+                    and (s is None or getattr(s, "reported", False))):
+                # (a1) idle: the quiet lead needs no sound, so it is drawn now and kept in the drawer
+                return {"prime": True, "chunks": self.lead_chunks, "sr": self.last_sr,
+                        "samples": np.zeros(chunk_samples(self.slice_len, self.fps, self.last_sr), np.float32)}
+            if self.next is not None and self.prepare_next:
+                born = float(getattr(self.next, "created", self.clock()))
+                if self.queued_ahead and s is not None:
+                    # (e4) a queued piece waits while the line before is heard: its TTL counts from that line's END, reported
+                    # (drawn) or not. Gate A 11-28 16:45 (r1852-1-p3): the old `not reported` test dropped the piece the tick
+                    # after the line before finished drawing, by its ARRIVAL (31.8 s > 30), one tick before it was promoted.
+                    try:
+                        born = max(born, float(s.wall_end()))
+                    except Exception:  # noqa: BLE001
+                        pass
+                if self.clock() - born > self.prepare_ttl_s:
+                    say("line_done", line=self.next.line, why="prepared and never scheduled", next=True)
+                    self.next, self.next_pictures, self.next_ci_n, self.next_state = None, [], 0, None
+                elif s is None or getattr(s, "reported", False) or getattr(s, "declined", ""):
+                    self._promote_next("the line before it ended")
+                    s = self.sound
+                elif self._slack_s(s) > 0:
+                    nj = self._next_job()                # (S4) the line on the air can wait one drawing: the next line's
+                    if nj is not None:                    # first chunk now
+                        return nj
+            if s is None or getattr(s, "declined", "") or getattr(s, "dead", False):
+                return None                      # (R2) a dead line draws nothing more
+            if s.unscheduled:
+                born = float(getattr(s, "created", self.clock()))
+                if self.queued_ahead:
+                    born = max(born, float(getattr(s, "promoted_at", 0.0) or 0.0))   # (e4) its wait counts from its promotion
+                if self.clock() - born > self.prepare_ttl_s:
+                    self._line_done("prepared and never scheduled")
+                    self.sound, self.pictures, self.next_ci, self.tails, self.reset_due = None, [], 0, 0, True
+                    return None
+                ahead_s = self.queue_ahead_s if (self.queued_ahead and getattr(s, "queued_aim", None) is not None) else self.prepare_ahead_s
+                h = getattr(s, "hold", None)
+                if h and h.get("sized"):                 # (R1) a held piece is drawn ahead to the chunks it waits for
+                    ahead_s = max(ahead_s, (self.lead_chunks + 1 + int(h["n"])) * self.slice_len / self.fps + 1e-3)
+                if self.next_ci * self.slice_len / self.fps >= ahead_s:
+                    return None                  # far enough ahead of a line that may yet be cancelled: wait
+                if ((not getattr(s, "handed", False) or getattr(s, "redraw_pin", False))
+                        and float(getattr(s, "pin_until", 0.0) or 0.0) > self.clock()):
+                    return None                  # (S4) its start may yet move onto her listening plate (a stall is asked)
+            elif (self.queued_ahead and self.lead_cap_s > 0 and not getattr(s, "reported", False)
+                  and self.chunk_wall(s, self.next_ci) - self.clock() > self.lead_cap_s):
+                return None                      # (e4 11-28) the line on the air is lead_cap_s ahead: the card waits
+            warm_job = None
+            if self.next_ci == 0 and self.reset_due and self.warm_on:
+                st, key = self._warm_for(s)
+                if st is not None:
+                    # (warm start) the stored quiet lead of this still: the line starts at its first shown chunk with motion
+                    # behind it, and nothing more is drawn now
+                    self.next_ci = self.lead_chunks
+                    s.drawn, s.warm_from, warm_job = self.lead_chunks, key, st
+                    say("warm_start_used", line=s.line, anchor=key[0], route=key[1])
+            if warm_job is not None:
+                pass
+            elif (self.next_ci == 0 and self.reset_due and self.primed is not None
+                    and self.primed == (getattr(s, "anchor", None) or "")):
+                # (a1) the drawer already holds the quiet lead for this still: the line starts at its first shown chunk
+                self.next_ci, self.reset_due = self.lead_chunks, False
+                s.drawn, s.primed_lead = self.lead_chunks, True
+            elif (self.next_ci == 0 and self.reset_due and self.loop_no_lead and self.lead_chunks
+                  and getattr(s, "loop_start_frame", None) is not None):
+                # (B3a) no quiet lead: the first chunk drawn is her first shown chunk, straight from the loop frame anchor
+                self.next_ci = self.lead_chunks
+                s.drawn, s.no_lead = self.lead_chunks, True
+            ns = chunk_samples(self.slice_len, self.fps, s.sr)
+            final = s.final(self.idle_s)
+            seg = s.chunk(self.next_ci, ns, final)
+            if seg is None:
+                if not final or self.tails >= self.tail_chunks or s.buf.size > self.next_ci * ns:
+                    if final and self.tails >= self.tail_chunks and self.next_ci == getattr(s, "drawn", -1):
+                        self._line_done("the line ended")
+                    return None
+                if self._hold_for_join(s, ns):
+                    return None
+                seg = np.zeros(ns, np.float32)     # one quiet chunk after the words: her mouth closes on a picture
+                self.tails += 1
+            elif s.buf.size < (self.next_ci + 1) * ns and self._hold_for_join(s, ns):
+                return None                        # (b) the last part chunk: a joining rest may still fill it
+            self.primed = None                     # the drawer moves on: whatever was primed is spent
+            job = {"line": s.line, "ci": self.next_ci, "samples": seg, "sr": s.sr, "reset": self.reset_due, "sound": s}
+            if self.restore_state is not None:
+                job["restore"], self.restore_state = self.restore_state, None     # (S4) a promoted next line's drawer state
+            if (self.loop_on and getattr(s, "loop_clock", None) and not s.unscheduled and final
+                    and not getattr(s, "loop_cued", False) and s.buf.size < (self.next_ci + 1) * ns):
+                # (B2) her sound ends in this chunk: from here the reference is the PLAIN loop frame on the glass at the
+                # line's last tail picture
+                last_t = self.chunk_wall(s, self.next_ci + self.loop_tail_chunks + 1)
+                f = self.loop_frame_at(s.loop_clock, last_t)
+                name = self.loop_anchor(getattr(s, "anchor_pfx", "") + "pl", f)
+                if name:
+                    job["cue"], s.loop_cued, s.loop_end_frame = name, True, f
+                    say("loop_end", line=s.line, frame=f, anchor=name, last_picture_at=round(last_t, 3))
+            if self.fallback_on:
+                use = self._fallback_use(s, seg)
+                if use:
+                    job["use"] = use
+            if getattr(s, "anchor", None):
+                job["anchor"] = s.anchor
+            if warm_job is not None:
+                job["warm"] = warm_job                 # (warm start) put back after the reset, before the first draw
+            self.next_ci += 1
+            self.reset_due = False
+            s.handed = True                        # (S4) a chunk of it is with the drawer: its start is fixed
+            return job
+
+    def store(self, line: str, ci: int, jpgs: list, draw_s: float, sound=None) -> int:
+        """A drawn chunk's pictures. The line is known by its own sound object when the job carries it (2026-11-24, the
+        release proof: a chunk taken while the prepared line was still "prep-..." and stored after the player renamed it
+        was thrown away, a hole of 28 pictures); by name otherwise."""
+        with self.lock:
+            same = (self.sound is not None and self.sound is sound) if sound is not None else \
+                (self.sound is not None and self.sound.line == line)
+            if not same:
+                say("chunk_dropped", line=line, ci=ci, why="the line was cancelled or replaced while it was drawn")
+                return 0                      # the line was replaced while it was drawn: its pictures are no use
+            line = self.sound.line
+            if self.decline_slow_s > 0 and ci >= self.lead_chunks and not getattr(self.sound, "judged", False):
+                self.sound.judged = True
+                if draw_s > self.decline_slow_s:
+                    why = ("the drawing is running slow (%.2f s for a %.2f s chunk): her tiles paint this line from its start"
+                           % (draw_s, self.slice_len / self.fps))
+                    self.sound.declined = why
+                    say("declined", line=line, ci=ci, draw_s=round(draw_s, 3), why=why)
+                    self._line_done("declined: " + why)
+                    return 0
+            base = ci * self.slice_len - self.lead_k
+            for j, jpg in enumerate(jpgs):
+                k = base + j
+                if k < 0:
+                    continue                   # the quiet lead: drawn for the lead-in, never shown
+                self.pictures.append({"k": k, "t": picture_time(self.sound.t0, k, self.fps),
+                                      "jpg": base64.b64encode(jpg).decode("ascii")})
+            self.pictures = self.pictures[-self.keep:]
+            self.draw_s = (self.draw_s + [round(draw_s, 3)])[-50:]; self.draw_at = self.clock()
+            if self.fallback_on and not self.sound.unscheduled and draw_s > self.light_behind_x * self.slice_len / self.fps:
+                self.behind = True                 # (A6) the drawing runs slower than her sound: go light at the next chance
+            self.sound.draw_s = getattr(self.sound, "draw_s", []) + [round(draw_s, 3)]
+            self.sound.drawn = ci + 1
+            if self.sized_hold and ci == self.lead_chunks and self.sound.unscheduled:
+                self._sized_check(self.sound, "its first chunk is drawn", own_draw_s=draw_s)
+            say("chunk_done", line=line, ci=ci, k_first=base, k_last=base + len(jpgs) - 1, draw_s=round(draw_s, 3),
+                unscheduled=bool(self.sound.unscheduled))
+            if ci == 0:
+                say("first_chunk", line=line, ready_at=round(self.clock(), 3),
+                    ahead_s=round(self.sound.t0 - self.clock(), 3), draw_s=round(draw_s, 3))
+            self.counts["chunks"] += 1
+            self.counts["pictures"] += len(jpgs)
+            return len(jpgs)
+
+    def pictures_after(self, line: str, after: int) -> dict:
+        with self.lock:
+            if self.sound is None or self.sound.line != line:
+                return {"line": line, "fps": self.fps, "t0": None, "pictures": [],
+                        "note": "not the line in hand"}
+            if getattr(self.sound, "declined", ""):
+                return {"line": line, "fps": self.fps, "t0": self.sound.t0, "pictures": [],
+                        "declined": self.sound.declined}
+            out = {"line": line, "fps": self.fps, "t0": self.sound.t0,
+                   "sound_until": round(self.sound.wall_end(), 4),      # (b) a joined rest included: the slot's line end
+                   "pictures": [p for p in self.pictures if p["k"] > after]}
+            s = self.sound
+            if self.loop_on and not s.unscheduled and s.final(self.idle_s):
+                # (B2) when its last tail picture is shown: the slot paints the drawn head to there and dissolves out
+                ns = chunk_samples(self.slice_len, self.fps, s.sr)
+                n_sound = int(math.ceil(max(s.buf.size, s.sound_n) / float(ns)))
+                out["line_end_at"] = round(self.chunk_wall(s, n_sound + self.tail_chunks), 4)
+            return out
+
+    def health(self) -> dict:
+        with self.lock:
+            med = float(np.median(self.draw_s)) if self.draw_s else None
+            return {"ok": True, "ready": self.ready, "why": self.why, "fps": self.fps, "size": self.size,
+                    "new_pictures_per_chunk": self.slice_len, "head_box": self.box.get("head_box"),
+                    "frame_wh": self.box.get("frame_wh"), "line": self.sound.line if self.sound else None,
+                    "draw_s_median": med, **self.counts, "library": self.library,
+                    # (stored lines) is anything of hers in hand or queued, and how long since the last chunk was drawn
+                    "in_hand": bool(self.next is not None or (self.sound is not None
+                                                              and not getattr(self.sound, "reported", False))),
+                    "idle_s": (round(self.clock() - float(self.draw_at), 2) if getattr(self, "draw_at", None) else None)}
+
+
+def encode_jpeg(rgb: np.ndarray, quality: int) -> bytes:
+    import cv2  # noqa: PLC0415
+    ok, buf = cv2.imencode(".jpg", np.ascontiguousarray(rgb[:, :, ::-1]), [int(cv2.IMWRITE_JPEG_QUALITY), int(quality)])
+    if not ok:
+        raise RuntimeError("a picture could not be written as JPEG")
+    return buf.tobytes()
+
+
+def draw_warm(hub: Hub, drawer, job: dict) -> bool:
+    """(warm start) one start still's quiet lead, drawn while idle (or by Setup's --make-warm); its state is kept for every
+    line from that still. True when it was made and kept; a failure marks it failed (never tried again in this process)."""
+    sw, take = getattr(drawer, "use", None), getattr(drawer, "warm_state", None)
+    if not callable(take):
+        with hub.lock:
+            hub.warm_failed.add((job["anchor"], job["route"]))
+        return False
+    t = time.perf_counter()
+    try:
+        if callable(sw):
+            sw(job["route"])
+        drawer.reset(job["anchor"]) if job.get("anchor") else drawer.reset()
+        for _ in range(int(job["chunks"])):
+            drawer.draw(job["samples"], job["sr"])
+        state = take()
+    except Exception as e:  # noqa: BLE001
+        if is_out_of_memory(e):
+            free = getattr(drawer, "after_oom", None)
+            if callable(free):
+                free()
+        with hub.lock:
+            hub.warm_failed.add((job["anchor"], job["route"]))
+        say("warm_start_failed", anchor=job["anchor"], route=job["route"], error="%s: %s" % (type(e).__name__, str(e)[:160]))
+        return False
+    finally:
+        if callable(sw):
+            sw(job.get("back_route") or "full")      # the drawer back on the route the next line expects
+    hub.store_warm(job["anchor"], job["route"], state, time.perf_counter() - t)
+    return True
+
+
+def work_once(hub: Hub, drawer, quality: int) -> bool:
+    """Draw one chunk if one is ready. True when something was drawn. The drawer is the real one or a stand-in with
+    .reset() and .draw(samples, sr) -> list of RGB pictures."""
+    job = hub.next_job()
+    if job is None:
+        return False
+    if job.get("warm_make"):
+        draw_warm(hub, drawer, job)
+        return True
+    if job.get("prime"):
+        # (a1) the quiet lead, drawn while idle and kept in the drawer (its pictures are never shown)
+        try:
+            drawer.reset()
+            for _ in range(int(job["chunks"])):
+                drawer.draw(job["samples"], job["sr"])
+        except Exception as e:  # noqa: BLE001
+            if not is_out_of_memory(e):
+                raise
+            free = getattr(drawer, "after_oom", None)
+            if callable(free):
+                free()
+            with hub.lock:
+                hub.prime_on = False               # not tried again: each line draws its own quiet lead, as before
+            say("prime_failed", why="the card memory limit was reached while drawing the quiet lead; priming is off",
+                error="%s: %s" % (type(e).__name__, str(e)[:200]))
+            return True
+        hub.primed_done("")
+        return True
+    if job.get("next"):
+        # (S4) the next line's chunk, drawn between the line on the air's chunks: its drawer state is put back after
+        snap, back = getattr(drawer, "snapshot", None), getattr(drawer, "restore", None)
+        if not (callable(snap) and callable(back)):
+            return False
+        cur = snap()
+        try:
+            if job["reset"]:
+                drawer.reset(job["anchor"]) if job.get("anchor") else drawer.reset()
+                if job.get("warm") is not None:
+                    drawer.warm_restore(job["warm"])      # (warm start) the stored quiet lead behind its first chunk
+            else:
+                back(job["state"] if "state" in job else hub.next_state)    # (e4 11-29) the state handed out with the job
+            t = time.perf_counter()
+            pics = drawer.draw(job["samples"], job["sr"])
+            dt = time.perf_counter() - t
+            state = snap()
+        finally:
+            back(cur)
+        hub.store_next(job["line"], job["ci"], [encode_jpeg(p, quality) for p in pics], dt, job.get("sound"), state)
+        return True
+    if job.get("restore") is not None:
+        back = getattr(drawer, "restore", None)
+        if callable(back):
+            back(job["restore"])                    # (S4) the promoted line carries on from its own drawn chunk
+    if job.get("cue"):
+        cue = getattr(drawer, "cue", None)
+        if callable(cue):
+            cue(job["cue"])                         # (B2) the reference becomes the loop frame she will land on
+    if job.get("use"):
+        sw = getattr(drawer, "use", None)
+        if callable(sw):
+            sw(job["use"])                          # (A6) the light fallback, or back to the full decoder at a new line
+    if job["reset"]:
+        if job.get("anchor"):
+            drawer.reset(job["anchor"])        # the line's named anchor (the anchor set)
+        else:
+            drawer.reset()                      # today
+        if job.get("warm") is not None:
+            drawer.warm_restore(job["warm"])    # (warm start) the stored quiet lead behind its first chunk
+    t = time.perf_counter()
+    try:
+        pics = drawer.draw(job["samples"], job["sr"])
+    except Exception as e:  # noqa: BLE001  only the card memory limit is handled here; anything else goes to work()
+        if not is_out_of_memory(e):
+            raise
+        why = "the card memory limit was reached (the route's cap); this line is dropped and her tiles paint it"
+        hub.drop_line(job.get("sound"), job["line"], why)
+        free = getattr(drawer, "after_oom", None)
+        if callable(free):
+            free()
+        say("draw_failed", line=job["line"], ci=job["ci"], why=why, error="%s: %s" % (type(e).__name__, str(e)[:200]))
+        return True
+    jpgs = [encode_jpeg(p, quality) for p in pics]
+    hub.store(job["line"], job["ci"], jpgs, time.perf_counter() - t, sound=job.get("sound"))
+    peak = getattr(drawer, "card_peak", None)
+    if callable(peak):
+        hub.note_peak(job.get("sound"), peak())
+    return True
+
+
+def work(hub: Hub, drawer, quality: int, stop: threading.Event) -> None:
+    while not stop.is_set():
+        try:
+            if not work_once(hub, drawer, quality):
+                stop.wait(0.005)
+        except Exception as e:  # noqa: BLE001  a bad chunk must not end the service; the conductor paints tiles
+            say("draw_failed", why="%s: %s" % (type(e).__name__, e))
+            stop.wait(0.2)
+
+
+# ---- the web side -------------------------------------------------------------------------------------------------------
+
+def make_handler(hub: Hub):
+    class Handler(BaseHTTPRequestHandler):
+        def _send(self, code: int, obj: dict) -> None:
+            data = json.dumps(obj).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):  # noqa: N802
+            u = urlparse(self.path)
+            if u.path == "/health":
+                return self._send(200, hub.health())
+            if u.path == "/pictures":
+                q = parse_qs(u.query)
+                try:
+                    after = int((q.get("after") or ["-1"])[0])
+                except ValueError:
+                    after = -1
+                return self._send(200, hub.pictures_after((q.get("line") or [""])[0], after))
+            if u.path == "/line/state":
+                return self._send(200, hub.line_state((parse_qs(u.query).get("line") or [""])[0]))
+            return self._send(404, {"ok": False, "why": "no such page here"})
+
+        def do_POST(self):  # noqa: N802
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(n) or b"{}")
+            except (ValueError, OSError):
+                return self._send(400, {"ok": False, "why": "the request is not readable JSON"})
+            try:
+                if self.path == "/line/feed":
+                    return self._send(200, hub.feed(body))
+                if self.path == "/line/end":
+                    return self._send(200, hub.end(body))
+                if self.path == "/line/schedule":
+                    return self._send(200, hub.schedule(body))
+                if self.path == "/line/cancel":
+                    return self._send(200, hub.cancel(body))
+                if self.path == "/line/let_go":
+                    return self._send(200, hub.let_go(body))      # (R2)
+                if self.path == "/line/recue":
+                    return self._send(200, hub.recue(body))       # (S4)
+                if self.path == "/line/join":
+                    return self._send(200, hub.join(body))
+                if self.path == "/line/unjoin":
+                    return self._send(200, hub.unjoin(body))
+                if self.path == "/think":
+                    return self._send(200, hub.think(body))
+            except BadRequest as e:
+                return self._send(400, {"ok": False, "why": str(e)})
+            return self._send(404, {"ok": False, "why": "no such page here"})
+
+        def log_message(self, fmt, *args):  # quiet: the conductor polls 25 times a second
+            return
+
+    return Handler
+
+
+# ---- the real drawer (FlashHead; torch is imported only here) ----------------------------------------------------------
+
+class FlashHeadDrawer:
+    """The reference loop of the 11-24 trial (soulx-trial-20261123/scripts/e2e_turn.py), kept warm: the 8 s sound
+    window, the sound-guidance patch on the first passes, one chunk of new pictures per call."""
+
+    def __init__(self, cfg: dict, still_path: str, anchors: list | None = None) -> None:
+        repo = str(cfg["repo"])
+        os.chdir(repo)                       # FlashHead reads its own settings file by a relative path
+        if repo not in sys.path:
+            sys.path.insert(0, repo)
+        import torch  # noqa: PLC0415
+        import librosa  # noqa: PLC0415
+        from collections import deque  # noqa: PLC0415
+        from flash_head import inference as FI  # noqa: PLC0415
+        from flash_head.inference import (get_audio_embedding, get_base_data, get_infer_params,  # noqa: PLC0415
+                                          get_pipeline, run_pipeline)
+        from flash_head.utils.utils import match_and_blend_colors_torch  # noqa: PLC0415
+        self.torch, self.librosa, self.deque = torch, librosa, deque
+        self._emb, self._run = get_audio_embedding, run_pipeline
+        total = torch.cuda.get_device_properties(0).total_memory
+        self.limit_gib = float(cfg["vram_cap_gb"])           # the route's cap (card_cfg): torch's hard limit
+        torch.cuda.set_per_process_memory_fraction(card_limit_fraction(self.limit_gib, total), 0)
+        size = int(cfg["size"])
+        FI.infer_params["height"] = size
+        FI.infer_params["width"] = size
+        try:
+            import torchao  # noqa: F401, PLC0415
+            have_ao = True
+        except ImportError:
+            have_ao = False
+        self.squeeze, self.squeeze_note = choose_squeeze(cfg, have_ao)
+        import flash_head.src.pipeline.flash_head_pipeline as PM0  # noqa: PLC0415
+        compile_was = PM0.COMPILE_MODEL
+        if self.squeeze != "off":
+            PM0.COMPILE_MODEL = False        # compiled below, AFTER the squeeze (the VAE is compiled by the repo as shipped)
+        try:
+            p = get_pipeline(world_size=1, ckpt_dir=str(cfg["ckpt_dir"]), wav2vec_dir=str(cfg["wav2vec_dir"]),
+                             model_type=str(cfg["model_type"]))
+        finally:
+            PM0.COMPILE_MODEL = compile_was
+        self.squeezed_layers = 0
+        if self.squeeze in ("mxfp8", "nvfp4mid"):
+            from torchao.quantization import quantize_  # noqa: PLC0415
+            from torchao.prototype.mx_formats.inference_workflow import MXDynamicActivationMXWeightConfig  # noqa: PLC0415
+            n = {"layers": 0}
+            mid = self.squeeze == "nvfp4mid"
+
+            if mid:                              # the middle blocks first, while they are still plain Linear layers
+                from torchao.prototype.mx_formats.inference_workflow import (  # noqa: PLC0415
+                    NVFP4DynamicActivationNVFP4WeightConfig)
+
+                def _fmid(mod, fqn):
+                    ok = (isinstance(mod, torch.nn.Linear) and squeeze_filter(fqn, mod.in_features, mod.out_features)
+                          and squeeze_mid(fqn))
+                    n["layers"] += int(ok)
+                    return ok
+                quantize_(p.model, NVFP4DynamicActivationNVFP4WeightConfig(use_dynamic_per_tensor_scale=True,
+                                                                           use_triton_kernel=True), filter_fn=_fmid)
+
+            def _flt(mod, fqn):
+                ok = (isinstance(mod, torch.nn.Linear) and squeeze_filter(fqn, mod.in_features, mod.out_features)
+                      and not (mid and squeeze_mid(fqn)))
+                n["layers"] += int(ok)
+                return ok
+            quantize_(p.model, MXDynamicActivationMXWeightConfig(activation_dtype=torch.float8_e4m3fn,
+                                                                 weight_dtype=torch.float8_e4m3fn), filter_fn=_flt)
+            self.squeezed_layers = n["layers"]
+            if compile_was:
+                p.model = torch.compile(p.model)
+        get_base_data(p, cond_image_path_or_dir=still_path, base_seed=int(cfg["seed"]), use_face_crop=False)
+        self.anchors = list(anchors or [])
+        if self.anchors:
+            p.reset_person_name("base")          # the folder loads in name order: start on the base, not the first name
+        ip = get_infer_params()
+        self.rope_real = bool(cfg.get("rope_real"))
+        if self.rope_real:
+            self._rope_real(p, ip, torch)
+        steps = int(cfg["steps"])
+        if steps and steps != int(ip["sample_steps"]):
+            import flash_head.src.pipeline.flash_head_pipeline as PM  # noqa: PLC0415
+            ts = [torch.tensor([1000.0 * (1 - i / steps)], device=p.device) for i in range(steps)]
+            ts.append(torch.tensor([0.0], device=p.device))
+            if p.use_timestep_transform:
+                ts = [PM.timestep_transform(x, shift=ip["sample_shift"], num_timesteps=p.num_timesteps) for x in ts]
+            p.timesteps = ts
+        g, passes = float(cfg["cfg"]), int(cfg["cfg_passes"])
+        if g != 1.0:
+            def _generate(audio_embedding, self=p):
+                with torch.no_grad():
+                    noise = torch.randn(self.config.out_dim, (self.frame_num - 1) // self.config.vae_stride[0] + 1,
+                                        self.lat_h, self.lat_w, dtype=self.param_dtype, device=self.device,
+                                        generator=self.generator)
+                    mf = self.latent_motion_frames.shape[1]
+                    for i in range(len(self.timesteps) - 1):
+                        noise[:, :mf] = self.latent_motion_frames
+                        fp = self.model(x=noise.unsqueeze(0), timestep=self.timesteps[i], context=audio_embedding,
+                                        y=self.ref_img_latent.unsqueeze(0))[0]
+                        if i < passes:
+                            f0 = self.model(x=noise.unsqueeze(0), timestep=self.timesteps[i],
+                                            context=torch.zeros_like(audio_embedding),
+                                            y=self.ref_img_latent.unsqueeze(0))[0]
+                            fp = f0 + g * (fp - f0)
+                        t_i = (self.timesteps[i][:, None, None, None] / self.num_timesteps).to(self.param_dtype)
+                        t_n = (self.timesteps[i + 1][:, None, None, None] / self.num_timesteps).to(self.param_dtype)
+                        x_0 = noise - fp * t_i
+                        noise = (1 - t_n) * x_0 + t_n * torch.randn(x_0.size(), dtype=x_0.dtype, device=self.device,
+                                                                    generator=self.generator)
+                    noise[:, :mf] = self.latent_motion_frames
+                    videos = self.vae.decode(noise)
+                if self.color_correction_strength > 0.0:
+                    videos = match_and_blend_colors_torch(videos, self.original_color_reference,
+                                                          self.color_correction_strength)
+                self.latent_motion_frames = self.vae.encode(videos[:, :, -self.motion_frames_num:].to(self.device))
+                return videos[0].to(torch.float32)
+            p.generate = _generate
+        self.p = p
+        self.decoder, self.k, self.decoder_note = choose_decoder(cfg)
+        self._show: dict = {}
+        if self.decoder == "small":
+            try:
+                self._small_decoder(cfg, p, torch, int(ip["motion_frames_num"]))
+            except Exception as e:  # noqa: BLE001 - the small decoder is optional: the full one draws instead
+                say("small_decoder_refused", why="the small decoder could not be loaded (%s: %s); the full decoder "
+                    "draws instead" % (type(e).__name__, e))
+                self.decoder, self.k = "full", 0
+                self.decoder_note = "the full decoder: the small decoder could not be loaded"
+                self._show = {}
+        self.fps = float(ip["tgt_fps"])
+        self.model_sr = int(ip["sample_rate"])
+        self.frame_num, self.mfn = int(ip["frame_num"]), int(ip["motion_frames_num"])
+        self.slice_len = self.frame_num - self.mfn
+        self.cached = self.model_sr * int(ip["cached_audio_duration"])
+        self.end_idx = int(ip["cached_audio_duration"]) * int(self.fps)
+        self.start_idx = self.end_idx - self.frame_num
+        self.dq = deque([0.0] * self.cached, maxlen=self.cached)
+
+    def _rope_real(self, p, ip, torch) -> None:
+        """The position step in plain float32 sine / cosine (run_quant.py --rope_real): the repo's complex float64 maths,
+        the same numbers, in a form the compiler can make code for. The table is built once for this size."""
+        import flash_head.src.modules.flash_head_model as FM  # noqa: PLC0415
+        f = (int(ip["frame_num"]) - 1) // p.config.vae_stride[0] + 1
+        h, w = p.lat_h // p.config.patch_size[1], p.lat_w // p.config.patch_size[2]
+        fq = p.model.freqs.to(p.device)
+        c = fq.shape[1]
+        fr = fq.split([c - 2 * (c // 3), c // 3, c // 3], dim=1)
+        fi = torch.cat([fr[0][:f].view(f, 1, 1, -1).expand(f, h, w, -1), fr[1][:h].view(1, h, 1, -1).expand(f, h, w, -1),
+                        fr[2][:w].view(1, 1, w, -1).expand(f, h, w, -1)], dim=-1).reshape(f * h * w, 1, -1)
+        cos, sin = fi.real.float().contiguous(), fi.imag.float().contiguous()
+
+        def _rope(x, freqs, grid_sizes, use_usp=False, sp_size=1, sp_rank=0):
+            b, s, n = x.size(0), x.size(1), x.size(2)
+            xf = x.float().reshape(b, s, n, -1, 2)
+            xr, xi = xf[..., 0], xf[..., 1]
+            return torch.stack([xr * cos - xi * sin, xr * sin + xi * cos], dim=-1).flatten(3).to(x.dtype)
+        FM.rope_apply = _rope
+
+    def _small_decoder(self, cfg: dict, p, torch, mfn_const: int) -> None:
+        """The reference's _tiny_decode / _mixed (soulx-trial-20261123/scripts/run_flashhead_cues.py, --tiny_decoder with
+        --tiny_feedback_full K): latents C T H W as the model leaves them; TAEHV takes N T C H W float16 and gives 0..1 with
+        4T-3 pictures; the repo's decode gives 1 C T H W in -1..1."""
+        path = os.path.abspath(str(cfg["tiny_decoder"]))
+        if os.path.dirname(path) not in sys.path:
+            sys.path.insert(0, os.path.dirname(path))
+        from taehv import TAEHV  # noqa: PLC0415  (MIT; loads its weights with weights_only=True)
+        tiny = TAEHV(path).to(p.device, dtype=torch.float16).eval()
+
+        def _tiny_decode(z):                    # z: C T H W in the model's own latent space -> 1 C T H W in -1..1
+            with torch.no_grad():
+                x = tiny.decode_video(z.permute(1, 0, 2, 3)[None].to(torch.float16), parallel=True, show_progress_bar=False)
+            return (x.float() * 2 - 1).permute(0, 2, 1, 3, 4).to(z.dtype)
+
+        full_decode = p.vae.decode
+        if self.k > 0:
+            show = self._show
+
+            def _mixed(z, K=self.k):
+                shown = _tiny_decode(z)
+                show["tiny"] = shown
+                tail = full_decode(z[:, -K:])        # 1 C 4K-3 H W from the full decoder
+                return mix_lead_in(shown, tail, mfn_const)   # its last pictures (the lead-in) are the full decoder's
+            p.vae.decode = _mixed
+            self._decoders = {"full": full_decode, "small": _mixed}   # (11-25, dd's test) a switch within a line: use()
+        else:
+            p.vae.decode = _tiny_decode          # the speckling setting: the small decoder's own lead-in
+
+    def use(self, route: str) -> bool:
+        """(dd 11-25, a test only: nothing calls it in the service) switch the decoder for the chunks that follow, without a
+        reset: 'full' or 'small' (the light route). Only on a drawer loaded on the light route (both decoders in hand)."""
+        dec = getattr(self, "_decoders", None)
+        if not dec or route not in dec:
+            return False
+        self.p.vae.decode = dec[route]
+        self.decoder = route
+        self._show.pop("tiny", None)
+        return True
+
+    def _draw_window(self) -> np.ndarray:
+        emb = self._emb(self.p, np.array(self.dq), self.start_idx, self.end_idx)
+        video = self._run(self.p, emb)
+        if self.decoder == "small" and self.k > 0 and self._show.get("tiny") is not None:
+            # the pictures KEPT and served are the small decoder's (the composite only fed the next chunk)
+            t = self.torch
+            video = (((self._show["tiny"][0].to(t.float32) + 1) / 2).permute(1, 2, 3, 0).clip(0, 1) * 255).contiguous()
+        return video[self.mfn:]
+
+    def warm(self) -> float:
+        """The compile and the first slow chunks happen here, not in her first line."""
+        t = time.perf_counter()
+        for _ in range(3):
+            self._draw_window()
+        self.librosa.resample(np.zeros(26880, np.float32), orig_sr=24000, target_sr=self.model_sr)
+        self.reset()
+        return time.perf_counter() - t
+
+    def reset(self, anchor: str | None = None) -> None:
+        """A new line: back to the still (its named anchor when one is picked, else the base), a quiet sound window."""
+        if self.anchors:
+            self.p.reset_person_name(anchor if anchor in self.anchors else "base")
+        else:
+            self.p.reset_person_name(None)
+        self.dq = self.deque([0.0] * self.cached, maxlen=self.cached)
+        self.torch.cuda.reset_peak_memory_stats(0)            # the card peak is reported per line
+
+    def snapshot(self) -> dict:
+        """(S4) everything one chunk hands the next: the reference and its colour, the carried motion latents, the noise
+        generator, the sound window and the decoder in use (the small decoder keeps nothing between chunks)."""
+        p = self.p
+        gen = getattr(p, "generator", None)
+        return {"person": getattr(p, "person_name", None), "ocr": p.original_color_reference, "ril": p.ref_img_latent,
+                "lmf": p.latent_motion_frames.clone(), "gen": gen.get_state() if gen is not None else None,
+                "dq": self.deque(self.dq, maxlen=self.cached), "decode": p.vae.decode, "decoder": self.decoder}
+
+    def restore(self, st: dict) -> None:
+        p = self.p
+        if st.get("person") is not None:
+            p.person_name = st["person"]
+        p.original_color_reference, p.ref_img_latent = st["ocr"], st["ril"]
+        p.latent_motion_frames = st["lmf"].clone()
+        if st.get("gen") is not None and getattr(p, "generator", None) is not None:
+            p.generator.set_state(st["gen"])
+        self.dq = self.deque(st["dq"], maxlen=self.cached)
+        p.vae.decode, self.decoder = st["decode"], st["decoder"]
+        self._show.pop("tiny", None)
+
+    def warm_state(self) -> dict:
+        """(warm start) what a quiet lead hands the first shown chunk: the carried motion latents and the noise generator (the
+        sound window after a quiet lead is silence, as after a reset; the reference is the still's own)."""
+        p = self.p
+        gen = getattr(p, "generator", None)
+        return {"lmf": p.latent_motion_frames.detach().clone(), "gen": gen.get_state() if gen is not None else None}
+
+    def warm_restore(self, st: dict) -> None:
+        p = self.p
+        p.latent_motion_frames = st["lmf"].to(p.latent_motion_frames.device, p.latent_motion_frames.dtype).clone()
+        if st.get("gen") is not None and getattr(p, "generator", None) is not None:
+            p.generator.set_state(st["gen"])
+
+    def save_warm(self, path, st: dict) -> None:
+        tmp = str(path) + ".tmp"
+        self.torch.save({"lmf": st["lmf"].detach().cpu(), "gen": st.get("gen")}, tmp)
+        os.replace(tmp, str(path))
+
+    def load_warm(self, path) -> dict:
+        d = self.torch.load(str(path), map_location="cpu", weights_only=False)
+        return {"lmf": d["lmf"].to(self.p.device), "gen": d.get("gen")}
+
+    def cue(self, anchor: str) -> bool:
+        """(B2) The reference becomes this anchor of the set; the motion is kept (the anchor cue: her face settles onto it
+        over a second or so, no reset)."""
+        p = self.p
+        if anchor not in getattr(p, "ref_img_latent_dict", {}):
+            return False
+        p.ref_img_latent = p.ref_img_latent_dict[anchor]
+        p.original_color_reference = p.cond_image_tensor_dict[anchor]
+        return True
+
+    def card_peak(self) -> dict:
+        """torch's own peak since the line began, beside its hard limit (the CUDA context is not in either)."""
+        c = self.torch.cuda
+        return {"peak_reserved_gib": round(c.max_memory_reserved(0) / GiB, 2),
+                "peak_allocated_gib": round(c.max_memory_allocated(0) / GiB, 2), "limit_gib": self.limit_gib}
+
+    def after_oom(self) -> None:
+        """After the limit was hit: hand torch's cached blocks back so the next line starts with the room it had."""
+        self.torch.cuda.empty_cache()
+
+    def draw(self, samples: np.ndarray, sr: int) -> list:
+        n = self.slice_len * self.model_sr // int(self.fps)
+        seg = self.librosa.resample(np.asarray(samples, np.float32), orig_sr=int(sr), target_sr=self.model_sr)[:n]
+        if seg.size < n:
+            seg = np.concatenate([seg, np.zeros(n - seg.size, np.float32)])
+        self.dq.extend(seg.tolist())
+        video = self._draw_window()
+        return [f for f in video.cpu().numpy().astype(np.uint8)]
+
+
+# ---- start --------------------------------------------------------------------------------------------------------------
+
+ANCHOR_RE = r"^[a-z][a-z0-9_-]{0,31}$"
+
+
+def prepare_anchors(cfg: dict, box: dict) -> tuple[str, list]:
+    """(the path FlashHead loads, [anchor names]). No anchors named = today: the one still's path and []. With anchors,
+    a folder of the box cuts: base.png (the library's still) and <name>.png for each; FlashHead encodes them all once at
+    start and a line picks one by name, with no encode per line."""
+    if not box.get("anchors"):
+        return prepare_still(cfg, box), []
+    import re  # noqa: PLC0415
+    import cv2  # noqa: PLC0415
+    work_dir = Path(str(cfg.get("work_dir") or "") or (Path.home() / ".cache" / "flashhead-service"))
+    folder = work_dir / "anchors"
+    folder.mkdir(parents=True, exist_ok=True)
+    for old in folder.glob("*.png"):
+        old.unlink()
+    names = []
+    for name, path in [("base", box["still"])] + sorted(box["anchors"].items()):
+        if not re.match(ANCHOR_RE, name):
+            raise RuntimeError("an anchor's name must be plain lower-case letters and digits: %r" % name)
+        img = cv2.imread(path)
+        if img is None:
+            raise RuntimeError("the anchor %s cannot be read: %s" % (name, path))
+        if box.get("frame_wh") and [img.shape[1], img.shape[0]] != list(box["frame_wh"]):
+            raise RuntimeError("the anchor %s is %dx%d but flashhead.json gives its box on a %dx%d picture"
+                               % (name, img.shape[1], img.shape[0], box["frame_wh"][0], box["frame_wh"][1]))
+        cv2.imwrite(str(folder / (name + ".png")), cut_still(img, box["head_box"], int(cfg["size"])))
+        names.append(name)
+    return str(folder), names
+
+
+def prepare_still(cfg: dict, box: dict) -> str:
+    """Cut the head area from the library's still and write it where FlashHead can read it; returns its path."""
+    import cv2  # noqa: PLC0415
+    img = cv2.imread(box["still"])
+    if img is None:
+        raise RuntimeError("the library's still cannot be read: %s" % box["still"])
+    if box.get("frame_wh") and [img.shape[1], img.shape[0]] != list(box["frame_wh"]):
+        raise RuntimeError("the still is %dx%d but flashhead.json gives its box on a %dx%d picture"
+                           % (img.shape[1], img.shape[0], box["frame_wh"][0], box["frame_wh"][1]))
+    cut = cut_still(img, box["head_box"], int(cfg["size"]))
+    work_dir = Path(str(cfg.get("work_dir") or "") or (Path.home() / ".cache" / "flashhead-service"))
+    work_dir.mkdir(parents=True, exist_ok=True)
+    out = work_dir / "still-head.png"
+    cv2.imwrite(str(out), cut)
+    return str(out)
+
+
+# ---- (warm start) the stored quiet leads on disk ----------------------------------------------------------------------
+
+WARM_SETTINGS = ("size", "steps", "cfg", "cfg_passes", "seed", "model_type", "ckpt_dir", "squeeze", "rope_real", "tiny_decoder",
+                 "tiny_lead_in_full", "quiet_lead_chunks", "decoder_start")
+
+
+def warm_folder(cfg: dict) -> Path:
+    """<home>/flashhead/warm-starts/<library>: beside the service's own config (service.json), else its work folder."""
+    base = Path(str(cfg.get("config_file") or "")).parent
+    if not str(cfg.get("config_file") or "") or not base.is_dir():
+        base = Path(str(cfg.get("work_dir") or "") or (Path.home() / ".cache" / "flashhead-service"))
+    return base / "warm-starts" / (Path(str(cfg.get("library") or "library")).name or "library")
+
+
+def _sha(path) -> str:
+    import hashlib  # noqa: PLC0415
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    except OSError:
+        return ""
+
+
+def warm_fingerprint(cfg: dict, torch_version: str = "") -> str:
+    """The model and the settings a stored lead was drawn with: any change and every lead is drawn again."""
+    import hashlib  # noqa: PLC0415
+    d = {k: cfg.get(k) for k in WARM_SETTINGS}
+    d["torch"] = torch_version
+    return hashlib.sha256(json.dumps(d, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def warm_still_shas(still: str, anchors: list) -> dict:
+    """name -> the sha of the cut still FlashHead loads for it (the anchors folder) or of the one still."""
+    p = Path(still)
+    if p.is_dir():
+        return {n: _sha(p / (n + ".png")) for n in (anchors or [])}
+    return {"": _sha(p)}
+
+
+def warm_attach(hub, drawer, cfg: dict, still: str, anchors: list) -> int:
+    """Load the stored leads whose still, model and settings are unchanged; set the saver for new ones. Returns how many."""
+    folder = warm_folder(cfg)
+    folder.mkdir(parents=True, exist_ok=True)
+    fp = warm_fingerprint(cfg, getattr(getattr(drawer, "torch", None), "__version__", ""))
+    shas = warm_still_shas(still, anchors)
+    man_p = folder / "manifest.json"
+    try:
+        man = json.loads(man_p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        man = {}
+    if man.get("fingerprint") != fp:
+        man = {"fingerprint": fp, "entries": {}}              # another model or setting: every lead is drawn again
+    got = 0
+    for key, e in list((man.get("entries") or {}).items()):
+        name, route = key.rsplit("|", 1)
+        if e.get("still_sha") != shas.get(name) or not (folder / e.get("file", "")).is_file():
+            man["entries"].pop(key, None)                     # its still changed: drawn again when idle
+            continue
+        try:
+            hub.warm[(name, route)] = drawer.load_warm(folder / e["file"])
+            got += 1
+        except Exception:  # noqa: BLE001
+            man["entries"].pop(key, None)
+    man_p.write_text(json.dumps(man, indent=1), encoding="utf-8")
+    lock = threading.Lock()
+
+    def save(name, route, state):
+        f = "%s-%s.pt" % (name or "base", route)
+        drawer.save_warm(folder / f, state)
+        with lock:
+            man["entries"]["%s|%s" % (name, route)] = {"file": f, "still_sha": shas.get(name, ""), "made_at": round(time.time(), 3)}
+            tmp = man_p.with_suffix(".tmp")
+            tmp.write_text(json.dumps(man, indent=1), encoding="utf-8")
+            os.replace(tmp, man_p)
+    hub.warm_saver = save
+    say("warm_starts", folder=str(folder), loaded=got, wanted=len(hub.warm_names()) * len(hub.warm_routes()))
+    return got
+
+
+TIMED_CHUNKS = 3
+LOOP_ERR_KEEP = 5
+STALE_LINE_S = float(os.environ.get("HOUSE_FLASHHEAD_STALE_LINE_S", "2.0") or 2.0)
+
+
+def time_chunk(drawer, n: int = TIMED_CHUNKS, sr: int = 16000) -> int:
+    """(K4/K5) Init's timed test: after the warm-up, n chunks of a line drawn back to back on this route, each timed; the
+    median is the machine's fact flashhead_full_chunk_s (the tier table's FULL needs it at or under its timed_chunk_s_max)."""
+    drawer.warm()
+    ns = chunk_samples(drawer.slice_len, drawer.fps, sr)
+    rng = np.random.default_rng(7)
+    drawer.reset()
+    times = []
+    for _ in range(int(n)):
+        seg = (rng.standard_normal(ns) * 0.05).astype(np.float32)     # a voice-like level; the timing does not hang on words
+        t = time.perf_counter()
+        drawer.draw(seg, sr)
+        times.append(round(time.perf_counter() - t, 3))
+    out = {"flashhead_full_chunk_s": float(np.median(times)), "chunks_s": times, "decoder": drawer.decoder,
+           "chunk_seconds_of_sound": round(drawer.slice_len / float(drawer.fps), 3)}
+    say("timed_chunk", **out)
+    print(json.dumps(out), flush=True)
+    return 0
+
+
+def make_warm_starts(cfg: dict, drawer, box: dict | None, still: str, anchors: list) -> int:
+    """(Init, 2026-11-30; his words "Could this be run at Init for a new user? ... Would be complete at first exchange")
+    Setup's --make-warm: the warm starts the service would make while idle after its first start, made NOW from the final
+    service.json and saved by the service's own code (warm_attach's folder, manifest and saver), so the service loads every
+    one at its first start and her first line starts warm. The ones already stored and still fitting are kept. Prints one
+    JSON line {"warm_starts_made", "wanted", "have", "seconds"} last; exit 0 = every wanted one is on disk."""
+    t = time.perf_counter()
+    hub = Hub(drawer.fps, drawer.slice_len, int(cfg["size"]), box, cfg, anchors=anchors)
+    made = 0
+    if not hub.warm_on:
+        out = {"warm_starts_made": 0, "wanted": 0, "have": 0, "seconds": 0.0,
+               "why": "warm_start is off in this config (or it has no quiet lead)"}
+        say("warm_starts_at_setup", **out)
+        print(json.dumps(out), flush=True)
+        return 1
+    warm_attach(hub, drawer, cfg, still, anchors)      # the stored ones that still fit, and the saver for new ones
+    drawer.warm()                                       # the compile and the first slow chunks, as the service does
+    with hub.lock:
+        wanted = len(hub.warm_names()) * len(hub.warm_routes())
+    while True:
+        with hub.lock:
+            miss = hub._warm_missing()
+            job = hub._warm_job(miss) if miss is not None else None
+        if job is None:
+            break
+        if draw_warm(hub, drawer, job):
+            made += 1
+    with hub.lock:
+        have = len(hub.warm)
+    out = {"warm_starts_made": made, "wanted": wanted, "have": have, "seconds": round(time.perf_counter() - t, 1)}
+    say("warm_starts_at_setup", **out)
+    print(json.dumps(out), flush=True)
+    return 0 if have >= wanted else 1
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="FlashHead's drawing service on loopback")
+    ap.add_argument("--config", default="")
+    ap.add_argument("--port", type=int, default=0)
+    ap.add_argument("--check", action="store_true", help="read the config and the box, say what would run, exit")
+    ap.add_argument("--time-chunk", action="store_true",
+                    help="(K4/K5, Init's timed test) load, warm, draw TIMED_CHUNKS chunks on this config's route, print "
+                         "{\"flashhead_full_chunk_s\": median} as the last line, exit (no server)")
+    ap.add_argument("--make-warm", action="store_true",
+                    help="(Init 2026-11-30) load, make and save every warm start this config wants (the ones stored and "
+                         "still fitting are kept), print {\"warm_starts_made\", \"wanted\", \"have\", \"seconds\"} as "
+                         "the last line, exit (no server)")
+    a = ap.parse_args(argv)
+    cfg = load_config(a.config or None)
+    if a.port:
+        cfg["port"] = a.port
+    short = missing_paths(cfg)
+    box = library_box(cfg["library"]) if cfg.get("library") else None
+    if box is None:
+        short.append("the library has no usable flashhead.json (head_box, frame_wh, still): %s" % cfg.get("library"))
+    route, k, note = choose_decoder(cfg)
+    say("config", file=cfg["config_file"], size=cfg["size"], steps=cfg["steps"], cfg=cfg["cfg"],
+        cfg_passes=cfg["cfg_passes"], port=cfg["port"], box=box, missing=short, decoder=route, lead_in_full=k,
+        decoder_note=note)
+    if short:
+        say("refused", why="not starting: " + "; ".join(short))
+        return 2
+    if a.check:
+        return 0
+    if a.make_warm and not (bool(cfg.get("warm_start")) and int(cfg.get("quiet_lead_chunks") or 0) > 0):
+        out = {"warm_starts_made": 0, "wanted": 0, "have": 0, "seconds": 0.0,
+               "why": "warm_start is off in this config (or it has no quiet lead)"}
+        say("warm_starts_at_setup", **out)
+        print(json.dumps(out), flush=True)
+        return 1                                    # nothing loaded: the model is never read for nothing
+    import torch  # noqa: PLC0415  (FlashHead's own environment only)
+    if not torch.cuda.is_available():
+        say("refused", why="not starting: no NVIDIA card is visible to this process")
+        return 3
+    free, _total = torch.cuda.mem_get_info(0)
+    ccfg = card_cfg(cfg, route)
+    ok, why = room(free, own_gpu_bytes(), ccfg)
+    say("card_room", note=why)
+    if not ok:
+        say("refused", why="not starting: only " + why + ". Her stored tiles paint instead.")
+        return 3
+    still, anchors = prepare_anchors(cfg, box)
+    t = time.perf_counter()
+    drawer = FlashHeadDrawer(ccfg, still, anchors)
+    pre_warm_s = warm_fallback(cfg, drawer)
+    start = start_decoder(cfg, drawer)
+    if a.time_chunk:
+        return time_chunk(drawer)
+    if a.make_warm:
+        return make_warm_starts(cfg, drawer, box, still, anchors)
+    say("loaded", seconds=round(time.perf_counter() - t, 1), fps=drawer.fps, new_pictures_per_chunk=drawer.slice_len,
+        decoder=drawer.decoder, lead_in_full=drawer.k, decoder_note=drawer.decoder_note, squeeze=drawer.squeeze,
+        squeezed_layers=drawer.squeezed_layers, squeeze_note=drawer.squeeze_note, rope_real=drawer.rope_real,
+        torch=getattr(drawer.torch, "__version__", "?"), decoder_start=start)
+    hub = Hub(drawer.fps, drawer.slice_len, int(cfg["size"]), box, cfg, anchors=anchors)
+    if hub.warm_on:
+        warm_attach(hub, drawer, cfg, still, anchors)      # (warm start) the stored leads that still fit, and where to keep new
+    if anchors:
+        say("anchors", names=anchors, note="loaded once; a line picks one by name ('anchor' in its feed)")
+    srv = ThreadingHTTPServer((str(cfg["host"]), int(cfg["port"])), make_handler(hub))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    say("listening", address="http://%s:%d" % (cfg["host"], cfg["port"]), note="warming up before the first line")
+    warm_s = drawer.warm() + pre_warm_s
+    with hub.lock:
+        hub.ready, hub.why = True, ""
+    say("ready", warm_up_seconds=round(warm_s, 1))
+    stop = threading.Event()
+    try:
+        work(hub, drawer, int(cfg["jpeg_quality"]), stop)
+    except KeyboardInterrupt:
+        pass
+    stop.set()
+    srv.shutdown()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

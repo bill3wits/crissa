@@ -19,5 +19,6 @@
   (`modules/voice/faces/crissa-pocket.safetensors`): Created with Grok; voice state made with kyutai/pocket-tts
   (CC BY 4.0).
 
-The code in this module is MIT, like the rest of the kit. The media terms are in the library download's licence
+The code in this module is under the Apache License 2.0 with the kit's NOTICE, like the rest of the kit (versions
+1.0.0 to 1.0.7: MIT). The media terms are in the library download's licence
 (MEDIA-LICENSE.md), and the full credits in CREDITS.md.

@@ -77,6 +77,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 import crissa_panel_addons as addons  # noqa: E402
 import crissa_panel_conf as conf  # noqa: E402
+import crissa_panel_attention as attention  # noqa: E402  what asks for a hand, and the areas (2026-11-09)
+import crissa_panel_studio as studio  # noqa: E402  the Render area: engines in his words, the coach seat (2026-11-09)
 import crissa_voice_panel as voice_panel  # noqa: E402
 import crissa_procs as procs  # noqa: E402  the launcher's pieces: tiles, logs, Restart (2026-10-06)
 import crissa_addon_link as addon_link  # noqa: E402  is the other plugin live? (the watcher crossover, 2026-10-06)
@@ -186,7 +188,8 @@ _reason_cache: dict = {}                           # (unit, scope, run, state) -
 
 
 def log(msg: str) -> None:
-    sys.stderr.write(time.strftime("%H:%M:%S ") + msg + "\n")
+    # dated (CP audit B11, 2026-11-12: a refusal could not be dated without scanning back to a restart marker)
+    sys.stderr.write(time.strftime("%Y-%m-%d %H:%M:%S ") + msg + "\n")
     sys.stderr.flush()
 
 
@@ -353,7 +356,8 @@ def unit_status(name: str, scope_hint: str = "") -> dict:
         rc, out, err = run(zu.sc(scope) + ["show", unit, "-p", "LoadState", "-p", "ActiveState", "-p", "SubState",
                                            "-p", "NRestarts", "-p", "ActiveEnterTimestampMonotonic", "-p", "Result",
                                            "-p", "ExecMainStatus", "-p", "ExecMainCode", "-p", "InvocationID",
-                                           "-p", "InactiveEnterTimestampMonotonic"], 10.0)
+                                           "-p", "InactiveEnterTimestampMonotonic", "-p", "UnitFileState",
+                                           "-p", "Type", "-p", "PartOf", "-p", "BindsTo", "-p", "Restart"], 10.0)
         if rc != 0 and not out:
             return {"unit": conf.bare(name), "scope": scope, "active": "unknown", "sub": "", "restarts": 0,
                     "health": "warn", "note": "systemd unreachable: " + ((err or "").strip().splitlines() or ["?"])[-1][:120]}
@@ -386,6 +390,11 @@ def unit_status(name: str, scope_hint: str = "") -> dict:
             note = "starting"
         row = {"unit": conf.bare(name), "scope": scope, "active": active, "sub": kv.get("SubState", ""),
                "restarts": nrest, "health": health, "note": note}
+        # what the attention lamp asks of it (lib/crissa_panel_attention.expected): should it be running now?
+        row.update(file_state=kv.get("UnitFileState", ""), stype=kv.get("Type", ""),
+                   part_of=(kv.get("PartOf") or "").split(), binds_to=(kv.get("BindsTo") or "").split(),
+                   restart_rule=kv.get("Restart", ""), result=kv.get("Result", ""),
+                   exit_status=kv.get("ExecMainStatus", ""))
         if unit.endswith(".timer"):
             row["run_now"] = True
         if health != "ok" and POWER.parked_by_off(unit):
@@ -506,6 +515,15 @@ def capability_view() -> dict:
 VOICE_FEATURE = {"turbo": "turbo", "multilingual": "multilingual", "warm": "keep_warm"}
 
 
+GPU_NOT_WIRED = ("this computer has an NVIDIA GPU, but no mode switch is wired to this panel yet "
+                 "(krew's mode switch is not offered here), so Render is entered from krew")
+
+
+def gpu_honest_on(env: dict | None = None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_PANEL_GPU_HONEST", "1")).strip().lower() not in ("0", "off", "false", "no")
+
+
 def blank_unavailable(data: dict, cap: dict) -> None:
     """A tile this computer cannot run is marked blank with its reason (the page folds it into "Not on this
     computer", never a live key or an error): the GPU voices and the keep-warm, krew's placeholder, the GPU keys."""
@@ -527,6 +545,12 @@ def blank_unavailable(data: dict, cap: dict) -> None:
     g = feats.get("gpu_modes")
     if data.get("gpu") and g and not g.get("ok"):
         data["gpu"] = None                            # no Mode row on a computer without its GPU
+    if not data.get("gpu") and g and g.get("ok") and gpu_honest_on():
+        # THE READOUT AGREES WITH THE BLOCK (CP audit A1, 2026-11-12): an NVIDIA computer whose panel has no GPU step
+        # (the kit's config `gpu: {}`, no add-on gives one) was told "GPU modes ok" while the block drew no key and the
+        # Render area could never be entered. Measured 11-12: krew has its mode switch (krew-mode) but its panel
+        # manifest offers none. Say that, plainly; wiring krew's switch in is cut 12. Kill CRISSA_PANEL_GPU_HONEST=0.
+        feats["gpu_modes"] = dict(g, ok=False, why=GPU_NOT_WIRED)
     # the launcher's own piece for a GPU voice (proc:multilingual "starts when Init has installed it", .101 round 3):
     # folded into "Not on this computer" with its voice, never a red tile
     gone = {"proc:" + p for p, f in (("turbo", "turbo"), ("multilingual", "multilingual"), ("warm", "keep_warm"))
@@ -697,6 +721,7 @@ def services_snapshot() -> dict:
                 r.update(health="warn", note=f"parked in {POWER.switch_name}", parked=True)
     friendly_labels(rows)
     watch_decorate(rows, now)                 # who watches each tile (the house wiring's line, the kit's watchers)
+    rows, held, areas = place_areas(rows)     # level 1: the areas; an area behind an off switch (Krew) is withheld
     data = {"ok": True, "ts": now, "services": rows, "fleet": {}, "sections": section_folds(rows),
             "os_off": os_off, "os_off_whole": POWER.whole, "gpu": gpu_snapshot(), "systemd": reg.get("systemd") or "ok",
             "title": CFG.get("title") or "Control Panel", "self_unit": self_bare,
@@ -707,8 +732,187 @@ def services_snapshot() -> dict:
     wire_voices(data, all_prow)
     blank_unavailable(data, data["capability"])
     data["fleet"] = dict(fleet_of(data), **running_view())
+    data["settings"] = panel_settings()
+    if areas is not None:
+        data["areas"] = attention.area_view(rows, areas, data["settings"], held,
+                                            (data.get("capability") or {}).get("unavailable") or [],
+                                            absent=[m.get("slot") for m in (av.get("missing") or [])])
     _svc_cache.update(ts=now, data=data)
     return data
+
+
+# ---- THE RENDER AREA (2026-11-09): the feed's studio, proxied; the engines in his words; the coach seat ---------------
+# The studio is the feed's (its /v1/render-studio answers from the house's lib/render_studio or krew's); this panel adds
+# no second studio. It proxies the feed's routes, groups the engines by what he wants to make with the record's own
+# tooltips (lib/crissa_panel_studio), and seats a coach: the Render host's own library when it is installed (the
+# settings' studio.coach), else Crissa through the agent she talks through (lib/crissa_agent). Kill CRISSA_PANEL_STUDIO=0.
+STUDIO_GET = ("/v1/render-wip", "/render-wip.img")
+STUDIO_POST = ("/v1/render-studio", "/v1/render-studio-mic", "/v1/render-studio-listen")
+_coach_turns: list = []                 # the agent seat's own log (the coach library's lives in the studio's turns)
+COACH_TURNS_MAX = 40
+
+
+def feed_root() -> str:
+    got = str(os.environ.get("CRISSA_FEED_URL") or "").strip().rstrip("/")
+    if got:
+        return got
+    try:
+        import crissa_ports  # noqa: PLC0415
+        return crissa_ports.url("feed")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def player_root() -> str:
+    got = str(os.environ.get("CRISSA_PLAYER_URL") or "").strip().rstrip("/")
+    if got:
+        return got
+    try:
+        import crissa_ports  # noqa: PLC0415
+        return crissa_ports.url("player")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def forward(root: str, method: str, path: str, body: bytes | None = None, timeout: float = 4.0) -> "tuple[int, bytes, str]":
+    """(status, bytes, content type) from another loopback piece; 0 when it does not answer."""
+    if not root:
+        return 0, b"", ""
+    req = urllib.request.Request(root + path, data=body, method=method,
+                                 headers={"Content-Type": "application/json"} if body is not None else {})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status, resp.read(), resp.headers.get("Content-Type") or "application/octet-stream"
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read() or b"", exc.headers.get("Content-Type") or "application/json"
+    except (OSError, ValueError, urllib.error.URLError):
+        return 0, b"", ""
+
+
+def _json_of(raw: bytes) -> dict:
+    try:
+        d = json.loads(raw.decode("utf-8") or "{}")
+    except (ValueError, UnicodeDecodeError):
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def krew_pointer() -> dict:
+    try:
+        d = json.loads((Path(CFG["_state"]) / "krew-render.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, KeyError):
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def studio_view() -> dict:
+    """What the Render area draws: the stage (the studio's own snapshot), the engines grouped, the seat, her loops,
+    and why anything is greyed. Never red: no GPU, no studio, a feed that does not answer are reasons, said."""
+    if not studio.studio_on():
+        return {"ok": False, "off": True, "why": "the studio is off on this panel (CRISSA_PANEL_STUDIO=0)"}
+    cap = capability_view()
+    feat = (cap.get("features") or {}).get("render") or {}
+    root, coach = CFG["_root"], studio.coach_cfg(CFG)
+    seat = studio.seat(root, coach)
+    out = {"ok": True, "seat": seat, "seat_name": (studio.coach_name(root, coach) or "Coach") if seat == "coach" else "Crissa",
+           "groups": [{"id": g["id"], "title": g.get("title") or g["id"], "say": g.get("say") or ""}
+                      for g in studio.groups(CFG)],
+           "loops": studio.coach_loops(root, coach) if seat == "coach" else [],
+           "make": {"armed": studio.make_armed(),
+                    "why": "" if studio.make_armed() else
+                    "Crissa's render tools are not armed on this computer (CRISSA_PANEL_CRISSA_MAKE; the arming card "
+                    "turns them on)"}}
+    if feat.get("ok") is False:
+        out.update(ok=False, why=feat.get("why") or "no Render on this computer", engines=[])
+        return out
+    code, raw, _ct = forward(feed_root(), "GET", "/v1/render-studio", timeout=3.0)
+    snap = _json_of(raw) if code == 200 else {}
+    if not snap:
+        out.update(ok=False, why="the studio does not answer (the Wall's feed is not up)", engines=[])
+        return out
+    if snap.get("ok") is False:                  # no studio here (a pack without krew): greyed with its reason
+        out.update(ok=False, why=str(snap.get("error") or "the studio is not in this edition")[:200])
+    gpu = snap.get("gpu") or {}
+    recs = studio.recipes(studio.recipe_files(CFG, krew_pointer()))
+    gs = studio.groups(CFG)
+    house = bool((cap.get("facts") or {}).get("house"))
+    out["engines"] = studio.engines(snap.get("engines") or [], recs, gs, house=house) + studio.cloud_chips(CFG)
+    out["in_render"] = gpu.get("mode") == "render"
+    out["silo"] = bool(snap.get("silo"))
+    out["mode"] = gpu.get("mode") or ""
+    out["stage"] = {k: snap.get(k) for k in ("busy", "cue", "say", "still_url", "video_url", "versions", "wip",
+                                             "engine", "listen", "example_prompt", "render_since")}
+    out["turns"] = (snap.get("turns") or [])[-COACH_TURNS_MAX:] if seat == "coach" else list(_coach_turns)
+    return out
+
+
+def coach_post(body: dict) -> "tuple[int, dict]":
+    """POST /v1/render-coach {want, engine, brief, do}: the seat's turn. The coach library: her studio turn (the feed).
+    Crissa: one message to the agent she talks through. do=make asks Crissa to make it, only when her render tools are armed."""
+    want, engine = str(body.get("want") or ""), str(body.get("engine") or "")
+    brief, do = str(body.get("brief") or "").strip(), str(body.get("do") or "help")
+    if do == "make" and not studio.make_armed():
+        return 409, {"ok": False, "why": "Crissa's render tools are not armed on this computer"}
+    if not brief and do != "make":
+        return 400, {"ok": False, "why": "say what you want to make first"}
+    seat = studio.seat(CFG["_root"], studio.coach_cfg(CFG))
+    if seat == "coach" and do != "make":
+        code, raw, _ct = forward(feed_root(), "POST", "/v1/render-studio",
+                                 json.dumps({"text": brief, "engine": engine, "source": "typed"}).encode(), timeout=60.0)
+        d = _json_of(raw)
+        if code != 200 or not d:
+            return 502, {"ok": False, "why": "the studio did not answer"}
+        return 200, dict(d, seat="coach")
+    try:
+        import crissa_agent  # noqa: PLC0415
+    except ImportError:
+        return 409, {"ok": False, "why": "no agent for Crissa to answer through in this edition"}
+    try:
+        cfg = crissa_agent.load()
+        if not crissa_agent.configured(cfg):
+            return 409, {"ok": False, "why": "no agent connected (Connect) for Crissa to answer through"}
+        msg = studio.coach_message(want, engine, brief, do)
+        _coach_turns.append({"who": "you", "text": brief or msg, "ts": time.time()})
+        reply = crissa_agent.ask(msg, cfg, timeout=90.0)
+    except Exception as e:  # noqa: BLE001 - the seat says why, never a 500
+        return 502, {"ok": False, "why": f"Crissa did not answer: {type(e).__name__}: {e}"[:200]}
+    text = str(reply or "").strip()
+    confirmed = next((ln.strip() for ln in text.splitlines() if ln.strip().lower().startswith("confirmed:")), "")
+    _coach_turns.append({"who": "crissa", "text": text[:2000], "ts": time.time(), "confirmed": confirmed})
+    del _coach_turns[:-COACH_TURNS_MAX]
+    return 200, {"ok": True, "seat": "agent", "say": text[:2000], "confirmed": confirmed}
+
+
+def loop_play(body: dict) -> "tuple[int, dict]":
+    """POST /v1/render-loop {key}: one of the coach's loops on the glass, only in Render and only with her library."""
+    root, coach = CFG["_root"], studio.coach_cfg(CFG)
+    key = str(body.get("key") or "")
+    if not studio.coach_installed(root, coach):
+        return 409, {"ok": False, "why": "the coach's library is not installed on this computer"}
+    if key not in {x["key"] for x in studio.coach_loops(root, coach)}:
+        return 400, {"ok": False, "why": "not one of the coach's loops"}
+    code, raw, _ct = forward(feed_root(), "GET", "/v1/render-studio", timeout=3.0)
+    if ((_json_of(raw).get("gpu") or {}).get("mode")) != "render":
+        return 409, {"ok": False, "why": "not in Render: her loops play on the glass only while Render is on"}
+    code, raw, _ct = forward(player_root(), "POST", "/v1/play",
+                             json.dumps({"key": key, "force": True, "who": "panel"}).encode(), timeout=6.0)
+    d = _json_of(raw)
+    return (200 if code == 200 else 502), dict(d, ok=code == 200 and d.get("ok") is not False, key=key)
+
+
+def settings_set(body: dict) -> "tuple[int, dict]":
+    """POST /v1/settings {key: value}: only the settable keys (lib/crissa_panel_conf.SETTABLE); the cache is dropped so
+    the next /v1/services reads the new value."""
+    bad = [k for k in body if k not in conf.SETTABLE]
+    if bad or not body:
+        return 400, {"ok": False, "error": "not a setting: " + ", ".join(bad or ["(none)"]),
+                     "settable": sorted(conf.SETTABLE)}
+    got = {}
+    for k, v in body.items():
+        got = conf.set_setting(k, v)
+    _svc_cache.update(ts=0.0, data=None)
+    log(f"settings: {sorted(body)} -> {[got.get(k) for k in sorted(body)]}")
+    return 200, {"ok": True, "settings": got}
 
 
 def running_view() -> dict:
@@ -737,7 +941,77 @@ def friendly_labels(rows: list) -> None:
             r["label"] = lab[0]
 
 
+# ---- THE ATTENTION LAMP AND THE AREAS (the User 2026-11-09, crissa-c5's plan; landed by crissa-b8) --------
+# "38 UNITS DOWN" over sixty names, nearly all house oneshots, timers between runs and units disabled on purpose. The
+# lamp counts only what asks for a hand (lib/crissa_panel_attention.py); the rows sit in areas from the settings'
+# `areas` table; Krew's tiles are withheld until Show Krew is on. Kills: CRISSA_PANEL_ATTENTION=0 (the old count),
+# CRISSA_PANEL_DRILL=0 (no areas, every row sent), CRISSA_PANEL_KREW_SHOW=1 (Krew always shown).
+def panel_settings() -> dict:
+    try:
+        return conf.settings()
+    except Exception as e:  # noqa: BLE001 - a broken panel.json never blanks the panel
+        log(f"settings: {e!r}")
+        return dict(conf.SETTING_DEFAULT)
+
+
+def area_table() -> list:
+    return [a for a in (CFG.get("areas") or []) if isinstance(a, dict) and a.get("id")]
+
+
+def place_areas(rows: list) -> "tuple[list, dict, list | None]":
+    if not attention.drill_on():
+        return rows, {}, None
+    areas = area_table()
+    if not areas:
+        return rows, {}, None
+    shown, held = attention.place(rows, areas, panel_settings())
+    return shown, held, areas
+
+
+def known_reds() -> dict:
+    """{unit: note} for a red the house already knows (lib/known_red, the house's nightly); {} on a kit."""
+    try:
+        import known_red  # noqa: PLC0415 - house-only module; a pack may not carry it
+    except ImportError:
+        return {}
+    try:
+        if not known_red.on():
+            return {}
+        got = known_red.nightly()
+        if got.get("verdict") in ("known", "reported"):
+            return {"nightly-tests": str(got.get("note") or got.get("verdict"))}
+    except Exception as e:  # noqa: BLE001
+        log(f"known reds: {e!r}")
+    return {}
+
+
+def running_set(rows: list) -> set:
+    """Full names of the units active now: the rows' own state, then systemd's list (a PartOf parent may have no tile)."""
+    out = {conf.full(r.get("unit")) for r in rows if r.get("active") == "active" and r.get("unit")}
+    try:                                     # the registry's own: the launcher's unit has no tile of its own
+        out |= {r["unit"] for r in (registry().get("units") or []) if r.get("active") == "active"}
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        out |= {u for u, v in (live_units() or {}).items() if v.get("active") == "active"}
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
 def fleet_of(data: dict) -> dict:
+    if not attention.attention_on():
+        return fleet_of_counts(data)
+    rows = [r for r in data.get("services") or [] if not r.get("blank")]
+    voices = [v for v in ((data.get("voices") or {}).get("tiles") or []) if not v.get("blank") and v.get("unit")]
+    att = attention.asks_of(rows, voices, running_set(rows), known_reds())
+    # the old keys stay, so a page or a krew reader of `down` / `warn` reads the asks and the known reds
+    return {"total": att["total"], "down": len(att["asks"]), "warn": len(att["known"]), "parked": att["parked"],
+            "down_names": [a["name"] for a in att["asks"]], "warn_names": [k["name"] for k in att["known"]],
+            "attention": att}
+
+
+def fleet_of_counts(data: dict) -> dict:
     """The header's count, over what the page SHOWS (the User 2026-10-10, .101: "2 units down, 1 warn" over tiles that
     were all green - a GPU voice this computer cannot run and a voice the Voices row draws were counted). A tile folded
     into "Not on this computer" is not counted; a voice is counted once, as its Voices tile. Each down or warn tile is
@@ -866,36 +1140,171 @@ def house_payload() -> dict:
     return out
 
 
+# THE LANES SAY WHAT IS TRUE (CP audit A2 + C, 2026-11-12). The voice lane gives every present file its own header and
+# its own tail (one tail across files cut the first file's header) and carries her voice's own log (turbo.log); a
+# missing file is named, never silent. The camera (FaceID) and security lanes follow his two camera rulings of
+# 2026-11-12: on a camera that does not turn there is no door view, so FaceID at entries and the visitors log are
+# LOCKED and the lane says so in plain words; the Security log is the dated records every key, face check and refused
+# page writes (lib/crissa_audit), newest first, plus, on a camera that turns, presence's own face and auth lines. A stub
+# is never worded as a record. Kills: CRISSA_PANEL_VOICE_LANE_V2=0, CRISSA_PANEL_SECURITY_LANES=0 (the old answers).
+VOICE_LOGS = ("ear.log", "stt.log", "asr.log", "tts.log", "turbo.log", "lanes.log")
+VOICE_LOGS_V1 = ("ear.log", "stt.log", "asr.log", "tts.log", "lanes.log")
+LOCKED_FIXED = ("Locked: this camera does not turn, so there is no door view. FaceID at entries and the visitors log "
+                "unlock with a swivel camera.")
+SECURITY_FIXED = ("On this camera the Security log is the face checks and the panel's own records; FaceID at entries "
+                  "and the visitors log unlock with a swivel camera.")
+UNKNOWN_CAMERA = "The camera's kind is not known yet (the presence service has not answered)."
+SECURITY_EMPTY = "No records yet. Every key of this panel, every face check and every refused page writes one here."
+SECURITY_TAIL_ROWS = int(os.environ.get("CRISSA_SECURITY_TAIL", "200"))
+PRESENCE_FACE_MARKS = ("[faceid]",)
+PRESENCE_AUTH_MARKS = ("[auth]", "[security_face_check]", "[visit_lamp_click]", "[reauth_ladder]", "[faceid] refuse")
+
+
+def voice_lane_v2_on(env: dict | None = None) -> bool:
+    return _kit_switch("CRISSA_PANEL_VOICE_LANE_V2", env)
+
+
+def security_lanes_on(env: dict | None = None) -> bool:
+    return _kit_switch("CRISSA_PANEL_SECURITY_LANES", env)
+
+
+def camera_kind() -> str:
+    """'turning' | 'fixed' | 'none' | '' (not known) from presence's own Secure offer (crissa_home.camera_kind_of)."""
+    if not _presence_root():
+        return ""
+    code, lamp = _presence_call("GET", "/v1/visit_lamp", timeout=0.4)
+    try:
+        import crissa_home
+        return crissa_home.camera_kind_of(lamp if code == 200 else {})
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _file_tail(p: Path, n: int, chunk: int = 65536) -> list:
+    """The last n lines of a file, read backwards (never the whole file: wall.log alone is 15 MB)."""
+    try:
+        with p.open("rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            pos, buf = fh.tell(), b""
+            while pos > 0 and buf.count(b"\n") <= n:
+                step = min(chunk, pos)
+                pos -= step
+                fh.seek(pos)
+                buf = fh.read(step) + buf
+    except OSError:
+        return []
+    return [t[:LOG_LINE_MAX] for t in buf.decode("utf-8", "replace").splitlines() if t.strip()][-n:]
+
+
+def _stamp(p: Path) -> str:
+    try:
+        return time.strftime("%Y-%m-%d %H:%M", time.localtime(p.stat().st_mtime))
+    except OSError:
+        return ""
+
+
+def _presence_lines(marks: tuple, n: int) -> list:
+    """presence.log's lines carrying one of `marks`, newest first (presence writes no date on them)."""
+    p = _lane_home() / "logs" / "presence.log"
+    got = [t for t in _file_tail(p, max(n * 20, 400)) if any(m in t for m in marks)]
+    return list(reversed(got[-n:]))
+
+
+def _voice_lane() -> dict:
+    home = _lane_home() / "logs"
+    if not voice_lane_v2_on():
+        paths = [home / n for n in VOICE_LOGS_V1]
+        lines: list = []
+        for p in paths:
+            try:
+                if not p.is_file():
+                    continue
+                with p.open("r", encoding="utf-8", errors="replace") as fh:
+                    tail = fh.readlines()[-LOG_TAIL_LINES:]
+                if tail:
+                    lines.append(f"── {p.name} ──")
+                    lines += [t.rstrip("\n")[:LOG_LINE_MAX] for t in tail]
+            except OSError:
+                continue
+        if not lines:
+            missing = [str(x) for x in paths if not x.is_file()]
+            note = ("no feed — source missing: " + ", ".join(missing)) if missing else "source is present but empty"
+            return {"ok": True, "lane": "voice", "lines": [], "note": note}
+        return {"ok": True, "lane": "voice", "lines": lines[-LOG_TAIL_LINES * 2:]}
+    lines = []
+    missing = []
+    for name in VOICE_LOGS:
+        p = home / name
+        if not p.is_file():
+            missing.append(name)
+            continue
+        tail = _file_tail(p, LOG_TAIL_LINES)
+        lines.append("── %s (last written %s) ──" % (name, _stamp(p) or "?"))
+        lines += tail if tail else ["(empty)"]
+    out = {"ok": True, "lane": "voice", "lines": lines}
+    if missing:
+        out["note"] = ("no feed — source missing: " if not lines else "not on this computer: ") + ", ".join(missing)
+    return out
+
+
+def _camera_lane(kind: str) -> dict:
+    if kind in ("fixed", "none"):
+        return {"ok": True, "lane": "camera", "lines": [], "locked": True, "camera": kind, "note": LOCKED_FIXED}
+    lines = _presence_lines(PRESENCE_FACE_MARKS, LOG_TAIL_LINES)
+    out = {"ok": True, "lane": "camera", "camera": kind, "locked": False, "order": "newest first",
+           "lines": (["── FaceID at the camera (presence.log, newest first; presence writes no date) ──"] + lines)
+           if lines else []}
+    if not kind:
+        out["note"] = UNKNOWN_CAMERA
+    elif not lines:
+        out["note"] = "No FaceID lines yet: presence.log has none since it last started."
+    return out
+
+
+def _security_lane(kind: str) -> dict:
+    try:
+        import crissa_audit
+    except ImportError:                              # an install without the records module says so, never a 500
+        crissa_audit = None
+    rows = crissa_audit.tail(SECURITY_TAIL_ROWS, home=_lane_home()) if crissa_audit else []
+    lines = []
+    if rows:
+        lines.append("── keys, face checks and refused pages (newest first) ──")
+        lines += [crissa_audit.line_of(r) for r in rows]
+    if kind == "turning":
+        pres = _presence_lines(PRESENCE_AUTH_MARKS, LOG_TAIL_LINES)
+        if pres:
+            lines.append("── presence: face and auth (newest first; presence writes no date) ──")
+            lines += pres
+    out = {"ok": True, "lane": "security", "camera": kind, "locked": False, "order": "newest first",
+           "lines": lines, "rows": len(rows)}
+    notes = []
+    if kind in ("fixed", "none"):
+        notes.append(SECURITY_FIXED)
+    elif not kind:
+        notes.append(UNKNOWN_CAMERA)
+    if not rows:
+        notes.append("This install has no records module (lib/crissa_audit.py)." if crissa_audit is None else
+                     SECURITY_EMPTY if crissa_audit.on() else "Records are off on this computer (CRISSA_PANEL_AUDIT=0).")
+    if notes:
+        out["note"] = " ".join(notes)
+    return out
+
+
 def tail_lane(lane: str) -> dict:
     """Allowlisted log tails only — never an arbitrary path (same discipline as the house panel)."""
     key = str(lane or "").strip().lower()
     if key not in LOG_LANES:
         return {"ok": False, "error": f"unknown lane {lane!r}", "lines": []}
-    if key == "camera":
-        return {"ok": True, "lane": key, "lines": [], "note": "no camera lane on Crissa"}
-    if key == "security":
+    if key == "voice":
+        return _voice_lane()
+    if not security_lanes_on():
+        if key == "camera":
+            return {"ok": True, "lane": key, "lines": [], "note": "no camera lane on Crissa"}
         return {"ok": True, "lane": key, "lines": [],
                 "note": "no security lane on Crissa (face stamps stay on the house panel)"}
-    # voice: the launcher's ear / stt / asr / tts / lanes logs under <crissa home>/logs
-    home = _lane_home() / "logs"
-    paths = [home / n for n in ("ear.log", "stt.log", "asr.log", "tts.log", "lanes.log")]
-    lines: list[str] = []
-    for p in paths:
-        try:
-            if not p.is_file():
-                continue
-            with p.open("r", encoding="utf-8", errors="replace") as fh:
-                tail = fh.readlines()[-LOG_TAIL_LINES:]
-            if tail:
-                lines.append(f"── {p.name} ──")
-                lines += [t.rstrip("\n")[:LOG_LINE_MAX] for t in tail]
-        except OSError:
-            continue
-    if not lines:
-        missing = [str(x) for x in paths if not x.is_file()]
-        note = ("no feed — source missing: " + ", ".join(missing)) if missing else "source is present but empty"
-        return {"ok": True, "lane": key, "lines": [], "note": note}
-    return {"ok": True, "lane": key, "lines": lines[-LOG_TAIL_LINES * 2:]}
+    kind = camera_kind()
+    return _camera_lane(kind) if key == "camera" else _security_lane(kind)
 
 
 def lane_units() -> dict:
@@ -908,7 +1317,14 @@ def lane_units() -> dict:
     except Exception:  # noqa: BLE001 - a broken table never blanks the caps
         names = set()
     voice = [u for u in ("proc:ear", "proc:stt", "proc:asr", "proc:tts", "proc:turbo") if u in names]
-    return {"camera": [], "voice": voice, "security": []}
+    if not security_lanes_on():
+        return {"camera": [], "voice": voice, "security": []}
+    eyes = [u for u in ("proc:presence", "proc:camera", "proc:oracle") if u in names]
+    eyes += sorted(n for n in names if any(n.endswith(x) for x in ("-presence", "-camera", "-oracle")))
+    # the Security log's writers: this panel itself (its keys and refused pages, the face gate), and presence
+    me = str(CFG.get("self_unit") or "").strip()
+    me = me[:-len(".service")] if me.endswith(".service") else me
+    return {"camera": eyes, "voice": voice, "security": ([me] if me else []) + [u for u in eyes if "presence" in u]}
 
 
 # ---- the house CP wiring, the kit's half (the User 2026-10-28, "Crissa Wall + Krew = house now") -----------------
@@ -1030,10 +1446,41 @@ def section_folds(rows: list) -> dict:
 FOLD_AT = int(os.environ.get("CRISSA_PANEL_FOLD_AT", "8") or 8)
 
 
+def incidents_dir() -> Path:
+    """presence's frozen security events (crissa_presence.security_raw INCIDENTS_DIR: RAIL_SECURITY_RAW_DIR, else
+    <state home>/presence/records), never deleted by its prune."""
+    root = str(os.environ.get("RAIL_SECURITY_RAW_DIR") or "").strip()
+    return (Path(root).expanduser() if root else _lane_home() / "presence" / "records") / "incidents"
+
+
 def security_summary() -> dict:
-    """Portable stub: Crissa ships no incident archive. Honest empty so krew-panel panel_security works."""
-    return {"ok": True, "incidents": 0, "latest": None, "cache": None, "archive": 0,
-            "note": "Crissa has no security incident store; face stamps stay on the house panel"}
+    """GET /v1/security/summary (krew-panel's panel_security reads it): the real count of presence's frozen incidents on
+    a camera that turns; LOCKED on a fixed camera (no door view, the 11-12 ruling). Kill CRISSA_PANEL_SECURITY_LANES=0
+    = the old stub."""
+    if not security_lanes_on():
+        return {"ok": True, "incidents": 0, "latest": None, "cache": None, "archive": 0,
+                "note": "Crissa has no security incident store; face stamps stay on the house panel"}
+    kind = camera_kind()
+    if kind in ("fixed", "none"):
+        return {"ok": True, "incidents": 0, "latest": None, "cache": None, "archive": 0, "locked": True,
+                "camera": kind, "note": LOCKED_FIXED}
+    d = incidents_dir()
+    try:
+        items = [x for x in d.iterdir() if not x.name.startswith(".")]
+    except OSError:
+        items = None
+    out = {"ok": True, "cache": None, "archive": 0, "locked": False, "camera": kind}
+    if items is None:
+        out.update(incidents=0, latest=None, note="No incident store on this computer yet (presence makes it).")
+        return out
+    newest = max(items, key=lambda x: x.stat().st_mtime, default=None)
+    out.update(incidents=len(items), archive=len(items),
+               latest=(time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(newest.stat().st_mtime)) if newest else None),
+               note=("%d frozen security event%s" % (len(items), "" if len(items) == 1 else "s")) if items else
+               "No security events frozen (the store is there, empty).")
+    if not kind:
+        out["note"] += " " + UNKNOWN_CAMERA
+    return out
 
 
 # ---- the launcher's lanes ----------------------------------------------------------------------------------
@@ -1054,6 +1501,7 @@ def knowledge_line(timeout: float = 0.6, now: float | None = None) -> str:
         return _KN["line"]
     _KN["at"] = now
     try:
+        import crissa_egress  # noqa: PLC0415  (11-29: missing since 16656ddb3, so the headline was always blank)
         import crissa_ports
         url = crissa_ports.url("knowledge") + "/v1/status"
         with crissa_egress.urlopen(url, timeout, "the Control Panel: the knowledge lane") as r:
@@ -1795,7 +2243,7 @@ def _addon_key(act: str, body: dict) -> "tuple[int, dict]":
                      "note": why or f"started {conf.bare(unit)}"}
     off = tile.get("off") or {}
     if off.get("file"):
-        path = addons.off_file_ok(off.get("file"), addons.settings(CFG).get("home_env") or "")
+        path = addons.off_file_ok(off.get("file"), addons.settings(CFG).get("home_env") or "", addons.settings(CFG).get("home_from"))
         if not path:
             return 400, {"ok": False, "action": act, "error": "this tile's off file is not under the add-on's home"}
         try:
@@ -1993,6 +2441,35 @@ def aec_set(setting: str) -> tuple[int, dict]:
     return 200, dict(aec_view(), restart=job)
 
 
+# THE QUIET WAIT DIAL (2026-11-30, the User: "Maybe that can be a CP setting if someone is less halting than me in live
+# speech"; "Let's put lowest possible with dials"): how long she waits after he stops talking before she answers
+# (talk.json turn.final_s, lib/crissa_talk.DIALS). Shipped at its floor; the owner raises it here. Written to
+# <state home>/talk.json, which the bridge re-reads when it changes (no restart; it survives one).
+def quiet_wait_view() -> dict:
+    try:
+        import crissa_talk
+        d = crissa_talk.dial_view(Path(CFG["_state"]))["quiet_wait"]
+        return dict(d, ok=True)
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"[:160]}
+
+
+def quiet_wait_set(body: dict) -> tuple[int, dict]:
+    b = body if isinstance(body, dict) else {}
+    try:
+        import crissa_talk
+        home = Path(CFG["_state"])
+        if b.get("min"):
+            crissa_talk.dials_to_min(home)
+        else:
+            crissa_talk.dial_set("quiet_wait", b.get("value"), home)
+    except ValueError as e:
+        return 400, dict(quiet_wait_view(), ok=False, error=str(e)[:160])
+    except Exception as e:  # noqa: BLE001
+        return 500, {"ok": False, "error": f"{type(e).__name__}: {e}"[:160]}
+    return 200, quiet_wait_view()
+
+
 def wall_page() -> str:
     """Her browser Wall's address, for the page's "Open the Wall in this window" (the User 2026-10-12: "Only if they
     want the wall it should be available"): the player's /wall on this install's port table."""
@@ -2031,6 +2508,14 @@ def agent_view() -> dict:
 # Secure's own keys are presence's (it checks his face for a step down itself). The page says the ask first
 # (/v1/house `security`). Kill: CRISSA_SECURITY_LOCK_ADJUST=0. Never on the house.
 PANEL_STOPS = {"stop": "unit_stop", "os_off": "stop", "house_off": "stop", "mark_off": "unit_stop"}
+# ADD-ON OFF IS A DISABLE, NOT A STOP (CP audit B5, 2026-11-12): `mark_off` runs `systemctl disable --now`, which outlives
+# a reboot, so it is a setting like `mark_on` and asks his face while Security is On (Secure / Double Secure grant it,
+# the 11-09 ruling). A lane's Stop and All OS Off stay open to anyone. Kill CRISSA_PANEL_ADDON_OFF_GATE=0 (open again).
+
+
+def addon_off_gate_on(env: dict | None = None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_PANEL_ADDON_OFF_GATE", "1")).strip().lower() not in ("0", "off", "false", "no")
 
 
 def panel_gate_name(path: str, body: dict) -> str:
@@ -2063,8 +2548,60 @@ def panel_gate_name(path: str, body: dict) -> str:
         a = str(b.get("action") or "")
         if a in ("visit_click", "visit_hold"):
             return ""                                # presence's own keys: it checks a step down itself
+        if a == "mark_off" and addon_off_gate_on():
+            return "panel_mark_off"
         return PANEL_STOPS.get(a, "panel_" + a)
     return "panel" + path.replace("/", "_")
+
+
+# ONE DATED RECORD PER KEY PRESSED (CP audit B5-B8, 2026-11-12): every POST of this panel that changes something writes
+# one row to <state home>/logs/security.jsonl (lib/crissa_audit; kill CRISSA_PANEL_AUDIT=0), read back newest first by
+# the Security log. What it names is the key and its target (a unit, a setting, a library key), never a text she says,
+# a coach turn's words, a person or a picture. A face refusal is the gate's own row (lib/crissa_home.adjust_gate), so
+# it is not written twice; the Security toggle is set_security_mode's row (from -> to).
+AUDIT_SKIP = ("/v1/screen", "/v1/security")
+AUDIT_TARGET_KEYS = ("unit", "id", "act", "setting", "key", "agent", "do", "on", "mode", "week", "lane")
+
+
+def audit_target(path: str, body: dict) -> str:
+    b = body if isinstance(body, dict) else {}
+    bits = []
+    if path == "/v1/quiet-wait":                     # the quiet wait dial: its new value (or every dial at its minimum)
+        return "quiet_wait=min" if b.get("min") else "quiet_wait=%s" % str(b.get("value"))[:20]
+    if path == "/v1/settings":                       # a setting is named by its key: show_krew=True
+        return " ".join("%s=%s" % (k, v) for k, v in sorted(b.items())
+                        if isinstance(v, (bool, int, float)) or (isinstance(v, str) and len(v) <= 40))[:160]
+    for k in AUDIT_TARGET_KEYS:
+        v = b.get(k)
+        if v is None or v == "" or isinstance(v, (dict, list)):
+            continue
+        bits.append("%s=%s" % (k, str(v)[:60]))
+    return " ".join(bits)
+
+
+def audit_post(path: str, body: dict, code: int, obj) -> None:
+    try:
+        if path in AUDIT_SKIP:
+            return
+        if path == "/v1/glass-prefs" and not panel_gate_name(path, body):
+            return                                   # the glass's own view (which panel folds): no setting
+        if isinstance(obj, dict) and obj.get("face") == "refused":
+            return                                   # the face gate wrote this one
+        import crissa_audit
+        import crissa_home
+        name = panel_gate_name(path, body)
+        if not name or name in crissa_home.OPEN_TO_ANYONE:
+            gate = "open"
+        else:
+            gate = "passed" if crissa_home.adjust_needs_face(name) else "not asked"
+        b = body if isinstance(body, dict) else {}
+        action = str(b.get("action") or "") if path == "/v1/action" else path[len("/v1/"):]
+        ok = isinstance(obj, dict) and obj.get("ok") is not False and int(code or 0) < 400
+        err = "" if ok or not isinstance(obj, dict) else str(obj.get("error") or obj.get("note") or "")
+        crissa_audit.record(action or path, target=audit_target(path, b), by="panel", gate=gate,
+                            outcome="%s %s" % (int(code or 0), "ok" if ok else "failed"), why=err)
+    except Exception as e:  # noqa: BLE001 - a record never stops a key
+        log(f"audit: {type(e).__name__}")
 
 
 def face_refused(path: str, body: dict) -> dict | None:
@@ -2083,6 +2620,33 @@ def face_refused(path: str, body: dict) -> dict | None:
     return dict(got, note=got.get("error"))
 
 
+# HER VERSION AND THE UPDATE BUTTON (the User 2026-11-28: "Can we add an update button somewhere?"; lib/crissa_update.py):
+# GET /v1/update = the build that runs, when it was installed, the newest gated release in her releases folder; POST
+# {action: install, sha8, now} | {action: go-back} starts the kit's own installer in a unit of its own (his face first
+# while Security is On: the gate name panel_v1_update). Off (CRISSA_UPDATE unset) = 404, as before.
+def update_view() -> tuple:
+    try:
+        import crissa_update
+    except ImportError:
+        return 404, {"ok": False, "on": False, "error": "no update module here"}
+    if not crissa_update.on():
+        return 404, {"ok": False, "on": False, "error": "the update button is off here"}
+    return 200, dict(crissa_update.view(_state_home()), ok=True)
+
+
+def update_post(body: dict) -> tuple:
+    try:
+        import crissa_update
+    except ImportError:
+        return 404, {"ok": False, "error": "no update module here"}
+    if not crissa_update.on():
+        return 404, {"ok": False, "error": "the update button is off here"}
+    b = body if isinstance(body, dict) else {}
+    out = crissa_update.start(str(b.get("action") or ""), _state_home(), sha8=str(b.get("sha8") or "")[:8],
+                              now_ok=bool(b.get("now")))
+    return (200 if out.get("ok") else 409), out
+
+
 def avatar_view() -> dict:
     """GET /v1/avatar: which library she wears (the User 2026-10-26) - every library this install can wear, the pick,
     the face running (lib/crissa_avatar). Pack only: the house's page is the Composer's and gets 404."""
@@ -2091,6 +2655,7 @@ def avatar_view() -> dict:
         return {"ok": False, "error": "no avatar picker on the house: the Composer picks her library there", "code": 404}
     import crissa_avatar
     out = crissa_avatar.status(home=_state_home())
+    out["worn_agent"] = crissa_home.worn_agent_public()          # the page words itself for the worn agent (None = Crissa)
     if crissa_avatar.cards_enabled():
         # GROUPED, WITH A PICTURE (the User 2026-10-31, "agent and flavor"): each row says its agent, its flavor, its title
         for l in out["libraries"] + out.get("phone_looks", []):
@@ -2139,6 +2704,15 @@ def avatar_set(body: dict) -> dict:
         return {"ok": False, "error": "no avatar picker on the house", "code": 404}
     if (body or {}).get("phone_follows_desk"):
         return phone_look_wear("", by="the Control Panel")
+    if (body or {}).get("agent"):
+        # THE AGENT CARD (CRISSA_AGENT_PANEL): wear the agent's library through the one pick path; it writes agent-pick.json
+        import crissa_avatar
+        if not crissa_avatar.agent_panel_on():
+            return {"ok": False, "error": "the agent card is off", "code": 404}
+        key = crissa_avatar.library_for_agent(str(body["agent"]), home=_state_home())
+        if not key:
+            return {"ok": False, "error": "no library of that agent is installed here", "code": 409}
+        return avatar_wear(key, by="the Control Panel")
     return avatar_wear(str((body or {}).get("key") or ""), by="the Control Panel")
 
 
@@ -2344,6 +2918,7 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def _send(self, code: int, body: bytes, ctype: str) -> None:
+        self._last_code = code
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
@@ -2353,6 +2928,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _json(self, code: int, obj) -> None:
+        self._last_obj = obj
         self._send(code, json.dumps(obj).encode("utf-8"), "application/json")
 
     def _same_origin(self) -> bool:
@@ -2394,6 +2970,21 @@ class Handler(BaseHTTPRequestHandler):
                                         "fold_at": FOLD_AT})
             if path == "/v1/services":
                 return self._json(200, services_snapshot())
+            if path == "/v1/studio":
+                return self._json(200, studio_view())
+            if path in STUDIO_GET or path.startswith("/render-out/"):
+                code, raw, ct = forward(feed_root(), "GET", self.path, timeout=8.0)
+                if not code:
+                    return self._json(502, {"ok": False, "error": "the studio does not answer"})
+                return self._send(code, raw, ct)
+            if path == "/v1/studio/face.jpg":
+                code, raw, ct = forward(player_root(), "GET", "/frame.jpg", timeout=3.0)
+                if code != 200:
+                    return self._json(404, {"ok": False, "error": "no face picture"})
+                return self._send(200, raw, ct or "image/jpeg")
+            if path == "/v1/settings":
+                return self._json(200, {"ok": True, "settings": panel_settings(),
+                                        "settable": sorted(conf.SETTABLE)})
             if path == "/v1/house":
                 return self._json(200, house_payload())
             if path == "/v1/glass-prefs":
@@ -2410,6 +3001,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, mic_view())
             if path == "/v1/aec":
                 return self._json(200, aec_view())
+            if path == "/v1/quiet-wait":
+                return self._json(200, quiet_wait_view())
             if path == "/v1/wall":
                 return self._json(200, wall_view())
             if path == "/v1/agent":
@@ -2450,6 +3043,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/v1/avatar":
                 out = avatar_view()
                 return self._json(int(out.pop("code", 200)), out)
+            if path == "/v1/update":
+                code, out = update_view()
+                return self._json(code, out)
             if path == "/v1/avatar/picture":
                 code, body, ctype = avatar_picture((q.get("key") or [""])[0])
                 return self._send(code, body, ctype)
@@ -2475,12 +3071,24 @@ class Handler(BaseHTTPRequestHandler):
         return self._json(404, {"ok": False, "error": "not found"})
 
     def do_POST(self) -> None:
+        self._audit_ctx = None
+        self._last_code = 0
+        self._last_obj = None
+        try:
+            self._do_post()
+        finally:
+            if self._audit_ctx is not None:
+                audit_post(self._audit_ctx[0], self._audit_ctx[1], self._last_code, self._last_obj)
+
+    def _do_post(self) -> None:
         if not self._guard():
             return
         path = urllib.parse.urlparse(self.path).path
         if not self._same_origin():
+            crissa_guard.audit_refusal(self, "another origin pressed a key")
             return self._json(403, {"ok": False, "error": "a page of another origin may not press the panel's keys"})
         if path == "/v1/avatar/add":
+            self._audit_ctx = (path, {})
             # a file, not JSON: streamed before the panel's JSON body cap (CRISSA_SKIN_ADD); his face first while Security is On
             refused = face_refused(path, {})
             if refused is not None:
@@ -2499,6 +3107,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("body must be a JSON object")
         except (ValueError, OSError) as e:
             return self._json(400, {"ok": False, "error": f"bad body: {e}"[:160]})
+        self._audit_ctx = (path, body)
         try:
             refused = face_refused(path, body)       # while Security is On: his face first (above)
             if refused is not None:
@@ -2508,6 +3117,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/v1/avatar":
                 out = avatar_set(body)
                 return self._json(int(out.pop("code", 200)), out)
+            if path == "/v1/update":
+                code, out = update_post(body)
+                return self._json(code, out)
             if path == "/v1/avatar/week":
                 out = avatar_week_set(body)
                 return self._json(int(out.pop("code", 200)), out)
@@ -2529,10 +3141,27 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/v1/aec":
                 code, out = aec_set(str(body.get("setting") or ""))
                 return self._json(code, out)
+            if path == "/v1/quiet-wait":
+                code, out = quiet_wait_set(body)
+                return self._json(code, out)
             if path == "/v1/wall":
                 return self._json(200, wall_set(str(body.get("action") or "")))
             if path == "/v1/agent":
                 return self._json(200, agent_set(str(body.get("action") or "")))
+            if path == "/v1/settings":
+                code, out = settings_set(body)
+                return self._json(code, out)
+            if path == "/v1/render-coach":
+                code, out = coach_post(body)
+                return self._json(code, out)
+            if path == "/v1/render-loop":
+                code, out = loop_play(body)
+                return self._json(code, out)
+            if path in STUDIO_POST:
+                code, raw, ct = forward(feed_root(), "POST", path, json.dumps(body).encode(), timeout=60.0)
+                if not code:
+                    return self._json(502, {"ok": False, "error": "the studio does not answer"})
+                return self._send(code, raw, ct)
             if path == "/v1/glass-prefs":
                 # partial merge; reply is the whole record with its new rev (Connect Walls)
                 return self._json(200, _glass.apply(body))

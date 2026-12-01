@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The voice module's Turbo service (2026-10-06): Chatterbox-Turbo on an NVIDIA GPU, on loopback, the house's /stream contract.
 
-    POST /stream           {"text", "voice"[, "seed", "chunk_first_min", "chunk_min", "chunk_max"]} -> chunked 16-bit
+    POST /stream           {"text", "voice"[, "seed", "chunk_first_min", "chunk_min", "chunk_max", "chunk_first_max",
+                           "chunk_clause"]} -> chunked 16-bit
                            mono PCM at 24 kHz (X-Sample-Rate): the contract house-speak's streamed path speaks, so a pack
                            whose voice tier is Turbo streams through the same code as Pocket
     POST /abort | /clear   barge-in: stop within one token and drop every queued clip
@@ -17,6 +18,25 @@ SENTENCE-CHUNKED, NOT STREAMED: a line is cut into ~80-character sentence chunks
 smallest size that still sounded natural, 40 sounded choppy), each chunk renders as a whole clip, and clips go out in
 order over one response while the next renders. Measured on the reference house: first clip 0.3-0.5 s, each next clip
 ready in 0.55 s or less.
+
+THE FIRST CUT AND THE CLAUSE CUT (2026-11-25, crissa-09; his question "she pauses before 'ships were safe'"):
+every seam between two clips is a pause (0.15-0.5 s), so the fewer seams and the fewer inside a phrase the better.
+turbo.settings.chunk_first_max (or the request's chunk_first_max): the FIRST chunk alone is cut to at most that many
+characters, so later chunks can be long (chunk_max 220) without a later first sound; turbo.settings.chunk_clause (or the
+request's chunk_clause): a long sentence is cut at a comma, else before a clause word, never at a bare space
+(crissa_voice.chunker CLAUSE CUT). Defaults 0 and false = the old chunking byte for byte. Measured on her six long
+lines (share TRACK-A-voice-chunks-20261125-09): today's space fallback cut "until the | ships"; whole sentences after a
+short first chunk had the fewest seams, the shortest lines and the same first sound.
+
+VOICE PACING ON LONG LINES (way 2 B, 2026-11-28, opus for crissa-84, dark; his live reading 01:31-01:35: each ~700-
+character line's job made 39-47 s of sound in 10-12 s, and the drawn head, which shares the card, drew 1.17-1.23 s a chunk
+of 1.12 s until that job ended): a request's pace_ahead_s (or turbo.settings.pace_ahead_s; CRISSA_TURBO_PACE_AHEAD_S wins)
+> 0 makes the job render its next clip only once the sound already made is no more than that many seconds ahead of where
+playback can be (counted from the first sound sent: playback can never start earlier, so the real lead is never less).
+The first clip is never held. The pacing stops for the rest of the job when the lead falls under pace_floor_s (2), when
+another line waits for this voice (one job at a time: the next line is never kept waiting), when the caller says so
+(POST /pace {"id", "off": true}: house-speak's buffered path, which plays only after the whole line is in), and a listener
+gone while the job waits is a barge-in (the job stops, as on a write to a closed line). 0 = today, byte for byte.
 
 VOICES: a face's own clip from <crissa home>/turbo/voices when the person put one there;
 none ship. A face with no clip speaks with Turbo's built-in voice and the log says so once per face.
@@ -69,7 +89,8 @@ SR = 24000
 WRITE_BYTES = 9600   # 0.2 s per HTTP chunk
 GiB = 1024 ** 3
 DEFAULTS = {"watermark": True, "chunk_first_min": 0, "chunk_min": 0, "chunk_max": 80, "temperature": 0.8,
-            "seed": 0, "vram_cap_gb": 4.5, "headroom_gb": 1.5}
+            "seed": 0, "vram_cap_gb": 4.5, "headroom_gb": 1.5, "chunk_first_max": 0, "chunk_clause": False,
+            "pace_ahead_s": 0.0, "pace_floor_s": 2.0}
 # Which voice this process serves. crissa-multilingual.py swaps PROFILE, S, DEFAULTS, load and render and calls
 # main(): one server, two models (the HTTP contract, chunking, barge-in and the job log are the same code).
 PROFILE = {"tier": "turbo", "svc": "crissa-turbo", "engine": "chatterbox-turbo", "key": "turbo",
@@ -78,6 +99,8 @@ PROFILE = {"tier": "turbo", "svc": "crissa-turbo", "engine": "chatterbox-turbo",
 RT = {"model": None, "load_s": None, "settings": dict(DEFAULTS), "last_job": None, "builtin": None, "said": set(), "face_why": {}}
 _ABORT = threading.Event()
 _LOCK = threading.Lock()
+_PACE = {"waiting": 0, "off": [], "lock": threading.Lock()}   # (way 2 B) lines waiting for this voice; ids told "pace off"
+PACE_POLL_S = 0.05
 _CONDS: dict = {}   # face -> (clip signature, Conditionals)
 
 
@@ -107,7 +130,75 @@ def settings(repo_root: Path | None = None, home: Path | None = None, env=None) 
     w = str(e.get(PROFILE["watermark_env"], "")).strip().lower()
     if w in ("0", "1", "true", "false", "on", "off", "yes", "no"):
         out["watermark"] = w in ("1", "true", "on", "yes")
+    pv = str(e.get("CRISSA_TURBO_PACE_AHEAD_S", "") or "").strip()
+    if pv:
+        try:
+            out["pace_ahead_s"] = max(0.0, float(pv))
+        except ValueError:
+            pass
     return out
+
+
+def pace_for(req: dict, st: dict | None = None) -> dict | None:
+    """(way 2 B) This request's pacing: {"ahead_s", "floor_s", "id"} or None (off: today). The request's numbers win over
+    the settings'; at most 120 s ahead."""
+    s = st or RT["settings"]
+    def num(v, d):
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            return d
+        return max(0.0, min(float(v), 120.0))
+    ahead = num(req.get("pace_ahead_s"), float(s.get("pace_ahead_s") or 0.0))
+    if ahead <= 0:
+        return None
+    return {"ahead_s": ahead, "floor_s": num(req.get("pace_floor_s"), float(s.get("pace_floor_s") or 2.0)),
+            "id": str(req.get("pace_id") or "")[:64]}
+
+
+def pace_off(pid: str) -> None:
+    """(way 2 B) POST /pace {"id", "off": true}: that job (running or not yet started) renders the rest at once."""
+    if not pid:
+        return
+    with _PACE["lock"]:
+        _PACE["off"] = (_PACE["off"] + [pid])[-64:]
+
+
+def _pace_why_off(pace: dict, gone=None) -> str:
+    """(way 2 B) Why pacing stops now, or '' to keep pacing."""
+    if pace["id"] and pace["id"] in _PACE["off"]:
+        return "asked"
+    if _PACE["waiting"] > 0:
+        return "next line waiting"
+    if gone is not None:
+        try:
+            if gone():
+                return "listener gone"
+        except Exception:  # noqa: BLE001 - not knowable: keep pacing
+            pass
+    return ""
+
+
+def _pace_wait(pace: dict, made_s: float, t_first, stats: dict, gone=None, clock=time.perf_counter, sleep=time.sleep) -> bool:
+    """(way 2 B) Before the next clip: wait while the sound made is more than pace["ahead_s"] ahead of where playback can be.
+    False = pacing is over for this job (stats["pace_off"] says why). The first clip never comes here (run_job)."""
+    while True:
+        if _ABORT.is_set():
+            return True
+        why = _pace_why_off(pace, gone)
+        if why:
+            stats["pace_off"] = why
+            if why == "listener gone":
+                _ABORT.set()                     # as a write to a closed line does: the barge-in path
+            return False
+        lead = made_s - ((clock() - t_first[0]) if t_first[0] is not None else 0.0)   # nothing sent yet: none played
+        if lead < pace["floor_s"] and stats.get("pace_engaged"):
+            stats["pace_off"] = "under the floor (%.2f s ahead)" % lead   # it fell behind after pacing began: never starve
+            return False
+        if lead <= pace["ahead_s"]:
+            return True
+        stats["pace_engaged"] = True
+        t = clock()
+        sleep(min(PACE_POLL_S, max(0.0, lead - pace["ahead_s"])))
+        stats["paced_s"] = round(stats.get("paced_s", 0.0) + (clock() - t), 3)
 
 
 def _speakable():
@@ -139,8 +230,16 @@ def prepare_text(text: str) -> str:
 
 def chunks_for(text: str, knobs: dict | None = None, st: dict | None = None) -> list[str]:
     s, k = st or RT["settings"], knobs or {}
+    # .get: crissa-multilingual.py swaps DEFAULTS for its own, which may not carry the two newer keys (0 / false = old)
     return chunker.chunk_text(prepare_text(text), int(k.get("first_min", s["chunk_first_min"])),
-                              int(k.get("min", s["chunk_min"])), int(k.get("max", s["chunk_max"])), 0)
+                              int(k.get("min", s["chunk_min"])), int(k.get("max", s["chunk_max"])),
+                              int(k.get("first_max", s.get("chunk_first_max") or 0)),
+                              bool(k.get("clause", _on(s.get("chunk_clause")))))
+
+
+def _on(v) -> bool:
+    """A settings switch read the same from json true/false, 1/0 or the words."""
+    return v is True or str(v).strip().lower() in ("1", "true", "on", "yes")
 
 
 class Aborted(Exception):
@@ -209,22 +308,32 @@ def _seed_for(face: str, seed) -> int:
     return (int(RT["settings"]["seed"]) + sum(map(ord, face))) & 0x7FFFFFFF
 
 
-def run_job(text: str, face: str, seed, sink, knobs: dict | None = None) -> dict:
-    """Render chunk by chunk on a producer thread; `sink(pcm)` writes. Returns numbers only."""
+def run_job(text: str, face: str, seed, sink, knobs: dict | None = None, pace: dict | None = None, gone=None) -> dict:
+    """Render chunk by chunk on a producer thread; `sink(pcm)` writes. Returns numbers only. pace (way 2 B, pace_for): the
+    next clip waits while the sound made is that far ahead of playback; None = today."""
     chunks = chunks_for(text, knobs)
     q: queue.Queue = queue.Queue()
     stats = {"chunks": len(chunks), "clip_ms": [], "first_audio_ms": None, "aborted": False, "audio_s": 0.0}
+    if pace is not None:
+        stats.update(paced_s=0.0, pace_ahead_s=pace["ahead_s"])
     t0 = time.perf_counter()
+    t_first = [None]                       # (way 2 B) when the first sound went out: playback cannot start before it
     s = _seed_for(face, seed)
 
     def produce():
+        pacing, made_s = pace is not None, 0.0
         try:
-            for c in chunks:
+            for i, c in enumerate(chunks):
                 if _ABORT.is_set():
                     break
+                if pacing and i > 0:
+                    pacing = _pace_wait(pace, made_s, t_first, stats, gone)
+                    if _ABORT.is_set():
+                        break
                 tc = time.perf_counter()
                 pcm = render(c, face, s)
                 stats["clip_ms"].append(round((time.perf_counter() - tc) * 1000))
+                made_s += len(pcm) / 2 / SR
                 q.put(pcm)
         except Aborted:
             pass
@@ -245,6 +354,7 @@ def run_job(text: str, face: str, seed, sink, knobs: dict | None = None) -> dict
             break
         if stats["first_audio_ms"] is None:
             stats["first_audio_ms"] = round((time.perf_counter() - t0) * 1000)
+            t_first[0] = time.perf_counter()
         for i in range(0, len(item), WRITE_BYTES):
             if _ABORT.is_set():
                 break
@@ -291,7 +401,9 @@ class H(BaseHTTPRequestHandler):
         self._json(200, {**health_extra(), "ok": RT["model"] is not None, "engine": PROFILE["engine"], "device": "cuda",
                          "sample_rate": SR, "voices": sorted(S.voice_clips()), "builtin_voice": True,
                          "watermark": bool(s["watermark"]), "chunking": {"first_min": s["chunk_first_min"],
-                         "min": s["chunk_min"], "max": s["chunk_max"], "mode": "sentence-chunked"},
+                         "min": s["chunk_min"], "max": s["chunk_max"],
+                         "first_max": int(s.get("chunk_first_max") or 0), "clause": _on(s.get("chunk_clause")),
+                         "mode": "sentence-chunked"},
                          "load_s": RT["load_s"], "last_job": RT["last_job"], "credit": S.CREDIT,
                          "faces": faces_now()})
 
@@ -311,6 +423,10 @@ class H(BaseHTTPRequestHandler):
             _ABORT.set()
             _log(event="abort")
             return self._json(200, {"ok": True, "queue_cleared": True})
+        if path == "/pace":                       # (way 2 B) {"id", "off": true}: that job renders the rest at once
+            if req.get("off") is True:
+                pace_off(str(req.get("id") or "")[:64])
+            return self._json(200, {"ok": True})
         if path in ("/reload_voices", "/register"):
             with _LOCK:
                 _CONDS.clear()
@@ -328,9 +444,19 @@ class H(BaseHTTPRequestHandler):
         face = str(req.get("voice") or "default").strip()
         if not text:
             return self._json(400, {"ok": False, "error": "text is needed"})
-        knobs = {k: max(0, min(int(req["chunk_" + k]), 800)) for k in ("first_min", "min", "max")
-                 if isinstance(req.get("chunk_" + k), int)}
-        with _LOCK:
+        knobs = {k: max(0, min(int(req["chunk_" + k]), 800)) for k in ("first_min", "min", "max", "first_max")
+                 if isinstance(req.get("chunk_" + k), int) and not isinstance(req.get("chunk_" + k), bool)}
+        if isinstance(req.get("chunk_clause"), bool):
+            knobs["clause"] = req["chunk_clause"]
+        pace = pace_for(req)
+        with _PACE["lock"]:
+            _PACE["waiting"] += 1                 # (way 2 B) a paced job running now renders its rest at once
+        try:
+            _LOCK.acquire()
+        finally:
+            with _PACE["lock"]:
+                _PACE["waiting"] -= 1
+        try:
             _ABORT.clear()
             self.send_response(200)
             self.send_header("Content-Type", "audio/L16")
@@ -345,7 +471,8 @@ class H(BaseHTTPRequestHandler):
                 self.wfile.flush()
             try:
                 RT["language"] = str(req.get("language") or "").strip().lower()
-                stats = run_job(text, face, req.get("seed"), sink, knobs)
+                stats = (run_job(text, face, req.get("seed"), sink, knobs, pace=pace, gone=self._gone) if pace is not None
+                         else run_job(text, face, req.get("seed"), sink, knobs))
                 self.wfile.write(b"0\r\n\r\n")
                 self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError):
@@ -355,7 +482,19 @@ class H(BaseHTTPRequestHandler):
                 stats = {"error": type(e).__name__}
             RT["last_job"] = stats
             _log(event="job", **stats)
+        finally:
+            _LOCK.release()
         self.close_connection = True
+
+    def _gone(self) -> bool:
+        """(way 2 B) Has the listener closed its end (readable with nothing to read)? Asked only while a paced job waits."""
+        import select  # noqa: PLC0415
+        import socket  # noqa: PLC0415
+        try:
+            r, _, _ = select.select([self.connection], [], [], 0)
+            return bool(r) and self.connection.recv(1, socket.MSG_PEEK) == b""
+        except (OSError, ValueError):
+            return True
 
 
 def own_gpu_bytes(pid: int | None = None, run=subprocess.run) -> int:

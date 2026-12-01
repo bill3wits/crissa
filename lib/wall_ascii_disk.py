@@ -866,8 +866,9 @@ def _draw_one(spec, g, vinv, player, key, i, first=None):
     frame = None if mz is None else ("whole", wall_frame.clamp_zoom(mz[1])) + tuple(wall_frame.face_of(fp))
     mouth = tuple(float(v) for v in box) if (spec.get("norm", True) and box) else None
     shift = tuple(spec["shift"]) if spec.get("shift") else None
+    used = []                                   # the exposure it is drawn with: the entry carries it (11-30)
     idx2d = R.ascii_idx(R._open(jpeg), g, True, 0.0, spec.get("hole_zoom"), shift, mouth=mouth,
-                        frame=frame).astype(np.uint8)
+                        frame=frame, expo_out=used).astype(np.uint8)
     mask = R.mask_from_idx(idx2d, g)
     small = R.glow_small(mask, g)
     mask = ImageChops.screen(mask, R.glow_from_small(small, g))
@@ -877,7 +878,8 @@ def _draw_one(spec, g, vinv, player, key, i, first=None):
     h_, payload = pack(g.W, g.H, g.ROWS, g.COLS, idx2d.tobytes(), small.size, small.tobytes(), jpeg, ekey, mouth,
                        cov.tobytes(), {"frame": list(frame) if frame else None,
                                        "role": clip[3] if clip else "", "density": g.density, "clip": key,
-                                       "prefill": True})
+                                       "prefill": True,
+                                       **({"expo": R.expo_pack(used[0])} if used and R.expo_pack(used[0]) else {})})
     d = Path(spec["dir"]) / clip_dir_name(key)
     d.mkdir(parents=True, exist_ok=True)
     tmp = d / (".%05d-%s.%d.tmp" % (i, ekey, os.getpid()))
@@ -1474,11 +1476,13 @@ class DiskTier:
 
     # ---- writing ------------------------------------------------------------------------------------------------
     def store(self, clip_key, frame: int, digest_hex: str, w, h, rows, cols, idx, small_size, small, jpeg, mouth, px,
-              wframe=None, role=None, density=None, done=None, replace: bool = False) -> bool:
+              wframe=None, role=None, density=None, done=None, replace: bool = False, expo=None) -> bool:
         """Remember this clip frame's picture (once): queued for the writer; a full queue drops it (the next lap
         will offer it again). True when queued. `done` (round 17): called from the writer with the coverage's bytes
         as packed, once written - the memory tier holds them instead of packing the picture again. `replace` (round
-        32): an entry already there under another key is replaced (the caller says it was a pre-fill's)."""
+        32): an entry already there under another key is replaced (the caller says it was a pre-fill's). `expo`
+        (2026-11-30, house_wall_ascii_render.expo_pack): the exposure the picture was drawn with, carried in the
+        entry's header as "expo" for wall_ascii_cache's HEAD RULE; None = no such field (an entry before it)."""
         if self.dead or self.fdir is None or not self._scanned.is_set() or self.cap <= 0:
             return False
         entries = self._clip(clip_key)
@@ -1492,8 +1496,9 @@ class DiskTier:
         try:
             self.q.put_nowait((self.fdir, clip_dir_name(clip_key), int(frame), digest_hex,
                                (w, h, rows, cols, idx, small_size, small, jpeg, mouth, px,
-                                {"frame": list(wframe) if isinstance(wframe, tuple) else wframe, "role": role,
-                                 "density": density, "clip": str(clip_key)}), done, old))
+                                dict({"frame": list(wframe) if isinstance(wframe, tuple) else wframe, "role": role,
+                                      "density": density, "clip": str(clip_key)},
+                                     **({"expo": expo} if expo is not None else {}))), done, old))
         except queue.Full:
             if old is not None:
                 entries[int(frame)] = (had[0], old)        # the pre-fill's stays until a later lap offers it again

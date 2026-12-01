@@ -636,6 +636,8 @@ def menu_items(view: dict, fullscreen: bool, advanced: bool = False, display: di
              # the old panel is the house's (2026-10-29, house_wall_dock.advanced_on): no row once its rows are here
              *([("More display settings" if display else "Display settings", "advanced", True)]
                if advanced and (not display or _old_advanced_on()) else []),
+             *([(str(v["version"].get("label") or "Version"), "version", bool(v["version"].get("url")))]
+               if isinstance(v.get("version"), dict) else []),          # 11-28: the build that runs, its update
              (str((v.get("help") or {}).get("label") or "Help"), "help", True)]
     if fullscreen:               # this window's own state, read as the menu opens (EE, 2026-10-10)
         items.append(("Exit full screen", "fullscreen", True))
@@ -1271,9 +1273,12 @@ def _p_row(body, label: str, fn, enabled: bool = True, fg: str = INK2):
                    pady=MENU_PAD_Y, cursor="hand2" if enabled else "arrow")
     row.pack(fill="x")
     if enabled:
-        row.bind("<Enter>", lambda _e: row.config(bg=HAIR, fg=SAGE if fg_ == SAGE else INK))
-        row.bind("<Leave>", lambda _e: row.config(bg=GROUND2, fg=fg_))
-        row.bind("<Button-1>", lambda _e: (fn(), "break")[1])
+        # `_e=None`: a handler called with no event (wall.log 11-09 04:716: "tk callback error: TypeError:
+        # _p_row.<locals>.<lambda>() missing 1 required positional argument: '_e'" right after his Agent Look pop-up opened,
+        # and nothing was worn) still runs its row.
+        row.bind("<Enter>", lambda _e=None: row.config(bg=HAIR, fg=SAGE if fg_ == SAGE else INK))
+        row.bind("<Leave>", lambda _e=None: row.config(bg=GROUND2, fg=fg_))
+        row.bind("<Button-1>", lambda _e=None: (fn(), "break")[1])
     row.enabled = enabled
     return row
 
@@ -2394,6 +2399,10 @@ def install(root, *, feed: str, open_url, log=print, W: int | None = None, H: in
         elif verb == "look":
             look_dialog(root, v.get("look") or {}, act,
                         lambda u: threading.Thread(target=open_url, args=(u,), daemon=True).start())
+        elif verb == "version":           # 11-28: the Control Panel's update section (lib/crissa_update.py)
+            u_ = str((v.get("version") or {}).get("url") or "")
+            if u_:
+                threading.Thread(target=open_url, args=(u_,), daemon=True).start()
         elif verb == "help":
             lines = list((v.get("help") or {}).get("lines") or []) or [
                 "Full screen: F11 leaves it; Ctrl+Q closes this Wall window when it has the keyboard.",

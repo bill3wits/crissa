@@ -39,5 +39,8 @@ def test_the_crossfade_is_one_semiframe():
 
 
 def test_the_house_keeps_its_own_lock_crossfade():
+    # his lock is his data (7bbedb564, 11-08: his dials as they stand, 0.0): never pinned to a number here; what
+    # holds is that the kit's crossfade never lands in the house's own lock
     d = json.loads((ROOT / "display" / "crissa-poses" / "mouth-dials.json").read_text())
-    assert float(d["xfade_ms"]) == 42.0
+    kit = float(json.loads((ROOT / "config" / "crissa-mouth.json").read_text())["env"]["HOUSE_MOUTH_XFADE_MS"])
+    assert "xfade_ms" in d and float(d["xfade_ms"]) != kit

@@ -104,6 +104,8 @@ sys.path.insert(0, str(ROOT / "lib"))
 # THE PERSON'S ENVIRONMENT, AS THEY STARTED IT (2026-10-10): taken before anything is imported that changes it (OpenCV
 # prepends its own library folder to LD_LIBRARY_PATH and sets Qt's), so the handoff carries what the person gave, and
 # the service's own import adds the same once - not twice (the acceptance's service case compares the two modes live).
+import crissa_tuning  # noqa: E402  his tuned values (<home>/tuning.local.json, 2026-11-08): they join the environment BEFORE it is captured below
+TUNING = crissa_tuning.apply()
 PERSON_ENV = dict(os.environ)
 
 import crissa_egress  # noqa: E402  the one switch for what leaves (2026-10-05); off = urllib's own call
@@ -603,9 +605,16 @@ def pick_tier(a, env=None) -> dict:
     return voice_tier(write=not a.plan and not init_needed(env))
 
 
-def warm_wanted() -> bool:
+def warm_wanted(tier: dict | None = None) -> bool:
+    """Does this start plan the keep-warm? At a FIRST start Setup has not written the tier yet, so the written record said
+    "not picked yet" and the keep-warm was never planned (the User 2026-11-09, "after init on a high end build all these
+    services are running to include the chatterbox and keep warm Turbo"): the planned tier decides then (its main, from this
+    machine's own table). Kill CRISSA_WARM_PLANNED_TIER=0 (the written record only, as before)."""
     try:
         import crissa_voice_warm
+        if tier and os.environ.get("CRISSA_WARM_PLANNED_TIER", "1").strip().lower() not in ("0", "off", "false", "no"):
+            if crissa_voice_warm.target(rec=tier)[0]:
+                return True
         return bool(crissa_voice_warm.target()[0])
     except Exception:  # noqa: BLE001
         return False
@@ -667,6 +676,36 @@ def no_desk(a=None, env=None) -> bool:
     if a is not None and getattr(a, "no_desk", False):
         return True
     return str(e.get("CRISSA_NO_DESK") or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+# START AT POWER-ON (the User 2026-11-08): the launcher's service starts at BOOT (linger), before any login, so there is no
+# display yet. It must not exit 2 ("needs a screen", and no retry): it starts everything that needs none (the ear, the player,
+# the voice, the aligner, the brain stack) and HOLDS the desk Wall until a session exists. `crissa.py --attach-session`, run
+# by crissa-window.service when the graphical session starts, asks the launcher to start the held Wall (the same request the
+# Control Panel's Open the Wall makes; the child reads the LIVE session's display keys at its start) and opens her window.
+# Only in the service (CRISSA_SERVICE=systemd), only with no display. Kill CRISSA_BOOT_HEADLESS=0 (the old exit 2).
+HEADLESS_BOOT = {"on": False}
+
+
+def boot_headless(env=None, plat: str | None = None) -> bool:
+    e = os.environ if env is None else env
+    if str(e.get("CRISSA_BOOT_HEADLESS", "1")).strip().lower() in ("0", "off", "false", "no"):
+        return False
+    return str(e.get("CRISSA_SERVICE") or "").strip().lower() == "systemd" and screen_problem(plat, e, tk_ok=True) is not None
+
+
+def attach_session_cmd(a, home=None, request=None, window=None) -> int:
+    """`--attach-session`: a graphical session now exists. Ask a running launcher to start its held desk Wall, then show her
+    window (window_cmd). Nothing is started when the launcher is not running (window_cmd starts it as the dock entry does)."""
+    import crissa_home as _zh
+    home = home or _zh.HOME
+    request = request or crissa_procs.request
+    got = request(home, "wall", "start")
+    if got.get("ok"):
+        _log("attach-session: asked the launcher to start the desk Wall (%s)" % got.get("job"))
+    else:
+        _log("attach-session: the desk Wall was not asked for (%s)" % (got.get("error") or "no reason"))
+    return (window or window_cmd)(a)
 
 
 def screen_problem(plat: str | None = None, env=None, tk_ok: bool | None = None) -> str | None:
@@ -758,6 +797,21 @@ def plan(a, env_in: dict | None = None, feed_script: Path | None = None) -> dict
             player_env[key] = str(env_in[key])
         else:
             player_env.setdefault(key, val)
+    # HER FACE'S TIER (2026-11-25, K4, dark CRISSA_MOUTH_TIER_INIT=1): Init's pick in <home>/mouth-tier.json sets the
+    # conductor's mouth switch (HOUSE_W2L: flashhead or off = her tiles); one named in the environment wins.
+    drawn: dict = {"lane": None, "env": {}}
+    try:
+        import crissa_mouth_tiers
+        for key, val in crissa_mouth_tiers.player_env(crissa_home.HOME, env_in).items():
+            player_env[key] = val
+        # its lane and setting C's switches (crissa-1d's install: lane / launch_env); the environment wins
+        drawn = crissa_mouth_tiers.drawn_launch(crissa_home.HOME, ports.get("flashhead"), env_in)
+        for part in ("player", "speak"):                 # house-speak is the player's child: its switches ride there
+            for key, val in (drawn["env"].get(part) or {}).items():
+                if not str(env_in.get(key) or "").strip():
+                    player_env[key] = str(val)
+    except Exception:  # noqa: BLE001  no pick: the json's defaults, as before
+        pass
     if a.with_aligner:
         # ONE ALIGNER, THE LAUNCHER'S (round 17, 2026-10-13, .101 08:28): the lane owns its port; the player never
         # starts its own beside it (lib/crissa_aligner.lane_owned; kill CRISSA_ALIGNER_ONE_OWNER=0)
@@ -1019,7 +1073,22 @@ def plan(a, env_in: dict | None = None, feed_script: Path | None = None) -> dict
         for key in ("CRISSA_TTS", "CRISSA_TTS_URL"):
             if key in common:
                 k["env"][key] = common[key]
-    return {"ports": ports, "children": kids, "player": player_url, "audio_at": a.audio_at,
+    tuning = {"path": TUNING["path"], "applied": TUNING["applied"], "kept": TUNING["kept"], "problems": TUNING["problems"],
+              "defaults_path": TUNING.get("defaults_path"), "defaults_applied": TUNING.get("defaults_applied", [])}   # 11-28: the kit's defaults = his Wall
+    if drawn.get("lane"):                                 # 11-25 (K4): her drawn head's service, with the desk
+        kids.append(dict(drawn["lane"], name="flashhead"))
+    # HER REPLIES ARE SPOKEN BY THE BRIDGE'S house-speak (opus, 2026-11-27, his 1.0.19 "all tiles"): the speak switches
+    # (HOUSE_SPEAK_FLASHHEAD_READY / _JOIN / _PAD_OVERLAP) rode only on the player, whose house-speak says the conductor's
+    # own lines; every conversation reply went out on the old fixed 1.3 s lead, never joined and never waited for its
+    # pictures, so the rest of a reply fell to her tiles at the seam. The bridge carries them too; a value named in the
+    # environment wins (=0 turns one off), as for the player.
+    for kid in kids:
+        if kid.get("name") == "bridge":
+            for part in ("bridge", "speak"):
+                for key, val in (drawn.get("env", {}).get(part) or {}).items():
+                    if not str(env_in.get(key) or "").strip():
+                        kid["env"][key] = str(val)
+    return {"ports": ports, "children": kids, "player": player_url, "audio_at": a.audio_at, "tuning": tuning,
             "face": a.face, "voice": str(vdir) if vdir else None,
             "roster": roster(a, env_in, [k["name"] for k in kids]),
             # planned but held, "installed, not running" (round 17, 2026-10-13: voice_standby)
@@ -2070,6 +2139,121 @@ def voice_standby(a, env=None) -> set:
     return VD.standby_at_start(planned, getattr(a, "tier", None) or {}, named_voice(a, env), env)
 
 
+# HER STORED LINES ARE DRAWN ON ANY INSTALL (2026-11-29, build 23; integrator for foreman ff): "Hang on for me." and "Okay,
+# thanks." (scripts/flashhead-stored-lines.py, played by house-speak around a stall) exist only once something runs the tool's
+# make. This pass does, on the launcher's own loop: once the drawing service's /health answers ready with nothing in hand and
+# no chunk drawn for STORED_LINES_IDLE_S (60), it runs the tool's `check`, then `make` while a line is missing or stale. The
+# launcher has no signal of its own that someone is talking with her, so the service's idle_s stands for it (a line of hers
+# is drawn while she speaks). At most one attempt every STORED_LINES_EVERY_S (300); never two runs of the tool at once; a
+# make that exits 3 (the service got busy) waits for the next attempt; one log line per attempt; the tool's own lines go to
+# <logs>/stored-lines.log. Dark: CRISSA_STORED_LINES_AUTO=1 (on in config/crissa-wall-defaults.json).
+STORED_LINES_TOOL = ROOT / "scripts" / "flashhead-stored-lines.py"
+STORED_LINES_EVERY_S = 300.0
+STORED_LINES_IDLE_S = 60.0
+
+
+def stored_lines_auto_on(env=None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_STORED_LINES_AUTO", "0")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _stored_lines_idle(http, url: str) -> str:
+    """'' = the drawing service is idle enough to draw a stored line; else why not."""
+    try:
+        h = http(url + "/health", timeout=2.0)
+    except Exception as e:  # noqa: BLE001 - not answering: not now
+        return "the drawing service does not answer (%s)" % type(e).__name__
+    if not isinstance(h, dict) or not h.get("ready"):
+        return "the drawing service is not ready"
+    if h.get("in_hand") is None or h.get("in_hand"):
+        return "a line of hers is in hand" if h.get("in_hand") else "the drawing service does not say what it holds"
+    if h.get("idle_s") is None:
+        return ""                                        # nothing drawn since it started (pre-check B 11-29): idle
+    try:
+        idle = float(h.get("idle_s"))
+    except (TypeError, ValueError):
+        return "the drawing service does not say how long it has been idle"
+    return "" if idle >= STORED_LINES_IDLE_S else "the last chunk was drawn %.0f s ago" % idle
+
+
+def _stored_lines_http(url: str, timeout: float = 2.0) -> dict:
+    import urllib.request
+    with urllib.request.urlopen(url, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8", "replace") or "{}")
+
+
+def stored_lines_pass(g, home, state: dict, now: float | None = None, http=None, popen=None, log=None) -> str:
+    """One pass (every loop turn; cheap when nothing is due). Returns what it did ('' = nothing)."""
+    if not stored_lines_auto_on():
+        return ""
+    log = log or _log
+    now = time.time() if now is None else now
+    proc = state.get("proc")
+    if proc is not None:
+        rc = proc.poll()
+        if rc is None:
+            return ""                                    # the tool is running: never two at once
+        step, state["proc"] = state.get("step"), None
+        if step == "check" and rc == 1:
+            why = _stored_lines_idle(http or _stored_lines_http, state.get("url") or "")
+            if why:
+                log("stored lines: a line is missing or stale; not drawn now (%s), tried again in %d s"
+                    % (why, STORED_LINES_EVERY_S))
+                return "check: missing, not idle"
+            return _stored_lines_run(state, "make", home, now, popen)
+        if step == "check":
+            log("stored lines: %s" % ("both valid" if rc == 0 else "the tool refused (exit %s: no drawn-head library)" % rc))
+        else:
+            log("stored lines: %s" % {0: "made", 3: "the drawing service got busy: tried again in %d s"
+                                       % STORED_LINES_EVERY_S}.get(rc, "make failed (exit %s), see stored-lines.log" % rc))
+        return "%s exit %s" % (step, rc)
+    if now - float(state.get("at") or -1e18) < STORED_LINES_EVERY_S:
+        return ""
+    if not STORED_LINES_TOOL.is_file() or not g.alive("flashhead") or g.going_down():
+        return ""
+    if not state.get("url"):
+        try:
+            state["url"] = "http://127.0.0.1:%d" % int(crissa_ports.port("flashhead"))
+        except Exception:  # noqa: BLE001 - no port for the drawn head: nothing to draw with
+            return ""
+    why = _stored_lines_idle(http or _stored_lines_http, state["url"])
+    if why:                                              # not idle: looked at again on the next pass, said once in 5 min
+        if now - float(state.get("said_at") or -1e18) >= STORED_LINES_EVERY_S:
+            state["said_at"] = now
+            log("stored lines: not now (%s); looked at again while she is idle" % why)
+        return ""
+    state["at"] = now
+    return _stored_lines_run(state, "check", home, now, popen)
+
+
+def _stored_lines_run(state: dict, step: str, home, now: float, popen=None) -> str:
+    if home is None:
+        import crissa_home  # noqa: PLC0415  the loop passes its home; this is only the fallback
+        home = crissa_home.HOME
+    out = None
+    try:
+        logs = Path(home) / "logs"
+        logs.mkdir(parents=True, exist_ok=True)
+        out = open(logs / "stored-lines.log", "ab")
+    except Exception:  # noqa: BLE001 - no log file: the tool's lines are dropped, the run goes on
+        out = subprocess.DEVNULL
+    argv = [sys.executable, str(STORED_LINES_TOOL), step, "--home", str(home)]
+    # THIS kit's drawing service, as the launcher itself reaches it (the port table with this kit's offset): the tool's own
+    # config names the base port, which on a kit run with an offset is another install's service (pre-check B 11-29)
+    env = dict(os.environ)
+    if state.get("url"):
+        env["HOUSE_FLASHHEAD_URL"] = str(state["url"])
+    try:
+        state["proc"] = (popen or subprocess.Popen)(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, env=env,
+                                                     start_new_session=True)
+        state["step"] = step
+    except Exception as e:  # noqa: BLE001 - the tool could not start: the next attempt in 5 minutes
+        state["proc"] = None
+        _log("stored lines: the tool did not start (%s)" % type(e).__name__)
+        return ""
+    return step
+
+
 def voice_demand_pass(g, home, state: dict, now: float | None = None) -> list:
     """One pass of the rule (at most every on_demand.every_s): a held lane a role uses now starts and stays; a running
     lane no role uses, unasked for on_demand.idle_stop_s, stops and is held; a lane Init installed that no role uses is
@@ -2246,6 +2430,15 @@ def handle_request(g: Group, home: Path, req: dict, threads: list) -> None:
     """One Restart / Stop / Start from the panel. The answer lands in <home>/run/requests/<name>.done.json."""
     import threading
     name, act, job = req["name"], req["action"], req["job"]
+    if name == "flashhead" and name not in g.specs and act in ("start", "restart"):
+        try:                                         # 11-25 (K4): the drawn head Init just installed, planned now
+            import crissa_mouth_tiers
+            got = crissa_mouth_tiers.drawn_launch(home, crissa_ports.port("flashhead"))
+            if got.get("lane"):
+                LATE_LANES["flashhead"] = dict(got["lane"], name="flashhead")
+                act = "start"                         # not running yet: a restart is a start
+        except Exception:  # noqa: BLE001  not installed: answered below as not one of the pieces
+            pass
     if name not in g.specs and name in LATE_LANES and act == "start":
         k = LATE_LANES[name]                         # a voice Init just installed: start its planned lane
         g.specs[name] = (k["argv"], k["env"], k["port"])
@@ -2574,6 +2767,10 @@ def _run(a, crissa_home, why: dict) -> int:
                                                        port_holder_words(crissa_home.HOME, base)), error=True)
         return 3
     problem = None if no_desk(a) else screen_problem()
+    if problem and boot_headless():
+        HEADLESS_BOOT["on"] = True
+        _log("no screen yet (the computer just turned on): starting without the desk Wall; it starts when you log in")
+        problem = None
     if problem:
         why["text"] = problem
         _log(problem, plain=problem, error=True)
@@ -2611,6 +2808,12 @@ def _run(a, crissa_home, why: dict) -> int:
         LATE_LANES.update(late_voice_lanes(a, p))
         for name in LATE_LANES:                       # known to the request queue; started once Init installs it
             table.mark(name, state="waiting", why="starts when Init has installed it")
+        try:                                          # 11-25 (K4): the drawn head Init may install is a known lane too
+            import crissa_mouth_tiers
+            if crissa_mouth_tiers.wired() and "flashhead" not in {k["name"] for k in p["children"]}:
+                table.mark("flashhead", state="waiting", why="starts when Init has installed the drawn head")
+        except Exception:  # noqa: BLE001
+            pass
         installing = install_voice_on_start(a, crissa_home.HOME)
         _say(voice_plain(a, installing))
         missing = sound_tools_missing(a)
@@ -2621,6 +2824,11 @@ def _run(a, crissa_home, why: dict) -> int:
             crissa_watch.set_closed("wall", False, home=crissa_home.HOME)
         for kid in p["children"]:
             argv = kid["argv"]
+            if kid["name"] == "wall" and HEADLESS_BOOT["on"]:
+                LATE_LANES["wall"] = kid               # started by --attach-session when a session exists (power-on start)
+                table.mark("wall", state="closed", why="no screen yet: the desk Wall starts when you log in")
+                _log("wall    held: no screen yet (starts when you log in)")
+                continue
             if kid["name"] == "wall" and crissa_watch.closed(crissa_home.HOME, "wall"):
                 # A WALL THE PERSON CLOSED STAYS CLOSED (2026-10-10): not started; Open the Wall (the menu, the
                 # Control Panel) starts it through the request queue, as a voice Init installed is started
@@ -2722,6 +2930,7 @@ def _run(a, crissa_home, why: dict) -> int:
         window_keep: dict = {"at": time.time()}   # the desk-off rule's passes (keep_window)
         agent_state: dict = {"closed": bool(crissa_watch.agent_closed(crissa_home.HOME))}
         setup_state: dict = {}
+        stored_state: dict = {}                   # her stored lines (stored_lines_pass, 2026-11-29)
         # THE PLAYER'S ADDRESS, HELD BEFORE THE LOOP (round 10, 2026-10-11): the loop below rebinds `p` to each child
         # process (`for name, p in ...`), so `p["player"]` read inside it subscripted a UnitProc / Popen on the second
         # pass and the launcher died a moment after "ready" ("TypeError: 'UnitProc' object is not subscriptable").
@@ -2768,6 +2977,7 @@ def _run(a, crissa_home, why: dict) -> int:
             # before Open Agent could start them clean)
             agent_pass(g, crissa_home.HOME, agent_state, watch=watch)
             voice_demand_pass(g, crissa_home.HOME, demand_state)    # a voice runs only while a role uses it (round 17)
+            stored_lines_pass(g, crissa_home.HOME, stored_state)    # her stored lines, drawn while idle (dark)
             watch.tick()                     # brings back a lane that went down, with the reason (lib/crissa_watch)
             setup_end_pass(g, crissa_home.HOME, setup_state)        # Setup's end: the desktop Wall, never the browser one
             keep_window(player_url, g, window_keep, crissa_home.HOME)   # desk Wall off: her browser Wall stays open
@@ -2902,6 +3112,9 @@ def main(argv=None) -> int:
     ap.add_argument("--window", action="store_true",
                     help="her own window (the dock entry's press): start Crissa when she is not running, then show "
                          "her Wall - or Setup while Setup is due - in her own browser window and bring it forward")
+    ap.add_argument("--attach-session", action="store_true",
+                    help="a graphical session now exists (crissa-window.service at login): start the desk Wall a power-on "
+                         "start held, and show her window")
     ap.add_argument("--dock", choices=("install", "remove", "status"), default=None,
                     help="her dock entry on a Linux desktop (written by itself at the first start): install it, take "
                          "it away, or show it")
@@ -2913,6 +3126,8 @@ def main(argv=None) -> int:
     a.args = [x for i, x in enumerate(raw) if x not in ("--uninstall", "--open-wall", "--first-boot")
               and not x.startswith("--service")
               and not (i and raw[i - 1] == "--service")]      # --open-wall is a one-time act, never a service's flag
+    if getattr(a, "attach_session", False):
+        return attach_session_cmd(a)
     if a.window or a.dock:
         # her own window and her dock entry need none of the app's packages: before the package check (2026-10-11)
         return window_cmd(a) if a.window else dock_cmd(a.dock, a)
@@ -2992,7 +3207,7 @@ def main(argv=None) -> int:
     a.with_audio8 = bool(a.voice) and not a.tts_url and module_installed(a.voice, "audio8") and (
         "audio8" in (a.tier.get("announcer_chain") or []) or "audio8" in (a.tier.get("chain") or []))
     # the keep-warm runs beside an active GPU voice (lib/crissa_voice_warm.py; keep_warm.on in the tier table)
-    a.with_warm = bool(getattr(a, "with_turbo", False) or getattr(a, "with_multilingual", False)) and warm_wanted()
+    a.with_warm = bool(getattr(a, "with_turbo", False) or getattr(a, "with_multilingual", False)) and warm_wanted(a.tier)
     a.with_aligner = aligner_wanted()
     a.with_render = bool(getattr(a, "with_render", False))
     a.standby = voice_standby(a)            # planned but held: no role uses them (round 17, 2026-10-13)

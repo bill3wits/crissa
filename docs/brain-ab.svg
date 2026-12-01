@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1020" height="284" viewBox="0 0 1020 284" font-family="Helvetica, Arial, sans-serif" font-size="12">
+<rect width="100%" height="100%" fill="#ffffff"/>
+<text x="20" y="24" font-size="15" font-weight="bold" fill="#222">Three brains on one card (measured; RESULT-20261129-inkling-2-mini-throughput.md)</text>
+<rect x="20" y="38" width="12" height="12" fill="#2f6f9f"/>
+<text x="36" y="48" fill="#222">Qwen3.8-27B, NVIDIA&#x27;s NVFP4 build</text>
+<rect x="285" y="38" width="12" height="12" fill="#c0782f"/>
+<text x="301" y="48" fill="#222">Inkling-2-Mini (Thinking Machines Lab)</text>
+<rect x="585" y="38" width="12" height="12" fill="#6f8f3f"/>
+<text x="601" y="48" fill="#222">Qwen3.8-27B, Unsloth&#x27;s NVFP4 build</text>
+<text x="20" y="70" font-weight="bold" fill="#222">writing one answer</text>
+<text x="20" y="86" fill="#555">tokens/s, higher is better</text>
+<line x1="20" y1="244" x2="240" y2="244" stroke="#999"/>
+<rect x="26.0" y="136.2" width="60.0" height="107.8" fill="#2f6f9f"/>
+<text x="56.0" y="132.2" fill="#222" text-anchor="middle">132.9</text>
+<rect x="96.0" y="114.0" width="60.0" height="130.0" fill="#c0782f"/>
+<text x="126.0" y="110.0" fill="#222" text-anchor="middle">160.3</text>
+<rect x="166.0" y="162.8" width="60.0" height="81.2" fill="#6f8f3f"/>
+<text x="196.0" y="158.8" fill="#222" text-anchor="middle">100.1</text>
+<text x="270" y="70" font-weight="bold" fill="#222">four answers at once, in total</text>
+<text x="270" y="86" fill="#555">tokens/s, higher is better</text>
+<line x1="270" y1="244" x2="490" y2="244" stroke="#999"/>
+<rect x="276.0" y="114.0" width="60.0" height="130.0" fill="#2f6f9f"/>
+<text x="306.0" y="110.0" fill="#222" text-anchor="middle">516</text>
+<rect x="346.0" y="131.9" width="60.0" height="112.1" fill="#c0782f"/>
+<text x="376.0" y="127.9" fill="#222" text-anchor="middle">445</text>
+<rect x="416.0" y="160.1" width="60.0" height="83.9" fill="#6f8f3f"/>
+<text x="446.0" y="156.1" fill="#222" text-anchor="middle">333</text>
+<text x="520" y="70" font-weight="bold" fill="#222">energy per token</text>
+<text x="520" y="86" fill="#555">J, lower is better</text>
+<line x1="520" y1="244" x2="740" y2="244" stroke="#999"/>
+<rect x="526.0" y="160.2" width="60.0" height="83.8" fill="#2f6f9f"/>
+<text x="556.0" y="156.2" fill="#222" text-anchor="middle">2.9</text>
+<rect x="596.0" y="186.2" width="60.0" height="57.8" fill="#c0782f"/>
+<text x="626.0" y="182.2" fill="#222" text-anchor="middle">2.0</text>
+<rect x="666.0" y="114.0" width="60.0" height="130.0" fill="#6f8f3f"/>
+<text x="696.0" y="110.0" fill="#222" text-anchor="middle">4.5</text>
+<text x="770" y="70" font-weight="bold" fill="#222">reading a 16k-token prompt</text>
+<text x="770" y="86" fill="#555">s, lower is better</text>
+<line x1="770" y1="244" x2="990" y2="244" stroke="#999"/>
+<rect x="776.0" y="117.5" width="60.0" height="126.5" fill="#2f6f9f"/>
+<text x="806.0" y="113.5" fill="#222" text-anchor="middle">3.21</text>
+<rect x="846.0" y="205.8" width="60.0" height="38.2" fill="#c0782f"/>
+<text x="876.0" y="201.8" fill="#222" text-anchor="middle">0.97</text>
+<rect x="916.0" y="114.0" width="60.0" height="130.0" fill="#6f8f3f"/>
+<text x="946.0" y="110.0" fill="#222" text-anchor="middle">3.3</text>
+<text x="20" y="272" fill="#555">the reference desktop: one NVIDIA RTX PRO 6000 Blackwell Workstation Edition (96 GB); each brain on SGLang, her face idle</text>
+</svg>

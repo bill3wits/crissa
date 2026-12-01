@@ -51,6 +51,7 @@ def pack(monkeypatch):
     monkeypatch.setattr(crissa_home, "is_house", lambda manifest=None: False)
     for k in ENV:
         monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("CRISSA_CONSIDER", "off")    # step 3's side ask (2026-11-12) is not her turn's: these count her turn's asks
     speculate.reset(); turn_end.reset()
     _ig = sys.modules.get("crissa_bridge.id_gate")
     if _ig is not None:                            # round 20: no face grace or turn words left by an earlier test
@@ -70,7 +71,7 @@ def _quiet(age: float = 5.0) -> dict:
 
 def test_1_the_talk_file_and_every_copy_agree():
     shipped = json.loads((ROOT / "config" / "crissa-talk.json").read_text(encoding="utf-8"))["turn"]
-    want = {"speculate": True, "end_s": 0.6, "final_s": 2.0, "gap_s": 0.3}
+    want = {"speculate": True, "end_s": 0.6, "final_s": 1.0, "gap_s": 0.3}   # final_s: the quiet wait dial's floor (2026-11-30)
     assert {k: shipped[k] for k in want} == want and "_doc" in shipped
     assert crissa_talk.FALLBACK["turn"] == want
     assert speculate.DEFAULTS == want and turn_end.DEFAULTS == want
@@ -93,7 +94,7 @@ def test_1_the_house_keeps_both_waits(monkeypatch):
 
 def test_1_a_pack_ends_his_turn_sooner_and_speaks_sooner(pack):
     assert turn_end.on() is True and turn_end.engaged_hangover(2.0) == 0.6
-    assert speculate.on() is True and speculate.gap(2.0) == 0.3 and speculate.final_s() == 2.0
+    assert speculate.on() is True and speculate.gap(2.0) == 0.3 and speculate.final_s() == 1.0
     assert speculate.flush(0.3) == 0.0                                  # dispatched as it lands
     assert speculate.flush(5.0, cut_mid_sentence=True) == 5.0           # a block cut at the cap still gathers
 
@@ -190,8 +191,8 @@ def test_3_held_reads_the_ear(pack):
     now = time.time()
     assert speculate.held(now, {"in_utterance": True}) is True
     assert speculate.held(now, {"decoding": True}) is True
-    assert speculate.held(now, {"speech_at": now - 1.6}) is True       # heard 1.6 s ago: final_s is 2.0
-    assert speculate.held(now, {"speech_at": now - 2.2}) is False
+    assert speculate.held(now, {"speech_at": now - 0.6}) is True       # heard 0.6 s ago: final_s is 1.0 (the dial's floor)
+    assert speculate.held(now, {"speech_at": now - 1.2}) is False
     assert speculate.held(now, {}) is False                            # the ear's absence never holds her
 
 

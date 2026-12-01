@@ -48,6 +48,10 @@ Limit: an agent that RUNS a tool before its first tool frame reaches the bridge 
 Security's tool check states); `tool_before_final` on /health counts the tool events that reached a callout of a turn
 that was not final (0 while the guard holds). A cancelled turn's stream is dropped at its next frame.
 
+THE QUIET WAIT DIAL (2026-11-30, the User: "Let's put lowest possible with dials"): final_s ships at its floor 1.0 s
+(the owner's dial in the Control Panel, 1.0-3.0, written to talk.json and re-read here when the file changes);
+CRISSA_DIALS_AT_MIN=1 holds it at the floor whatever the files or CRISSA_TURN_FINAL_S say (lib/crissa_talk.DIALS).
+
 Kills: CRISSA_EAR_SPECULATE=0 (no speculation, the ear's 2.0 s hangover back; the gap stays), CRISSA_SPEAK_GAP_S=2
 (round 16's 2.0 s quiet before her mouth). The house: never (is_house; its bridge is rail-voice).
 """
@@ -63,7 +67,8 @@ from pathlib import Path
 from .home import HOME, PACK_ROOT
 
 # what config/crissa-talk.json `turn` says when nothing can be read (lib/crissa_talk.FALLBACK holds the same)
-DEFAULTS = {"speculate": True, "end_s": 0.6, "final_s": 2.0, "gap_s": 0.3}
+DEFAULTS = {"speculate": True, "end_s": 0.6, "final_s": 1.0, "gap_s": 0.3}
+FINAL_S_FLOOR = 1.0                         # the quiet wait dial's minimum (lib/crissa_talk.DIALS["quiet_wait"]["min"])
 STATUS_TIMEOUT_S = 0.35                     # as ear_still_hearing's /health read
 _CACHE: dict = {"key": None, "v": None}
 _LOCK = threading.Lock()
@@ -158,6 +163,8 @@ def settings(now: float | None = None) -> dict:
                 v[key] = max(0.0, float(raw))
             except ValueError:
                 pass
+    if str(os.environ.get("CRISSA_DIALS_AT_MIN") or "").strip().lower() in ("1", "on", "true", "yes"):
+        v["final_s"] = FINAL_S_FLOOR        # every latency dial at its minimum (the record test's measure)
     return v
 
 
@@ -242,6 +249,13 @@ def before_poll() -> dict | None:
     return ear_status() or {}
 
 
+def in_flight() -> bool:
+    """A speculative turn of hers waits for his turn to be final (not committed, not cancelled): the bridge's fast poll
+    (EAR_BRIDGE_POLL_FAST, 2026-11-25) runs while this is true."""
+    rec = _CUR["rec"]
+    return bool(rec) and not rec["committed"] and not rec["cancelled"]
+
+
 def after_poll(status: dict | None, now: float | None = None) -> None:
     """The poll's turns are handled (a continuation has reached restart): decide whether the turn in flight is final,
     from the status read before the fetch. The ear not answering never holds her (as ear_still_hearing)."""
@@ -253,6 +267,21 @@ def after_poll(status: dict | None, now: float | None = None) -> None:
         return
     rec["final"] = (not status) or not held(now, status)
     rec["tick_at"] = now
+    try:
+        at = float((status or {}).get("speech_at") or 0.0)
+    except (TypeError, ValueError, AttributeError):
+        at = 0.0
+    if at:
+        rec["speech_at"] = at                 # when the ear last heard him (the quiet wait's own start, for the log)
+
+
+def last_speech_at() -> float:
+    """When the ear last heard him, as the bridge's latest poll read it for the turn in flight (0.0 when unknown)."""
+    rec = _CUR["rec"]
+    try:
+        return float((rec or {}).get("speech_at") or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def final_ok(now: float | None = None) -> bool:
@@ -398,6 +427,30 @@ def tool_guard(on_tool):
             rec["tools_ok"] = True
         return on_tool(n)
     return _guard
+
+
+def wait_tools_final(timeout_s: float = 30.0, sleep=time.sleep, now=time.time) -> str:
+    """C (2026-11-25, crissa-09; dd: "then C for both"): her speculative turn reached for a tool that only READS
+    (display, recall, read_source, web_read). Instead of stopping and asking again at final, the turn waits here for his
+    turn to be final, her line before the tool kept as the draft's clause (held at her mouth's gate as any draft).
+    "ok" (final, or no speculation: the tools are the turn's), "cancelled" (he went on: dropped by his rule), "timeout"
+    (today's stop-and-ask-again)."""
+    if not on():
+        return "ok"
+    end = now() + float(timeout_s)
+    while True:
+        rec = _CUR["rec"]
+        if rec is None or rec.get("tools_ok"):
+            return "ok"
+        if rec["cancelled"]:
+            return "cancelled"
+        if rec["committed"] or final_ok():
+            with _LOCK:
+                rec["tools_ok"] = True
+            return "ok"
+        if now() > end:
+            return "timeout"
+        sleep(0.05)
 
 
 def tool_restart(token: int) -> tuple[str, dict] | None:

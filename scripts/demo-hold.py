@@ -47,6 +47,68 @@ def _origin_ok(origin: str) -> bool:
     return host in ("127.0.0.1", "localhost")
 
 
+# THE DEMO HELPER KEEPS THE PANEL'S DOOR (CP audit B10, 2026-11-12). It had no face gate and no record, and it parsed
+# any content type, so a cross-site text/plain POST (no CORS preflight) could start the scripted lap. Now, while the
+# switch is on: the loopback guard first (lib/crissa_guard, the same rule as the panel); /v1/demo-hold takes JSON only
+# (415 otherwise, which forces a preflight on any other page); a key that STARTS something (Dev mode on, Demo on, Extra
+# beats, Record a line) asks the kit's one face gate (crissa_menu.face_gate: Security Off = open, On = his face,
+# Secure / Double Secure = granted, the 11-09 ruling); stopping the lap, Dev mode off and the hold stay open (what only
+# stops or quiets her is open to anyone). Every POST writes one dated row (lib/crissa_audit). The callers over HTTP are
+# the two panel pages only; the lap itself and xspaces_live read demo_hold's files in-process, never this port.
+# Kill CRISSA_DEMO_HOLD_GATE=0 (the old door).
+import os as _os  # noqa: E402
+
+GATE_OFFS = ("0", "off", "false", "no")
+
+
+def gate_on() -> bool:
+    return str(_os.environ.get("CRISSA_DEMO_HOLD_GATE", "1")).strip().lower() not in GATE_OFFS
+
+
+def demo_gate_name(path: str, body: dict) -> str:
+    """'' = open to anyone (a stop, Dev mode off, the hold); else the face gate's name."""
+    if path == "/v1/demo-lines":
+        return "demo_lines"
+    b = body if isinstance(body, dict) else {}
+    keys = set(b)
+    opens = (b.get("demo") is False or str(b.get("demo")).lower() == "false",
+             b.get("mode") is False or str(b.get("mode")).lower() == "false")
+    if keys and keys <= {"demo", "mode", "hold"} and all(
+            k == "hold" or (k == "demo" and opens[0]) or (k == "mode" and opens[1]) for k in keys):
+        return ""
+    return "demo_start"
+
+
+def face_refused(name: str) -> dict | None:
+    if not name:
+        return None
+    try:
+        import crissa_menu
+    except ImportError:
+        return None
+    got = crissa_menu.face_gate(name)
+    return None if got is None else dict(got, note=got.get("error"))
+
+
+def audit(path: str, body: dict, name: str, code: int, out: dict) -> None:
+    try:
+        import crissa_audit
+        import crissa_home
+        b = body if isinstance(body, dict) else {}
+        target = " ".join("%s=%s" % (k, b[k]) for k in ("mode", "demo", "hold", "dev", "id") if k in b)
+        gate = "open" if not name else ("passed" if crissa_home.adjust_needs_face(name) else "not asked")
+        ok = isinstance(out, dict) and out.get("ok") is not False and code < 400
+        crissa_audit.record("demo " + path.rsplit("/", 1)[-1], target=target, by="demo", gate=gate,
+                            outcome="%d %s" % (code, "ok" if ok else "failed"),
+                            why="" if ok else str((out or {}).get("error") or ""))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _guard_names() -> tuple:
+    return tuple(sorted({(urlparse(o).hostname or "").lower() for o in _ORIGINS} - {""}))
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -121,7 +183,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         path = self.path.split("?")[0]
+        gated = gate_on()
+        if gated and path in ("/v1/demo-hold", "/v1/demo-lines"):
+            import crissa_guard
+            if not crissa_guard.check(self, names=_guard_names()):
+                return                                 # 403, its own dated row (crissa_guard.audit_refusal)
         if path == "/v1/demo-hold":
+            if gated and (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
+                out = {"ok": False, "error": "send JSON (Content-Type: application/json)"}
+                audit(path, {}, "demo_start", 415, out)
+                return self._json(415, out)
             raw = self._read_body(4096)
             if raw is None:
                 return
@@ -131,8 +202,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"ok": False, "error": "bad json"})
             if not isinstance(body, dict):
                 return self._json(400, {"ok": False, "error": "want an object"})
-            return self._json(200, demo_hold.apply_body(body))
+            name = demo_gate_name(path, body) if gated else ""
+            refused = face_refused(name)
+            if refused is not None:
+                return self._json(200, refused)        # the face gate wrote its own row
+            out = demo_hold.apply_body(body)
+            if gated:
+                audit(path, body, name, 200, out)
+            return self._json(200, out)
         if path == "/v1/demo-lines":
+            name = demo_gate_name(path, {}) if gated else ""
+            refused = face_refused(name)
+            if refused is not None:
+                return self._json(200, refused)
             beat_id = self._line_id()
             blob = self._read_body(3_000_000)
             if blob is None:
@@ -151,6 +233,8 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError:
                     return self._json(400, {"ok": False, "error": "bad wav"})
             saved = demo_lines.save_upload(beat_id, blob)
+            if gated:
+                audit(path, {"id": beat_id}, name, 200 if saved.get("ok") else 422, saved)
             return self._json(200 if saved.get("ok") else 422, saved)
         return self._json(404, {"ok": False, "error": "not found"})
 

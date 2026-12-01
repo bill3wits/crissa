@@ -266,12 +266,16 @@ def test_the_turn_film_plays_under_the_cue_and_her_loop_follows(pkg, monkeypatch
     monkeypatch.setattr(VR, "_drop_register_cues", lambda: [])
     sent = []
     monkeypatch.setattr(VR, "_conductor", lambda path, payload=None, timeout=4.0: sent.append((path, payload["key"])))
+    monkeypatch.delenv("CRISSA_TURN_FILM", raising=False)
+    assert VR.turn_film_under_cue(object()) is False and sent == [], \
+        "cut 4 (the User 11-09: 'relic clips from old init routine ... we dont even use it anymore'): retired by default"
+    monkeypatch.setenv("CRISSA_TURN_FILM", "1")                    # the switch back, for one cut
     assert VR.turn_film_under_cue(object()) is True
     assert sent == [("/v1/play", "lila-reg-turn"), ("/v1/cue", "lila-reg-listen")]
     monkeypatch.setenv("CRISSA_TURN_FILM", "0")
     assert VR.turn_film_under_cue(object()) is False
     monkeypatch.setattr(VR, "_house_tree", lambda: True)
-    monkeypatch.delenv("CRISSA_TURN_FILM")
+    monkeypatch.setenv("CRISSA_TURN_FILM", "1")
     assert VR.turn_film_under_cue(object()) is False, "never on the house"
 
 

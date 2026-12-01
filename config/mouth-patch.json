@@ -6,6 +6,8 @@
  "_max_gb_why": "Ten 2560x1440 hubs at the 2 GB a hub measured above; past it the rest are painted the first time they play, as before.",
  "keep_free_gb": 20,
  "_keep_free_gb_why": "The ASCII tier's own floor (lib/wall_ascii_disk: never below 20 GB left free), so the two builds leave the same room.",
- "memory_mb": 768,
- "_memory_mb_why": "Measured 2026-10-24 on the v2 desk bench (1280x720): 80 KB a patch, so one hub loop's whole set (about 0.5 GB) stays in memory; at 2560x1440 a hub is about 2 GB and the disk tier serves what memory dropped (a disk read is a few ms against a 30-40 ms paint)."
+ "memory_mb": 2048,
+ "_memory_mb_why": "Measured 2026-10-24 on the v2 desk bench (1280x720): 80 KB a patch, so one hub loop's whole set (about 0.5 GB) stays in memory; at 2560x1440 a hub is about 2 GB and the disk tier serves what memory dropped (a disk read is a few ms against a 30-40 ms paint). RAISED 768 -> 2048 on 2026-11-19 (the User: 'even a laptop had 16gb ram. raise cap - easy..give it 2GB Ram'): a 3D-head mouth on Crissa Mobile is the whole lower head, about 0.37 MB a patch against 0.13 for a tile mouth, so 768 held about 2,200 mouths; his mixed-set test bench sat at 705 of 805 MB with 6-11 cold mouths a second at pass 10, and the all-on bench hit the cap and evicted 12,043.",
+ "drop_idle_hours": 24,
+ "_drop_idle_hours_why": "Measured 2026-11-13 on his Composer bench (crissa-77): the whole-library build, 863,770 jobs against the disk budget, dropped another code print's 6 GB folder mid-session to go on. A folder written within this many hours may belong to a conductor still running on other code (the Wall, another bench on the same store); it is kept and the build stops on the budget instead. A day covers a session and the night after it."
 }

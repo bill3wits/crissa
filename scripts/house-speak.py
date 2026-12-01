@@ -118,7 +118,8 @@ ANNOUNCER = os.environ.get("HOUSE_SPEAK_ANNOUNCER", "").strip().lower() or _hous
 # ends, never from the audio path; any error here is swallowed. Kill HOUSE_SPEAK_LINE_LOG=0.
 LINE_LOG = Path(os.environ.get("HOUSE_SPEAK_LINE_LOG_PATH", str(_crissa_home() / "logs" / "house-speak-lines.jsonl")))
 LINE_LOG_MAX = 4_000_000          # bytes; then the file moves to .1 (one old copy)
-_LINE: dict = {"sheets": 0, "posts_ok": 0, "posts_failed": 0, "post_error": None, "path": None}
+_LINE: dict = {"sheets": 0, "posts_ok": 0, "posts_failed": 0, "post_error": None, "path": None,
+               "t_process": round(time.time(), 3)}     # (11-25) where her first sound's time goes: t_process / t_primed / t_voice_open / t_first_bytes
 
 
 def _line_log_on() -> bool:
@@ -128,6 +129,13 @@ def _line_log_on() -> bool:
 def _line_log(event: str, **kw) -> None:
     if not _line_log_on():
         return
+    if _hold_waiting():
+        _HOLD["deferred"].append((event, kw))         # a held line that is cancelled leaves no row (prepare and hold)
+        return
+    if _HOLD.get("deferred"):                         # released: its own earlier rows first, in order
+        pending, _HOLD["deferred"] = _HOLD["deferred"], []
+        for ev, k in pending:
+            _line_log(ev, **k)
     try:
         rec = {k: v for k, v in _LINE.items() if not k.startswith("_")}
         rec.update(event=event, ts=round(time.time(), 3), pid=os.getpid(), **kw)
@@ -877,11 +885,44 @@ def prime_tune() -> dict:
     return got
 
 
+TURN_LEAD_MAX_AGE_S = 600.0
+
+
+def _turn_lead_file() -> Path:
+    return LINE_LOG.parent / "sheet-lead-turn.json"
+
+
+def frozen_turn_lead_ms(ms: float, src: str, name: str | None = None, path: Path | None = None) -> tuple[float, str]:
+    """(ANNOUNCED, ae's N5: the lead was 0.333 / 0.333 / 0.542 s inside one reply, so the drawn mouth's offset to her voice
+    changed between its pieces) ONE sheet lead per reply: the reply's first piece (r<boot>-<token>-p1) keeps the lead it
+    read; every later piece of the same reply (same r<boot>-<token>) takes that one. Off, no name, or a stale record: today."""
+    name = _FH_NAME.get("name") if name is None else name
+    if not announced_on() or not name or "-p" not in name:
+        return ms, src
+    turn, _, rest = str(name).rpartition("-p")
+    order = rest.split("-s")[0]
+    f = _turn_lead_file() if path is None else path
+    try:
+        if order == "1" and "-s" not in rest:
+            tmp = f.with_name(f.name + ".tmp")
+            tmp.write_text(json.dumps({"turn": turn, "ms": round(float(ms), 2), "at": round(time.time(), 1)}))
+            os.replace(tmp, f)
+            return ms, src
+        d = json.loads(f.read_text())
+        if d.get("turn") == turn and time.time() - float(d.get("at") or 0) < TURN_LEAD_MAX_AGE_S:
+            _LINE["sheet_lead_frozen_ms"] = float(d["ms"])
+            return float(d["ms"]), "frozen for this reply (its first piece's lead; this piece read %d ms)" % round(ms)
+    except Exception:  # noqa: BLE001 - no record: this piece's own lead, as today
+        pass
+    return ms, src
+
+
 def prime_sheet_lead() -> float:
     """main() calls this once, before any sound: this process IS one line.
     Imported as a library (tests, the cache builder) nothing is asked and the
     env's value stands — a test must never read a live wall."""
     ms, src = resolve_sheet_lead_ms()
+    ms, src = frozen_turn_lead_ms(ms, src)
     _LEAD["s"], _LEAD["src"] = ms / 1000.0, src
     print("sheet lead %d ms — %s" % (round(ms), src), file=sys.stderr, flush=True)
     return _LEAD["s"]
@@ -889,6 +930,141 @@ def prime_sheet_lead() -> float:
 
 def sheet_lead_s() -> float:
     return _LEAD.get("s", MOUTH_SHEET_LEAD_S)
+
+
+# HER SOUND WAITS FOR THE DRAWN HEAD (2026-11-24, checkpoint flashhead-wall-mode-20261124). FlashHead draws her head
+# area 1.12 s of sound at a time and takes about 1.1 s to draw it, so a picture is ready only about 2.2 s after the
+# first sound of its chunk exists. When the player says its FlashHead slot is on AND its drawing service answers and is
+# warm (the `flashhead` block of the same /v1/mouth-tune answer the sheet lead comes from; no extra request), this line
+# starts later by HOUSE_SPEAK_FLASHHEAD_LEAD_MS (default 1300): the silence pad grows by it, so air_at and every time
+# stamp of the sheet and the sound rows move with her sound, and the player's sound buffer grows by it too, so her
+# sound reaches the player that much earlier than it is heard. No answer, slot off, service down or warming = no
+# extra lead: her speech never waits for a dead service. Kill: HOUSE_SPEAK_FLASHHEAD_LEAD_MS=0.
+FLASHHEAD_LEAD_DEFAULT_MS = 1300.0       # 2026-11-24, with her sound posted as it is made: see the checkpoint note
+_FLASHHEAD: dict = {}
+
+
+def resolve_flashhead_lead_ms(env: dict | None = None, wall: dict | None = None, ask=None) -> tuple[float, str]:
+    """(extra lead ms, why, in plain words). `wall` is the player's /v1/mouth-tune answer when one is in hand; a
+    conductor's own Say (HOUSE_MOUTH_LEAD_SRC=explicit) asked nothing yet, so it asks once (`ask`)."""
+    env = os.environ if env is None else env
+    try:
+        want = float(env.get("HOUSE_SPEAK_FLASHHEAD_LEAD_MS", FLASHHEAD_LEAD_DEFAULT_MS))
+    except (TypeError, ValueError):
+        want = FLASHHEAD_LEAD_DEFAULT_MS
+    if want <= 0:
+        return 0.0, "off (HOUSE_SPEAK_FLASHHEAD_LEAD_MS=0)"
+    if wall is None and env.get("HOUSE_MOUTH_LEAD_SRC") == "explicit":
+        try:
+            wall = (ask or _ask_wall)()
+        except Exception:  # noqa: BLE001 - a player that is down must not cost her the line
+            wall = None
+    fh = (wall or {}).get("flashhead") if isinstance(wall, dict) else None
+    if not isinstance(fh, dict):
+        return 0.0, "no extra lead: the player did not say the drawn head is on"
+    if not fh.get("on"):
+        return 0.0, "no extra lead: the drawn head is off"
+    if not fh.get("answering"):
+        return 0.0, "no extra lead: the drawing service is not answering or still warming up"
+    return min(want, 3000.0), "the drawn head is on and its service answers"
+
+
+def prime_flashhead_lead() -> float:
+    """main() calls this once, after prime_sheet_lead(), off the answer that already came back (never a new wait)."""
+    global LEAD_SILENCE_MS
+    ms, why = resolve_flashhead_lead_ms(wall=_WALL.get("d"))
+    if ms > 0 and flashhead_ready_on():
+        # (a2) no fixed lead: every line goes to the service as a prepared line and her sound starts once its first shown
+        # chunk is drawn (_wait_drawn); the silence pad and the player's buffer stay as without the drawn head
+        _FLASHHEAD["ms"], _FLASHHEAD["ready"] = 0.0, True
+        print("drawn head: her sound starts when its first pictures are drawn (no fixed lead) - %s" % why,
+              file=sys.stderr, flush=True)
+        return 0.0
+    _FLASHHEAD["ms"] = ms
+    if ms > 0:
+        LEAD_SILENCE_MS = LEAD_SILENCE_MS + int(round(ms))
+        print("drawn head: her sound starts %d ms later (silence pad now %d ms) - %s"
+              % (round(ms), LEAD_SILENCE_MS, why), file=sys.stderr, flush=True)
+    return ms
+
+
+def flashhead_lead_ms() -> float:
+    return float(_FLASHHEAD.get("ms") or 0.0)
+
+
+# (a2) HER SOUND STARTS WHEN THE DRAWN HEAD IS READY (2026-11-25, G2: the fixed lead above cost 2.82 s on EVERY line, 6 s to her
+# first sound against 3.4 s on tiles, and a 3.5-4 s pause after each clause). HOUSE_SPEAK_FLASHHEAD_READY=1: with the drawn head
+# on and answering (the fixed lead's own condition), no fixed lead is added; every line's sound goes to the drawing service as
+# it is made, as a prepared line (the prepare-and-hold path's _Prepared), and once this process holds the speech lock it waits
+# until the line's first SHOWN chunk is drawn (/line/state shown_drawn_s; never past HOUSE_SPEAK_FLASHHEAD_READY_CAP_MS, 3000),
+# then plays with the normal pad. With the service's quiet lead drawn while idle (HOUSE_FLASHHEAD_PRIME_LEAD) that is one
+# chunk's drawing (about 0.85 s), less what was drawn during his end-of-speech wait (prepare and hold). Off = the fixed lead.
+def flashhead_ready_on(env: dict | None = None) -> bool:
+    env = os.environ if env is None else env
+    return str(env.get("HOUSE_SPEAK_FLASHHEAD_READY", "0")).strip().lower() in ("1", "true", "yes", "on")
+
+
+# (e) THE PAD DURING THE DRAW (dd 11-25, from the pack "Hey." timeline: the drawn route paid its 0.4 s silence pad AFTER the
+# first chunk was drawn, where tiles pay it during the hold: +0.5 s to her first sound). HOUSE_SPEAK_FLASHHEAD_PAD_OVERLAP=1
+# (with READY on): at the release the player opens at once and plays silence WHILE the first shown chunk is drawn, kept at
+# most PAD_AHEAD_S ahead of real time; her voice follows the moment the pictures are in hand, never before the full pad has
+# played (what the pad protects, 08-04: his sink woke from suspend and clipped her first words: the sink is already playing
+# silence when her first syllable arrives). Off = today (wait for the pictures, then the pad).
+PAD_AHEAD_S = 0.1
+PAD_BLOCK_S = 0.04
+
+
+def pad_overlap_on(env: dict | None = None) -> bool:
+    env = os.environ if env is None else env
+    return str(env.get("HOUSE_SPEAK_FLASHHEAD_PAD_OVERLAP", "0")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _pad_while_drawn(prep, write, sr: int, t_pad: float, min_s: float, clock=time.time, sleep=time.sleep,
+                     busy=None) -> float:
+    """(e) Silence into the player while the prepared line's first shown chunk is drawn (paced: at most PAD_AHEAD_S queued
+    ahead of real time), then topped up to min_s; returns the seconds of silence written (her voice is heard that long after
+    t_pad, + the sink's latency)."""
+    block = b"\x00" * (2 * int(sr * PAD_BLOCK_S))
+    written = [0.0]
+
+    def feed(_poll):
+        if t_pad + written[0] - clock() < PAD_AHEAD_S:
+            write(block)
+            written[0] += PAD_BLOCK_S
+        sleep(0.01)
+    _wait_drawn(prep, poll_s=0.01, clock=clock, sleep=feed, busy=busy)
+    while written[0] + 1e-9 < min_s:
+        write(block)
+        written[0] += PAD_BLOCK_S
+    _LINE["pad_overlap_s"] = round(written[0], 3)
+    return written[0]
+
+
+def flashhead_ready_cap_s(env: dict | None = None) -> float:
+    env = os.environ if env is None else env
+    try:
+        return max(0.0, float(env.get("HOUSE_SPEAK_FLASHHEAD_READY_CAP_MS", "3000")) / 1000.0)
+    except (TypeError, ValueError):
+        return 3.0
+
+
+# (b) THE REST OF A REPLY JOINS THE RUNNING DRAWING (2026-11-25, G2). HOUSE_SPEAK_FLASHHEAD_JOIN=1 (with READY on): a line that
+# is not held (the bridge's prespeak starts the rest of her reply while her clause plays) first asks the service to JOIN the
+# line it is drawing (POST /line/join): its sound is placed at the clause's end + HOUSE_SPEAK_FLASHHEAD_JOIN_GAP_MS (400, the
+# tiles' own pause between clauses) and drawn on through the pause, and this process plays it so it is heard exactly then
+# (its silence pad is cut to fit; no wait for drawing). Refused (no line on the air, too late to keep the drawing going): the
+# line goes as READY above. A join that cannot keep its time, or is stopped before it plays, is dropped (/line/unjoin).
+def flashhead_join_on(env: dict | None = None) -> bool:
+    env = os.environ if env is None else env
+    return str(env.get("HOUSE_SPEAK_FLASHHEAD_JOIN", "0")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def flashhead_join_gap_s(env: dict | None = None) -> float:
+    env = os.environ if env is None else env
+    try:
+        return max(0.0, float(env.get("HOUSE_SPEAK_FLASHHEAD_JOIN_GAP_MS", "400")) / 1000.0)
+    except (TypeError, ValueError):
+        return 0.4
 # One switch back to the old pre-paplay open.
 MOUTH_AIR = os.environ.get("HOUSE_MOUTH_AIR", "1") not in ("0", "false", "no")
 # Where the sheet goes: VO_MOUTH_URL (the player hands its own), else this machine's glass server (house
@@ -1046,6 +1222,102 @@ _GIVEN_WORDS: list = []
 _CLOCK_HOW = ""
 
 
+def close_air_safely(air, air_until) -> None:
+    """air.close() for a cleanup path: it writes the line's log note and posts the last sheet, and any raise in it used to skip
+    the speech-lock release after it (2026-11-09: every Turbo line held the lock until the next barge). Never raises."""
+    try:
+        air.close(air_until)
+    except Exception as e:  # noqa: BLE001
+        print("mouth: closing the sheet failed (%s: %s); the line goes on" % (type(e).__name__, e), file=sys.stderr, flush=True)
+
+
+# SHEET TAGS (2026-11-14, lib/sheet_tags; dark: HOUSE_MOUTH_SHEET_TAGS=1). [loudly] / [excitedly] / a word's "!" mark a loud span that rides the
+# sheet's `clock` note to the painter (her open vowels wear <V>@loud there); [smile] cues one flourish after the line. Off = none of this runs.
+_SHEET_SMILE = False             # this line carried [smile] (taken out before the line is cut into pieces, so the parent cues it once)
+_SHEET_LOUD_MASK = None          # one bool per word of the mouth line
+
+
+def _sheet_tags():
+    """lib/sheet_tags when the switch is on, else None"""
+    try:
+        lib = Path(__file__).resolve().parent.parent / "lib"
+        if str(lib) not in sys.path:
+            sys.path.insert(0, str(lib))
+        import sheet_tags
+        return sheet_tags if sheet_tags.on() else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def sheet_loud_note(air) -> dict:
+    """{"loud": "1.20-1.85,..."}: this line's loud words as seconds after air_at, on the sheet's own clock (a word at heard second s is
+    stamped at air_at + the pauses before it + s - the sheet lead, the same sum _flush uses for a row). {} until the aligner's word spans
+    have landed, when nothing is loud, or when the switch is off. Never raises."""
+    st = _sheet_tags()
+    if st is None or not _SHEET_LOUD_MASK or not any(_SHEET_LOUD_MASK):
+        return {}
+    try:
+        spans = getattr(air, "_word_spans", None)
+        if not spans:
+            return {}
+        lead = sheet_lead_s()
+        out = []
+        for a, b in st.loud_spans(spans, _SHEET_LOUD_MASK):
+            ga = air._gap_at(int(a * 1000.0 / MOUTH_HOP_MS))
+            gb = air._gap_at(int(b * 1000.0 / MOUTH_HOP_MS))
+            out.append((max(0.0, ga + a - lead), max(0.0, gb + b - lead)))
+        return st.clock_note(out)
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def emote_from_last_word(air) -> None:
+    """THE EMOTE STARTS WHERE HER LAST WORD ENDS (crissa-da 2026-11-15, the bench readout: 'speech: filmed rest ... clock None' for ~0.4 s after the
+    last word). The rows after her last word are the voice file's trailing silence, posted ahead with the speech, while the note used to leave only at
+    close() - after the player drained. On the whole-file path the line is known before it plays, so the note is made now: from the end of her last
+    voiced hop to the end of the smile after the file, and every post carries it (MouthAir._flush). Kill HOUSE_SPEAK_EMOTE_EARLY=0 (the note at close,
+    as before). Never raises."""
+    try:
+        st = _sheet_tags()
+        if st is None or not _SHEET_SMILE or os.environ.get("HOUSE_SPEAK_EMOTE_EARLY", "1").strip().lower() in ("0", "false", "off", "no"):
+            return
+        lv, end = air.last_voiced_end(), air.sheet_end()
+        if lv is None:
+            return
+        start = max(0.0, float(lv) - float(air.air_at))
+        dur = (float(end) - float(lv)) + float(st.smile_seconds())
+        note = st.emote_note(_SHEET_SMILE, start, dur)
+        air._emote_note = note
+        # the whole file was fed in one call, so its posts are already QUEUED (paced to their pts, not sent): they carry the note too
+        with air._q.mutex:
+            for it in air._q.queue:
+                if isinstance(it, dict):
+                    it["clock"] = {**note, **(it.get("clock") or {})}
+    except Exception:  # noqa: BLE001
+        return
+
+
+def smile_tail(air, air_until) -> None:
+    """[smile]: THE NON-VERBAL SMILE AFTER HER LAST WORD (the User 2026-11-15: mouth tiles on the render she is on, not the filmed flourish).
+    The line's sheet is given a tail of rest rows as long as the smile and its clock note names the span; the painter wears the library's smile
+    series on those rests (HousePlayhead._sheet_smile). No class is added to the wire: the rows are plain rest. Off, or no [smile]: nothing is
+    posted. Never raises."""
+    st = _sheet_tags()
+    if st is None or not _SHEET_SMILE or air_until is None:
+        return
+    try:
+        dur = st.smile_seconds()
+        n = max(1, int(round(dur * 1000.0 / MOUTH_HOP_MS)))
+        start = float(air_until) - float(air.air_at)
+        payload = {"air_at": air.air_at, "air_until": round(float(air_until) + dur, 4), "sr": air.sr, "hop_ms": MOUTH_HOP_MS,
+                   "pts0": round(float(air_until), 4), "rms": [0.0] * n, "visemes": [0] * n, "speaker": _AIR_WHO,
+                   "clock": {**(getattr(air, "_emote_note", None) or st.emote_note(_SHEET_SMILE, start, dur)), **sheet_loud_note(air)}}
+        for _piece in split_payload(payload):
+            air._q.put_nowait(_piece)
+    except Exception:  # noqa: BLE001
+        return
+
+
 def line_clock_note() -> dict:
     """This line's lip clock for the player's log (round 11, .101: "please log the clock per line"): which clock the
     sheet ended on, how far into the line its stamps landed, the sheet lead and the voice. Numbers and short words."""
@@ -1057,7 +1329,8 @@ def line_clock_note() -> dict:
            "first_s": _LINE.get("first_stamp_after_s"), "lead_ms": lead, "engine": _LINE.get("engine"),
            "marks": bool(_LINE.get("piece_marks")), "early": bool(_LINE.get("align_early")),
            "chars": _LINE.get("chars")}
-    pieces = _LINE.get("pieces") or []
+    pieces = _LINE.get("pieces")
+    pieces = pieces if isinstance(pieces, list) else []
     if pieces:
         # round 12: how many pieces were stamped before their audio began, and the most any one spoke unstamped
         late = [(round(p[1] - p[2], 2), p[0]) for p in pieces if p[1] > p[2]]
@@ -1225,6 +1498,7 @@ class MouthAir:
         # resample Wav2Lip wants. Never blocks paplay: on any trouble the key
         # is simply absent and the strip carries on.
         self._pcm: bytearray = bytearray()
+        self._pcm_ahead = False   # the drawn head's sound rows are posted ahead by _AheadPcm instead (2026-11-24): the sheet carries none
         # The clock. `_spans` is None until an alignment lands; every read is
         # a plain attribute load of an immutable list, so no lock is needed
         # between the aligner thread and the paplay write path.
@@ -1278,8 +1552,16 @@ class MouthAir:
                 # on 3.14) sat in this process, and a short quiet prefix the
                 # stamp hold wrote first was stamped here before the player had it.
                 # Kill HOUSE_SPEAK_PIPE_FLUSH=0 puts that back.
+                _was = self.air_at
                 self.air_at = max(self.air_at,
                                   time.time() + MOUTH_LATENCY_MS / 1000.0)
+                _rt = getattr(self, "_on_retime", None)
+                if _rt is not None:
+                    _LINE["arm_moved_s"] = round(self.air_at - _was, 3)    # (ANNOUNCED) every correction's size
+                if _rt is not None and self.air_at - _was > RETIME_MIN_S:
+                    # (ANNOUNCED, e4's JOB 1 note) her first bytes moved her air time later: the drawing and the player
+                    # are told, off this write path
+                    threading.Thread(target=_rt, args=(_was, self.air_at), daemon=True, name="air-retime").start()
                 self._post_lead_prefix()
             elif self._gaps_on and self.samples:
                 self._mind_gap()
@@ -1322,7 +1604,8 @@ class MouthAir:
                 self.samples += self.hop
             # Exactly the samples the RMS loop consumed, so pcm and rms cover
             # the same span and pts0 addresses both.
-            self._pcm += buf[:n * step]
+            if not self._pcm_ahead:
+                self._pcm += buf[:n * step]
             self._tail = buf[n * step:]
             if len(self._batch) >= 5:          # ~100ms, the chunk cadence
                 self._flush()
@@ -1346,6 +1629,13 @@ class MouthAir:
                 # the player's log names this line's lip clock (round 11); on every post once a clock has landed, so a
                 # player that closes the line before the last post still has it (round 12, .101's answers logged none)
                 payload["clock"] = line_clock_note()
+            _loud = sheet_loud_note(self)
+            if _loud:
+                payload["clock"] = {**_loud, **(payload.get("clock") or {})}      # first, so the mailbox's 16-key cap never drops it
+            if getattr(self, "_emote_note", None):
+                # HER LINE'S EMOTE RIDES EVERY POST ONCE IT IS KNOWN (emote_from_last_word): the mailbox replaces its clock with each post's, so a note
+                # posted once would be wiped by the next speech post; first in the dict, so the 16-key cap never drops it
+                payload["clock"] = {**self._emote_note, **(payload.get("clock") or {})}
             vis = self._viseme_batch(len(rms), rms=rms)
             if vis:
                 payload["visemes"] = vis
@@ -1393,6 +1683,17 @@ class MouthAir:
                 })
         except queue.Full:
             pass                                # drop the batch, never the audio
+
+    def last_voiced_end(self) -> float | None:
+        """When her last voiced hop (norm >= mouth_viseme.VOICE_RMS) ends on the sheet: air_at + its samples + the pauses before it; None = no voice yet"""
+        try:
+            from mouth_viseme import VOICE_RMS
+            idx = max((i for i, x in enumerate(self._rms_all) if float(x) >= VOICE_RMS), default=None)
+            if idx is None:
+                return None
+            return self.air_at + self._gap_at(idx) + (idx + 1) * self.hop / float(self.sr)
+        except Exception:  # noqa: BLE001
+            return None
 
     def sheet_end(self) -> float:
         """When the last written sample is heard: air_at + the samples + the pauses."""
@@ -1885,6 +2186,7 @@ class MouthAir:
 
     def close(self, air_until: float) -> None:
         self._flush(air_until=air_until)
+        smile_tail(self, air_until)            # a line that carried [smile]: the smile's rest rows and its span (lib/sheet_tags)
         self._stop.set()
         # Short join. Measured 2026-08-27 against a black-hole :8099 (accepts,
         # never answers): a 1.0s join added 0.85s to every turn. That is after
@@ -1984,6 +2286,1889 @@ class MouthAir:
                           file=sys.stderr, flush=True)
 
 
+# HER SOUND REACHES THE DRAWN HEAD AS IT IS MADE (2026-11-24, checkpoint flashhead-wall-mode-20261124). FlashHead draws 1.12 s of
+# sound at a time and takes about 1.1 s to draw it, so the sound for a moment must reach it about 2.3 s before that moment is
+# heard. The sheet's sound rows leave only as the player takes the bytes (about one player buffer ahead of the ear), while her
+# voice service makes a whole line in 1.4-3.1 s. So, ONLY while the drawn head is on and answering (the condition of the extra
+# lead: flashhead_lead_ms() > 0): the voice's response is read on its own thread (_ReadAhead: the same bytes, in the same
+# order, to the same player loop), each piece is copied at once to the player's mouth feed (_AheadPcm) stamped with the wall
+# time it WILL be heard (air_at + its offset, minus the sheet lead, the stamp MouthAir gives the same bytes), and MouthAir
+# stops carrying sound rows (its sheet rows, the classes for the tiles, are posted exactly as before). Not on a tempo stage
+# or a stamp hold (those move the bytes' times). Kill: HOUSE_SPEAK_FLASHHEAD_EARLY=0 (the sheet carries the sound, as before).
+def flashhead_early_on(env: dict | None = None) -> bool:
+    env = os.environ if env is None else env
+    if str(env.get("HOUSE_SPEAK_FLASHHEAD_EARLY", "1")).strip().lower() in ("0", "false", "no", "off"):
+        return False
+    return flashhead_lead_ms() > 0 or bool(_FLASHHEAD.get("prepared")) or bool(_FLASHHEAD.get("ready"))
+
+
+# PREPARE AND HOLD (2026-11-24; the owner: "She can start thinking once my fragment is sent and so it can be rendered ...
+# The tax disappears into normal processing time and polite wait for end of speech signal"). `--prepare-hold`: the ear's
+# bridge starts her first line's house-speak while his turn may still go on (its first clause exists); this process fetches
+# her voice, and - only while the drawn head is on and answering - hands its sound to the drawing service as an UNSCHEDULED
+# line (no wall times: drawn at once, up to the service's prepare_ahead_s), and plays NOTHING until the bridge releases it
+# (a line "go" on this process's stdin, once his turn is final: a pipe holds it, so a release sent while this process is
+# still starting is never lost). On release the line is scheduled (its first sound's wall time) and played as today; when
+# its first chunk is already drawn, the drawn head's extra lead is not added. A cancel is the bridge's SIGTERM (or its end
+# of the pipe closing first): the prepared line is dropped at the service and this process leaves nothing: no line log
+# row, no gate write, no mouth post, nothing played. Not released within --prepare-hold-max-s: it ends the same way.
+_HOLD: dict = {"on": False, "released": threading.Event(), "deferred": [], "prep": None, "max_s": 30.0}
+
+
+def _hold_waiting() -> bool:
+    return bool(_HOLD["on"]) and not _HOLD["released"].is_set()
+
+
+def _release_reader(stream=None) -> None:
+    """Reads the bridge's word on stdin (a thread): "go" releases the line; the pipe closing first cancels it."""
+    stream = sys.stdin if stream is None else stream
+    try:
+        line = stream.readline()
+    except (OSError, ValueError):
+        line = ""
+    if str(line).strip().lower() == "go":
+        _HOLD["released"].set()
+        return
+    if _hold_waiting():
+        prep = _HOLD.get("prep")
+        if prep is not None:
+            prep.cancel()
+        os._exit(143)
+
+
+def _start_hold(argv: list) -> None:
+    _HOLD["on"] = "--prepare-hold" in argv
+    if _HOLD["on"]:
+        threading.Thread(target=_release_reader, daemon=True, name="release-reader").start()
+
+
+def _wait_release() -> None:
+    """Every way her voice can be played calls this first; it returns at once unless this line is held."""
+    if not _HOLD.get("on"):
+        return
+    if not _HOLD["released"].wait(float(_HOLD.get("max_s") or 30.0)):
+        prep = _HOLD.get("prep")
+        if prep is not None:
+            prep.cancel()
+        os._exit(4)                                  # never released: unheard, unlogged
+    if _HOLD.get("deferred"):                        # the line log's own rows, now that the line is really hers
+        pending, _HOLD["deferred"] = _HOLD["deferred"], []
+        for event, kw in pending:
+            _line_log(event, **kw)
+
+
+def _argv_unheld(argv: list) -> list:
+    """The arguments a child of this line gets: never the hold (it is released already)."""
+    return [a for a in argv if a != "--prepare-hold"]
+
+
+RETIME_MIN_S = 0.02            # (ANNOUNCED) an arm step smaller than this is not worth a re-schedule
+ANNOUNCED_MIN_PAD_S = 0.35     # (ANNOUNCED) her silence before the first sound, at least, once the pictures are in hand
+
+
+def _retimer(prep):
+    """(ANNOUNCED) The arm step's call: /line/schedule and the player's announce again with the corrected t0. Never raises."""
+    def _go(was: float, now_at: float) -> None:
+        try:
+            t0 = float(now_at) - sheet_lead_s()
+            prep.schedule(t0)
+            _announce(prep.line, "scheduled", t0)
+            _LINE["retimed_s"] = round(float(now_at) - float(was), 3)
+            print("drawn head: her air time moved %.3f s later at her first bytes; the drawing is told" % (now_at - was),
+                  file=sys.stderr, flush=True)
+        except Exception:  # noqa: BLE001
+            pass
+    return _go
+
+
+class _Prepared:
+    """Her held line's sound for the drawing service, as an UNSCHEDULED line: rows stamped from the line's own start (0.0).
+    `schedule(t0)` puts it on the air; `cancel()` drops it. Posts run on their own thread; nothing here raises."""
+
+    ROW_BYTES = 48000
+
+    def __init__(self, sr: int, url: str, post=None, get=None, extra: dict | None = None):
+        self.sr = int(sr or 24000)
+        self.url = url.rstrip("/")
+        self.extra = dict(extra or {})       # (B3) sent with the line's first rows: the loop clock and the expected first sound
+        self.line = "prep-%d-%d" % (os.getpid(), int(time.time() * 1000))
+        if announced_on() and _FH_NAME.get("name"):
+            self.line = str(_FH_NAME["name"])            # (ANNOUNCED) the bridge's name for this piece, for life
+        self.n = 0
+        self.refused = ""
+        self.scheduled = False
+        self._rows: list = []          # every row so far (a refused line is offered again once, under a new name)
+        self._tail = b""
+        self._post = post or self._http_post
+        self._get = get or self._http_get
+        self._q: "queue.Queue" = queue.Queue()
+        threading.Thread(target=self._drain, daemon=True, name="flashhead-prepare").start()
+
+    def add(self, b: bytes) -> None:
+        try:
+            b = self._tail + bytes(b)
+            k = len(b) // 2 * 2
+            b, self._tail = b[:k], b[k:]
+            for i in range(0, len(b), self.ROW_BYTES):
+                piece = b[i:i + self.ROW_BYTES]
+                row = [round(self.n / 2.0 / self.sr, 4), base64.b64encode(piece).decode("ascii")]
+                self._rows.append(row)
+                self._q.put_nowait(row)
+                self.n += len(piece)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _drain(self) -> None:
+        while True:
+            row = self._q.get()
+            if callable(row):
+                try:
+                    row()
+                except Exception:  # noqa: BLE001
+                    pass
+                continue
+            if self.refused:
+                continue
+            rows, after = [row], None
+            if announced_on():
+                # (ANNOUNCED: this road is the line's ONLY road) the rows waiting go in one post, up to BATCH_ROWS
+                while len(rows) < self.BATCH_ROWS:
+                    try:
+                        nxt = self._q.get_nowait()
+                    except queue.Empty:
+                        break
+                    if callable(nxt):
+                        after = nxt                  # run once these rows are posted (a /line/end comes after them)
+                        break
+                    rows.append(nxt)
+            try:
+                body = {"line": self.line, "t0": None, "unscheduled": True, "sr": self.sr, "rows": rows}
+                if self.extra and not getattr(self, "_extra_sent", None) == self.line:
+                    body.update(self.extra)
+                    self._extra_sent = self.line
+                self._post_retrying("/line/feed", body)
+                if announced_on():
+                    _LINE["prep_rows_acked"] = int(_LINE.get("prep_rows_acked") or 0) + len(rows)
+            except Exception as e:  # noqa: BLE001 - a busy or absent service: the line is simply not prepared
+                why = getattr(e, "_why_read", None) or ""
+                try:
+                    if not hasattr(e, "_why_read"):
+                        why = (json.loads(e.read() or b"{}") or {}).get("why") or "" if hasattr(e, "read") else ""
+                except Exception:  # noqa: BLE001
+                    pass
+                self.refused = why or "%s: %s" % (type(e).__name__, str(e)[:120])
+                _LINE.setdefault("prep_refused", []).append(self.refused[:120])
+                if announced_on() and self.refused.startswith("busy: one piece is already held") \
+                        and not getattr(self, "_held_wait", False):
+                    # (ANNOUNCED, e4's QUEUED_AHEAD) a third piece: offered again under the SAME name once the held
+                    # one is promoted (polled), not only at this piece's own release
+                    self._held_wait = True
+                    threading.Thread(target=self._offer_when_free, daemon=True, name="flashhead-offer").start()
+            if after is not None:
+                try:
+                    after()
+                except Exception:  # noqa: BLE001
+                    pass
+
+    BATCH_ROWS = 20                    # (ANNOUNCED) about 2 s of her sound in one post
+    RETRIES = 3
+
+    @staticmethod
+    def _refusal_why(e) -> str:
+        """The service's own reason when it ANSWERED and refused (a 400 with a why); "" for a timeout or a lost link."""
+        try:
+            return (json.loads(e.read() or b"{}") or {}).get("why") or "" if hasattr(e, "read") else ""
+        except Exception:  # noqa: BLE001
+            return ""
+
+    def _post_retrying(self, path: str, body: dict, sleep=time.sleep):
+        """Today: one try. ANNOUNCED (the only road): a post that timed out or lost its link is sent again, up to RETRIES
+        more times (0.2 s apart), before the line is given up; a refusal (the service answered) is never retried here."""
+        if not announced_on():
+            return self._post(path, body)
+        for i in range(self.RETRIES + 1):
+            try:
+                return self._post(path, body)
+            except Exception as e:  # noqa: BLE001
+                why = self._refusal_why(e)
+                try:
+                    e._why_read = why                     # the body is read once: the caller takes the reason from here
+                except Exception:  # noqa: BLE001
+                    pass
+                if why or i >= self.RETRIES:
+                    raise
+                _LINE["prep_post_retries"] = int(_LINE.get("prep_post_retries") or 0) + 1
+                sleep(0.2)
+    def _offer_when_free(self, every_s: float = 1.0, max_s: float = 120.0, sleep=time.sleep) -> None:
+        """(ANNOUNCED) Refused because one piece is already held: every `every_s`, offer the whole line again under its
+        own name, until it is taken, released, or `max_s` passes. Never raises."""
+        t_end = time.time() + max_s
+        while time.time() < t_end:
+            sleep(every_s)
+            if self.refused == "released" or getattr(self, "scheduled", False):
+                return
+            if not str(self.refused or "").startswith("busy: one piece is already held"):
+                return                                   # taken (refused cleared) or refused for another reason
+            self.refused = ""
+            self._extra_sent = None
+            for row in list(self._rows):
+                self._q.put_nowait(row)
+            _LINE["prep_offered_again"] = int(_LINE.get("prep_offered_again") or 0) + 1
+            done = threading.Event()
+            self._q.put_nowait(done.set)                 # after the rows: the service has answered them all
+            done.wait(5.0)
+            if not self.refused:
+                return
+
+    def retry(self) -> bool:
+        """(a2) Refused (the service was drawing her clause before this one): offered once more, now, under a new name,
+        with every row so far (the next rows follow it). False when it was not refused or was released."""
+        if not self.refused or self.refused == "released" or getattr(self, "_retried", False):
+            return False
+        self._retried = True
+        if not announced_on():
+            self.line = self.line + "-r"                 # (ANNOUNCED keeps the same name: one name per piece for life)
+        self.refused = ""
+        for row in list(self._rows):
+            self._q.put_nowait(row)
+        return True
+
+    def shown_s(self) -> float:
+        """(a2) Seconds of SHOWN video drawn (past the quiet lead); an older service says only drawn_s."""
+        try:
+            d = self._get("/line/state?line=" + self.line) or {}
+            self.declined = str(d.get("declined") or "")
+            self.full_chunks = int(max(0.0, float(d.get("sound_s") or 0.0) - float(d.get("lead_chunks") or 0) * 1.12) // 1.12)
+            # (e4 11-29) the service's first piece hold (HOUSE_FLASHHEAD_FIRST_PIECE_HOLD): its cap, added to the ready cap
+            self.hold_s = max(getattr(self, "hold_s", 0.0), float(d.get("hold_s") or 0.0))
+            if d.get("hold_wait_s") is not None:
+                # (R1, the sized start) the service's expected wait for this held piece: the stall hook reads it
+                self.hold_wait_s = float(d.get("hold_wait_s") or 0.0)
+                self.hold_n = int(d.get("hold_n") or 0)
+                self.hold_per_s = float(d.get("hold_per_s") or 0.0)     # the drawing's chunk time now (a redraw's arithmetic)
+            # (round 4) the service's early forecast of the pictures, counting the chunk on the card (None: an older one)
+            self.hold_due_s = float(d["hold_due_s"]) if d.get("hold_due_s") is not None else None
+            if d.get("start_frame") is not None:
+                self.start_frame = int(d.get("start_frame"))            # (the land op) the loop frame its drawing starts on
+                self.start_loop = str(d.get("start_loop") or "")
+            return float(d.get("shown_drawn_s", d.get("drawn_s")) or 0.0) if d.get("in_hand", True) else 0.0
+        except Exception:  # noqa: BLE001
+            return 0.0
+
+    def end(self) -> None:
+        """(a2) Her voice has made the whole line: the service learns its length (in order, after the rows)."""
+        sound_s = round(self.n / 2.0 / self.sr, 4)
+        self.sound_s = sound_s
+        self._q.put_nowait(lambda: self._post("/line/end", {"line": self.line, "sound_s": sound_s}))
+        if announced_on() and getattr(self, "announced_ok", False) and getattr(self, "t0", None) is not None:
+            # (ANNOUNCED) the second announce: the line's end, now that the voice has made it all
+            self._q.put_nowait(lambda: _announce(self.line, "scheduled", self.t0, end=self.t0 + sound_s))
+
+    def stop(self) -> None:
+        """Released: the player's own feed carries her sound from here (with wall times); nothing more goes as unscheduled."""
+        self.refused = self.refused or "released"
+
+    def drawn_s(self) -> float:
+        try:
+            return float((self._get("/line/state?line=" + self.line) or {}).get("drawn_s") or 0.0)
+        except Exception:  # noqa: BLE001
+            return 0.0
+
+    def schedule(self, t0: float) -> bool:
+        try:
+            self._post("/line/schedule", {"line": self.line, "t0": round(float(t0), 4)})
+            self.scheduled = True
+            self.t0 = float(t0)
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
+    def cancel(self) -> None:
+        try:
+            self._post("/line/cancel", {"line": self.line})
+        except Exception:  # noqa: BLE001
+            pass
+
+    def recue(self, body: dict) -> dict:
+        """(S4) POST /line/recue (pin / unpin / a new loop start for this piece); {} when the service cannot be asked."""
+        try:
+            return self._post("/line/recue", dict(body, line=self.line)) or {}
+        except Exception:  # noqa: BLE001 - an older service (404) or no answer: the start stays as it is
+            return {}
+
+    def _http_post(self, path: str, body: dict) -> dict:
+        req = urllib.request.Request(self.url + path, data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=0.3) as r:
+            return json.loads(r.read() or b"{}")
+
+    def _http_get(self, path: str) -> dict:
+        with urllib.request.urlopen(self.url + path, timeout=0.3) as r:
+            return json.loads(r.read() or b"{}")
+
+
+READY_GUESS_S = 0.9            # (B3) a line that is not held: about one chunk's drawing before her sound starts
+
+
+def loop_start_fields(now: float | None = None) -> dict:
+    """(B1-B3) For the drawing service, the bench's loop clock (the player's flashhead block, read once at this line's start)
+    and when her first sound is expected: a held line from the bridge's expected release (--expect-release-at), else now +
+    about one chunk's drawing; + the silence pad and the sink. {} when the player names no loop clock (today)."""
+    fh = ((_WALL.get("d") or {}).get("flashhead") or {}) if isinstance(_WALL.get("d"), dict) else {}
+    clock = fh.get("loop") if isinstance(fh, dict) else None
+    if not isinstance(clock, dict):
+        return {}
+    # (4d / 4e, opus 11-27: his Wall's two-chunk line started +2.0 s = +48 loop frames after the aim) the shown chunks her
+    # sound will wait for are told to the service, so its start guess counts the same wait; her brain is asked once per line
+    # and _wait_drawn uses the same answer
+    n_busy = brain_busy()
+    _LINE["busy_at_start"] = n_busy
+    ready_n = busy_chunks() if n_busy else 1
+    now = time.time() if now is None else float(now)
+    rel = _HOLD.get("expect_release_at") if _HOLD.get("on") else None
+    start = (float(rel) if rel else now + READY_GUESS_S) + LEAD_SILENCE_MS / 1000.0 + MOUTH_LATENCY_MS / 1000.0
+    _LINE["loop_expected_t0"] = round(start - sheet_lead_s(), 3)
+    _LINE["loop_parts"] = {"now": round(now, 3), "release_at": rel, "lead_ms": LEAD_SILENCE_MS, "latency_ms": MOUTH_LATENCY_MS,
+                           "sheet_lead_s": round(sheet_lead_s(), 3)}       # (B) what the estimate was made of
+    pad = LEAD_SILENCE_MS / 1000.0 + MOUTH_LATENCY_MS / 1000.0 - sheet_lead_s()
+    if pad_overlap_on():
+        # (e) the pad plays during the draw: once the pictures are in hand her voice follows within PAD_AHEAD_S, not a whole
+        # pad later (B3a, 11-25: the start was predicted 0.3 s = 7 loop frames late on every line with (e) on)
+        pad = PAD_AHEAD_S + MOUTH_LATENCY_MS / 1000.0 - sheet_lead_s()
+    return {"loop_clock": dict(clock), "expected_t0": round(start - sheet_lead_s(), 4), "start_pad_s": round(pad, 4),
+            "ready_chunks": ready_n}
+
+
+EST_CHARS_PER_S = 16.5         # (R1) her pieces' characters a second (four pieces of pre-check B), for the sized start
+
+
+def sized_hold_on() -> bool:
+    """(builder S for foreman ff, 2026-11-29, R1) HOUSE_FLASHHEAD_SIZED_HOLD=1 in house-speak's env too: the first feed of a
+    prepared piece carries est_s (characters / 16.5), the length the service sizes its start by. Off = today's body."""
+    return os.environ.get("HOUSE_FLASHHEAD_SIZED_HOLD", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+_PIECE_TEXT = {"text": ""}     # (R1) this piece's text, set by voice_stream_play before its prepare
+
+
+def _prepared_for(sr: int, text: str | None = None):
+    """A _Prepared for this held line, or None: only while the drawn head is on and answering (the extra lead's
+    condition) and early posting is not switched off."""
+    if not ((_HOLD["on"] and flashhead_lead_ms() > 0) or _FLASHHEAD.get("ready")):
+        return None
+    if str(os.environ.get("HOUSE_SPEAK_FLASHHEAD_EARLY", "1")).strip().lower() in ("0", "false", "no", "off"):
+        return None
+    wall = _WALL.get("d") or {}
+    # the drawing service's address as the player knows it (its env, or the Wall's own flashhead block); with neither the
+    # drawn head is not on here, so nothing is prepared (never a typed loopback port: test_crissa_loopback_guard)
+    url = os.environ.get("HOUSE_FLASHHEAD_URL") or ((wall.get("flashhead") or {}).get("service") or "")
+    if not url:
+        return None
+    extra = loop_start_fields()
+    text = _PIECE_TEXT.get("text") if text is None else text
+    if sized_hold_on() and text:
+        extra["est_s"] = round(len(str(text)) / EST_CHARS_PER_S, 2)      # (R1) until the voice says the whole length
+    return _Prepared(sr, url, extra=extra)
+
+
+def _release_lead(prep, chunk_s: float = 1.12) -> float:
+    """On release: when the prepared line's first chunk is already drawn, her sound needs no extra lead for the drawn head
+    (it is removed from the pad and the player buffer); otherwise the extra lead stays. Returns the lead now applied (ms)."""
+    global LEAD_SILENCE_MS
+    ms = flashhead_lead_ms()
+    if prep is None or ms <= 0:
+        return ms
+    drawn = prep.drawn_s()
+    _LINE["prepared_drawn_s"] = round(drawn, 2)
+    if drawn + 1e-6 >= chunk_s:
+        LEAD_SILENCE_MS = max(0, LEAD_SILENCE_MS - int(round(ms)))
+        _FLASHHEAD["ms"], _FLASHHEAD["prepared"] = 0.0, True
+        print("drawn head: her line was prepared (%.2f s drawn): no extra lead (silence pad %d ms)"
+              % (drawn, LEAD_SILENCE_MS), file=sys.stderr, flush=True)
+        return 0.0
+    return ms
+
+
+# (a2) HER BRAIN BUSY AT THE LINE'S START (dd 11-25, the burst test: a request on her brain mid-line slows the drawing to
+# 1.4-1.7 s a chunk; a burst of about 7 s let a line go to her tiles mid-line at the normal lead, and one more chunk drawn first
+# kept it in time). HOUSE_SPEAK_FLASHHEAD_BUSY_URL (her brain's load page, e.g. http://127.0.0.1:8000/v1/loads): when it says
+# HOUSE_SPEAK_FLASHHEAD_BUSY_REQS (2: her own reply + one more) or more requests are running as this line starts, her sound
+# waits for HOUSE_SPEAK_FLASHHEAD_BUSY_CHUNKS (2) shown chunks instead of one (about +1 s to her first sound, only then).
+# Empty URL = off (today). The page is asked once, at most 0.3 s; no answer = not busy.
+def brain_busy(env: dict | None = None, get=None) -> int:
+    """How many requests her brain is running now, when that is at or over the line; else 0."""
+    env = os.environ if env is None else env
+    url = str(env.get("HOUSE_SPEAK_FLASHHEAD_BUSY_URL") or "").strip()
+    if not url:
+        return 0
+    try:
+        need = int(env.get("HOUSE_SPEAK_FLASHHEAD_BUSY_REQS", "2"))
+        d = (get or (lambda u: json.loads(urllib.request.urlopen(u, timeout=0.3).read() or b"{}")))(url)
+        n = sum(int(x.get("num_running_reqs") or 0) + int(x.get("num_waiting_reqs") or 0) for x in (d.get("loads") or []))
+        return n if n >= need else 0
+    except Exception:  # noqa: BLE001 - no answer: not busy
+        return 0
+
+
+def busy_chunks(env: dict | None = None) -> int:
+    env = os.environ if env is None else env
+    try:
+        return max(1, int(env.get("HOUSE_SPEAK_FLASHHEAD_BUSY_CHUNKS", "2")))
+    except (TypeError, ValueError):
+        return 2
+
+
+# (S4, builder S for foreman ff, 2026-11-29; the owner's word that morning: the stall play is IN build 23) THE STALL POST:
+# with HOUSE_SPEAK_STALL_POST=1, when the drawing service says this piece will be held before it goes on air for
+# HOUSE_SPEAK_STALL_MIN_S (1.2) or more (/line/state hold_wait_s, the sized start R1), house-speak asks the player ONCE per line:
+# POST <player>/v1/stall {"need_s", "line"} (0.4 s, any error logged and ignored). The player answers {"ok", "played": clip
+# or null, "lands_at": unix seconds when she is back on her listening plate (frame 0) or null, "why"}. With lands_at, her
+# sound is not released before it (ceiling: the call + need_s + STALL_CEIL_EXTRA_S, then released anyway) and the drawing's
+# start for the piece is moved onto the plate: listen-loop frame 0 at lands_at (/line/recue). The stall is asked only while
+# the piece's start can still move: house-speak first PINS the piece's first chunk (/line/recue {"pin"}, at most 0.8 s); a
+# piece whose first chunk is already with the drawer is not stalled (its start is fixed: a stall would land her on the plate
+# and the drawing would start from another loop frame). Off = today.
+STALL_CEIL_EXTRA_S = 4.0
+
+
+def stall_post_on() -> bool:
+    return os.environ.get("HOUSE_SPEAK_STALL_POST", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def stall_min_s() -> float:
+    try:
+        return max(0.0, float(os.environ.get("HOUSE_SPEAK_STALL_MIN_S", "2.0") or 2.0))
+    except (TypeError, ValueError):
+        return 2.0                     # (2.0 since the land op: under 2 s the two fades leave no clip)
+
+
+def stall_url() -> str:
+    """The player's /v1/stall, at the same base address her mouth sheets go to (MOUTH_URL)."""
+    try:
+        from urllib.parse import urlsplit, urlunsplit  # noqa: PLC0415
+        u = urlsplit(MOUTH_URL)
+        if u.netloc:
+            return urlunsplit((u.scheme or "http", u.netloc, "/v1/stall", "", ""))
+    except Exception:  # noqa: BLE001
+        pass
+    return _player_url("/v1/stall")
+
+
+def _stall_post(body: dict) -> dict:
+    req = urllib.request.Request(stall_url(), data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json"}, method="POST")
+    with urllib.request.urlopen(req, timeout=0.4) as r:
+        return json.loads(r.read() or b"{}")
+
+
+def _plate_clock() -> dict | None:
+    """The player's loop clock (key, fps, frames) as this line read it, for her listening plate's frame 0."""
+    fh = ((_WALL.get("d") or {}).get("flashhead") or {}) if isinstance(_WALL.get("d"), dict) else {}
+    c = fh.get("loop") if isinstance(fh, dict) else None
+    return dict(c) if isinstance(c, dict) else None
+
+
+# REDRAW FROM THE PLATE (builder S for foreman ff, 2026-11-29; candidate A's pre-check: the one 4.15 s wait of the "own" case
+# was skipped, "its first chunk is drawn: its start is fixed", and a held piece nearly always has its first chunk drawn).
+# HOUSE_FLASHHEAD_STALL_REDRAW=1 (house-speak AND the drawing service): the pin and the re-cue around a granted stall carry
+# "redraw": the service throws away what it drew for the piece (never one on the air), starts it again from her plate (frame 0
+# at the stall's landing) and draws it while the stall plays. Her sound still waits for its pictures (the sized hold, armed
+# again): released at the landing, or up to STALL_REDRAW_EXTRA_S later when the redraw is not in hand yet (logged
+# redraw_extra_wait_s). Off = today (the stall is skipped for such a piece).
+STALL_REDRAW_EXTRA_S = 1.5
+
+
+def stall_redraw_on() -> bool:
+    return os.environ.get("HOUSE_FLASHHEAD_STALL_REDRAW", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _redraw_kw() -> dict:
+    return {"redraw": True} if stall_redraw_on() else {}
+
+
+def _note_redraw(prep, r) -> None:
+    if isinstance(r, dict) and r.get("redrawn") is not None:
+        prep._redrawn = True
+        _LINE["redraw_chunks_dropped"] = int(r.get("redrawn") or 0)
+
+
+# THE STALL WHEN SHE IS OFF THE AIR (builder S for foreman ff, 2026-11-29; candidate A's cut-in case, r60652-0-p2: its hold
+# of 4.48 s was known while the piece before was still speaking, the one ask was refused "she is on the air", and nothing
+# asked again). HOUSE_SPEAK_STALL_OFF_AIR=1: the stall is PLANNED at once (the player's op plan: the pick reserved 6 s,
+# planned again after STALL_PLAN_TTL_S) and PLAYED when she is off the air: an ask refused "on the air" is asked again every
+# STALL_RETRY_S while this piece is still held for stall_min_s or more; one stall per held piece at most. A player without
+# op plan: the plain ask is repeated the same way. Off = today (one ask).
+STALL_RETRY_S = 0.2
+STALL_PLAN_TTL_S = 5.5
+
+
+def stall_off_air_on() -> bool:
+    return os.environ.get("HOUSE_SPEAK_STALL_OFF_AIR", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _refused_on_air(d) -> bool:
+    return isinstance(d, dict) and not d.get("played") and "on the air" in str(d.get("why") or "").lower()
+
+
+# A STALL NEVER LENGTHENS A SHORT WAIT (candidate B's round 2, 10:36:04: a 2.24 s wait became 4.63 s, the clip and its fade):
+# with HOUSE_SPEAK_STALL_OFF_AIR, a planned stall plays only when the plan's lands_in_s is at most the wait +
+# HOUSE_SPEAK_STALL_OVERRUN_S (1.0); the wait compared is the one WITH the redraw when the piece's start must be drawn again
+# ((1 + N + 1 in flight) chunks at the drawing's chunk time). Otherwise a plain pause, logged stall_skipped.
+import re as _re_reserved  # noqa: E402
+
+_RE_RESERVED = _re_reserved.compile(r"a stall is reserved \(([^)\s]+)\)")
+
+
+def stall_overrun_s() -> float:
+    """How much LONGER than the plain wait (the hold with no stall and no redraw) her pause may grow by a stall: 2.5 s since
+    round 3 of candidate B (he asked for the stall in build 23: the usual 3.4-4.5 s holds still get it, a 2.2 s hold that
+    would need a redraw does not)."""
+    try:
+        return max(0.0, float(os.environ.get("HOUSE_SPEAK_STALL_OVERRUN_S", "2.5") or 2.5))
+    except (TypeError, ValueError):
+        return 2.5
+
+
+def p3_overrun_s() -> float:
+    """The notice + stall + thanks program keeps its own margin (1.0 s, as before round 3)."""
+    try:
+        return max(0.0, float(os.environ.get("HOUSE_SPEAK_STALL_P3_OVERRUN_S", "1.0") or 1.0))
+    except (TypeError, ValueError):
+        return 1.0
+
+
+def _plan_pick(plan) -> tuple:
+    """(pick, lands_in_s) of a plan answer; a plan refused because THIS stall is already reserved ("a stall is reserved
+    (<key>) ...": an earlier plan whose answer was lost, e.g. timed out) counts as granted with that key."""
+    if not isinstance(plan, dict):
+        return None, None
+    pick = plan.get("pick")
+    if not pick:
+        m = _RE_RESERVED.search(str(plan.get("why") or ""))
+        pick = m.group(1) if m else None
+        if pick:
+            _LINE["stall_plan_reserved_before"] = pick
+    li = plan.get("lands_in_s")
+    return pick, (float(li) if isinstance(li, (int, float)) and not isinstance(li, bool) else None)
+
+
+# HER RELEASE FOLLOWS THE REAL LANDING (builder S for foreman ff, 2026-11-29; round 3: every stall landed 0.88 s after the
+# play reply's lands_at, the player's render loop under load; B1's 5c4f33c01 makes {op: status} answer landed_at, the true
+# landing, and lands_at_now, the playhead's live estimate). HOUSE_SPEAK_STALL_FOLLOW_LANDING=1 (default 0 = today: released
+# at the reply's lands_at): from 0.3 s before lands_at house-speak asks the status every 50 ms and releases her sound when
+# landed_at is set (or at lands_at_now when that is later and no landing is seen yet), never past lands_at + 1.5 s
+# (logged stall_landing_cap). The drawn head's start was aimed at the plate's frame 0 + the same offset, so releasing at the
+# real landing keeps the drawn picture in step with the plate. Logged stall_landing_true_s = landed_at - the reply's
+# lands_at. A player whose status has no landed_at: released at lands_at, as before.
+STALL_LANDING_CAP_S = 1.5
+
+
+def stall_follow_landing_on() -> bool:
+    return os.environ.get("HOUSE_SPEAK_STALL_FOLLOW_LANDING", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _await_landing(lands: float, clock=time.time, sleep=time.sleep) -> float:
+    """Wait for her real landing after a played stall; returns when her sound may be released."""
+    lands = float(lands)
+    if not stall_follow_landing_on():
+        while clock() < lands:
+            sleep(0.01)
+        return clock()
+    while clock() < lands - 0.3:
+        sleep(0.01)
+    cap = lands + STALL_LANDING_CAP_S
+    est = lands
+    while True:
+        try:
+            st = _stall_post({"op": "status"}) or {}
+        except Exception:  # noqa: BLE001
+            st = {}
+        if "landed_at" not in st:                         # a player that cannot say: released at lands_at, as before
+            while clock() < lands:
+                sleep(0.01)
+            return clock()
+        la = st.get("landed_at")
+        if isinstance(la, (int, float)) and not isinstance(la, bool):
+            _LINE["stall_landing_true_s"] = round(float(la) - lands, 3)
+            return max(clock(), float(la))
+        now_est = st.get("lands_at_now")
+        if isinstance(now_est, (int, float)) and not isinstance(now_est, bool):
+            est = max(lands, float(now_est))
+        if clock() >= cap:
+            _LINE["stall_landing_cap"] = "no landing seen by lands_at + %.1f s (last estimate %.3f)" % (STALL_LANDING_CAP_S, est)
+            return clock()
+        sleep(0.05)
+
+
+# THE FILM GOES TO THE PICTURES (builder S for foreman ff, 2026-11-29; his ruling: "Why wait for anchor ... let it pick from
+# the earliest possible frame near ... No needless gaps"). HOUSE_SPEAK_STALL_LAND=1 (default 0 = today; the player's half is
+# B1's HOUSE_STALL_LAND, POST /v1/stall {op: land, loop_frame, at, line} -> {lands_at, ...}): the stall is asked at once
+# when the hold is known and the plan says the player can land; the held piece keeps what is drawn (no re-cue, no redraw);
+# about 0.5 s before its pictures are due (the service's forecast hold_wait_s) house-speak posts land with the piece's own
+# start frame (/line/state start_frame, start_loop; frame 0 when it started with no anchor) at the moment its first
+# picture is shown, and releases her sound at the answered lands_at less (the pad + latency - the sheet lead), never
+# before its pictures are in hand; the status op's landed_at confirms (cap lands_at + 1.0 s). Logged stall_left_at_s,
+# stall_pause_s, stall_plain_wait_s. A player without the land op: the stall rules as before.
+STALL_LAND_POST_S = 0.56      # post land when the pictures are due within this (the fade is 0.5 s, one poll of margin)
+# (round 4, 11-29: both lands were posted at the release, "released before the forecast", +0.50 s each) the forecast is the
+# service's hold_due_s (erring early, counting the chunk on the card); the post adds the player's own fade lateness as
+# answered by the lands before (lands_at - at), kept here for the life of the process
+_LAND_LATE = {"s": 0.0}
+
+
+def _land_post_within_s() -> float:
+    return STALL_LAND_POST_S + _LAND_LATE["s"]
+
+
+def _land_forecast(prep) -> float | None:
+    """Seconds until this held piece's pictures are in hand: the service's early forecast, else its whole-chunk wait."""
+    for k in ("hold_due_s", "hold_wait_s"):
+        v = getattr(prep, k, None)
+        if v is not None:
+            return max(0.0, float(v))
+    return None
+
+
+def stall_land_on() -> bool:
+    return os.environ.get("HOUSE_SPEAK_STALL_LAND", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _speak_offset_s() -> float:
+    """From the release of her sound to her piece's first drawn picture (its t0): the pad + the sink's delay - the sheet lead."""
+    return LEAD_SILENCE_MS / 1000.0 + MOUTH_LATENCY_MS / 1000.0 - sheet_lead_s()
+
+
+def _land_post(prep, clock=time.time, why: str = "") -> None:
+    """Post the land for this held piece (once): she leaves the clip onto the piece's own start frame."""
+    st = getattr(prep, "_stall_land", None)
+    if not st or st.get("posted"):
+        return
+    now = clock()
+    fc = _land_forecast(prep)
+    due = now + (fc or 0.0) if not st.get("ready") else now
+    st.setdefault("due_at", due)                  # the forecast of the pictures (the loop keeps the last one it saw)
+    if not st.get("ready"):
+        st["due_at"] = due
+    at = max(now + 0.5, due + _speak_offset_s() - _LAND_LATE["s"])
+    frame = getattr(prep, "start_frame", None)
+    body = {"op": "land", "loop_frame": int(frame) if isinstance(frame, (int, float)) else 0, "at": round(at, 3),
+            "line": str(getattr(prep, "line", "") or "")}
+    try:
+        d = _stall_post(body) or {}
+    except Exception as e:  # noqa: BLE001
+        d = {"why": "%s: %s" % (type(e).__name__, str(e)[:80])}
+    la = d.get("lands_at") if isinstance(d, dict) else None
+    if isinstance(la, (int, float)) and not isinstance(la, bool) and not (isinstance(d, dict) and d.get("ok") is False):
+        late = min(0.5, max(0.0, float(la) - at))
+        _LAND_LATE["s"] = round(0.5 * _LAND_LATE["s"] + 0.5 * late, 3)     # the player's fade lateness, learned
+    if (isinstance(d, dict) and d.get("ok") is False) or not isinstance(la, (int, float)) or isinstance(la, bool):
+        # (B1's read, 11-29) A REFUSED LAND (she is on the air, heads-down, off her listening films, inside a spoken notice
+        # or thanks, or no answer): never wait for a clip to run out. A stall clip in flight is ended now (the player's own
+        # 0.5 s fade to the plate) and her sound follows THAT landing; with no clip in flight she is on her listening film
+        # and her sound goes when the pictures are in hand, as with no stall
+        _LINE["stall_land_refused"] = str((d or {}).get("why") or "no landing in the answer")[:120]
+        try:
+            s2 = _stall_post({"op": "status"}) or {}
+        except Exception:  # noqa: BLE001
+            s2 = {}
+        if isinstance(s2, dict) and s2.get("playing"):
+            try:
+                e = _stall_post({"op": "end", "why": "the land was refused: her pictures are due", "line": body["line"]}) or {}
+            except Exception:  # noqa: BLE001
+                e = {}
+            fe = e.get("lands_at") if isinstance(e, dict) else None
+            fade_end = float(fe) if isinstance(fe, (int, float)) and not isinstance(fe, bool) and fe > now else now + STALL_FADE_S
+            st.update(posted=True, posted_at=now, at=at, refused="end", fade_end=fade_end, lands_at=fade_end,
+                      frame=body["loop_frame"])
+            _LINE["stall_land_refused_end"] = {"ended_at": round(now, 3), "fade_end": round(fade_end, 3),
+                                               "playing": str(s2.get("playing"))}
+        else:
+            st.update(posted=True, posted_at=now, at=at, refused="free", lands_at=now, frame=body["loop_frame"])
+        print("drawn head: the land was refused (%s): %s" % (_LINE["stall_land_refused"], "the clip ended now"
+              if st["refused"] == "end" else "no clip in flight, released with the pictures"), file=sys.stderr, flush=True)
+        return
+    st.update(posted=True, posted_at=now, at=at, lands_at=float(la), frame=body["loop_frame"])
+    if isinstance(d, dict) and d.get("clip_played_s") is not None:
+        _LINE["stall_left_at_s"] = round(float(d["clip_played_s"]), 3)
+    _LINE["stall_land"] = {"loop_frame": body["loop_frame"], "at": round(at, 3), "lands_at": round(st["lands_at"], 3),
+                           "why": why}
+
+
+def _land_release(prep, t0: float, t_drawn: float | None, clock=time.time, sleep=time.sleep) -> None:
+    """After the land: her sound at the answered landing (less the speak offset), confirmed by the status's landed_at."""
+    st = getattr(prep, "_stall_land", None)
+    if not st:
+        return
+    _land_post(prep, clock, "released before the forecast")
+    if st.get("refused") == "end":
+        # her sound at the plate's real landing after the end (landed_at), at most 1.0 s past the fade's end
+        fade_end = float(st["fade_end"])
+        while clock() < fade_end - 0.3:
+            sleep(0.01)
+        cap = fade_end + 1.0
+        while True:
+            try:
+                s2 = _stall_post({"op": "status"}) or {}
+            except Exception:  # noqa: BLE001
+                s2 = {}
+            la = s2.get("landed_at") if isinstance(s2, dict) else None
+            if "landed_at" not in (s2 or {}):
+                while clock() < fade_end:
+                    sleep(0.01)
+                break
+            if isinstance(la, (int, float)) and not isinstance(la, bool) and la >= float(st["posted_at"]):
+                _LINE["stall_landing_true_s"] = round(float(la) - fade_end, 3)
+                while clock() < float(la):
+                    sleep(0.01)
+                break
+            if clock() >= cap:
+                _LINE["stall_landing_cap"] = "no landing seen by the fade's end + 1.0 s"
+                break
+            sleep(0.05)
+    if st.get("refused"):
+        now = clock()
+        _LINE["stall_pause_s"] = round(now - t0, 3)
+        _LINE["stall_plain_wait_s"] = round((t_drawn if t_drawn is not None else now) - t0, 3)
+        _land_costs(st, t_drawn)
+        return
+    asked = float(st["lands_at"])
+    lands = asked
+    # the player's own forecast of the landing (status lands_at_now; landed_at once she is there) moves the release
+    # BEFORE it; her sound is never released before the frame can be on the glass, and never held past the landing
+    first = True
+    while first or clock() < lands - _speak_offset_s():
+        if first or clock() >= lands - _speak_offset_s() - 0.3:
+            first = False
+            try:
+                s2 = _stall_post({"op": "status"}) or {}
+            except Exception:  # noqa: BLE001
+                s2 = {}
+            for k in ("landed_at", "lands_at_now"):
+                v = s2.get(k) if isinstance(s2, dict) else None
+                if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
+                    lands = min(float(v), asked + 1.0)
+                    break
+            if clock() < lands - _speak_offset_s():
+                sleep(0.05)
+        else:
+            sleep(0.01)
+    _LINE["stall_landing_true_s"] = round(lands - asked, 3)
+    now = clock()
+    _LINE["stall_pause_s"] = round(now - t0, 3)
+    _LINE["stall_plain_wait_s"] = round((t_drawn if t_drawn is not None else now) - t0, 3)
+    _land_costs(st, t_drawn)
+
+
+def _land_costs(st: dict, t_drawn: float | None) -> None:
+    """(round 4) on every stall: the forecast's error (the real pictures minus the forecast) and the cost of the stall."""
+    if t_drawn is not None and st.get("due_at") is not None:
+        _LINE["stall_forecast_err_s"] = round(float(t_drawn) - float(st["due_at"]), 3)
+    if _LINE.get("stall_pause_s") is not None and _LINE.get("stall_plain_wait_s") is not None:
+        _LINE["stall_cost_s"] = round(float(_LINE["stall_pause_s"]) - float(_LINE["stall_plain_wait_s"]), 3)
+
+
+def _ask_stall(prep, need_s: float, clock=time.time) -> float | None:
+    """(S4) Ask the player for a stall for this held piece, once. Returns the time her sound may be released at (or None:
+    no stall, released as before). Never raises."""
+    off_air = stall_off_air_on()
+    t_call = clock()
+    wait = None
+    if off_air:
+        wait = getattr(prep, "_stall_wait", None)
+        if wait is None:
+            wait = prep._stall_wait = {"first": t_call, "pick": None, "planned_at": None, "tries": 0, "next_try": 0.0}
+        if t_call < float(wait["next_try"]):
+            return None
+        if wait["pick"] is None or t_call - float(wait["planned_at"] or 0.0) > STALL_PLAN_TTL_S:
+            try:
+                plan = _stall_post({"op": "plan", "need_s": round(need_s, 3)}) or {}
+            except Exception:  # noqa: BLE001
+                plan = {}
+            wait["pick"], wait["lands_in_s"] = _plan_pick(plan)
+            wait["planned_at"] = t_call
+            if isinstance(plan, dict) and plan.get("land"):
+                wait["land_ok"] = True                    # (the land op) the player can leave the clip for the pictures
+            if wait["pick"]:
+                _LINE["stall_planned"] = wait["pick"]
+    else:
+        prep._stall_asked = True
+    _LINE["stall_need_s"] = round(need_s, 3)
+    recue = getattr(prep, "recue", None)
+    land = bool(stall_land_on() and off_air and wait and wait.get("land_ok"))
+    if land:
+        recue = lambda body: {}                       # noqa: E731 - the land road moves nothing in the drawing
+        pin = {"recuable": True}
+    else:
+        try:
+            pin = recue({"pin": True, **_redraw_kw()}) if callable(recue) else {}
+        except Exception:  # noqa: BLE001
+            pin = {}
+    if not (isinstance(pin, dict) and pin.get("recuable")):
+        _LINE["stall_skipped"] = str((pin or {}).get("why") or "the drawing's start cannot move")[:120]
+        print("drawn head: held %.1f s, no stall asked (%s)" % (need_s, _LINE["stall_skipped"]), file=sys.stderr, flush=True)
+        return None
+    if land and wait.get("pick"):
+        _LINE["stall_plain_wait_s"] = round(float(need_s), 3)
+        _program("P1", "the stall alone with the land op: she leaves it for the pictures, the pause stays the wait "
+                       "(%.1f s)" % need_s)
+    elif off_air and wait and wait.get("pick") and wait.get("lands_in_s") is not None:
+        # (round 3) THE TOTAL PAUSE WITH THE PROGRAM against THE PLAIN WAIT: the redraw exists only because of the stall, so
+        # the pause with P1 is the clip (lands_in_s) or the redraw ((N + 2) chunks at the drawing's chunk time), whichever is
+        # longer; the plain wait is the hold with no stall and no redraw
+        redraw = bool(isinstance(pin, dict) and pin.get("redraw"))
+        n, per = int(getattr(prep, "hold_n", 0) or 0), float(getattr(prep, "hold_per_s", 0.0) or 0.0)
+        redraw_s = (n + 2) * per if (redraw and n and per) else 0.0
+        total = max(float(wait["lands_in_s"]), redraw_s)
+        plain = float(need_s)
+        _LINE["stall_total_pred_s"], _LINE["stall_plain_wait_s"] = round(total, 3), round(plain, 3)
+        _LINE["stall_need_compared"] = {"plain_wait_s": round(plain, 3), "total_pred_s": round(total, 3),
+                                        "lands_in_s": round(float(wait["lands_in_s"]), 3), "redraw_s": round(redraw_s, 3)}
+        if total > plain + stall_overrun_s():
+            recue({"unpin": True})
+            prep._stall_asked = True
+            _LINE["stall_skipped"] = ("the pause with the stall (%.1f s%s) is longer than the plain wait (%.1f s) by more "
+                                      "than %.1f s" % (total, ", the redraw" if redraw_s >= float(wait["lands_in_s"]) and
+                                                       redraw_s else "", plain, stall_overrun_s()))
+            print("drawn head: %s: a plain pause" % _LINE["stall_skipped"], file=sys.stderr, flush=True)
+            _program("P0", "a plain pause: " + _LINE["stall_skipped"])
+            return None
+        _program("P1", "the stall alone: a %.1f s pause against the plain wait %.1f s + %.1f%s" % (
+            total, plain, stall_overrun_s(),
+            "" if need_s >= notice_min_s() or not stored_notice_on() else "; a spoken notice only from %.1f s"
+            % notice_min_s()))
+    if off_air:
+        prep._stall_asked = True          # asked now: a refusal for her voice on the air undoes it below
+    line_name = str(getattr(prep, "line", "") or "")
+    body = ({"op": "play", "pick": wait["pick"], "line": line_name} if (wait and wait.get("pick"))
+            else {"need_s": round(need_s, 3), "line": line_name})
+    try:
+        d = _stall_post(body) or {}
+    except Exception as e:  # noqa: BLE001 - the player's trouble never touches her voice
+        d = {}
+        _LINE["stall_failed"] = "%s: %s" % (type(e).__name__, str(e)[:80])
+    if (off_air and wait and wait.get("pick") and isinstance(d, dict) and not d.get("played")
+            and "no stall is reserved" in str(d.get("why") or "").lower() and not wait.get("replanned")):
+        # (candidate B's stall case, r63134-2-p2: the player dropped the reservation when it refused the play before)
+        # planned again ONCE and played at once
+        wait["replanned"] = True
+        try:
+            plan = _stall_post({"op": "plan", "need_s": round(need_s, 3)}) or {}
+        except Exception:  # noqa: BLE001
+            plan = {}
+        pick = _plan_pick(plan)[0]
+        _LINE["stall_replanned"] = pick
+        if pick:
+            wait["pick"], wait["planned_at"] = pick, t_call
+            try:
+                d = _stall_post({"op": "play", "pick": pick, "line": line_name}) or {}
+            except Exception as e:  # noqa: BLE001
+                d = {}
+                _LINE["stall_failed"] = "%s: %s" % (type(e).__name__, str(e)[:80])
+    if off_air and _refused_on_air(d):
+        recue({"unpin": True})
+        prep._stall_asked = False         # asked again at the next poll, while this piece is still held
+        wait["tries"] += 1
+        wait["next_try"] = t_call + STALL_RETRY_S
+        _LINE["stall_off_air_tries"] = wait["tries"]
+        return None
+    if off_air and wait["tries"]:
+        _LINE["stall_off_air_waited_s"] = round(t_call - float(wait["first"]), 3)
+    _LINE["stall_played"] = d.get("played") if isinstance(d, dict) else None
+    if isinstance(d, dict) and d.get("why"):
+        _LINE["stall_why"] = str(d.get("why"))[:120]
+    lands = d.get("lands_at") if isinstance(d, dict) else None
+    plate = _plate_clock()
+    if not isinstance(lands, (int, float)) or isinstance(lands, bool) or lands <= 0:
+        recue({"unpin": True})
+        return None
+    lands = float(lands)
+    if land:
+        # (the land op) no floor, no re-cue: her sound waits for the piece's pictures and the land posted for them
+        prep._stall_land = {"posted": False, "played_at": t_call, "clip_lands": lands}
+        _LINE["stall_lands_at"] = round(lands, 3)
+        print("drawn head: held %.1f s; stall %s, she leaves it for the pictures" % (need_s, _LINE.get("stall_played")),
+              file=sys.stderr, flush=True)
+        return None
+    floor = min(lands, t_call + float(need_s) + STALL_CEIL_EXTRA_S)
+    if stall_follow_landing_on():
+        floor = lands                                 # (follow landing) released at her real landing, from lands_at on
+        prep._stall_lands = lands
+    _LINE["stall_lands_at"], _LINE["stall_floor"] = round(lands, 3), round(floor, 3)
+    if plate is not None:
+        if isinstance(d.get("key"), str) and d.get("key"):
+            plate["key"] = d["key"]                          # the plate's own film, when the player names it
+        plate.update(frame=0, at=round(lands, 3))
+        exp = lands + LEAD_SILENCE_MS / 1000.0 + MOUTH_LATENCY_MS / 1000.0 - sheet_lead_s()
+        r = recue({"loop_clock": plate, "expected_t0": round(exp, 4), **_redraw_kw()})
+        _note_redraw(prep, r)
+        _LINE["stall_recued"] = bool((r or {}).get("recued"))
+        if not _LINE["stall_recued"]:
+            _LINE["stall_recue_why"] = str((r or {}).get("why") or "no answer")[:120]
+    else:
+        recue({"unpin": True})
+        _LINE["stall_recued"] = False
+        _LINE["stall_recue_why"] = "the player names no loop clock"
+    print("drawn head: held %.1f s; stall %s, back on her plate at %.3f (released from %.3f)"
+          % (need_s, _LINE.get("stall_played"), lands, floor), file=sys.stderr, flush=True)
+    return floor
+
+
+# HER STORED NOTICE AROUND THE STALL (builder S for foreman ff, 2026-11-29; share DESIGN-20261129-stored-lines.md; his words
+# after he passed the stall films: "Can the out of compute give notice to get one last 'hang on for me' in there before stall
+# clip?", "then when back okay thanks ... right back to it", "just 'okay thanks' from her"). HOUSE_SPEAK_STORED_NOTICE=1
+# (default off = the S4 stall above, exactly): for a held piece with nothing drawn whose forecast wait is
+# HOUSE_SPEAK_NOTICE_MIN_S (3.0) or more, with valid stored lines (scripts/flashhead-stored-lines.py) and announced lines on:
+#   plan the stall (player /v1/stall op plan; no pick = the S4 path) -> re-cue the held piece to where her plate loop will be
+#   when the BACK line ends (the card goes on drawing it at once, never held idle) -> op plate (she fades to frame 0) -> the
+#   NOTICE line -> op play (the planned clip) -> at its landing the BACK line -> her held piece is released.
+# A stored line is played with NO card use: announced to the player as stored:<library>/<id> (the slot shows its pictures from
+# disk), its stored sheet posted (one road, no sound rows), its wav played, and her TTS gate written with its words so her
+# own ear knows them ("hang on" is a stop word only when it is not hers). If op play is refused after the notice was said, the
+# BACK line follows a plain wait (logged notice_without_stall). He speaks: the existing rules win (the bridge ends the stall,
+# a SIGTERM cuts this process as any line).
+STORED_PAD_S = 0.35            # the announce and the sheet reach the player before her first sound (ANNOUNCED_MIN_PAD_S)
+STALL_FADE_S = 0.5             # the player's fade into a stall and onto the plate
+STORED_GAP_S = 0.2             # her stored line's sheet off the air before the stall is played (the stall refuses on air)
+
+
+def stored_notice_on() -> bool:
+    return os.environ.get("HOUSE_SPEAK_STORED_NOTICE", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def notice_min_s() -> float:
+    """(6.0 since round 2 of candidate B: a spoken notice is for a real wait, not for the usual 3-4.5 s hold before the
+    second piece of every long answer)"""
+    try:
+        return max(0.0, float(os.environ.get("HOUSE_SPEAK_NOTICE_MIN_S", "6.0") or 6.0))
+    except (TypeError, ValueError):
+        return 6.0
+
+
+def p3_min_s() -> float:
+    """(the spoken films) the shortest wait a notice + stall + thanks sequence is planned for (round 2 measured 9.5 s)."""
+    try:
+        return max(0.0, float(os.environ.get("HOUSE_SPEAK_STALL_P3_MIN_S", "8.5") or 8.5))
+    except (TypeError, ValueError):
+        return 8.5
+
+
+def _program(name: str, why: str) -> None:
+    _LINE["stall_program"], _LINE["stall_program_why"] = name, why[:200]
+
+
+_STORED_MOD: dict = {}
+
+
+def _stored_tool():
+    """scripts/flashhead-stored-lines.py as a module (its validity rules are the one place they live)."""
+    if "m" not in _STORED_MOD:
+        import importlib.util  # noqa: PLC0415
+        try:            # absent-ok (config/crissa-packages.json dynamic): the crissa-flashhead package ships the tool
+            sp = importlib.util.spec_from_file_location("flashhead_stored_lines", Path(__file__).resolve().parent
+                                                        / "flashhead-stored-lines.py")
+            m = importlib.util.module_from_spec(sp)
+            sp.loader.exec_module(m)
+        except Exception as e:  # noqa: BLE001 - no tool here: _stored_pair says so and the stall plays alone
+            raise RuntimeError("no stored-lines tool beside house-speak (%s)" % type(e).__name__) from e
+        _STORED_MOD["m"] = m
+    return _STORED_MOD["m"]
+
+
+def _stored_pair():
+    """(notice record, back record) valid now, or (None, why)."""
+    try:
+        tool = _stored_tool()
+        home = _crissa_home()
+        got = tool.valid_lines(home)
+        if not got.get("notice") or not got.get("back"):
+            return None, "no valid stored %s line" % ("notice" if not got.get("notice") else "back")
+        return (tool.pick_line(got["notice"], "notice", home), tool.pick_line(got["back"], "back", home)), ""
+    except Exception as e:  # noqa: BLE001 - no stored lines: the stall alone
+        return None, "%s: %s" % (type(e).__name__, str(e)[:80])
+
+
+def _stored_gate(text: str, air_at: float, air_until: float | None, on: bool) -> None:
+    """Her TTS gate for a stored line: its own words, on the air from air_at (the ear's self_echo reads them)."""
+    try:
+        lib = Path(__file__).resolve().parent.parent / "lib"
+        if str(lib) not in sys.path:
+            sys.path.insert(0, str(lib))
+        from audio_sink import mark_tts_gate  # noqa: PLC0415
+        mark_tts_gate(speaking=on, last_reply=text[:MOUTH_TEXT_CAP], extra_sec=0.4 if on else 0.0, who=_AIR_WHO,
+                      air_at=air_at, air_until=air_until, air_firm=not on)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _stored_sheet_post(items: list) -> None:
+    for item in items:
+        try:
+            req = urllib.request.Request(MOUTH_URL, data=json.dumps(item).encode(),
+                                         headers={"Content-Type": "application/json"}, method="POST")
+            urllib.request.urlopen(req, timeout=0.5).close()
+        except Exception:  # noqa: BLE001
+            _LINE["stored_sheet_failed"] = int(_LINE.get("stored_sheet_failed") or 0) + 1
+
+
+def _stored_audio(wav: str) -> None:
+    """Play a stored line's wav on this line's sink (blocks for its length)."""
+    sink = _PIECE_TEXT.get("sink") or os.environ.get("VOICE_SINK") or ""
+    argv = ["paplay"] + (["--device=%s" % sink] if sink else []) + [str(wav)]
+    subprocess.run(argv, capture_output=True, timeout=60, env=dict(os.environ, **({"PULSE_SINK": sink} if sink else {})))
+
+
+def _play_stored(rec: dict, clock=time.time, sleep=time.sleep) -> float:
+    """One stored line on the air: announced (the slot's pictures from disk), its sheet, its sound, her gate. Returns when
+    it has been heard (the time)."""
+    air = clock() + STORED_PAD_S + MOUTH_LATENCY_MS / 1000.0
+    t0 = air - sheet_lead_s()
+    snd = float(rec.get("sound_s") or 0.0)
+    ok = _announce(rec["name"], "scheduled", t0, end=t0 + snd)
+    if not ok:
+        _LINE.setdefault("stored_announce_failed", []).append(rec["name"])
+    try:
+        items = json.loads(Path(rec["sheet"]).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        items = []
+    out = []
+    for i in items if isinstance(items, list) else []:
+        j = {k: v for k, v in i.items() if k != "pts0_rel"}
+        j["pts0"] = round(t0 + float(i.get("pts0_rel") or 0.0), 4)
+        out.append(j)
+    _stored_sheet_post(out)
+    _stored_gate(rec["text"], air, air + snd, True)
+    while clock() < air - MOUTH_LATENCY_MS / 1000.0:
+        sleep(0.01)
+    _stored_audio(rec["wav"])
+    end = clock()
+    _stored_gate(rec["text"], air, max(end, air + snd), False)
+    _LINE.setdefault("stored_said", []).append({"line": rec["name"], "air_at": round(air, 3)})
+    print("stored notice: said %s at %.3f" % (rec["name"], air), file=sys.stderr, flush=True)
+    return max(end, air + snd)
+
+
+def _stored_pair_only(prep, notice: dict, back: dict, need_s: float, plate: dict, recue, clock=time.time,
+                      sleep=time.sleep) -> float:
+    """P2: "Hang on for me." on her plate, no clip, and "Okay, thanks." timed to END at the release (the wait itself)."""
+    prep._stall_asked = True
+    t_call = clock()
+    _LINE["stall_need_s"] = round(need_s, 3)
+    lat = MOUTH_LATENCY_MS / 1000.0
+    release = t_call + float(need_s)
+    try:
+        pl = _stall_post({"op": "plate"}) or {}
+    except Exception:  # noqa: BLE001
+        pl = {}
+    plate_at = pl.get("lands_at") if isinstance(pl, dict) else None
+    plate_at = float(plate_at) if isinstance(plate_at, (int, float)) and not isinstance(plate_at, bool) else t_call + STALL_FADE_S
+    exp = release + LEAD_SILENCE_MS / 1000.0 + lat - sheet_lead_s()
+    r = {} if stall_land_on() else recue({"loop_clock": dict(plate, frame=0, at=round(plate_at, 3)),
+                                          "expected_t0": round(exp, 4), **_redraw_kw()})
+    _note_redraw(prep, r)
+    _LINE["stored_recued"] = bool((r or {}).get("recued"))
+    while clock() < plate_at:
+        sleep(0.01)
+    heard = _play_stored(notice, clock, sleep)
+    back_at = max(heard + STORED_GAP_S, release - (STORED_PAD_S + lat + float(back.get("sound_s") or 0.0)))
+    while clock() < back_at:
+        sleep(0.01)
+    _play_stored(back, clock, sleep)                  # never the words without their close
+    _LINE["stored_sequence_s"] = round(clock() - t_call, 3)
+    print("stored notice: P2 (no clip) said both lines; the held piece is released", file=sys.stderr, flush=True)
+    if stall_land_on():
+        prep._stall_land = {"posted": False}          # (the land op) she lands on the piece's own frame
+    return clock()
+
+
+def _stored_sequence(prep, need_s: float, clock=time.time, sleep=time.sleep) -> float | None:
+    """notice -> stall -> back for this held piece; the time her piece may be released, or None (the S4 path goes on)."""
+    if not announced_on():
+        _LINE["stored_skipped"] = "announced lines are off (the slot opens a stored line from its announcement)"
+        return None
+    pair, why = _stored_pair()
+    if pair is None:
+        _LINE["stored_skipped"] = why
+        return None
+    notice, back = pair
+    plate = _plate_clock()
+    if plate is None:
+        _LINE["stored_skipped"] = "the player names no loop clock"
+        return None
+    recue = getattr(prep, "recue", None)
+    pin = recue({"pin": True, **_redraw_kw()}) if callable(recue) else {}
+    if not (isinstance(pin, dict) and pin.get("recuable")):
+        _LINE["stored_skipped"] = str((pin or {}).get("why") or "the drawing's start cannot move")[:120]
+        return None
+    try:
+        plan = _stall_post({"op": "plan", "need_s": round(need_s, 3)}) or {}
+    except Exception as e:  # noqa: BLE001
+        plan = {"why": "%s: %s" % (type(e).__name__, str(e)[:80])}
+    pick, lands_in = _plan_pick(plan)
+    try:
+        frames, fps = int(plan.get("frames") or 0), float(plan.get("fps") or 24.0)
+    except (TypeError, ValueError, AttributeError):
+        frames, fps = 0, 24.0
+    lat = MOUTH_LATENCY_MS / 1000.0
+    # THE PROGRAM (candidate B's round 2: notice + stall + thanks ran 9.52 s for waits of 3.4 and 4.5 s): the LONGEST program
+    # that ends within the wait + HOUSE_SPEAK_STALL_OVERRUN_S. P3 = notice + stall + thanks (its real length: the plate's fade,
+    # the two lines' own sound, the stall's lands_in_s, the pads; 9.49 s by this arithmetic for round 2's lines against
+    # 9.52 s measured); P2 = notice + thanks with no clip (her thanks ends at the release; only from HOUSE_SPEAK_NOTICE_MIN_S);
+    # else the S4 road decides P1 (the stall alone) or P0 (a plain pause).
+    n_s, b_s = float(notice.get("sound_s") or 0.0), float(back.get("sound_s") or 0.0)
+    clip_s = float(lands_in) if lands_in is not None else (STALL_FADE_S + frames / fps if frames else None)
+    budget = float(need_s) + p3_overrun_s()
+    p3_s = (STALL_FADE_S + 2 * (STORED_PAD_S + lat) + n_s + b_s + STORED_GAP_S + clip_s) if (pick and clip_s) else None
+    if p3_s is not None and p3_s <= budget:
+        _program("P3", "notice + stall + thanks: %.1f s within the wait %.1f s + %.1f" % (p3_s, need_s, p3_overrun_s()))
+    elif need_s >= notice_min_s():
+        _program("P2", "notice + thanks, no clip: %s; the wait %.1f s is %.1f s or more"
+                 % ("P3 is %.1f s, over the wait + %.1f" % (p3_s, p3_overrun_s()) if p3_s else "no stall planned",
+                    need_s, notice_min_s()))
+        return _stored_pair_only(prep, notice, back, need_s, plate, recue, clock, sleep)
+    else:
+        _LINE["stored_plan_refused" if not pick else "stored_program_skipped"] = str(
+            (plan or {}).get("why") or "no pick" if not pick else "P3 is %.1f s, over the wait %.1f s + %.1f"
+            % (p3_s or 0.0, need_s, p3_overrun_s()))[:120]
+        recue({"unpin": True})
+        return None                                   # the S4 path: P1 (the stall alone) or P0 (a plain pause)
+    prep._stall_asked = True
+    t_call = clock()
+    _LINE["stall_need_s"] = round(need_s, 3)
+    # (this process's own times: a stored line starts STORED_PAD_S after it is asked and returns when its sound is written;
+    # the sink's latency counts once, in the held piece's own air time)
+    notice_end = t_call + STALL_FADE_S + STORED_PAD_S + float(notice.get("sound_s") or 0.0)
+    pred_lands = notice_end + STORED_GAP_S + STALL_FADE_S + frames / fps
+    back_end = pred_lands + STORED_PAD_S + float(back.get("sound_s") or 0.0)
+    exp = back_end + LEAD_SILENCE_MS / 1000.0 + lat - sheet_lead_s()
+    # the held piece's start, fixed NOW so the card goes on drawing it: her plate loop from frame 0 at the stall's landing
+    r = {} if stall_land_on() else recue({"loop_clock": dict(plate, frame=0, at=round(pred_lands, 3)),
+                                          "expected_t0": round(exp, 4), **_redraw_kw()})
+    _note_redraw(prep, r)
+    _LINE["stored_recued"] = bool((r or {}).get("recued"))
+    _LINE["stored_plan"] = {"pick": pick, "frames": frames, "lands_pred": round(pred_lands, 3), "expected_t0": round(exp, 3)}
+    print("stored notice: plan %s (%d frames), the held piece re-cued to %.3f (recued=%s)"
+          % (pick, frames, exp, _LINE["stored_recued"]), file=sys.stderr, flush=True)
+    try:
+        pl = _stall_post({"op": "plate"}) or {}
+    except Exception:  # noqa: BLE001
+        pl = {}
+    plate_at = pl.get("lands_at") if isinstance(pl, dict) else None
+    plate_at = float(plate_at) if isinstance(plate_at, (int, float)) and not isinstance(plate_at, bool) else t_call + STALL_FADE_S
+    while clock() < plate_at:
+        sleep(0.01)
+    heard = _play_stored(notice, clock, sleep)
+    while clock() < heard + STORED_GAP_S:
+        sleep(0.01)
+    try:
+        pr = _stall_post({"op": "play", "pick": pick, "line": str(getattr(prep, "line", "") or "")}) or {}
+    except Exception as e:  # noqa: BLE001
+        pr = {"why": "%s: %s" % (type(e).__name__, str(e)[:80])}
+    lands = pr.get("lands_at") if isinstance(pr, dict) and pr.get("played") else None
+    ceiling = t_call + max(need_s, pred_lands - t_call) + STALL_CEIL_EXTRA_S
+    if isinstance(lands, (int, float)) and not isinstance(lands, bool):
+        _LINE["stall_played"], _LINE["stall_lands_at"] = pr.get("played"), round(float(lands), 3)
+        _LINE["stall_lands_vs_plan_s"] = round(float(lands) - pred_lands, 3)    # the reply against our plan, not a landing
+        print("stored notice: stall %s, lands %.3f (planned %.3f)" % (pr.get("played"), float(lands), pred_lands),
+              file=sys.stderr, flush=True)
+        lands = float(lands) if stall_follow_landing_on() else min(float(lands), ceiling)
+        lands = _await_landing(lands, clock, sleep)   # (follow landing) "Okay, thanks." when she is really back
+    else:
+        _LINE["notice_without_stall"] = str((pr or {}).get("why") or "not played")[:120]
+        print("stored notice: notice_without_stall (%s)" % _LINE["notice_without_stall"], file=sys.stderr, flush=True)
+        lands = min(pred_lands, ceiling)              # a plain wait on her loop, then the back line
+    while clock() < lands:
+        sleep(0.01)
+    _play_stored(back, clock, sleep)
+    print("stored notice: back said; the held piece is released", file=sys.stderr, flush=True)
+    _LINE["stored_sequence_s"] = round(clock() - t_call, 3)
+    if stall_land_on():
+        prep._stall_land = {"posted": False}          # (the land op) she lands on the piece's own frame
+    return clock()
+
+
+# HER SPOKEN STALL FILMS (builder S for foreman ff, 2026-11-29; his ruling: her scripted lines "Hang on for me.", "Okay,
+# thanks." and the work warning are RENDERED FILMS of her with their own sound, bought from Imagine, not lines drawn by the
+# drawn head). HOUSE_SPEAK_STALL_SOUND=1 (default 0 = today; the player's half is HOUSE_STALL_SPOKEN): where a stall would be
+# asked for a held piece, house-speak PLANS a sequence (["notice", "stall", "thanks"] when the wait is HOUSE_SPEAK_NOTICE_MIN_S
+# or more, else ["stall"]); when the plan says the player has spoken clips, it PLAYS the sequence and gets back items
+# [{key, role, starts_at, frames, sound, sound_s, text}] and lands_at. Each item's wav plays on HER voice sink at its starts_at
+# (its first moving frame), levelled by the same yardstick as her voice (lib/loudness to PLAY_TARGET_DB: never louder than her
+# line), with her own-words gate written (the row's text, air_at, air_until: "hang on" is hers, never his stop word); NO
+# mouth sheet is posted (a sheet would make the player read her as on the air and end the film). The held piece is re-cued
+# to her plate at lands_at (with the redraw when its first chunk is drawn) and released at lands_at. A cut-in (SIGTERM) stops
+# the wav at once and posts {op: end}. Logged stall_sound_played [{key, role, start_err_ms}]. When the stored drawn lines are
+# also on, the spoken films win (logged stall_sound_wins). If the plan says no spoken clips: today's road.
+# IN STEP WITH THE PICTURE: starts_at is the player's clock for the film's first moving frame on the glass; a wav written at
+# t is heard at t + MOUTH_LATENCY_MS (the sink's delay, the same figure her voice's air time uses), so it is written at
+# starts_at - MOUTH_LATENCY_MS - HOUSE_SPEAK_STALL_SOUND_LEAD_MS (his ear's dial, + = earlier, 0 by default). The log carries
+# start_err_ms = (written + MOUTH_LATENCY_MS) - (starts_at - lead): this side's scheduling error; the device's real delay is
+# not measured here (MOUTH_LATENCY_MS is the kit's estimate), so his ear sets the dial.
+_SPOKEN: dict = {"proc": None, "on": False}
+
+
+def stall_sound_on() -> bool:
+    return os.environ.get("HOUSE_SPEAK_STALL_SOUND", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def stall_sound_lead_s() -> float:
+    try:
+        return float(os.environ.get("HOUSE_SPEAK_STALL_SOUND_LEAD_MS", "0") or 0) / 1000.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _wav_pcm(path) -> tuple:
+    import wave  # noqa: PLC0415
+    with wave.open(str(path), "rb") as w:
+        if w.getsampwidth() != 2 or w.getnchannels() != 1:
+            raise ValueError("not 16-bit mono")
+        return w.readframes(w.getnframes()), w.getframerate()
+
+
+def _stall_sound_level(pcm: bytes, sr: int) -> bytes:
+    """The clip's sound at her voice's level (lib/loudness's line measure to PLAY_TARGET_DB): never louder than her line."""
+    try:
+        lib = Path(__file__).resolve().parent.parent / "lib"
+        if str(lib) not in sys.path:
+            sys.path.insert(0, str(lib))
+        import loudness as L  # noqa: PLC0415
+        g = L.line_gain(pcm, sr, PLAY_TARGET_DB)
+        if g is None:
+            return pcm
+        g = min(max(float(g), L.MIN_GAIN), L.MAX_GAIN)
+        return boost_play_pcm(pcm, sr, gain=g)[0]
+    except Exception:  # noqa: BLE001 - unmeasured: as recorded
+        return pcm
+
+
+def _stall_sound_play(pcm: bytes, sr: int, sink: str) -> None:
+    """Her clip's sound on her voice sink, blocking for its length (a cut-in's SIGTERM kills it through _SPOKEN)."""
+    argv = ["paplay", "--raw", "--rate=%d" % sr, "--channels=1", "--format=s16le"] + (["--device=%s" % sink] if sink else [])
+    env = dict(os.environ, **({"PULSE_SINK": sink} if sink else {}))
+    p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
+    _SPOKEN["proc"] = p
+    try:
+        p.communicate(pcm, timeout=60)
+    finally:
+        _SPOKEN["proc"] = None
+
+
+def _spoken_cut(why: str = "cut") -> None:
+    """A cut-in while a spoken stall plays: its sound stops now and the player is told {op: end}. Never raises."""
+    if not _SPOKEN.get("on"):
+        return
+    p = _SPOKEN.get("proc")
+    try:
+        if p is not None:
+            p.kill()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        _stall_post({"op": "end", "why": why})
+    except Exception:  # noqa: BLE001
+        pass
+    _SPOKEN["on"] = False
+
+
+def _sound_path(item: dict):
+    snd = str(item.get("sound") or "")
+    if not snd:
+        return None
+    p = Path(snd)
+    if p.is_absolute():
+        return p
+    try:                                   # relative: beside her library's films (the drawn head's library)
+        lib = json.loads((_crissa_home() / "flashhead" / "service.json").read_text(encoding="utf-8")).get("library")
+        return Path(lib) / snd if lib else p
+    except (OSError, ValueError):
+        return p
+
+
+def _spoken_stall(prep, need_s: float, clock=time.time, sleep=time.sleep):
+    """The spoken sequence for this held piece. Returns her release time (lands_at), or None (asked again later while
+    prep._spoken_wait is not done; today's road when it is)."""
+    if stored_notice_on():
+        _LINE["stall_sound_wins"] = "the spoken films win over the stored drawn lines"
+    st = getattr(prep, "_spoken_wait", None)
+    t_call = clock()
+    if st is not None and (st.get("done") or t_call < float(st.get("next_try", 0.0))):
+        return None
+    if need_s + p3_overrun_s() >= p3_min_s():
+        seq = ["notice", "stall", "thanks"]           # P3
+    elif need_s >= notice_min_s():
+        seq = ["notice", "thanks"]                    # P2: no clip
+    else:
+        seq = ["stall"]                               # P1
+    recue = getattr(prep, "recue", None)
+    if not callable(recue):
+        prep._spoken_wait = {"done": True}
+        return None
+    pin = recue({"pin": True, **_redraw_kw()}) or {}
+    if not pin.get("recuable"):
+        prep._spoken_wait = {"done": True}
+        return None                                   # today's road logs why (its start is fixed)
+    if st is None or not st.get("pick") or t_call - float(st.get("planned_at") or 0.0) > STALL_PLAN_TTL_S:
+        try:
+            plan = _stall_post({"op": "plan", "need_s": round(need_s, 3), "sequence": seq}) or {}
+        except Exception:  # noqa: BLE001
+            plan = {}
+        spoken = bool(plan.get("spoken")) or any(isinstance(i, dict) and i.get("sound") for i in (plan.get("items") or []))
+        if not plan.get("pick") or not spoken:
+            recue({"unpin": True})
+            prep._spoken_wait = {"done": True}
+            _LINE["stall_sound_skipped"] = str(plan.get("why") or "the player has no spoken clips")[:120]
+            return None                               # no spoken clips: the stored lines or the plain stall, as today
+        total = plan.get("lands_in_s")
+        if not isinstance(total, (int, float)) or isinstance(total, bool):
+            fr = sum(int(i.get("frames") or 0) for i in (plan.get("items") or []) if isinstance(i, dict))
+            total = (STALL_FADE_S + fr / 24.0) if fr else None
+        if total is not None and float(total) > need_s + (p3_overrun_s() if len(seq) == 3 else stall_overrun_s()) and seq != ["notice", "thanks"]:
+            recue({"unpin": True})
+            prep._spoken_wait = {"done": True}
+            _program("P0", "a plain pause: the %s films (%.1f s) are longer than the wait (%.1f s) by more than %.1f s"
+                     % ("+".join(seq), float(total), need_s, p3_overrun_s() if len(seq) == 3 else stall_overrun_s()))
+            _LINE["stall_skipped"] = _LINE["stall_program_why"]
+            prep._stall_asked = True
+            return None
+        _program({3: "P3", 2: "P2"}.get(len(seq), "P1"), "the spoken films %s for a %.1f s wait" % ("+".join(seq), need_s))
+        st = prep._spoken_wait = {"pick": plan.get("pick"), "planned_at": t_call,
+                                  "sequence": list(plan.get("sequence") or seq), "tries": (st or {}).get("tries", 0),
+                                  "replanned": (st or {}).get("replanned", False)}
+        _LINE["stall_sound_planned"] = {"pick": st["pick"], "sequence": st["sequence"]}
+    line_name = str(getattr(prep, "line", "") or "")
+    try:
+        d = _stall_post({"op": "play", "pick": st["pick"], "sequence": st["sequence"], "line": line_name}) or {}
+    except Exception as e:  # noqa: BLE001
+        d = {"why": "%s: %s" % (type(e).__name__, str(e)[:80])}
+    if not d.get("played") and "no stall is reserved" in str(d.get("why") or "").lower() and not st.get("replanned"):
+        st["replanned"], st["pick"] = True, None      # planned again once, at the next poll
+        recue({"unpin": True})
+        return None
+    if not d.get("played") and _refused_on_air(d):
+        recue({"unpin": True})
+        st["tries"] += 1
+        st["next_try"] = t_call + STALL_RETRY_S
+        _LINE["stall_off_air_tries"] = st["tries"]
+        return None
+    lands = d.get("lands_at")
+    if not d.get("played") or not isinstance(lands, (int, float)) or isinstance(lands, bool):
+        recue({"unpin": True})
+        st["done"] = True
+        _LINE["stall_sound_skipped"] = str(d.get("why") or "not played")[:120]
+        return None
+    st["done"] = True
+    prep._stall_asked = True
+    lands = float(lands)
+    _LINE["stall_played"], _LINE["stall_lands_at"] = d.get("played"), round(lands, 3)
+    plate = _plate_clock()
+    if plate is not None:
+        exp = lands + LEAD_SILENCE_MS / 1000.0 + MOUTH_LATENCY_MS / 1000.0 - sheet_lead_s()
+        r = {} if stall_land_on() else recue({"loop_clock": dict(plate, frame=0, at=round(lands, 3)),
+                                              "expected_t0": round(exp, 4), **_redraw_kw()})
+        _note_redraw(prep, r)
+        _LINE["stall_recued"] = bool((r or {}).get("recued"))
+    else:
+        recue({"unpin": True})
+    _SPOKEN["on"] = True
+    played = []
+    sink = _PIECE_TEXT.get("sink") or os.environ.get("VOICE_SINK") or ""
+    lat, lead = MOUTH_LATENCY_MS / 1000.0, stall_sound_lead_s()
+    try:
+        for it in d.get("items") or []:
+            if not isinstance(it, dict) or not it.get("sound") or not _SPOKEN.get("on"):
+                continue
+            try:
+                pcm, sr = _wav_pcm(_sound_path(it))
+            except Exception as e:  # noqa: BLE001 - a missing sound: the film plays silent
+                played.append({"key": it.get("key"), "role": it.get("role"), "error": type(e).__name__})
+                continue
+            pcm = _stall_sound_level(pcm, sr)
+            at = float(it.get("starts_at") or clock())
+            write_at = at - lat - lead
+            while clock() < write_at:
+                sleep(0.005)
+            began = clock()
+            snd_s = float(it.get("sound_s") or len(pcm) / 2.0 / sr)
+            text = str(it.get("text") or "")
+            if text:
+                _stored_gate(text, began + lat, began + lat + snd_s, True)      # her own words, on the air
+            _stall_sound_play(pcm, sr, sink)
+            if text:
+                _stored_gate(text, began + lat, max(clock(), began + lat + snd_s), False)
+            played.append({"key": it.get("key"), "role": it.get("role"),
+                           "start_err_ms": round((began + lat - (at - lead)) * 1000.0, 1)})
+    finally:
+        _SPOKEN["on"] = False
+    _LINE["stall_sound_played"] = played
+    print("stall sound: %s played, back on her plate at %.3f; %s" % (d.get("played"), lands, played),
+          file=sys.stderr, flush=True)
+    ceiling = t_call + max(need_s, lands - t_call) + STALL_CEIL_EXTRA_S
+    # (integrator, the merge of S's land road with the follow-landing release) a spoken program's films run to their
+    # end: the player's {op: land} acts on the plain stall only (lib/tool_work_down.Stall.land), so a spoken program is
+    # released at her real landing (HOUSE_SPEAK_STALL_FOLLOW_LANDING), never by the land road
+    if stall_follow_landing_on():
+        prep._stall_lands = lands                     # the sequence's end: released at her real landing
+        return lands
+    return min(lands, ceiling)
+
+
+def _wait_drawn(prep, cap_s: float | None = None, chunk_s: float = 1.12, poll_s: float = 0.04, clock=time.time,
+                sleep=time.sleep, busy=None) -> float:
+    """(a2) Wait until the prepared line's first SHOWN chunk is drawn, never past the cap; a line the service refused (it was
+    drawing her clause before this one) is offered again once here, under the speech lock, when that clause is over.
+    Returns the seconds waited (also in the line log)."""
+    cap = flashhead_ready_cap_s() if cap_s is None else float(cap_s)
+    t0 = clock()
+    why = "drawn"
+    if busy is not None:
+        n_busy = busy()
+    else:
+        n_busy = _LINE["busy_at_start"] if "busy_at_start" in _LINE else brain_busy()   # (4d) the line start's answer
+    need = chunk_s * (busy_chunks() if n_busy else 1)
+    if n_busy:
+        _LINE["brain_busy_reqs"] = n_busy
+        why = "drawn (her brain busy with %d requests: %d chunks first)" % (n_busy, busy_chunks())
+    floor = None
+    redraw_until = None
+    t_drawn = None
+    while True:
+        if prep.refused and not prep.retry():
+            why = "refused (%s)" % prep.refused
+            break
+        got = prep.shown_s()
+        _fl = getattr(prep, "_stall_land", None)
+        _fc = _land_forecast(prep) if (_fl and not _fl.get("posted")) else None
+        if _fc is not None:
+            _fl["due_at"] = clock() + _fc                # the last forecast seen (a post at the release is judged on it)
+            if _fc <= _land_post_within_s():
+                _land_post(prep, clock, "the pictures are due within %.2f s" % _land_post_within_s())
+        if (stall_post_on() and not getattr(prep, "_stall_asked", False)
+                and getattr(prep, "hold_wait_s", None) is not None and float(prep.hold_wait_s) >= stall_min_s()):
+            spoken_pending = False
+            if stall_sound_on() and not (getattr(prep, "_spoken_wait", None) or {}).get("done"):
+                floor = _spoken_stall(prep, float(prep.hold_wait_s), clock, sleep)    # her spoken stall films
+                sw = getattr(prep, "_spoken_wait", None) or {}
+                spoken_pending = floor is None and bool(sw) and not sw.get("done")    # planned: asked again next poll
+            if spoken_pending or getattr(prep, "_stall_asked", False):
+                pass
+            elif (stored_notice_on() and float(prep.hold_wait_s) >= notice_min_s()
+                    and not getattr(prep, "_stored_tried", False)):
+                prep._stored_tried = True
+                floor = _stored_sequence(prep, float(prep.hold_wait_s), clock, sleep)   # notice, stall, back (or None)
+            if not getattr(prep, "_stall_asked", False) and not spoken_pending:
+                floor = _ask_stall(prep, float(prep.hold_wait_s), clock)       # (S4) once per line
+            if getattr(prep, "_redrawn", False) and floor is not None and redraw_until is None:
+                # (redraw from the plate) what was in hand is gone: wait on the redrawn pictures, past the cap if need be
+                redraw_until = floor + STALL_REDRAW_EXTRA_S
+                sleep(poll_s)
+                continue
+        full = getattr(prep, "full_chunks", None)
+        if got + 1e-6 >= (need if full is None else min(need, chunk_s * max(1, full))):
+            t_drawn = clock()
+            if _fl:
+                _fl["ready"] = True
+            break                                    # (a short line has no second whole chunk to wait for)
+        if getattr(prep, "declined", ""):              # the service is running slow: her tiles paint this line, no wait
+            why = "declined (%s)" % prep.declined
+            break
+        # (e4 11-29) a piece the service holds for one more chunk (its first piece hold) gets that hold on top of the cap;
+        # a piece without one (no hold_s in /line/state: the hold off, or not held) waits exactly as before
+        if (clock() - t0 >= cap + float(getattr(prep, "hold_s", 0.0) or 0.0)
+                and (redraw_until is None or clock() >= redraw_until)):
+            why = "cap"
+            break
+        sleep(poll_s)
+    if getattr(prep, "_stall_land", None):
+        _land_release(prep, t0, t_drawn, clock, sleep)    # (the land op) she leaves the clip onto the piece's frame
+        why += "; the stall left for the pictures"
+    elif getattr(prep, "_stall_lands", None) is not None and stall_follow_landing_on():
+        _await_landing(prep._stall_lands, clock, sleep)   # (follow landing) a clip run to its end, or no land op
+        why += "; held for the stall's real landing"
+    elif floor is not None and clock() < floor:
+        # (S4) she is on the stall clip: her sound is not released before she is back on her listening plate (lands_at),
+        # never past the call + need_s + STALL_CEIL_EXTRA_S
+        while clock() < floor:
+            sleep(poll_s)
+        why += "; held for the stall to land"
+    if getattr(prep, "_stall_wait", None) and not getattr(prep, "_stall_asked", False):
+        _LINE["stall_skipped"] = "she was on the air until the wait was nearly over (%d asks)" % prep._stall_wait["tries"]
+    if redraw_until is not None:
+        _LINE["redraw_extra_wait_s"] = round(max(0.0, clock() - floor), 3)      # past the landing, for its redrawn pictures
+    if getattr(prep, "hold_s", 0.0):
+        _LINE["first_piece_hold_s"] = round(float(prep.hold_s), 3)
+    waited = round(clock() - t0, 3)
+    _LINE["drawn_wait_s"], _LINE["drawn_wait_why"] = waited, why
+    print("drawn head: her sound waited %.2f s for its first pictures (%s)" % (waited, why), file=sys.stderr, flush=True)
+    return waited
+
+
+class _Join:
+    """(b) The rest of her reply, placed by the service in the line it is drawing (POST /line/join). `ask(first bytes)` once:
+    True = joined, `t` = the sheet time its first sound must be heard at; `add(bytes)` the rest as it is made; `end()` at the
+    voice's end; `abandon()` when it will not be heard at `t` (posted at once, waited for). Never raises."""
+
+    ROW_BYTES = 48000
+
+    def __init__(self, sr: int, url: str, gap_s: float, post=None):
+        self.sr = int(sr or 24000)
+        self.url = url.rstrip("/")
+        self.gap_s = float(gap_s)
+        self.id = "join-%d-%d" % (os.getpid(), int(time.time() * 1000))
+        self.t = None
+        self.why = ""
+        self.n = 0
+        self.played = False
+        self.dead = False
+        self._tail = b""
+        self._post = post or self._http_post
+        self._q: "queue.Queue" = queue.Queue()
+
+    def _rows(self, b: bytes) -> list:
+        b = self._tail + bytes(b)
+        k = len(b) // 2 * 2
+        b, self._tail = b[:k], b[k:]
+        out = []
+        for i in range(0, len(b), self.ROW_BYTES):
+            piece = b[i:i + self.ROW_BYTES]
+            out.append([round(self.n / 2.0 / self.sr, 4), base64.b64encode(piece).decode("ascii")])
+            self.n += len(piece)
+        return out
+
+    def ask(self, first: bytes) -> bool:
+        try:
+            r = self._post("/line/join", {"join": self.id, "sr": self.sr, "gap_s": round(self.gap_s, 3),
+                                          "rows": self._rows(first)}, 0.5)
+            self.t = float(r["t_join"])
+        except Exception as e:  # noqa: BLE001 - not joined: the line goes on its own
+            body = ""
+            try:
+                body = (json.loads(e.read() or b"{}") or {}).get("why") or "" if hasattr(e, "read") else ""
+            except Exception:  # noqa: BLE001
+                pass
+            self.why = body or "%s: %s" % (type(e).__name__, str(e)[:160])
+            self.t = None
+            return False
+        threading.Thread(target=self._drain, daemon=True, name="flashhead-join").start()
+        return True
+
+    def add(self, b: bytes) -> None:
+        try:
+            rows = self._rows(b)
+            if rows and not self.dead:
+                self._q.put_nowait({"join": self.id, "sr": self.sr, "rows": rows})
+        except Exception:  # noqa: BLE001
+            pass
+
+    def end(self) -> None:
+        if not self.dead:
+            self._q.put_nowait({"join": self.id, "sr": self.sr, "end": True, "sound_s": round(self.n / 2.0 / self.sr, 4)})
+
+    def abandon(self) -> None:
+        if self.dead or self.t is None:
+            return
+        self.dead = True
+        try:
+            self._post("/line/unjoin", {"join": self.id}, 0.3)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _drain(self) -> None:
+        while True:
+            body = self._q.get()
+            if self.dead:
+                continue
+            try:
+                self._post("/line/join", body, 0.5)
+            except Exception as e:  # noqa: BLE001
+                _LINE["join_post_error"] = "%s: %s" % (type(e).__name__, str(e)[:120])
+                if getattr(e, "code", None) == 400 or isinstance(e, ValueError):
+                    # (opus 11-27, the 1.0.20 gate's long-1) REFUSED, not slow: the line this rest joined is no longer
+                    # in hand (a new line came). Nothing more is posted; the player draws her sound as its own line.
+                    self.dead = True
+                    _LINE["join_lost"] = _LINE["join_post_error"]
+
+    def _http_post(self, path: str, body: dict, timeout: float) -> dict:
+        req = urllib.request.Request(self.url + path, data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read() or b"{}")
+
+
+_JOIN: dict = {"j": None}
+
+
+def _join_for(sr: int, first: bytes):
+    """(b) A _Join that the service took, or None (off, held, no service address, refused)."""
+    if not (flashhead_join_on() and _FLASHHEAD.get("ready")) or _hold_waiting():
+        return None
+    wall = _WALL.get("d") or {}
+    url = os.environ.get("HOUSE_FLASHHEAD_URL") or ((wall.get("flashhead") or {}).get("service") or "")
+    if not url:
+        return None
+    j = _Join(sr, url, flashhead_join_gap_s())
+    if not j.ask(first):
+        _LINE["join_refused"] = j.why
+        print("drawn head: the rest of her reply is drawn as its own line (%s)" % j.why, file=sys.stderr, flush=True)
+        return None
+    _JOIN["j"] = j
+    _LINE["joined_at"] = round(j.t, 3)
+    print("drawn head: the rest of her reply joins the running drawing, heard at %.3f" % j.t, file=sys.stderr, flush=True)
+    return j
+
+
+def _join_pad_s(j, now: float, sheet_lead: float, latency_s: float) -> float | None:
+    """(b) The silence pad that makes her first sample heard exactly at the joined time, or None when it is too late."""
+    pad = (float(j.t) + sheet_lead) - now - latency_s
+    return pad if pad >= 0.02 else None
+
+
+# ANNOUNCED LINES (2026-11-28, build 23; share CONTRACT-20261128-announced-lines-and-queue.md, crissa-77's half).
+# One switch, HOUSE_SPEAK_ANNOUNCED=1 (default off = today byte for byte):
+#   * the piece's name is the one the bridge handed out (--fh-line r<token>-p<order>), kept for life: a refused prepare is
+#     offered again under the SAME name (today: "<name>-r");
+#   * right after /line/schedule (before any of her sound rows) the player is told: POST <player>/v1/flashhead/announce
+#     {"line", "t0", "state": "scheduled"} (t0 = the same t0 as /line/schedule);
+#   * at release her air time is aimed at the drawing service's aim for a queued piece (GET /line/state -> aim_t0, the
+#     service's t0 frame = first sound minus the sheet lead): air_at = aim_t0 + the sheet lead. She only WAITS (silence
+#     added to the pad), never starts early, at most HOUSE_SPEAK_ANNOUNCED_AIM_CAP_S (1.0 s); every use is logged;
+#   * when her first voice bytes move air_at later (MouthAir's arm step), the service and the player are told the new t0
+#     (/line/schedule again; announce again), so the drawn pictures are not early by that delta (e4's JOB 1 note);
+#   * a SIGTERM before the line was scheduled cancels its prepared line (as today) and says "cancelled" to the player.
+_FH_NAME = {"name": ""}           # --fh-line: the bridge's name for this piece
+
+
+def announced_on() -> bool:
+    return os.environ.get("HOUSE_SPEAK_ANNOUNCED", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+# A SLOW FIRST HOP KEEPS ITS NAME (crissa-77 for foreman 84, gate B pass 5 of kit 1.0.23, 2026-11-28 23:33:44): Pocket
+# makes one piece at a time, so a piece the bridge hands on while the one before is still being made waits for its first
+# bytes (r26587-1-p3: 15.6 s, over HOUSE_SPEAK_FIRST_CHUNK_MS 15000). Such a "slow first hop" went down the BUFFERED path
+# (paplay(): no prepare, no schedule, no announcement, no fh_line), so the piece reached the drawing service only as
+# unnamed rows, the row-gap rule ended it after 3 chunks and the piece went to her tiles. The wait is a queue, not a
+# starving voice: once the first bytes come Pocket makes them at 3.6-3.8x real time. With this on (and HOUSE_SPEAK_ANNOUNCED
+# on, and the drawn head ready) a slow first hop keeps the stream path, its prepare and its announcement. The wait itself
+# stays bounded by the stream's read timeout (HOUSE_SPEAK_VOICE_TIMEOUT, 45 s by default; nothing ships it at 0), and the
+# piece still plays only after the one before it has been heard (the speech lock). HOUSE_SPEAK_BUFFER=1 is unchanged.
+# Kill: HOUSE_SPEAK_ANNOUNCED_SLOW_KEEPS=0 (= the buffered path, as before).
+def announced_slow_keeps_on() -> bool:
+    return os.environ.get("HOUSE_SPEAK_ANNOUNCED_SLOW_KEEPS", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def slow_keeps_stream(slow: bool, force_buf: bool) -> bool:
+    """True when this slow first hop stays on the stream path (named, prepared, announced) instead of the buffered one."""
+    return bool(slow and not force_buf and announced_on() and announced_slow_keeps_on() and _FLASHHEAD.get("ready"))
+
+
+def announced_aim_cap_s() -> float:
+    try:
+        return max(0.0, float(os.environ.get("HOUSE_SPEAK_ANNOUNCED_AIM_CAP_S", "1.0") or 1.0))
+    except (TypeError, ValueError):
+        return 1.0
+
+
+def announce_url() -> str:
+    return _player_url("/v1/flashhead/announce")
+
+
+def _announce(line: str, state: str, t0: float | None = None, post=None, end: float | None = None) -> bool:
+    """Tell the player about this piece (ANNOUNCED). `end`: the line's end in t0's frame (t0 + its sound), once known.
+    Never raises; False when it was not said (the player did not answer 2xx)."""
+    if not announced_on() or not line:
+        return False
+    body = {"line": line, "state": state}
+    if t0 is not None:
+        body["t0"] = round(float(t0), 4)
+    if end is not None:
+        body["end"] = round(float(end), 4)
+    try:
+        if post is not None:
+            post(body)
+        else:
+            req = urllib.request.Request(announce_url(), data=json.dumps(body).encode(),
+                                         headers={"Content-Type": "application/json"}, method="POST")
+            urllib.request.urlopen(req, timeout=0.3).close()
+        _LINE.setdefault("announced", []).append(state)
+        return True
+    except Exception as e:  # noqa: BLE001 - the player's trouble never touches her voice
+        _LINE.setdefault("announce_failed", []).append("%s: %s" % (state, str(e)[:80]))
+        return False
+
+
+def aimed_extra_s(prep, t_pad: float, lead_s: float, clock=time.time) -> float:
+    """(ANNOUNCED) Extra silence so her first sound lands on the service's aim for this piece: 0 when there is no aim, the
+    aim is not later than today's air time, or the service cannot be asked. Capped; logged in the line log."""
+    if not announced_on() or prep is None:
+        return 0.0
+    try:
+        d = prep._get("/line/state?line=" + prep.line) or {}
+        aim = d.get("aim_t0")
+        if not isinstance(aim, (int, float)) or aim <= 0:
+            return 0.0
+        want_air = float(aim) + sheet_lead_s()
+        today_air = float(t_pad) + float(lead_s) + MOUTH_LATENCY_MS / 1000.0
+        extra = want_air - today_air
+        _LINE["aim_t0"] = round(float(aim), 3)
+        if extra <= 0.05:
+            _LINE["aim_wait_s"] = 0.0
+            return 0.0
+        cap = announced_aim_cap_s()
+        if extra > cap:
+            _LINE["aim_capped_s"] = round(extra, 3)
+            extra = cap
+        _LINE["aim_wait_s"] = round(extra, 3)
+        print("drawn head: her voice waits %.2f s for the drawing's aim (aim %.3f)" % (extra, float(aim)),
+              file=sys.stderr, flush=True)
+        return extra
+    except Exception:  # noqa: BLE001
+        return 0.0
+
+
+def line_by_name_on() -> bool:
+    """(opus 11-27, the 1.0.20 gate's cause C) HOUSE_FLASHHEAD_LINE_BY_NAME=1: her sound rows carry the name of the drawing
+    service's line they belong to (a piece prepared as its own line), so the player opens that line by name instead of
+    guessing from the pause (it kept a piece starting < LINE_GAP_S after the last on the old line; the service refused
+    those rows as stale and the piece was let go). Off = today (no name sent)."""
+    return os.environ.get("HOUSE_FLASHHEAD_LINE_BY_NAME", "0") == "1"
+
+
+class _AheadPcm:
+    """The drawn head's copy of her sound, posted the moment the voice delivers it. `add(bytes)` in voice order; `start(air)`
+    once air_at is known (the bytes before it wait, then go at once). Posts run on their own thread; never raises."""
+
+    ROW_BYTES = 48000          # one second at 24 kHz: under the player's POST cap after base64, like MouthAir's sound rows
+
+    def __init__(self, sr: int, post=None, clock=time.time):
+        self.sr = int(sr or 24000)
+        self.fh_line = ""              # (HOUSE_FLASHHEAD_LINE_BY_NAME) the drawing service's line this sound is, when known
+        self.n = 0                     # bytes of her voice so far
+        self.pending: list = []
+        self.air = None
+        self.posted: list = []         # (posted at, pts0, bytes) for the line log and the tests
+        self._tail = b""
+        self._lock = threading.Lock()
+        self._clock = clock
+        self._post = post or self._http_post
+        self._q: "queue.Queue" = queue.Queue()
+        threading.Thread(target=self._drain, daemon=True, name="flashhead-ahead").start()
+
+    def add(self, b: bytes) -> None:
+        try:
+            with self._lock:
+                b = self._tail + bytes(b)
+                k = len(b) // 2 * 2
+                b, self._tail = b[:k], b[k:]
+                for i in range(0, len(b), self.ROW_BYTES):
+                    piece = b[i:i + self.ROW_BYTES]
+                    off = self.n
+                    self.n += len(piece)
+                    if self.air is None:
+                        self.pending.append((off, piece))
+                    else:
+                        self._send(off, piece)
+        except Exception:  # noqa: BLE001 - the drawn head's trouble never touches her voice
+            pass
+
+    def start(self, air) -> None:
+        with self._lock:
+            self.air = air
+            pending, self.pending = self.pending, []
+            for off, piece in pending:
+                self._send(off, piece)
+            ahead = (self.n / 2.0 / self.sr)
+            lead = float(air.air_at) - self._clock()
+        _LINE["ahead_at_start_s"] = round(ahead, 2)
+        print("drawn head: her sound goes to the player as it is made (%.2f s of it in hand, %.2f s before she is heard)"
+              % (ahead, lead), file=sys.stderr, flush=True)
+
+    def pts(self, off: int) -> float:
+        """The stamp MouthAir gives the sample at byte offset `off` (air_at + pauses so far + offset, minus the sheet lead)."""
+        a = self.air
+        return float(a.air_at) + float(getattr(a, "gap_s", 0.0) or 0.0) + (off / 2.0) / float(self.sr) - sheet_lead_s()
+
+    def _send(self, off: int, piece: bytes) -> None:
+        if getattr(self, "mute", False):
+            return                     # (ANNOUNCED, one road) the prepare road carries this line's sound
+        p0 = round(self.pts(off), 4)
+        self.posted.append((self._clock(), p0, len(piece)))
+        item = {"air_at": self.air.air_at, "air_until": None, "sr": self.sr, "hop_ms": MOUTH_HOP_MS,
+                "pts0": p0, "pcm16": base64.b64encode(piece).decode("ascii"), "speaker": _AIR_WHO}
+        if self.fh_line and line_by_name_on():
+            item["fh_line"] = self.fh_line
+        self._q.put_nowait(item)
+
+    def _http_post(self, item: dict) -> None:
+        req = urllib.request.Request(MOUTH_URL, data=json.dumps(item).encode(),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        urllib.request.urlopen(req, timeout=0.5).close()
+
+    def _drain(self) -> None:
+        while True:
+            item = self._q.get()
+            try:
+                self._post(item)
+                _LINE["ahead_posts"] = int(_LINE.get("ahead_posts") or 0) + 1
+            except Exception as e:  # noqa: BLE001
+                _LINE["ahead_posts_failed"] = int(_LINE.get("ahead_posts_failed") or 0) + 1
+                if _LINE.get("ahead_error") is None:
+                    _LINE["ahead_error"] = "%s: %s" % (type(e).__name__, str(e)[:120])
+                    print("drawn head: a sound post failed: %s: %s" % (type(e).__name__, e), file=sys.stderr, flush=True)
+
+
+class _ReadAhead:
+    """The voice's response read on its own thread as fast as the voice sends it; `read(n, timeout_s)` hands the player
+    loop the same bytes in the same pieces and order (one inner read of n each), with the same starve rule (TimeoutError
+    past timeout_s). `on_bytes` sees each piece first. Anything else (close, a reader's own fields) goes to the inner one."""
+
+    is_turbo_reader = True                     # _http_read passes the starve timeout to read()
+
+    def __init__(self, inner, n: int, on_bytes, on_eof=None) -> None:
+        self._inner, self._n, self._on = inner, int(n), on_bytes
+        self._on_eof = on_eof               # (a2 / b) the voice has made the whole line: called once, on a clean end only
+        self._q: "queue.Queue" = queue.Queue()
+        self._eof = False
+        self._err: BaseException | None = None
+        threading.Thread(target=self._run, daemon=True, name="voice-read-ahead").start()
+
+    def _run(self) -> None:
+        try:
+            while True:
+                b = _http_read(self._inner, self._n)
+                if not b:
+                    if self._on_eof is not None:
+                        try:
+                            self._on_eof()
+                        except Exception:  # noqa: BLE001
+                            pass
+                    break
+                try:
+                    self._on(b)
+                except Exception:  # noqa: BLE001
+                    pass
+                self._q.put(b)
+        except BaseException as e:  # noqa: BLE001 - handed to the reader of the queue, like a broken body
+            self._err = e
+        finally:
+            self._q.put(None)
+
+    def read(self, n: int = -1, timeout_s: float | None = None) -> bytes:
+        if self._eof:
+            return b""
+        try:
+            b = self._q.get(timeout=timeout_s)
+        except queue.Empty:
+            raise TimeoutError("voice tail starve") from None
+        if b is None:
+            self._eof = True
+            if isinstance(self._err, (OSError, TimeoutError)):
+                raise self._err
+            return b""
+        return b
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
 _AIR_OPEN: float | None = None
 
 
@@ -2015,7 +4200,9 @@ def cut_sheet_on() -> bool:
 def _mouth_cut() -> None:
     """Post the cut (see above). Never raises; at most 0.3 s."""
     air = _LIVE_AIR.get("air")
-    if air is None or not cut_sheet_on() or not MOUTH_URL:
+    # (a2, G2 drawn-4 11-25) the cut sheet is off on the house, so the drawn head never learned of a cut there and painted
+    # her mouth on through the cut and a joined rest; with HOUSE_SPEAK_FLASHHEAD_READY on the cut is posted for the drawn head
+    if air is None or not (cut_sheet_on() or _FLASHHEAD.get("ready")) or not MOUTH_URL:
         return
     try:
         item = {"air_at": air.air_at, "air_until": round(time.time(), 4), "cut": True, "speaker": _AIR_WHO}
@@ -2032,6 +4219,20 @@ def _air_sigterm(signum, frame):
     default SIGTERM handler exits WITHOUT running `finally` — so without this
     the gate keeps saying she is on the air after her voice is gone. The wall
     would leave her mouth moving over silence until the next turn."""
+    _spoken_cut("cut")                               # (HOUSE_SPEAK_STALL_SOUND) a spoken stall film's sound stops now
+    if _hold_waiting():                              # a prepared line cancelled before it was released: no trace
+        prep = _HOLD.get("prep")
+        if prep is not None:
+            prep.cancel()
+            _announce(getattr(prep, "line", ""), "cancelled")  # (ANNOUNCED) the player drops it by name too
+        os._exit(143)
+    j = _JOIN.get("j")
+    if j is not None and not j.played:               # (b) a joined rest stopped before it played: the drawing ends at it
+        j.abandon()
+    prep = _HOLD.get("prep")
+    if prep is not None and _FLASHHEAD.get("ready") and not getattr(prep, "scheduled", True):
+        prep.cancel()                                # (a2) a prepared line stopped before it went on the air
+        _announce(getattr(prep, "line", ""), "cancelled")      # (ANNOUNCED) the player drops it by name too
     try:
         _page_line_stop()
         # An Audio8 stream on the air is cut at its server only with CRISSA_AUDIO8_CANCEL=1 (the User 2026-10-08):
@@ -2801,6 +5002,7 @@ class _EarlyClock:
                 self.t_first = time.monotonic()      # Pocket's pace: audio made per second from its first audio
             except Exception:  # noqa: BLE001
                 pass
+        self.t_last = time.monotonic()               # (77 11-28) when the voice's latest audio came (pocket_pace_made_on)
 
     def _mark(self, index, end, text) -> None:
         start, self._last_end = self._last_end, int(end)
@@ -2815,14 +5017,27 @@ class _EarlyClock:
             try:
                 self.reader.done.wait()
                 if self.mc is not None and not self.reader.error and getattr(self, "t_first", None) and not _HOUSE:
-                    secs = time.monotonic() - self.t_first
+                    # (77 11-28, his Wall 10:15: a queued piece read 0.99x though Pocket's own log made it at 4.1x) the
+                    # wait above ends when the line is ATTACHED (put on the air), not when the voice finished; a piece
+                    # queued behind another counted its wait to play as making time. HOUSE_SPEAK_POCKET_PACE_MADE=1: the
+                    # pace is measured to the voice's last audio. Off = today.
+                    _end_t = getattr(self, "t_last", None) if pocket_pace_made_on() else None
+                    secs = (float(_end_t) if _end_t is not None else time.monotonic()) - self.t_first
+                    if _end_t is not None:
+                        _LINE["pocket_made_s"] = round(secs, 2)
                     if secs > 0.5:
                         # round 19: what Pocket MADE, the quiet its seams dropped included (the stream's `cut`); its
                         # pace is how fast it makes, and cutting silence it made never made it slower
                         _made = len(self.whole) + int(getattr(self.reader, "cut", 0) or 0)
                         _pace = _made / 2.0 / float(self.mc.sr or 24000) / secs
                         _LINE["pocket_pace"] = round(_pace, 2)
-                        self._save_after = _pace         # saved with the pieces' margins once they are all stamped
+                        _made_s = _made / 2.0 / float(self.mc.sr or 24000)
+                        if pocket_pace_made_on() and _made_s < POCKET_PACE_SAVE_MIN_S:
+                            # (ae's N3) a line this short says little of Pocket's pace, and the saved number delays her
+                            # next first word (_pocket_first_wait): not saved
+                            _LINE["pocket_pace_not_saved"] = "short (%.1f s)" % _made_s
+                        else:
+                            self._save_after = _pace     # saved with the pieces' margins once they are all stamped
                 if self.reader.error or not self.whole or not mouth_align_on():
                     return                       # the end of the line keeps its own (fail-open) path
                 done = self.mc is not None and self.mc.finish(bytes(self.whole))
@@ -2874,7 +5089,7 @@ def _piece_clock_for(sent: str, resp, sr: int):
         strip = getattr(_SP, "strip_bracket_tags", None) if _SP is not None else None
         texts = [(strip(t)[0] if strip else t) for t in cut]
         pc = _PieceClock(texts, sr)
-        _LINE["pieces"] = len(texts)
+        _LINE["piece_count"] = len(texts)          # NOT "pieces": that key is the per-piece LIST the clock note reads (11-09: an int there raised at air.close and held the speech lock)
         return pc, turbo_stream.TurboReader(resp, on_piece=pc.arrived)
     except Exception as e:  # noqa: BLE001
         print("mouth clock: sentence stamps off for this line (%s: %s)" % (type(e).__name__, e),
@@ -3061,7 +5276,9 @@ class _MarkClock(_PieceClock):
             at = time.time() - float(air.air_at)
             print("mouth clock: piece %d stamped %.2fs into the line (its audio %.2f-%.2fs)"
                   % (i + 1, at, a, b), file=sys.stderr, flush=True)
-            if not _HOUSE and len(_LINE.setdefault("pieces", [])) < 40:
+            if not isinstance(_LINE.get("pieces"), list):
+                _LINE["pieces"] = []
+            if not _HOUSE and len(_LINE["pieces"]) < 40:
                 # the line log keeps each piece's margin (round 12): [piece, stamped s, its audio from, to]; a stamp
                 # after its audio began spoke that much on the letter clock
                 _LINE["pieces"].append([i + 1, round(at, 2), round(a, 2), round(b, 2)])
@@ -3103,6 +5320,18 @@ POCKET_FIRST_WAIT_S = float(os.environ.get("HOUSE_POCKET_FIRST_WAIT_S", "0.8") o
 POCKET_SLOW_PACE = float(os.environ.get("HOUSE_POCKET_SLOW_PACE", "1.6") or 0)
 POCKET_PACE_AGE_S = float(os.environ.get("HOUSE_POCKET_PACE_AGE_S", "600") or 0)
 POCKET_LATE_S = float(os.environ.get("HOUSE_POCKET_LATE_S", "0.25") or 0)   # a later piece this late last time: wait
+
+
+POCKET_PACE_SAVE_MIN_S = 3.0   # (with the switch) a line under this much sound never saves its pace
+
+
+def pocket_pace_made_on() -> bool:
+    """(77 11-28) Pocket's pace measured from its first audio to its LAST audio, not to the moment the line goes on the air
+    (a piece queued behind another counted its wait to play), and never saved from a line under 3 s of sound (the saved
+    number sets her next first word's wait, ae's N3). On with HOUSE_SPEAK_POCKET_PACE_MADE=1, and with HOUSE_SPEAK_ANNOUNCED=1
+    (build 23's one switch family). Off = today."""
+    return (os.environ.get("HOUSE_SPEAK_POCKET_PACE_MADE", "0").strip().lower() in ("1", "true", "yes", "on")
+            or announced_on())
 
 
 def _pocket_pace_file() -> Path:
@@ -3374,6 +5603,44 @@ def one_piece(text: str) -> bool:
     return (not _HOUSE) and ONE_PIECE_MAX > 0 and 0 < len(str(text or "").strip()) <= ONE_PIECE_MAX
 
 
+# VOICE PACING ON LONG LINES (way 2 B, 2026-11-28, opus for crissa-84, dark). HOUSE_SPEAK_VOICE_PACE_S=N (> 0): a line of
+# HOUSE_SPEAK_VOICE_PACE_MIN_CHARS (300) or more asks its voice to make its sound only N seconds ahead of playback (the voice
+# service's pace_ahead_s; the first clip is never held, a floor of HOUSE_SPEAK_VOICE_PACE_FLOOR_S (2) ends it), so the card
+# it shares with the drawn head is not taken for the first 10-12 s of every long line. Only with the drawn head on (its
+# ready path) unless HOUSE_SPEAK_VOICE_PACE_TILES=1: a paced line's whole sound is in only near its end, so the tiles' mouth
+# clock is aligned late. The buffered path (a slow first clip) plays only after all of it is in: it tells the voice to stop
+# pacing (POST /pace). Off (0) = today, byte for byte.
+def voice_pace_fields(text: str, env=None, drawn: bool = False) -> dict:
+    e = os.environ if env is None else env
+    try:
+        n = float(e.get("HOUSE_SPEAK_VOICE_PACE_S", "0") or 0)
+        floor = float(e.get("HOUSE_SPEAK_VOICE_PACE_FLOOR_S", "2") or 2)
+        min_chars = int(float(e.get("HOUSE_SPEAK_VOICE_PACE_MIN_CHARS", "300") or 300))
+    except ValueError:
+        return {}
+    if n <= 0 or len(str(text or "")) < min_chars:
+        return {}
+    if not drawn and str(e.get("HOUSE_SPEAK_VOICE_PACE_TILES", "0")).strip().lower() not in ("1", "true", "yes", "on"):
+        return {}
+    return {"pace_ahead_s": n, "pace_floor_s": floor, "pace_id": "hs-%d-%d" % (os.getpid(), int(time.time() * 1000))}
+
+
+def _voice_pace_off(pid: str) -> None:
+    """(way 2 B) Tell the voice to make the rest of this line at once (a thread; a voice without /pace ignores it)."""
+    base = VOICE_URL.rsplit("/stream", 1)[0] if VOICE_URL.endswith("/stream") else ""
+    if not (pid and base):
+        return
+
+    def _go() -> None:
+        try:
+            req = urllib.request.Request(base + "/pace", data=json.dumps({"id": pid, "off": True}).encode(),
+                                         headers={"Content-Type": "application/json"}, method="POST")
+            urllib.request.urlopen(req, timeout=1.0).read()
+        except Exception:  # noqa: BLE001
+            pass
+    threading.Thread(target=_go, daemon=True, name="voice-pace-off").start()
+
+
 def voice_stream_play(text: str, voice: str, sink: str) -> tuple[int, int, bytes]:
     """Stream the voice's PCM straight into paplay as chunks arrive.
 
@@ -3386,9 +5653,11 @@ def voice_stream_play(text: str, voice: str, sink: str) -> tuple[int, int, bytes
         raise RuntimeError("no streamed voice on this machine (VOICE_URL / house config voice_url)")
     marks = pocket_marks_on()
     said = _voice_text(text, "voice stream")
+    _pace = voice_pace_fields(said, drawn=bool(_FLASHHEAD.get("ready"))) if not one_piece(said) else {}   # (way 2 B)
     body = json.dumps(dict({"text": said, "voice": voice},
                            **({"marks": True} if marks else {}),
-                           **({"chunk_first_max": 0} if one_piece(said) else {}))).encode()
+                           **({"chunk_first_max": 0} if one_piece(said) else {}),
+                           **_pace)).encode()
     req = urllib.request.Request(
         VOICE_URL, data=body, headers={"Content-Type": "application/json"},
         method="POST",
@@ -3399,6 +5668,7 @@ def voice_stream_play(text: str, voice: str, sink: str) -> tuple[int, int, bytes
     timeout = _voice_timeout(default="45")
     first_ms = float(os.environ.get("HOUSE_SPEAK_FIRST_CHUNK_MS", "2500"))
     t_open = time.time()
+    _LINE["t_voice_open"] = round(t_open, 3)
     resp = urllib.request.urlopen(req, timeout=timeout)
     sr = int(resp.headers.get("X-Sample-Rate") or 24000)
     if resp.headers.get("X-Voice"):        # the voice server names the voice it speaks with (Pocket, 2026-10-07)
@@ -3426,8 +5696,45 @@ def voice_stream_play(text: str, voice: str, sink: str) -> tuple[int, int, bytes
         return 0, sr, b""
     buf.extend(first)
     first_hop_ms = (time.time() - t_open) * 1000.0
+    _LINE["t_first_bytes"] = round(time.time(), 3)
     slow = first_hop_ms > first_ms
+    if slow_keeps_stream(slow, force_buf):
+        _LINE["slow_kept_stream_ms"] = round(first_hop_ms)
+        print("voice: first sound after %.1f s (the voice was making the piece before); this piece keeps its name and "
+              "its drawing" % (first_hop_ms / 1000.0), file=sys.stderr, flush=True)
+        slow = False
+    if _pace and (slow or force_buf):
+        _voice_pace_off(_pace["pace_id"])                    # (way 2 B) played only once all of it is in: no pacing
+    if _pace:
+        _LINE["voice_pace_s"] = _pace["pace_ahead_s"]
     starve_s = tail_starve_ms() / 1000.0
+    ready = bool(_FLASHHEAD.get("ready"))                    # (a2) her sound waits for the drawn head's first pictures
+    exact = abs(TEMPO - 1.0) < 0.01 and not (getattr(early, "mc", None) is not None and stamp_hold_on())
+    join = _join_for(sr, bytes(buf)) if (ready and exact and not (slow or force_buf)) else None     # (b) the rest of a reply
+    if join is not None:
+        resp = _ReadAhead(resp, read_bytes, join.add, on_eof=join.end)
+    prep = None
+    if join is None and (_hold_waiting() or (ready and not (slow or force_buf))):
+        _PIECE_TEXT["text"] = text                           # (R1) est_s for the sized start (read by _prepared_for)
+        _PIECE_TEXT["sink"] = sink                           # (stored lines) where a stored line is played
+        prep = _prepared_for(sr)                             # PREPARE AND HOLD (2026-11-24): drawn while his turn may go on
+    if prep is not None:
+        _HOLD["prep"] = prep
+        prep.add(bytes(buf))
+        resp = _ReadAhead(resp, read_bytes, prep.add, on_eof=(prep.end if ready else None))
+    elif _hold_waiting() and not (slow or force_buf):
+        # (11-25, prepare and hold on the TILES route, 09's EAR_BRIDGE_PREPARE_HOLD_TILES) no drawn head to feed, but her voice
+        # is still read to its end while the line is held, so the voice service is never kept waiting on this line's stream
+        resp = _ReadAhead(resp, read_bytes, lambda b: None)
+    _wait_release()                                          # held lines wait here for the bridge's go; others go on at once
+    if prep is not None:
+        if not ready:
+            prep.stop()                                      # (a2 keeps feeding it until the first pictures are drawn)
+        if slow or force_buf:
+            prep.cancel()                                    # the buffered path stamps its own air: the line is drawn afresh
+            prep = None
+        else:
+            _release_lead(prep)
     if slow or force_buf:
         # Finish download without starting paplay mid-starve
         while True:
@@ -3482,6 +5789,11 @@ def voice_stream_play(text: str, voice: str, sink: str) -> tuple[int, int, bytes
     # Hold the shared PA/voice lock only while paplay occupies the sink.
     speech_cm = _speech_lock_cm(180.0)
     speech_cm.__enter__()
+    overlap = prep is not None and ready and pad_overlap_on()                 # (e) the pad runs during the draw
+    if prep is not None and ready and not overlap:
+        _wait_drawn(prep)                                    # (a2) her first pictures drawn (or the cap), then play
+        if not announced_on():
+            prep.stop()                                      # (ANNOUNCED: the prepare road carries the line to its end)
     # The ear's gate opens here as it always has (the pad is silence, so being
     # deaf through it is free). The value we hand it is the GLASS's clock: the
     # instant the sink will start her voice, which is still ~440ms away.
@@ -3489,9 +5801,15 @@ def voice_stream_play(text: str, voice: str, sink: str) -> tuple[int, int, bytes
         pc.first.wait(ALIGN_FIRST_WAIT_S)          # her first sentence's stamp, before her first word
     mc = getattr(early, "mc", None) if early is not None else None
     hold_on = mc is not None and stamp_hold_on()            # round 17: her voice waits for its stamp, in her quiet
+    ahead = _AheadPcm(sr) if (flashhead_early_on() and not hold_on and abs(TEMPO - 1.0) < 0.01) else None
+    if ahead is not None:                                    # the drawn head's copy of her sound, as it is made (2026-11-24)
+        ahead.add(bytes(buf))
+        resp = _ReadAhead(resp, read_bytes, ahead.add)
     if mc is not None and not _HOUSE and not hold_on:
         _pocket_first_wait(mc, early.reader, t_open, first_hop_ms, sr)
     air_at = time.time() + LEAD_SILENCE_MS / 1000.0 + MOUTH_LATENCY_MS / 1000.0
+    if join is not None:
+        air_at = max(air_at - LEAD_SILENCE_MS / 1000.0, join.t + sheet_lead_s())    # (b) the joined time
     _mouth_air(True, air_at=air_at)
     _air_arm(air_at)
     try:
@@ -3501,7 +5819,7 @@ def voice_stream_play(text: str, voice: str, sink: str) -> tuple[int, int, bytes
             # and abort_mouth SIGTERM this process's GROUP, and that is what
             # cuts her voice. A player in its own session would outlive the
             # stop and play out its latency buffer.
-            stream = za.open_stream(sr, 1, sink, latency_ms=max(100, prebuf_ms),
+            stream = za.open_stream(sr, 1, sink, latency_ms=max(100, prebuf_ms) + int(flashhead_lead_ms()),
                                     own_session=False)
             player = _ShimPlayer(stream)
             threading.Thread(target=_boost_stream, args=(za, sink, stream), daemon=True).start()
@@ -3511,7 +5829,7 @@ def voice_stream_play(text: str, voice: str, sink: str) -> tuple[int, int, bytes
             player = _pipe_player(
                 ["paplay", f"--device={sink}", "--raw", f"--rate={sr}",
                  "--channels=1", "--format=s16le",
-                 f"--latency-msec={max(100, prebuf_ms)}"],
+                 f"--latency-msec={max(100, prebuf_ms) + int(flashhead_lead_ms())}"],
                 env=env,
             )
             threading.Thread(target=_boost_paplay, args=(sink,), daemon=True).start()
@@ -3539,16 +5857,74 @@ def voice_stream_play(text: str, voice: str, sink: str) -> tuple[int, int, bytes
 
         pump = threading.Thread(target=_pump, daemon=True)
     try:
-        pad = b"\x00" * (2 * int(sr * LEAD_SILENCE_MS / 1000.0))
+        lead_s = LEAD_SILENCE_MS / 1000.0
+        t_pad = time.time()
+        if join is not None:
+            # (b) heard exactly where the service placed the rest of her reply: the pad is cut to fit
+            jp = _join_pad_s(join, t_pad, sheet_lead_s(), MOUTH_LATENCY_MS / 1000.0)
+            if jp is None:
+                _LINE["join_late_s"] = round(t_pad - (join.t + sheet_lead_s() - MOUTH_LATENCY_MS / 1000.0), 3)
+                print("drawn head: too late for the joined time; the rest plays as its own line", file=sys.stderr, flush=True)
+                join.abandon()
+                join = None
+            else:
+                lead_s = jp
+                join.played = True
+        if overlap and join is None:
+            # (e) silence while the first pictures are drawn, then at least the full pad; her voice right after
+            lead_s = _pad_while_drawn(prep, player.stdin.write, sr, t_pad, lead_s)
+            if not announced_on():
+                prep.stop()                                  # (ANNOUNCED: the prepare road carries the line to its end)
+            pad = b""
+            _mouth_air(True, air_at=t_pad + lead_s + MOUTH_LATENCY_MS / 1000.0)
+        else:
+            if overlap and not announced_on():
+                prep.stop()
+            pad = b"\x00" * (2 * int(sr * lead_s))
+        _aim = aimed_extra_s(prep, t_pad, lead_s) if (prep is not None and join is None) else 0.0
+        if prep is not None and join is None and announced_on():
+            # (ANNOUNCED, ae's condition) at least ANNOUNCED_MIN_PAD_S of silence before her first sound, so the schedule
+            # and the announce below reach the service and the player before her voice does
+            _floor = ANNOUNCED_MIN_PAD_S - (t_pad + lead_s - time.time())
+            if _floor > _aim:
+                _LINE["pad_floor_s"] = round(_floor, 3)
+                _aim = _floor
+        if _aim > 0.0:
+            # (ANNOUNCED) the drawing's aim for this queued piece is later than today's air time: she waits, in silence
+            pad += b"\x00" * (2 * int(sr * _aim))
+            lead_s += _aim
+            _mouth_air(True, air_at=t_pad + lead_s + MOUTH_LATENCY_MS / 1000.0)
         # The pad goes STRAIGHT to paplay, bypassing atempo — so this stamp is
         # plain wall-clock and the first voice sample lands one pad later.
-        t_pad = time.time()
-        air_at = t_pad + LEAD_SILENCE_MS / 1000.0 + MOUTH_LATENCY_MS / 1000.0
+        air_at = t_pad + lead_s + MOUTH_LATENCY_MS / 1000.0
         player.stdin.write(pad)
         _air_arm(air_at)
         _LINE["path"] = "stream"
         if MOUTH_AIR:
             air = MouthAir(air_at, sr)
+            if prep is not None:
+                prep.schedule(air_at - sheet_lead_s())     # before any of her sound reaches the player: the prepared line is this one
+                if ahead is not None and prep.scheduled and join is None:
+                    ahead.fh_line = prep.line              # (HOUSE_FLASHHEAD_LINE_BY_NAME) the player opens THIS line by name
+                if prep.scheduled and announced_on():
+                    _snd = getattr(prep, "sound_s", None)
+                    _t0 = air_at - sheet_lead_s()
+                    prep.announced_ok = _announce(prep.line, "scheduled", _t0,
+                                                  end=(_t0 + _snd) if _snd is not None else None)   # (ANNOUNCED) before any row
+                    _LINE["fh_line"] = prep.line
+                    air._on_retime = _retimer(prep)
+                    if prep.announced_ok:
+                        # (ANNOUNCED, one road) no sound rows to the mailbox for this line: neither the drawn head's copy
+                        # nor the sheet's own (MouthAir carries none when _pcm_ahead is set)
+                        if ahead is not None:
+                            ahead.mute = True
+                        air._pcm_ahead = True
+                        _LINE["one_road"] = True
+                    elif not prep.announced_ok:
+                        prep.stop()                        # the player did not take the announce: today's two roads
+            if ahead is not None:
+                air._pcm_ahead = True
+                ahead.start(air)
             if pc is not None:
                 pc.attach(air)
             elif early is not None:
@@ -3675,7 +6051,7 @@ def voice_stream_play(text: str, voice: str, sink: str) -> tuple[int, int, bytes
         if air is not None:
             air_at = air.air_at          # the self-corrected one
             air_until = air.sheet_end()          # + the pauses (sheet_gaps_on; 0 when off)
-            air.close(air_until)
+            close_air_safely(air, air_until)     # a raise in the close must never skip the lock release below (11-09)
         _mouth_air(False, air_at=air_at, air_until=air_until, air_firm=True)
         _air_disarm()
         try:
@@ -3888,6 +6264,7 @@ def paplay(path: Path, sink: str, pcm: bytes | None = None,
     Same air clock as the stream path. The whole envelope is known up front
     here, so it is published in one POST before a sample is heard.
     """
+    _wait_release()                                  # a held line plays nothing before its release (prepare and hold)
     env = os.environ.copy()
     env["PULSE_SINK"] = sink
     if not RENDER_ONLY:                 # render only: no sink, no announcer cut, no speech lock (nothing plays here)
@@ -3928,6 +6305,7 @@ def paplay(path: Path, sink: str, pcm: bytes | None = None,
                 # whole line was stamped before her first sample.
                 _LINE["aligned_after_s"] = round(float(air._aligned_t) - air_at, 2)
             air.feed(pcm)
+            emote_from_last_word(air)
         elif page is not None:
             air_at = page[0] + LEAD_SILENCE_MS / 1000.0
         if page is not None:
@@ -4187,6 +6565,9 @@ def speak_pieces(pieces: list[str], argv: list[str]) -> int:
         try:
             Path(tmp).write_text(piece, encoding="utf-8")
             env = dict(os.environ, HOUSE_SPEAK_PIECE="%d/%d" % (i + 1, len(pieces)))
+            env.pop("HOUSE_SPEAK_SMILE_TAIL", None)
+            if _SHEET_SMILE and i == len(pieces) - 1:
+                env["HOUSE_SPEAK_SMILE_TAIL"] = str(_SHEET_SMILE)       # the line's emote is worn after its LAST piece
             cur["p"] = subprocess.Popen(base + ["--text-file", tmp], env=env)
             rc = cur["p"].wait()
             cur["p"] = None
@@ -4199,6 +6580,142 @@ def speak_pieces(pieces: list[str], argv: list[str]) -> int:
             rc_all = rc
             print("line pieces: piece %d of %d ended %d" % (i + 1, len(pieces), rc), file=sys.stderr, flush=True)
     return rc_all
+
+
+def speak_held(text: str, argv: list[str]) -> int | None:
+    """THE LINE HOLDS WHERE SHE CANNOT BE PAINTED WELL (lib/speech_hold; the User 2026-11-16 06:10). Only on a bench whose library has
+    HOUSE_SPEECH_HOLD on and a <clip>.silent.json for the clip on its playhead. The line is cut at sentence and comma breaks; everything
+    between two holds is ONE piece (said by this script again, like speak_pieces); before a piece the bench's live frame is read and the piece
+    waits while the clip is in, or would run into, a span; the piece after a hold resumes in the library's style. None = nothing to hold: the
+    line is said as before."""
+    try:
+        import speech_hold as SH
+    except ImportError:
+        return None
+    pose_dir = os.environ.get("HOUSE_POSE_DIR", "")
+    port = os.environ.get("HOUSE_CONDUCTOR_PORT", "")
+    if not pose_dir or not port or not SH.on(pose_dir) or os.environ.get("HOUSE_CONDUCTOR_ROLE", "") != "bench":
+        return None
+    clip, f0 = SH.playhead(port)
+    if not clip or f0 is None:
+        return None
+    try:
+        inv = json.loads((Path(pose_dir) / "inventory.json").read_text(encoding="utf-8"))
+        row = (inv.get("clips") or inv).get(clip) or {}
+    except (OSError, ValueError, AttributeError):
+        row = {}
+    spans = SH.load_spans(pose_dir, str(row.get("file") or ("clip-%s.mp4" % clip)))
+    if not spans:
+        return None
+    fps = float(row.get("fps") or 24.0)
+    lead = float(SH.lib_value("HOUSE_SPEECH_HOLD_LEAD_S", pose_dir, "0.9") or 0.9)    # her first sound after a piece is asked for
+    frags = SH.fragments(text)
+    n_frames = SH.load_n(pose_dir, str(row.get("file") or ("clip-%s.mp4" % clip)))     # a loop comes round: its spans on the next pass
+    plan = SH.plan(frags, spans, f0, fps, n_frames=n_frames, lead_s=lead)
+    if not plan or (len(plan) == 1 and plan[0]["hold"] is None):
+        return None
+    style = SH.resume_style(pose_dir)
+    log = os.environ.get("HOUSE_SPEECH_HOLD_LOG", "").strip()
+    base = [sys.executable, str(Path(__file__).resolve())] + _argv_without_text(argv)
+    print("speech hold: %d piece(s) over %d span(s) on %s from f%d, resume %s" % (len(plan), len(spans), clip, f0, style), file=sys.stderr, flush=True)
+    cur = {"p": None}
+
+    def _stop(signum, frame):  # noqa: ARG001 - the group's stop: end the piece on the air, say no more
+        p = cur["p"]
+        if p is not None and p.poll() is None:
+            try:
+                p.terminate()
+            except OSError:
+                pass
+        sys.exit(128 + int(signum))
+
+    try:
+        signal.signal(signal.SIGTERM, _stop)
+        signal.signal(signal.SIGINT, _stop)
+    except (ValueError, OSError):
+        pass
+    rc_all, n_hold = 0, 0
+    for i, piece in enumerate(plan):
+        got = SH.wait_before(port, clip, spans, frags[piece["frags"][0]], fps, lead_s=lead, n_frames=n_frames)
+        said = piece["text"]
+        # the line was CUT here for a span (planned) or had to wait (live): either way she resumes in the library's style
+        if i > 0 and (got is not None or piece.get("hold") is not None):
+            said = SH.resume_text(style, piece, frags, n_hold, SH.bridges(pose_dir))
+            n_hold += 1
+        rowlog = {"t": round(time.time(), 3), "clip": clip, "piece": i + 1, "of": len(plan), "said": said, "style": style,
+                  "hold": got, "frame_at_start": SH.playhead(port)[1], "lead_s": round(lead, 2)}
+        print("speech hold: piece %d/%d%s: %s" % (i + 1, len(plan), (" after %.2f s held (%s)" % (got["held_s"], got["why"])) if got else "",
+                                                 said[:80]), file=sys.stderr, flush=True)
+        if log:
+            try:
+                with open(log, "a", encoding="utf-8") as fh:
+                    fh.write(json.dumps(rowlog) + "\n")
+            except OSError:
+                pass
+        fd, tmp = tempfile.mkstemp(prefix="speak-held-", suffix=".txt")
+        os.close(fd)
+        try:
+            Path(tmp).write_text(said, encoding="utf-8")
+            env = dict(os.environ, HOUSE_SPEECH_HOLD_CHILD="1", HOUSE_SPEAK_PIECE="%d/%d" % (i + 1, len(plan)))
+            env.pop("HOUSE_SPEAK_SMILE_TAIL", None)
+            if _SHEET_SMILE and i == len(plan) - 1:
+                env["HOUSE_SPEAK_SMILE_TAIL"] = str(_SHEET_SMILE)
+            t_spawn = time.time()
+            cur["p"] = subprocess.Popen(base + ["--text-file", tmp], env=env)
+            # HER REAL START-UP (measured 2026-11-16: 7-13 s to first sound when lines queue on the one voice), read on this piece: the time
+            # until the bench is on the air becomes the lead for the next pieces' holds
+            while cur["p"].poll() is None and time.time() - t_spawn < 30.0:
+                try:
+                    if SH.bench_state(port).get("on_air"):
+                        lead = max(0.3, min(15.0, time.time() - t_spawn))
+                        break
+                except Exception:  # noqa: BLE001 - no reading, keep the lead
+                    break
+                time.sleep(0.05)
+            rc = cur["p"].wait()
+            cur["p"] = None
+        finally:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+        if rc != 0:
+            rc_all = rc
+    return rc_all
+
+
+# A VOICE OVERRUN IS COUNTED (builder S for foreman ff, 2026-11-29; his Wall 08:15: one 692-character piece of hers came back
+# from Pocket as 83.7 s of sound, about twice its text). HOUSE_SPEAK_VOICE_OVERRUN_LOG=1: when the sound a line received
+# from Pocket is longer than the bound for its text, max(4 s, 1.8 x characters / 16.5), the line log carries "voice_overrun"
+# {text, chars, audio_s, bound_s}, so a gate report can count it. 1.8, not the service's per-chunk 2.2: a whole line spreads
+# one chunk's babble over all its words (the 08:15 line was 1.95 x the median pace; his worst good Pocket line of 244 since
+# 11-08 is 1.72 x). Off = today.
+VOICE_OVERRUN_X, VOICE_OVERRUN_MIN_S, VOICE_CHARS_PER_S = 1.8, 4.0, 16.5
+
+
+def voice_overrun_log_on() -> bool:
+    return os.environ.get("HOUSE_SPEAK_VOICE_OVERRUN_LOG", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def note_voice_overrun(text: str, nbytes: int, sr: int, engine: str | None = None) -> bool:
+    """True (and the line log's voice_overrun) when Pocket's sound for this text ran past its bound. Never raises."""
+    try:
+        if not voice_overrun_log_on():
+            return False
+        eng = str(engine if engine is not None else (_LINE.get("engine") or "")).lower()
+        if "pocket" not in eng:
+            return False
+        t = str(text or "").strip()
+        audio_s = float(nbytes) / 2.0 / float(sr or 24000)
+        bound = max(VOICE_OVERRUN_MIN_S, VOICE_OVERRUN_X * len(t) / VOICE_CHARS_PER_S)
+        if audio_s <= bound:
+            return False
+        _LINE["voice_overrun"] = {"text": t[:300], "chars": len(t), "audio_s": round(audio_s, 2), "bound_s": round(bound, 2)}
+        print("voice: overrun, %.1f s of sound for %d characters (bound %.1f s)" % (audio_s, len(t), bound),
+              file=sys.stderr, flush=True)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def main() -> int:
@@ -4214,6 +6731,15 @@ def main() -> int:
         help="auto|voice (the streamed voice) or a machine engine (default HOUSE_SPEAK_ENGINE or auto)",
     )
     ap.add_argument("--sink", default=None, help="Pulse sink (default: VOICE_SINK or pactl default)")
+    ap.add_argument("--prepare-hold", action="store_true",
+                    help='fetch her voice now, play nothing until "go" on stdin (the ear\'s bridge, prepare and hold)')
+    ap.add_argument("--expect-release-at", type=float, default=0.0,
+                    help="a held line: the wall time the bridge expects to release it (B3: the drawn head starts on the loop "
+                         "frame on the glass then)")
+    ap.add_argument("--fh-line", default="",
+                    help="(HOUSE_SPEAK_ANNOUNCED) the bridge's name for this piece, used for the drawing and the player")
+    ap.add_argument("--prepare-hold-max-s", type=float, default=30.0,
+                    help="a held line never released within this many seconds ends unheard")
     ap.add_argument("--out", type=Path, default=None, help="optional wav keep path")
     ap.add_argument("--wav", type=Path, default=None,
                     help="TILES DRILL (2026-09-13): play this file's own audio (any media, "
@@ -4251,8 +6777,14 @@ def main() -> int:
         os.environ.update(_venv)
         print("voice switches: " + " ".join("%s=%s" % (k.replace("HOUSE_MOUTH_", "").lower(), v)
                                             for k, v in sorted(_venv.items())), file=sys.stderr, flush=True)
+    _LINE["t_args"] = round(time.time(), 3)
+    _FH_NAME["name"] = str(getattr(args, "fh_line", "") or "").strip()[:80]
+    _pc = str(os.environ.get("HOUSE_SPEAK_PIECE") or "")
+    if _FH_NAME["name"] and _pc.count("/") == 1 and _pc.replace("/", "").isdigit() and not _pc.startswith("1/"):
+        _FH_NAME["name"] += "-s" + _pc.split("/")[0]  # (ANNOUNCED) a line this script cut into pieces: NAME-s1, NAME-s2 ...
     prime_sheet_lead()   # resolve the lead before any sound: never a wait inside the hop stream
     prime_tune()         # and the rest of the tune, off the same answer (2026-09-27)
+    prime_flashhead_lead()   # her sound later for the drawn head, only when the player says it is on and answering
     if args.not_before and args.not_before > 0:
         global _NOT_BEFORE
         _NOT_BEFORE = float(args.not_before)
@@ -4271,9 +6803,23 @@ def main() -> int:
     if not text:
         print("missing text", file=sys.stderr)
         return 2
+    global _SHEET_SMILE, _SHEET_LOUD_MASK
+    _st = _sheet_tags()
+    if _st is not None:
+        text, _SHEET_SMILE = _st.pop_emote(text)      # [smile] / [smirk] / [frown] leave the line here, before it is cut into pieces; the name is kept
+        _SHEET_SMILE = _SHEET_SMILE or os.environ.get("HOUSE_SPEAK_SMILE_TAIL") or None     # the last piece of a line that carried one
+    _HOLD["max_s"] = float(args.prepare_hold_max_s or 30.0)
+    _HOLD["expect_release_at"] = float(args.expect_release_at or 0.0) or None      # (B3) the bridge's expected "go" (09)
+    if not os.environ.get("HOUSE_SPEAK_PIECE") and not os.environ.get("HOUSE_SPEECH_HOLD_CHILD"):
+        if os.environ.get("HOUSE_CONDUCTOR_ROLE", "") == "bench":
+            _wait_release()                          # a bench's speech hold plays its own pieces: released first
+        held = speak_held(text, _argv_unheld(sys.argv[1:]))           # SPEECH HOLDS (lib/speech_hold, the library's HOUSE_SPEECH_HOLD, dark): None = as before
+        if held is not None:
+            return held
     pieces = line_pieces(text)
     if len(pieces) > 1:
-        return speak_pieces(pieces, sys.argv[1:])
+        _wait_release()                              # pieces are their own processes: they start only once released
+        return speak_pieces(pieces, _argv_unheld(sys.argv[1:]))
     _LINE["chars"] = len(text)
     _CUT["text"] = text                  # a cut keeps the line as asked, whole (cut_note)
 
@@ -4287,11 +6833,13 @@ def main() -> int:
         pass
     voice = VOICE_ALIASES.get(args.voice.strip().lower(), args.voice.strip().lower())
     # Mouth / aligner never sees [laugh] etc. — Turbo keeps tags only on the TTS line.
+    _mouth_text = _st.mouth_line(text) if _st is not None else text      # under the sheet-tag switch a [laugh] is "ha ha ha" to her mouth, never to her voice
     if _SP is not None and hasattr(_SP, "strip_bracket_tags"):
-        mouth_src, _k, _u = _SP.strip_bracket_tags(text)
+        mouth_src, _k, _u = _SP.strip_bracket_tags(_mouth_text)
     else:
-        mouth_src = text
+        mouth_src = _mouth_text
     _AIR_TEXT = cap_text(mouth_src, MOUTH_TEXT_CAP, "mouth")
+    _SHEET_LOUD_MASK = _st.loud_word_mask(_mouth_text) if _st is not None else None      # per word of the mouth line; the voice never sees the tags
     _AIR_WHO = _ROLL_WHO.get(voice, voice) or "crissa"
     # A BENCH SAY IS NOT THE HOUSE TALKING (2026-09-15). The Composer's bench
     # conductor spawns this with HOUSE_SPEAK_WHO_TAG=bench. The ear gate must
@@ -4401,6 +6949,7 @@ def main() -> int:
             )
 
     def _play(pcm: bytes, sr: int, tag: str, note: str = "") -> int:
+        _wait_release()                              # prepare and hold: nothing is played before the release
         pcm = boost_play_pcm(pcm, sr)[0]
         out = args.out or Path(tempfile.mkstemp(suffix=".wav", prefix="house-speak-")[1])
         if pack_plays_heard():
@@ -4417,6 +6966,7 @@ def main() -> int:
     def _play_chunks(chunks, sr: int, tag: str) -> int:
         """Play PCM chunks as they arrive (Audio8's stream, the User 2026-10-08): one raw paplay on the sink, the
         first chunk is the first sound. Where the page plays the sound, the chunks are gathered and played whole."""
+        _wait_release()                              # prepare and hold: nothing is played before the release
         if pack_plays_heard():
             return _play(b"".join(chunks), sr, tag)
         player = subprocess.Popen(
@@ -4535,6 +7085,7 @@ def main() -> int:
         if stream_on:
             streamed, sr, buf = voice_stream_play(spoken, voice, sink)
         if streamed >= min_pcm:
+            note_voice_overrun(spoken, streamed, sr)         # (P3) a gate report counts these
             out = args.out
             if out:
                 pcm_to_wav(buf, out, sr=sr)
@@ -4603,13 +7154,42 @@ def _line_end(rc, ended: str) -> None:
               ms=round((time.time() - t0) * 1000) if t0 else None)
 
 
+def _warm_wait(stream=None) -> int | None:
+    """A WARM house-speak (dd 11-25, G2: a new house-speak process took 0.3-0.6 s to start before her voice was even asked,
+    on the path to her first sound, drawn head or tiles). `--warm` (the only argument): the process starts, loads, and waits
+    on stdin for one JSON line {"argv": [...]}, the arguments it would have been started with (the bridge's handshake, 09);
+    then it runs as if started with them now (its line log and clock start at that line). A closed stdin (EOF, or an empty
+    line) = not needed: it ends at once, nothing logged, nothing played. None = go on; an int = exit with it."""
+    if sys.argv[1:] != ["--warm"]:
+        return None
+    stream = sys.stdin if stream is None else stream
+    t = time.time()
+    line = stream.readline()
+    if not str(line).strip():
+        return 0
+    try:
+        real = [str(a) for a in json.loads(line)["argv"]]
+    except (ValueError, KeyError, TypeError):
+        print("warm: the line is not {\"argv\": [...]}", file=sys.stderr, flush=True)
+        return 2
+    if "--warm" in real:
+        return 2
+    sys.argv = [sys.argv[0]] + real
+    _LINE["warm_waited_s"] = round(time.time() - t, 3)
+    return None
+
+
 def _logged_main() -> int:
+    warm = _warm_wait()
+    if warm is not None:
+        return warm
     _LINE["_t0"] = time.time()
     _LINE["by"] = _parent_name()
     _LINE["who_tag"] = os.environ.get("HOUSE_SPEAK_WHO_TAG") or None
     argv = sys.argv[1:]
     _LINE["voice"] = argv[argv.index("--voice") + 1] if "--voice" in argv[:-1] else None
     _LINE["drill"] = "--wav" in argv
+    _start_hold(argv)
     _line_log("start")
     try:
         rc = main()

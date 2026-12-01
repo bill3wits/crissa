@@ -15,12 +15,12 @@
    "kind": "machine",
    "eyebrow": "This computer",
    "quick": true,
-   "_doc": "The machine check's permission card (the User 2026-10-10): its words come from lib/crissa_machine.card, worked out on this computer; quick = Init's check, the full one is the command line's. After the card: the voice, then the word aligner (lib/crissa_init.aligner_after_voice)."
+   "_doc": "The machine check's permission card (the User 2026-10-10): its words come from lib/crissa_machine.card, worked out on this computer; quick = Init's check, the full one is the command line's. After the card: the voice, then the word aligner (lib/crissa_init.aligner_after_voice), then her face's tier (lib/crissa_mouth_tiers.ensure, 2026-11-25, dark CRISSA_MOUTH_TIER_INIT=1: the drawn head only where the card has room, its parts installed only then; a laptop gets her tiles)."
   },
   {
    "id": "voice_id",
    "kind": "register",
-   "eyebrow": "Voice ID",
+   "eyebrow": "Voice and Face ID",
    "title": "Voice ID",
    "ask": "What should Crissa call you?",
    "body": "Four short recordings at this computer: the sentence on the screen and a count to six, each facing the camera and then turned away, each at its beep. Crissa learns your voice from them. They stay on this computer.",

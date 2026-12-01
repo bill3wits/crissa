@@ -68,6 +68,7 @@ def test_install_enables_it_and_starts_it_only_when_no_launcher_runs(tmp_path):
     assert out["ok"] and out["started"] and f.exists() and "--no-voice" in f.read_text()
     # START CRISSA WHEN I LOG IN is the person's choice, off unless chosen (2026-10-10, .101 finding L)
     assert run.calls == [["systemctl", "--user", "daemon-reload"], ["systemctl", "--user", "disable", S.UNIT],
+                         ["systemctl", "--user", "disable", S.WINDOW_UNIT],      # her window at login rides the same choice
                          ["systemctl", "--user", "start", S.UNIT]]
     run = Fake()
     S.install(["--no-voice"], home=tmp_path, run=run, platform="linux", env=dict(env, CRISSA_LOGIN="1"), python="/py")
@@ -98,7 +99,8 @@ def test_uninstall_stops_disables_and_removes_it(tmp_path):
     run = Fake()
     out = S.uninstall(run=run, platform="linux", env=env, home=tmp_path)
     assert out["removed"] and not (tmp_path / "units" / S.UNIT).exists()
-    assert run.calls == [["systemctl", "--user", "disable", "--now", S.UNIT], ["systemctl", "--user", "daemon-reload"]]
+    assert run.calls == [["systemctl", "--user", "disable", "--now", S.UNIT], ["systemctl", "--user", "disable", S.WINDOW_UNIT],
+                         ["systemctl", "--user", "daemon-reload"]]
     assert "no launcher service was installed" in S.uninstall(run=Fake(), platform="linux", env=env, home=tmp_path)["note"]
     S.install([], home=tmp_path, run=Fake(), platform="darwin", env=env)
     run = Fake()

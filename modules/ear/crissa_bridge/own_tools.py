@@ -17,6 +17,17 @@ what she showed, what she was asked to remember), cached as <home>/memory/days/<
 model call: the summary is the log's own lines.
 
 On by default in a pack, off on the house (its agent keeps its own). Kill CRISSA_OWN_TOOLS=0.
+
+WEB SEARCH AND A DEEPER READ (2026-11-27, track A4, the User's D3: "searnxg, also another couple options for firecrawl
+freebies ... need to come to her"; her log: web_read answered 404 eleven times because she guessed addresses):
+- web_search(query, n)   a configured SearXNG endpoint's JSON API (CRISSA_SEARCH_URL, e.g. http://127.0.0.1:8080):
+                         a short numbered list (title, address, one line). No endpoint = no tool, as before.
+- web_read_deep(url)     one page through a configured self-hosted Firecrawl (CRISSA_FIRECRAWL_URL, e.g.
+                         http://127.0.0.1:3002): scrape to clean text, no crawl. OPTIONAL and never shipped (its engine
+                         is AGPL-3.0): no endpoint = no tool. The address is checked public before it is sent.
+With a search endpoint set, web_read's failures (404 / 403 / 5xx / an empty page) tell her to search instead of
+guessing, and its description says to search first. Both endpoints unset = the tool list, the prompt line and every
+answer byte for byte as before. Each is also killed by its own =0 / off.
 """
 from __future__ import annotations
 
@@ -107,6 +118,96 @@ PROMPT_LINE = (" You have your own tools: recall (your README and docs, the came
                "When the User asks for something you do not have, look it up with them before saying you cannot.")
 
 
+SEARCH_ENV = "CRISSA_SEARCH_URL"            # a SearXNG base address; '' / 0 / off = no web_search
+ENGINES_ENV = "CRISSA_SEARCH_ENGINES"       # optional: engines asked per search, e.g. "bing,yandex,wikipedia"; unset = the instance's
+DEEP_ENV = "CRISSA_FIRECRAWL_URL"           # a self-hosted Firecrawl base address; '' / 0 / off = no web_read_deep
+SEARCH_N = 5
+SEARCH_MAX_N = 8
+SEARCH_LINE = 160
+SEARCH_CHARS = 1600
+SEARCH_TIMEOUT_S = 10.0
+DEEP_TIMEOUT_S = 30.0
+
+SEARCH_TOOL = _fn(
+    "web_search", "Search the web. Returns a short numbered list of pages (title, address, one line). Use it for news, "
+    "scores, weather, hours, or any page whose exact address you do not hold; then web_read one address from the list.",
+    {"query": {"type": "string", "description": "the search words"},
+     "n": {"type": "integer", "description": "optional: how many results (1-8, default 5)"}}, ["query"])
+DEEP_TOOL = _fn(
+    "web_read_deep", "Read one page whose plain read came back empty, blocked or garbled (a page built by scripts). "
+    "Same arguments as web_read.",
+    {"url": {"type": "string"}, "find": {"type": "string"}}, ["url"])
+# web_read's description when a search endpoint is set: search first, never guess an address
+WEB_READ_SEARCH_DESC = ("Read a public web page by its exact address and get its text. If you do not hold the exact "
+                        "address, call web_search first and read an address from its results; never guess one.")
+SEARCH_PROMPT_LINE = (" You also have web_search: when you need something from the web and do not hold its exact "
+                      "address, search first, then read a result.")
+SEARCH_HINT = (" Do not guess another address: call web_search with the title or topic and read an address from its "
+               "results.")
+
+
+def _endpoint(key: str, env=None) -> str:
+    e = os.environ if env is None else env
+    raw = str(e.get(key) or "").strip()
+    if raw.lower() in ("", "0", "off", "false", "no"):
+        return ""
+    return raw.rstrip("/")
+
+
+def search_url(env=None) -> str:
+    return _endpoint(SEARCH_ENV, env)
+
+
+def deep_url(env=None) -> str:
+    return _endpoint(DEEP_ENV, env)
+
+
+def names() -> tuple:
+    """Her tool names this run: the five of cut 15, plus web_search / web_read_deep when their endpoints are set."""
+    return NAMES + (("web_search",) if search_url() else ()) + (("web_read_deep",) if deep_url() else ())
+
+
+def prompt_line() -> str:
+    """PROMPT_LINE, plus one sentence when web_search is offered (unset = PROMPT_LINE byte for byte)."""
+    return PROMPT_LINE + (SEARCH_PROMPT_LINE if search_url() else "")
+
+
+# HER TOOLS AS THEY ARE (EAR_BRIDGE_PROMPT_CLEAN=1, 2026-11-29, builder B2 for foreman ff): the paragraph names exactly the
+# tools in this turn's schema, display included, one gloss each, and nothing she does not have.
+TOOL_GLOSS = {
+    "display": "display (put something on the sheet beside you: a document, a web page or a web search; or clear it)",
+    "recall": ("recall (your README and docs, the camera's documentation, this install's files, krew's docs when krew is "
+               "installed, the User's approved files, your memories, documents and your recent days)"),
+    "read_source": "read_source (one passage whole)",
+    "remember": "remember (keep what the User asks you to keep)",
+    "add_document": "add_document (add a file, a web page or the User's text to what you can recall)",
+    "web_read": "web_read (read a web page by its address)",
+    "web_search": "web_search (search the web when you do not hold a page's exact address, then read a result)",
+    "web_read_deep": "web_read_deep (read a page a plain read could not)",
+}
+EXPERT_LINE = (" You are the expert on yourself, on krew and its agent framework, on your camera, on this install and on "
+               "the User's indexed files: for ANY question about those, call recall FIRST and answer from what it "
+               "returns, naming the file it came from (its name).")
+LOOK_UP_LINE = " When the User asks for something you do not have, look it up with them before saying you cannot."
+
+
+def tools_paragraph(names) -> str:
+    """The tools paragraph for exactly these tool names (the schema's), in the schema's order."""
+    seen = []
+    for n in names or ():
+        n = str(n or "")
+        if n and n not in seen:
+            seen.append(n)
+    if not seen:
+        return ""
+    parts = [TOOL_GLOSS.get(n, n) for n in seen]
+    if "web_read" in seen and web_read_show_on():
+        parts[seen.index("web_read")] = ("web_read (read a web page by its address; with show=true its text goes on "
+                                         "the sheet and is read aloud for you)")
+    listed = parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
+    return (" Your tools: %s." % listed) + (EXPERT_LINE if "recall" in seen else "") + LOOK_UP_LINE
+
+
 def on(env=None) -> bool:
     env = os.environ if env is None else env
     raw = str(env.get(ON_ENV, "")).strip().lower()
@@ -121,11 +222,126 @@ def on(env=None) -> bool:
 
 
 def tools() -> list:
-    return list(TOOLS) if on() else []
+    if not on():
+        return []
+    out = list(TOOLS)
+    if search_url():
+        out = [dict(t, function=dict(t["function"], description=WEB_READ_SEARCH_DESC))
+               if t["function"]["name"] == "web_read" else t for t in out]
+        out.append(SEARCH_TOOL)
+    if deep_url():
+        out.append(DEEP_TOOL)
+    if web_read_show_on():
+        out = _show_tools(out)
+    return out
+
+
+# THE KIT SHOWS WHAT IT FETCHED (2026-11-29, builder B2 for foreman ff; the owner: "have we looked at her tools schema?
+# seems like an interface problem"). To read a text aloud her brain fetched it with web_read, then RE-TYPED the whole
+# text into display what=document: on his Wall 11-29 a 17 s brain stream on the card while her face was drawn for her
+# first words (the first 42 s piece fell to the fallback). With EAR_BRIDGE_WEB_READ_SHOW=1 web_read takes show=true: the
+# bridge puts the fetched text on the sheet itself (display_call.run, the display tool's own document route) and her
+# reading follows from the sheet (read-from-shown); her brain writes one short call. Default 0: the tool list and every
+# call as before, byte for byte.
+WEB_READ_SHOW_ENV = "EAR_BRIDGE_WEB_READ_SHOW"
+WEB_READ_SHOW_DESC = (
+    "Read a public web page by its exact address and get its text. With show=true the text goes on the sheet and is "
+    "read aloud to the User: use that whenever he asks you to read or show an existing text (scripture, a book, an "
+    "article), never for a story or an answer of your own. For a Bible chapter the address is "
+    "https://bible-api.com/<book>%20<chapter>. A book named with no chapter: start at chapter 1.")
+WEB_READ_SHOW_SEARCH = " If you do not hold an exact address, call web_search first; never guess one."
+WEB_READ_SHOW_PROPS = {
+    "show": {"type": "boolean", "description": "true: put the page's text on the sheet for the User and read it aloud "
+             "from there; you do not repeat the text"},
+    "title": {"type": "string", "description": "optional with show=true: a short heading for the sheet"},
+}
+RECALL_PUBLIC = " It does not hold public texts (scripture, books, news): fetch those with web_read."
+SHOW_LINE = ("shown and being read aloud: %s (document, %d lines). Do not fetch or show anything else in this turn. Say "
+             "one short line, then stop. When he asks you to keep reading, call web_read with show=true for the next "
+             "chapter.")
+SHOW_DOC_CHARS = 20000                       # the display tool's own cap on a document (lib/crissa_display MAX_DOC_CHARS)
+
+
+def web_read_show_on(env=None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get(WEB_READ_SHOW_ENV, "0")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _show_tools(out: list) -> list:
+    """The schema with EAR_BRIDGE_WEB_READ_SHOW=1: web_read takes show / title and says so; recall says what it lacks."""
+    res = []
+    for t in out:
+        f = t["function"]
+        if f["name"] == "web_read":
+            params = dict(f["parameters"], properties=dict(f["parameters"]["properties"], **WEB_READ_SHOW_PROPS))
+            desc = WEB_READ_SHOW_DESC + (WEB_READ_SHOW_SEARCH if search_url() else "")
+            t = dict(t, function=dict(f, description=desc, parameters=params))
+        elif f["name"] == "recall":
+            t = dict(t, function=dict(f, description=f["description"] + RECALL_PUBLIC))
+        res.append(t)
+    return res
+
+
+def wants_show(name: str, args) -> bool:
+    """A web_read call that asks the kit to show (and read) what it fetches."""
+    if not (web_read_show_on() and str(name or "") == "web_read" and handles("web_read") and isinstance(args, dict)):
+        return False
+    v = args.get("show")
+    return v is True or str(v).strip().lower() in ("true", "1", "yes")
+
+
+def _json_doc(body: str) -> tuple[str, str] | None:
+    """bible-api.com's JSON (reference + verses[] with verse numbers and text) as the sheet's (title, text): the shape her
+    brain wrote into display - "Genesis 1", a blank line, then one verse a line ("1 In the beginning ...")."""
+    try:
+        d = json.loads(body)
+    except ValueError:
+        return None
+    if not isinstance(d, dict) or not isinstance(d.get("verses"), list) or not d["verses"]:
+        return None
+    ref = " ".join(str(d.get("reference") or "").split())
+    lines = []
+    for v in d["verses"]:
+        if not isinstance(v, dict):
+            continue
+        txt = " ".join(str(v.get("text") or "").split())
+        if not txt:
+            continue
+        n = v.get("verse")
+        lines.append(("%s %s" % (n, txt)) if n not in (None, "") else txt)
+    if not lines:
+        return None
+    return ref, ((ref + "\n\n") if ref else "") + "\n".join(lines)
+
+
+def web_read_doc(url: str, find: str = "", title: str = "") -> tuple[str, dict | None]:
+    """web_read show=true: fetch exactly as web_read does; ('', {"title", "text"}) for the sheet, or (today's failure
+    text, None): nothing is shown."""
+    got = _fetch(url)
+    if got.startswith("NOT DONE"):
+        return got + _miss_hint(got), None
+    _note_turn("read", url.strip()[:160])
+    if not got.strip():
+        return ("NOT DONE: the page had no text." + _miss_hint("", empty=True)), None
+    title = " ".join(str(title or "").split())[:80]
+    j = _json_doc(got)
+    if j is not None:
+        ref, text = j
+        return "", {"title": title or ref or "Reading", "text": text[:SHOW_DOC_CHARS]}
+    body = got.strip()
+    if " ".join((find or "").split()):           # the sheet starts where web_read's text would (uncut)
+        body = _from_find(body, find)
+        if body is None:
+            return "NOT DONE: '%s' is not on that page" % " ".join(find.split())[:80], None
+    elif re.search(r"gutenberg\.org/(?:ebooks/\d+|cache/epub/\d+/pg\d+)", url or "") and \
+            os.environ.get("EAR_BRIDGE_GUTENBERG_BODY", "1") != "0":
+        body = _gb_open(body)
+    first = next((ln.strip() for ln in body.splitlines() if ln.strip()), "")
+    return "", {"title": title or first[:80] or url.strip()[:80], "text": body.strip()[:SHOW_DOC_CHARS]}
 
 
 def handles(name: str) -> bool:
-    return on() and str(name or "") in NAMES
+    return on() and str(name or "") in names()
 
 
 def run(name: str, args: dict) -> str:
@@ -143,6 +359,10 @@ def run(name: str, args: dict) -> str:
             return web_read(str(a.get("url") or ""), find=str(a.get("find") or ""))
         if name == "read_source":
             return read_source(str(a.get("ref") or ""), a.get("part"))
+        if name == "web_search" and search_url():
+            return web_search(str(a.get("query") or ""), a.get("n"))
+        if name == "web_read_deep" and deep_url():
+            return web_read_deep(str(a.get("url") or ""), find=str(a.get("find") or ""))
     except Exception as e:  # noqa: BLE001
         return "NOT DONE: %s" % type(e).__name__
     return "NOT DONE: no such tool"
@@ -461,13 +681,16 @@ class _Text(HTMLParser):
     SKIP = {"script", "style", "noscript", "svg", "head", "nav", "footer", "form"}
     BLOCK = {"p", "div", "br", "li", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "section", "article", "pre"}
 
-    def __init__(self) -> None:
+    def __init__(self, links: bool = False) -> None:
         super().__init__(convert_charrefs=True)
         self.out, self.skip, self.title, self._in_title = [], 0, "", False
+        self.links, self._href = links, ""
 
     def handle_starttag(self, tag, attrs):
         if tag == "title":
             self._in_title = True
+        if tag == "a" and self.links and not self.skip:
+            self._href = next((v for k, v in attrs if k == "href" and v), "")
         if tag in self.SKIP:
             self.skip += 1
         elif tag in self.BLOCK:
@@ -476,6 +699,10 @@ class _Text(HTMLParser):
     def handle_endtag(self, tag):
         if tag == "title":
             self._in_title = False
+        if tag == "a" and self._href:
+            h, self._href = self._href.strip(), ""
+            if 0 < len(h) <= 80 and not h.startswith(("#", "javascript:", "mailto:")):
+                self.out.append(" [%s]" % h)             # a results page: the address of each result, so a book / page can be picked by its own number (cut 9)
         if tag in self.SKIP and self.skip:
             self.skip -= 1
 
@@ -486,8 +713,8 @@ class _Text(HTMLParser):
             self.out.append(data)
 
 
-def _html_text(raw: str) -> tuple[str, str]:
-    p = _Text()
+def _html_text(raw: str, links: bool = False) -> tuple[str, str]:
+    p = _Text(links)
     try:
         p.feed(raw)
     except Exception:  # noqa: BLE001
@@ -518,11 +745,27 @@ class _NoRedirectToPrivate(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+_GB_SEEN: set = set()                           # Gutenberg numbers a search page showed this turn
+
+
 def _fetch(url: str) -> str:
     u = (url or "").strip()
     pr = urllib.parse.urlparse(u)
     if pr.scheme not in ("http", "https") or not pr.hostname:
         return "NOT DONE: an address must start with http:// or https://"
+    if not u.isascii():                          # cut 10: a dash or an accent in an address ("If—") is sent percent-encoded
+        u = urllib.parse.quote(u, safe=":/?&=#%+,;@~!*()'[]$")
+        pr = urllib.parse.urlparse(u)
+    gb = re.fullmatch(r"/ebooks/(\d+)(?:\.txt(?:\.utf-8)?|\.html\.images)?/?", pr.path or "") if pr.hostname.endswith("gutenberg.org") else None
+    if gb and os.environ.get("EAR_BRIDGE_GUTENBERG_GUARD", "1") != "0":     # cut 10: the model guessed numbers from memory (135, 1342, 12345) and read the wrong book; only a number a search page showed this turn is read
+        if not _GB_SEEN:
+            return ("NOT DONE: do not guess a book number. Search the title first: "
+                    "https://www.gutenberg.org/ebooks/search/?query=<title words joined with +>, then read a number from its results")
+        if gb.group(1) not in _GB_SEEN:
+            return "NOT DONE: %s was not in the search results. The results gave: %s" % (gb.group(1), ", ".join(sorted(_GB_SEEN)[:8]))
+    if gb:                                       # cut 10: a Gutenberg book's number always means its plain text (the book page itself has no text; .txt 404s)
+        u = "https://www.gutenberg.org/cache/epub/%s/pg%s.txt" % (gb.group(1), gb.group(1))
+        pr = urllib.parse.urlparse(u)
     if not _public(pr.hostname):
         return "NOT DONE: that address is not on the public internet"
     op = urllib.request.build_opener(_NoRedirectToPrivate)
@@ -533,6 +776,9 @@ def _fetch(url: str) -> str:
             ctype = str(r.headers.get("Content-Type") or "").lower()
             raw = r.read(FETCH_BYTES + 1)[:FETCH_BYTES]
     except urllib.error.HTTPError as e:
+        if gb and e.code == 404:
+            return ("NOT DONE: ebook %s has no text file (it may be audio only). Try another number from the search results"
+                    " (%s)" % (gb.group(1), ", ".join(sorted(_GB_SEEN - {gb.group(1)})[:8])))
         return "NOT DONE: the page answered %s" % e.code
     except Exception as e:  # noqa: BLE001
         return "NOT DONE: could not reach it (%s)" % type(e).__name__
@@ -541,30 +787,242 @@ def _fetch(url: str) -> str:
     cs = re.search(r"charset=([\w-]+)", ctype)
     s = raw.decode(cs.group(1) if cs else "utf-8", errors="replace")
     if "html" in ctype or s.lstrip()[:15].lower().startswith(("<!doctype", "<html")):
-        title, text = _html_text(s)
+        results = bool(re.search(r"search|query|\?q=", u, re.I)) or "wikisource.org" in u        # a results page: keep each link's address (cut 9: the model guessed Gutenberg numbers because the search page showed none)
+        title, text = _html_text(s, links=results)
+        if results and "gutenberg.org" in u:
+            ids = re.findall(r"\[/ebooks/(\d+)\]", text)
+            _GB_SEEN.update(ids)
+            if ids and os.environ.get("EAR_BRIDGE_GUTENBERG_PEEK", "1") != "0":    # cut 10: the first result's own opening rides along, so a title ask is one step from its first words
+                try:
+                    first = _fetch("https://www.gutenberg.org/ebooks/%s" % ids[0])
+                    if not first.startswith("NOT DONE"):
+                        text += "\n\n[The first result, ebook %s, opens: %s]" % (ids[0], " ".join(_gb_open(first).split())[:700])
+                except Exception:  # noqa: BLE001
+                    pass
         return ("%s\n\n%s" % (title, text)).strip() if title else text
     return s
 
 
+def _gb_open(body: str) -> str:
+    """A Gutenberg plain text from where the book begins: after the licence header, past a contents list."""
+    m0 = re.search(r"\*\*\* ?START OF (?:THE|THIS) PROJECT GUTENBERG EBOOK[^*]*\*\*\*", body)
+    if not m0:
+        return body
+    body = body[m0.end():].strip()
+    flat = " ".join(body.split())
+    if re.search(r"contents", flat[:500], re.I):
+        hs = [m.start() for m in re.finditer(r"\b(?:CHAPTER|BOOK|PART)\s+(?:1|I|ONE)\b\.?", flat)]
+        if len(hs) > 1:
+            return flat[hs[1]:]
+    return body
+
+
+_MISS = re.compile(r"NOT DONE: (?:the page answered (?:4\d\d|5\d\d)|could not reach it)")
+
+
+def _miss_hint(got: str, empty: bool = False) -> str:
+    """What a failed read tells her to do next, when a search / deep endpoint is set ('' when neither is: as before)."""
+    if not (empty or _MISS.match(got or "")):
+        return ""
+    hint = ""
+    if deep_url() and (empty or re.match(r"NOT DONE: the page answered (?:403|5\d\d)", got or "")):
+        hint += " Try web_read_deep on the same address once."
+    if search_url():
+        hint += SEARCH_HINT
+    return hint
+
+
 def web_read(url: str, find: str = "") -> str:
     got = _fetch(url)
+    gbfile = bool(re.search(r"gutenberg\.org/(?:ebooks/\d+|cache/epub/\d+/pg\d+)", url or ""))
     if got.startswith("NOT DONE"):
-        return got
+        return got + _miss_hint(got)
     _note_turn("read", url.strip()[:160])
+    if not got.strip() and (search_url() or deep_url()):
+        return "NOT DONE: the page had no text." + _miss_hint("", empty=True)
+    out = _page_out(got, find, gbfile)
+    if deep_url() and thin(got):
+        out += THIN_HINT
+    return out
+
+
+# A THIN PAGE (A4 round 2, 2026-11-27): menus and a "loading" line, no body text (a page built by scripts). Measured on the
+# pages of the 09:22 proof (share TRACK-A-20261127-her-tools-services-builder.md): PROSE = the characters of lines with
+# at least 8 words and a sentence mark. arsenal.com 48 and its fixtures page ("loading") 0 against 589-105,186 on every
+# page that held its answer (AccuWeather 589, NASA's image article 709, timeanddate's forecast table 1,251). JSON is never thin.
+THIN_PROSE_CHARS = 300
+THIN_HINT = ("\n[This page has almost no readable text (it is probably built by scripts): try web_read_deep on the "
+             "same address once.]")
+
+
+def prose_chars(text: str) -> int:
+    return sum(len(ln) for ln in (x.strip() for x in (text or "").split("\n"))
+               if len(ln.split()) >= 8 and re.search(r"[.!?]", ln))
+
+
+def thin(text: str) -> bool:
+    t = (text or "").lstrip()
+    return bool(t) and t[:1] not in "{[" and prose_chars(t) < THIN_PROSE_CHARS
+
+
+def _from_find(body: str, find: str) -> str | None:
+    """The page's text from where `find` appears (whitespace joined), None when it is not on the page."""
+    f = " ".join((find or "").split())
+    flat = " ".join(body.split())                # read from where the text appears; a first one in the page's top
+    low = flat.lower()                           # 15 % with another after it is a contents line (a book's chapter
+    pat = re.escape(f.lower()) + (r"(?!\d)" if f[-1:].isdigit() else "")   # title is listed first, then begins)
+    pat = (r"(?<!\d)" if f[:1].isdigit() else "") + pat                    # cut 10: "CHAPTER 1" is not "CHAPTER 10"
+    hits = [m.start() for m in re.finditer(pat, low)]
+    if not hits:
+        return None
+    at = hits[1] if len(hits) > 1 and hits[0] < 0.15 * len(flat) else hits[0]
+    return flat[at:]
+
+
+def _page_out(got: str, find: str, gbfile: bool) -> str:
+    """A page's text from where `find` appears (or a Gutenberg book from its start), at most READ_CHARS."""
     body = got.strip()
     f = " ".join((find or "").split())
-    if f:                                        # read from where the text appears; a first one in the page's top
-        flat = " ".join(body.split())            # 15 % with another after it is a contents line (a book's chapter
-        low = flat.lower()                       # title is listed first, then begins)
-        hits = [m.start() for m in re.finditer(re.escape(f.lower()), low)]
-        if hits:
-            at = hits[1] if len(hits) > 1 and hits[0] < 0.15 * len(flat) else hits[0]
-            body = flat[at:]
-        else:
+    if f:
+        body = _from_find(body, f)
+        if body is None:
             return "NOT DONE: '%s' is not on that page" % f[:80]
+    elif gbfile and os.environ.get("EAR_BRIDGE_GUTENBERG_BODY", "1") != "0":    # cut 10: a Gutenberg text read from its top starts at the book, not the licence header or the contents list
+        body = _gb_open(body)
     more = len(body) > READ_CHARS
     return "page text%s:\n%s%s" % (" (the first %d characters)" % READ_CHARS if more else "", body[:READ_CHARS],
                                    "\n[...the page goes on]" if more else "")
+
+
+def _one_line(s: str, n: int = SEARCH_LINE) -> str:
+    s = " ".join(html.unescape(str(s or "")).split())
+    return s if len(s) <= n else s[:n - 3].rsplit(" ", 1)[0] + "..."
+
+
+def web_search(query: str, n=None, opener=None) -> str:
+    """The configured SearXNG's JSON answer as a short numbered list for a spoken agent. A NOT DONE line when the
+    service is down; never raised."""
+    base = search_url()
+    q = " ".join((query or "").split())[:200]
+    if not base:
+        return "NOT DONE: web search is not set up here"
+    if not q:
+        return "NOT DONE: say what to search for"
+    try:
+        k = max(1, min(SEARCH_MAX_N, int(n))) if n not in (None, "") else SEARCH_N
+    except (TypeError, ValueError):
+        k = SEARCH_N
+    params = {"q": q, "format": "json", "safesearch": 1}
+    eng = ",".join(x.strip() for x in str(os.environ.get(ENGINES_ENV) or "").split(",") if x.strip())
+    if eng:
+        params["engines"] = eng                  # this request's engines (no change to the instance's own settings)
+    url = base + "/search?" + urllib.parse.urlencode(params)
+    req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0 (X11; Linux x86_64)"})
+    try:
+        open_ = opener or urllib.request.urlopen
+        with open_(req, timeout=SEARCH_TIMEOUT_S) as r:
+            got = json.loads(r.read(FETCH_BYTES).decode("utf-8", "replace"))
+    except urllib.error.HTTPError as e:
+        if e.code == 403:
+            return "NOT DONE: the search service refuses JSON answers (its settings need format json)"
+        return "NOT DONE: the search service answered %s" % e.code
+    except ValueError:
+        return "NOT DONE: the search service did not answer in JSON"
+    except Exception as e:  # noqa: BLE001
+        return "NOT DONE: the web search is not running (%s)" % type(e).__name__
+    _note_turn("searched", q)
+    lines = []
+    for a in (got.get("answers") or [])[:1]:
+        a = a.get("answer") if isinstance(a, dict) else a
+        if a:
+            lines.append("answer: %s" % _one_line(a, 300))
+    for ib in (got.get("infoboxes") or [])[:1]:
+        if isinstance(ib, dict) and ib.get("content"):
+            lines.append("about %s: %s" % (_one_line(ib.get("infobox"), 60), _one_line(ib.get("content"), 300)))
+    seen, i = set(), 0
+    for r in got.get("results") or []:
+        u = str(r.get("url") or "").strip()
+        if not u or u in seen:
+            continue
+        seen.add(u)
+        i += 1
+        gb = re.search(r"gutenberg\.org/ebooks/(\d+)", u)
+        if gb:
+            _GB_SEEN.add(gb.group(1))                  # a book number a search showed may be read (the cut 10 guard)
+        line = "%d. %s - %s" % (i, _one_line(r.get("title"), 90), u[:160])
+        if r.get("content"):
+            line += "\n   " + _one_line(r.get("content"))
+        lines.append(line)
+        if i >= k:
+            break
+    if i == 0 and not lines:
+        down = [str(x[0]) for x in got.get("unresponsive_engines") or [] if x]
+        return "found nothing for: %s%s (say so rather than guess)" % (
+            q[:120], " (engines not answering: %s)" % ", ".join(down[:5]) if down else "")
+    out = "search results for: %s\n%s" % (q[:120], "\n".join(lines))
+    return out[:SEARCH_CHARS]
+
+
+_MD_IMG = re.compile(r"!\[(?:\\.|[^\]\\])*\]\((?:[^()]|\([^)]*\))*\)")
+_MD_LINK = re.compile(r"\[((?:\\.|[^\]\\])*)\]\((?:[^()]|\([^)]*\))*\)")
+
+
+def _md_text(md: str) -> str:
+    """Firecrawl's markdown as speakable text: images dropped, links kept as their words, footnote marks, line breaks,
+    escapes, empty table cells, rules and blank runs folded."""
+    t = _MD_IMG.sub("", md or "")
+    t = _MD_LINK.sub(lambda m: m.group(1), t)
+    t = re.sub(r"<br\s*/?>", " ", t, flags=re.I)
+    t = re.sub(r"\\([\[\]|*_#`\\])", r"\1", t)
+    t = re.sub(r"\[(?:\d+|[a-z]|citation needed|edit)\]", "", t)
+    t = re.sub(r"(?:\|[ \t]*){2,}", "| ", t)
+    t = re.sub(r"^\s*(?:={3,}|-{3,}|\*{3,})\s*$", "", t, flags=re.M)
+    t = re.sub(r"[ \t]+", " ", t)
+    return re.sub(r"\n\s*\n+", "\n\n", t).strip()
+
+
+def web_read_deep(url: str, find: str = "", opener=None) -> str:
+    """One page through the configured self-hosted Firecrawl (scrape, no crawl): the public-address rule first."""
+    base = deep_url()
+    u = (url or "").strip()
+    pr = urllib.parse.urlparse(u)
+    if not base:
+        return "NOT DONE: the deep reader is not set up here"
+    if pr.scheme not in ("http", "https") or not pr.hostname:
+        return "NOT DONE: an address must start with http:// or https://"
+    if not _public(pr.hostname):
+        return "NOT DONE: that address is not on the public internet"
+    body = json.dumps({"url": u, "formats": ["markdown"], "onlyMainContent": True,
+                       "timeout": int(DEEP_TIMEOUT_S * 1000) - 5000}).encode()
+    req = urllib.request.Request(base + "/v1/scrape", data=body, method="POST",
+                                 headers={"Content-Type": "application/json"})
+    try:
+        open_ = opener or urllib.request.urlopen
+        with open_(req, timeout=DEEP_TIMEOUT_S) as r:
+            got = json.loads(r.read(8 * FETCH_BYTES).decode("utf-8", "replace"))
+    except urllib.error.HTTPError as e:
+        return "NOT DONE: the deep reader answered %s" % e.code + (SEARCH_HINT if search_url() else "")
+    except ValueError:
+        return "NOT DONE: the deep reader did not answer in JSON"
+    except Exception as e:  # noqa: BLE001
+        return "NOT DONE: the deep reader is not running (%s)" % type(e).__name__
+    data = got.get("data") if isinstance(got, dict) else None
+    if not (isinstance(got, dict) and got.get("success") and isinstance(data, dict)):
+        return "NOT DONE: the deep reader could not read it (%s)" % _one_line((got or {}).get("error") or "no page", 120)
+    meta = data.get("metadata") or {}
+    final = str(meta.get("url") or meta.get("sourceURL") or u)
+    fh = urllib.parse.urlparse(final).hostname or ""
+    if fh and fh != pr.hostname and not _public(fh):
+        return "NOT DONE: that address is not on the public internet"
+    code = meta.get("statusCode")
+    if isinstance(code, int) and code >= 400:
+        return "NOT DONE: the page answered %s" % code + (SEARCH_HINT if search_url() else "")
+    text = _md_text(str(data.get("markdown") or ""))
+    if not text:
+        return "NOT DONE: the page had no text." + (SEARCH_HINT if search_url() else "")
+    _note_turn("read", u[:160])
+    title = _one_line(meta.get("title") or "", 120)
+    return _page_out(("%s\n\n%s" % (title, text)) if title else text, find, False)
 
 
 # ---- what this turn did (her history) and the recent days ------------------------------------------------------------
@@ -574,6 +1032,7 @@ _TURN: list[str] = []
 
 def turn_start() -> None:
     del _TURN[:]
+    _GB_SEEN.clear()
 
 
 def _note_turn(what: str, detail: str) -> None:
@@ -588,6 +1047,26 @@ def note_ran(ran: list[dict]) -> None:
             _note_turn("display:", res[:160])
         elif name in ("recall", "add_document") or res.startswith("NOT DONE"):
             _note_turn(name + ":", res[:120])
+        elif name == "web_search" and _on_env("EAR_BRIDGE_HISTORY_TOOL_MARK"):
+            n = len(re.findall(r"(?m)^\s*\d+\.\s", str(c.get("result") or "")))
+            _note_turn("web_search ->", "%d result%s" % (n, "" if n == 1 else "s"))
+
+
+def _on_env(name: str) -> bool:
+    return str(os.environ.get(name, "0")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def turn_record() -> str:
+    """(EAR_BRIDGE_HISTORY_TOOL_MARK) the same record as a machine line for HIS side of her history: what was really
+    called this turn and what came back, in a few words; '' when no tool ran. Kill CRISSA_HISTORY_TOOLS=0."""
+    if not _TURN or str(os.environ.get("CRISSA_HISTORY_TOOLS", "1")).strip().lower() in ("0", "off", "false", "no"):
+        return ""
+    short = []
+    for x in _TURN[-6:]:
+        x = re.sub(r"NOT DONE: the page answered (\d+).*", r"not found (\1)", x)
+        x = re.sub(r"NOT DONE: (.{0,60}).*", r"failed: \1", x)
+        short.append(x[:110])
+    return "[tools called for this: %s]" % "; ".join(short)
 
 
 def turn_note() -> str:

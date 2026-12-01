@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import sys
 import time
@@ -76,6 +77,36 @@ def test_refusal(tool: str = "systemd-run", env=None) -> str:
 
 
 HOUSE_SWITCH = "CRISSA_OS_POWER_ON_HOUSE"
+
+# OFF NEVER STOPS ITS OWN RUN (2026-11-24, the User clicked All OS Off on the 1.0.17 panel twice and "nothing happened"):
+# the menu and the panel run Off as a transient unit `<prefix>-os-off-<n>.service`, the finish as
+# `<prefix>-os-off-finish-<n>.service`; both run a program in the install's folder, so discovery claimed them as the
+# install's own. Off wrote its own run into the snapshot and the stop batch, and the batch's first stop killed Off's own
+# cgroup (journal: the timer stopped, then the Off unit itself, nothing else, no report). Off's runs, and the unit this
+# process runs in, are never stopped, never snapshotted and never started by On. Kill CRISSA_OS_OFF_SKIP_SELF=0.
+SKIP_SELF_SWITCH = "CRISSA_OS_OFF_SKIP_SELF"
+OWN_RUN_RE = re.compile(r"-os-off-(?:finish-)?\d+\.service$")
+
+
+def own_unit() -> str:
+    """The systemd unit this process runs in (from /proc/self/cgroup), or ''."""
+    try:
+        for ln in Path("/proc/self/cgroup").read_text().splitlines():
+            for part in reversed(ln.split(":", 2)[-1].split("/")):
+                if part.endswith(".service"):
+                    return part
+    except OSError:
+        pass
+    return ""
+
+
+def own_run(unit: str, env=None) -> bool:
+    e = os.environ if env is None else env
+    if str(e.get(SKIP_SELF_SWITCH, "1")).strip().lower() in ("0", "off", "false", "no"):
+        return False
+    u = str(unit or "")
+    return bool(OWN_RUN_RE.search(u)) or (bool(u) and u == own_unit())
+
 
 
 def house_refusal(env=None) -> str:
@@ -109,6 +140,47 @@ def whole_on(env=None) -> bool:
         return True
 Runner = Callable[[list, float], "tuple[int, str, str]"]
 
+LOCAL_KEEP_SWITCH = "CRISSA_POWER_LOCAL_KEEP"      # =0 ignores the local keep file (Off as it was); the pack's rename makes it CRISSA_POWER_LOCAL_KEEP
+
+
+def local_keep_path(env=None) -> Path:
+    """His own keep list: CRISSA_POWER_LOCAL, else <state home>/power.local.json (~/.crissa on a kit)."""
+    e = os.environ if env is None else env
+    got = str(e.get("CRISSA_POWER_LOCAL") or "").strip()
+    if got:
+        return Path(got).expanduser()
+    try:
+        import crissa_home
+        return Path(crissa_home.HOME) / "power.local.json"
+    except Exception:  # noqa: BLE001 - no home module: the plain default
+        return Path.home() / ".crissa" / "power.local.json"
+
+
+def load_local_keep(env=None) -> "tuple[dict, str]":
+    """({unit: why}, error). {"keep": {"<unit>": "<why>"}} is the file: units a person never wants All OS Off to stop (a store host,
+    a tunnel), each with the reason Off prints under "Left on". Absent file = ({}, ""): Off exactly as before. A file that is there
+    but cannot be read, is not that shape, or names a unit with no reason FAILS CLOSED: ({}, why) - Off refuses (Power.refused), it
+    never quietly stops what the person asked to keep."""
+    e = os.environ if env is None else env
+    if str(e.get(LOCAL_KEEP_SWITCH, "1")).strip().lower() in ("0", "off", "false", "no"):
+        return {}, ""
+    p = local_keep_path(e)
+    if not p.exists():
+        return {}, ""
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as ex:
+        return {}, f"{p} is not readable JSON ({ex})"
+    keep = d.get("keep") if isinstance(d, dict) else None
+    if not isinstance(keep, dict):
+        return {}, f'{p} must be {{"keep": {{"<unit>": "<why>"}}}}'
+    out = {}
+    for u, why in keep.items():
+        if not isinstance(u, str) or not u.strip() or not isinstance(why, str) or not why.strip():
+            return {}, f"{p}: every kept unit needs a name and a reason (bad entry {u!r})"
+        out[conf.full(u.strip())] = why.strip()
+    return out, ""
+
 
 class Power:
     """One install's switch, built from its settings (tests hand in their own)."""
@@ -125,6 +197,8 @@ class Power:
         self.self_unit = conf.full(self.cfg.get("self_unit") or "crissa-panel.service")
         self.whole = whole_on()
         self.keep = {} if self.whole else {self.self_unit: "the Control Panel itself - the switch you turn everything back on with"}
+        self.local_keep, self.keep_error = load_local_keep()       # his own list (power.local.json); a bad file fails CLOSED in refused()
+        self.keep.update(self.local_keep)
         self.panel_last_s = float(op.get("panel_last_s", 5.0))
         self.restore_guard_s = float(op.get("restore_guard_s", 600.0))
         self.restarters = tuple(conf.full(u) for u in self.cfg.get("restarters") or ())
@@ -151,6 +225,8 @@ class Power:
         rows = self.discover(run) if rows is None else rows
         stop, keep, off, jobs, unknown = [], [], [], [], []
         for r in rows:
+            if own_run(r["unit"]):
+                continue                                       # Off's own run: never stopped, never snapshotted
             if r["unit"] in self.keep:
                 keep.append(dict(r, why=self.keep[r["unit"]]))
             elif r.get("systemd") == "unreachable":
@@ -161,7 +237,8 @@ class Power:
                 jobs.append(r)
             else:
                 stop.append(r)
-        return {"stop": stop, "keep": keep, "already_off": off, "jobs": jobs, "unknown": unknown, "units": rows}
+        return {"stop": stop, "keep": keep, "already_off": off, "jobs": jobs, "unknown": unknown, "units": rows,
+                "keep_error": self.keep_error}
 
     # ---- GPU (only when configured) ----------------------------------------------------------------------
     def has_gpu(self) -> bool:
@@ -394,6 +471,8 @@ class Power:
 
     def refused(self, env=None) -> str:
         env = os.environ if env is None else env
+        if self.keep_error:
+            return f"{self.switch_name} refused: the keep list is unusable, so nothing is stopped - {self.keep_error}"
         for k in self.refuse_env:
             if env.get(k):
                 return f"{self.switch_name} / {self.on_name} is a person's switch on the Control Panel - a worker ({k}) may not flip it"
@@ -658,7 +737,8 @@ class Power:
             self._write_json(self.snapshot_path, dict(snap, restoring=zu._now()))
         held = set(snap.get("gpu_held") or []) if policy == "park" else set()
         restore = [{"unit": u["unit"], "scope": u["scope"], "sub": u.get("sub", "")}
-                   for u in snap.get("units") or [] if u.get("restore", True) and u["unit"] not in self.keep]
+                   for u in snap.get("units") or [] if u.get("restore", True) and u["unit"] not in self.keep
+                   and not own_run(u["unit"])]
         by_hand = [r for r in restore if r["unit"] not in held]
         skipped = [u["unit"] for u in snap.get("units") or [] if not u.get("restore", True)]
         first = [r for r in by_hand if not self.is_restarter(r["unit"])]
@@ -696,7 +776,29 @@ class Power:
                 + (f"; did NOT come back: {', '.join(f['unit'] for f in failed[:4])}" if failed else " - exactly what was on"))
         rep = {"action": "on", "ok": not failed, "ts": zu._now(), "back": back, "failed": failed, "extra": extra,
                "not_rerun_jobs": skipped, "gpu": gpu_step, "gpu_held": sorted(held), "notes": notes, "headline": head}
+        stk = self._stack_up(run)
+        if stk:
+            rep["stack"] = stk
+            rep["headline"] += "; " + stk["headline"]
+            rep["ok"] = rep["ok"] and stk["ok"]
         return self._report(rep)
+
+    def _stack_up(self, run) -> Optional[dict]:
+        """After the snapshot restore, walk the STACK (lib/crissa_stack: brain, gateway, Wall ...) and prove each answers. None = off
+        (CRISSA_STACK=0) or no members. Never stops a unit."""
+        try:
+            import crissa_stack
+        except ImportError:        # a pack without the module: On is the restore alone
+            return None
+        if not crissa_stack.on():
+            return None
+        members, errs = crissa_stack.configured(self.cfg, extra=crissa_stack.kit_members())
+        if not members:
+            return None
+        out = crissa_stack.up(members, run)
+        if errs:
+            out["notes"] = errs
+        return out
 
     def _report(self, rep: dict) -> dict:
         try:
@@ -754,6 +856,8 @@ def main(argv: Optional[list] = None) -> int:
     on = sub.add_parser("on")
     on.add_argument("--mode", default=None, help="GPU mode to come back to (default: the one before Off)")
     sub.add_parser("status")
+    st = sub.add_parser("stack", help="the stack's walk order and health (status, read-only) or bring it up in order (up)")
+    st.add_argument("verb", choices=("status", "up"))
     sub.add_parser("finish", help="the whole Off's last step (its timer runs it): the Control Panel and the launcher")
     a = ap.parse_args(argv)
     pw = Power()
@@ -765,12 +869,34 @@ def main(argv: Optional[list] = None) -> int:
             print(f"keep  {r['scope']:6} {r['unit']:44} {r['sub']:9} {r['why']}")
         for r in p["unknown"]:
             print(f"?     {r['scope']:6} {r['unit']:44} {'':9} systemd unreachable: {r.get('systemd_why', '')}")
+        if p.get("keep_error"):
+            print(f"REFUSED: the keep list is unusable, Off would stop nothing - {p['keep_error']}")
         print(f"{len(p['stop']) + len(p['jobs'])} to stop, {len(p['keep'])} kept, "
               f"{len(p['already_off'])} already off, {len(p['units'])} units in all")
         return 0
     if a.cmd == "status":
         print(json.dumps(pw.panel_view(), indent=1))
         return 0
+    if a.cmd == "stack":
+        import crissa_stack
+        members, errs = crissa_stack.configured(pw.cfg, extra=crissa_stack.kit_members())
+        for e in errs:
+            print(f"note: {e}")
+        if a.verb == "status":
+            rep = crissa_stack.status(members, zu.default_run)
+            print(f"walk: {' -> '.join(rep['walk']) or '(no members)'}" + (f"   ERROR: {rep['error']}" if rep["error"] else ""))
+            for r in rep["members"]:
+                print(f"  {'up  ' if r['up'] else 'DOWN'} {r['id']:10} {r['label'][:30]:30} {r['health'] or ','.join(r['units']):44} {r['why']}")
+            return 0 if rep["ok"] else 1
+        hw = house_refusal()
+        if hw:
+            print(hw)
+            return 1
+        rep = crissa_stack.up(members, zu.default_run)
+        print(rep["headline"])
+        for r in rep["results"]:
+            print(f"  {r['status']:9} {r['id']:10} {r.get('why', '')}")
+        return 0 if rep["ok"] else 1
     if a.cmd == "finish":
         rep = pw.finish_off()
         print(rep.get("headline") or rep.get("error"))

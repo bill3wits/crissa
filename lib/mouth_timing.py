@@ -104,6 +104,92 @@ MIN_HOLD = _env_hops("HOUSE_MOUTH_MIN_HOLD", 3)   # never show a viseme for fewe
 # between two of them. Five hops = 100 ms. Applies when the aligner gave the
 # consonant its own onset (char spans); the fill_word path keeps MIN_HOLD.
 CONS_HOLD = _env_hops("HOUSE_MOUTH_CONS_HOLD", 5)
+# THE HIT FLOOR (the User 2026-11-05: "be sure the composer fits at least one of the smalls in every hit. No excuse not
+# to if we paste at 48fps"; earlier the same day: "whichever style getting at least ONE SEMI-frame hit ... even if there
+# is merely one frame of room for a wide vowel (never) then we get the opener in and the standard in for normal speech").
+#
+# Measured on the Crissa Mobile forward take (19 words, 36 consonants) with his lock, min_hold 3 / cons_hold 5: the
+# min-hold merge deleted 8 runs, 5 of them consonants (an MBP, an FV, two TH, a TDN), and 3 more consonants (an H, an
+# MBP, a TDN) had NO hops before the merge ever ran - two aligner onsets rounded onto one hop with no vowel beside them
+# to borrow from. CLAUDE.md already said it: "raising the hold improves cons_seen by deleting consonants".
+#
+# THE FLOOR IS UNIVERSAL (the User, restated 2026-11-05 after the first pass kept hits only): no scheduled speech
+# viseme - hit OR vowel - is ever deleted while its word has a hop for it; a hold shortens a run, never removes it; a
+# dwell is a merge control only where there is slack (a hop above the floor). So under the floor:
+#   fill_word_timed   a viseme whose onset rounded onto its neighbour's hop (zero hops) takes one hop from the run that
+#                     can spare it - the PRECEDING run's tail first, so no vowel's START moves (the hit starts a hop
+#                     earlier, which is where her measured release sits: the closure before the burst); the cons borrow
+#                     keeps a vowel at max(MIN_HOLD, 1) as it always did.
+#   fill_word         a viseme is dropped only when the word has fewer hops than visemes; the counts never go under
+#                     one hop (the hold may be 0 since 2026-10-25).
+#   calm()            a weak consonant still gives way INTO the vowel beside it - its hops above one. A swallow takes a
+#                     neighbour down to one hop, never away. Nothing is deleted. The house runs calm at 3 hops on EVERY
+#                     line (house-speak resolve_calm: CALM_DEFAULT_HOPS 3, and <state home>/mouth-calm.json), so it is
+#                     the first merge a short hit meets, before the min-hold merge ever sees it.
+#   _enforce_min_hold the merge's only move was a deletion (a run's hops to its neighbour); under the floor there is
+#                     none, so a short run - hit or vowel - stays where the fill put it. The hold still shapes the fill
+#                     (fill_word's counts, the cons borrow) and calm, where a hop above the floor is slack.
+# The floor is ONE HOP = one semiframe (the sheet slot IS half a film frame, SLOTS_PER_FRAME above); a grid unit,
+# never a ms. The S / M / L look is not in the sheet yet; when it is, an S is a one-hop opener, which this floor keeps.
+# Switch HOUSE_MOUTH_HIT_FLOOR: unset / 1 = the User's law; 0 = the clock as it was, byte for byte (pinned by test).
+HIT_FLOOR_HOPS = 1
+
+
+def hit_floor_on() -> bool:
+    return os.environ.get("HOUSE_MOUTH_HIT_FLOOR", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+# mouth_viseme's v2 classes Ah / Aa (round 41, 2026-10-21) are vowels the VOWELS set above never learned (a library with
+# no tile paints AH there) - a SEPARATE FAULT found while measuring the floor (2026-11-05): the letter keying
+# (viseme_onsets), the cons borrow, calm and the merge all read them as consonants, so "hands" (H Aa TDN) put all
+# three shapes on the letter h and had no vowel to borrow from. Under the floor they are vowels everywhere this module
+# asks (`vowel_set()`); with the floor off the module reads VOWELS as it always did, byte for byte. The constant
+# VOWELS itself is unchanged: mouth_plan, mouth_clock and the scripts import it by name.
+V2_VOWELS = frozenset({"Ah", "Aa"})
+VOWELS_V2 = frozenset(VOWELS) | V2_VOWELS
+V2_VOWEL_WEIGHT = 3.0          # fill_word's weight for Ah / Aa under the floor: an open vowel, like AH / AA
+
+# THE CLASS FOLD (the User 2026-11-05, lib/mouth_viseme THE FINAL CLASS SET; one switch, HOUSE_MOUTH_CLASSES_V3): what the clock
+# owes it. (1) Ah / Aa are vowels here whatever the floor says (the ruling names them among the seven S/M/L vowels; before, only
+# the floor's switch made them vowels to the fill, the borrow and the merge). (2) R HOLDS ("R must hold no matter what follows",
+# "R cannot combine"): an R run is never a donor - not to calm's borrow, not to the floor's rescue while any other run can lend -
+# and never folded away by a merge; with the floor off, where the merge still deletes, an R run stays. (3) An R standing in a
+# vowel's slot (ER folded into R: "her" = H R, "girl" = KG R L - a word with no vowel class) keys onto the vowel LETTERS and weighs
+# as the vowel did (ER's 2.5), so the span the ER held is the span the R holds: "fargirl". Off (=0): every line below reads the
+# tree as it was.
+try:
+    from mouth_viseme import CLASSES_V3 as _V3, HOLD as _HOLD
+except ImportError:                     # the clock alone (a test tree without the viseme table): no fold
+    _V3, _HOLD = False, frozenset()
+
+
+def classes_v3_on() -> bool:
+    return bool(_V3)
+
+
+HOLD = frozenset(_HOLD)                 # the classes a merge never shortens by choice and never deletes (R)
+HOLD_WEIGHT = WEIGHTS["ER"]             # the weight an R takes in a word with no vowel (the ER it replaced)
+
+
+def vowel_set():
+    """The vowel classes this module reads: VOWELS, plus Ah / Aa under the floor or the fold."""
+    return VOWELS_V2 if (hit_floor_on() or _V3) else VOWELS
+
+
+def is_hit(c) -> bool:
+    """A consonant class: not a vowel (either spelling), not a rest."""
+    return c not in VOWELS and c not in V2_VOWELS and not str(c).lower().startswith("rest")
+
+
+def _holds(c) -> bool:
+    return _V3 and c in HOLD
+
+
+def _vowel_slot_r(visemes) -> bool:
+    """Under the fold: this word's R stands where its vowel was (no vowel class in the word: her, girl, shirt, nurse)."""
+    return bool(_V3) and "R" in visemes and not any(v in VOWELS_V2 for v in visemes)
+
+
 VOWEL_LETTERS = set("aeiou")
 PRE_OPEN = 1          # lips form the shape this many hops before sound
 # EDGE PAD: A WORD'S FIRST SHAPE MAY START EARLY, AND ONLY IT
@@ -260,9 +346,30 @@ HOUSE_ALIASES = {
 }
 
 
+# THE OPEN VOWELS REACH THE SHEET (the User 2026-11-12: "the word labels are terrible ... we made each word for its phoneme specifically";
+# "be sure it uses our new binned hit shapes"): the speller spells "jam" / "cat" Aa and "far" Ah (mouth_viseme.word_viseme_lists, his v2
+# column), but house_name() looked an unknown name up UPPER-CASED, and "Aa".upper() is "AA" - the ARPAbet phone of "father" - which the
+# aliases above fold to AH. So no schedule ever carried Aa (measured 11-12 on talk-up3-w2 / talk-map-45L: 0 Aa rows, every Aa word read AH),
+# against the 11-05 class set ("Ah/Aa are vowels to the clock whatever the floor says"). Under the class fold a class name of the open
+# vowels now passes through as itself, and the ARPAbet spellings schedule() still emits take the speller's own table
+# (mouth_viseme.PHONE_TO_CLASS: AE -> Aa, AW -> Aa, AA -> Ah); a library with no Ah / Aa tile still paints AH (mouth_viseme.CLASS_FALLBACK).
+# Kill HOUSE_MOUTH_OPEN_VOWELS=0 (the AH fold, as before).
+OPEN_VOWEL_ALIASES = {"AE": "Aa", "AW": "Aa", "AA": "Ah"}
+
+
+def open_vowels_on() -> bool:
+    return bool(_V3) and os.environ.get("HOUSE_MOUTH_OPEN_VOWELS", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
 def house_name(c) -> str:
     """Map a schedule() class onto mouth_viseme.CLASSES."""
     s = str(c or REST).strip() or REST
+    if open_vowels_on():
+        if s in V2_VOWELS:                    # the class itself ("Aa" is not the phone "AA")
+            return s
+        o = OPEN_VOWEL_ALIASES.get(s)
+        if o:
+            return o
     if s in HOUSE_ALIASES:
         return HOUSE_ALIASES[s]
     return HOUSE_ALIASES.get(s.upper(), s)
@@ -339,25 +446,44 @@ def fill_word(visemes, n_hops: int) -> list:
     """Return n_hops class names for one word."""
     if n_hops <= 0 or not visemes:
         return []
-    w = np.array([WEIGHTS.get(c, 1.0) for c in visemes], dtype=float)
+    floor = hit_floor_on()
+    vs = vowel_set()
+    slot_r = _vowel_slot_r(visemes)
+    w = np.array([HOLD_WEIGHT if (slot_r and c == "R") else WEIGHTS.get(c, V2_VOWEL_WEIGHT if ((floor or _V3) and c in V2_VOWELS) else 1.0)
+                  for c in visemes], dtype=float)
     # Guarantee MIN_HOLD per viseme if the span allows it; otherwise drop the
     # least-important consonants until it fits (a fast word can't show them).
     vis = list(visemes)
-    while len(vis) * MIN_HOLD > n_hops and len(vis) > 1:
-        # drop the lowest-weight NON-first, NON-last consonant
-        cands = [(w[i], i) for i in range(1, len(vis) - 1) if vis[i] not in VOWELS]
+    # Under the floor a viseme goes only when the word has fewer hops than visemes - there is no hop for it at all.
+    # Without it (the old rule) the drop runs until every viseme can have MIN_HOLD.
+    while (len(vis) * (HIT_FLOOR_HOPS if floor else MIN_HOLD) > n_hops) and len(vis) > 1:
+        # drop the lowest-weight NON-first, NON-last consonant (never a holding class - R - while anything else can go)
+        cands = [(w[i], i) for i in range(1, len(vis) - 1) if vis[i] not in vs and not _holds(vis[i])]
         if not cands:
-            cands = [(w[i], i) for i in range(1, len(vis) - 1)] or [(w[-1], len(vis) - 1)]
+            cands = [(w[i], i) for i in range(1, len(vis) - 1) if not _holds(vis[i])] or \
+                    [(w[i], i) for i in range(1, len(vis) - 1)] or [(w[-1], len(vis) - 1)]
         _, drop = min(cands)
         del vis[drop]
         w = np.delete(w, drop)
-    counts = np.maximum(MIN_HOLD if len(vis) * MIN_HOLD <= n_hops else 1,
-                        np.round(w / w.sum() * n_hops)).astype(int)
+    base = MIN_HOLD if len(vis) * MIN_HOLD <= n_hops else 1
+    if floor:
+        base = max(base, HIT_FLOOR_HOPS)        # the hold may be 0; the floor is one hop whatever the hold says
+    counts = np.maximum(base, np.round(w / w.sum() * n_hops)).astype(int)
     # Fix rounding so the total equals n_hops exactly (adjust longest vowel).
     diff = n_hops - counts.sum()
     if diff != 0:
         k = int(np.argmax(w))
         counts[k] = max(1, counts[k] + diff)
+    if floor:
+        # every viseme keeps its hop(s) and the total is exactly n_hops, so the tail truncation below can never cut
+        # the last shape off (the old path let the rounding fix over-run and cut)
+        while counts.sum() > n_hops:
+            k = int(np.argmax(counts))
+            if counts[k] <= HIT_FLOOR_HOPS:
+                break
+            counts[k] -= 1
+        while counts.sum() < n_hops:
+            counts[int(np.argmax(w))] += 1
     out = []
     for c, k in zip(vis, counts):
         out.extend([c] * int(k))
@@ -403,7 +529,11 @@ def viseme_onsets(visemes, chars) -> list | None:
     segs = _letter_segments(chars)
     if not segs:
         return None
-    kinds = ["v" if v in VOWELS else "c" for v in visemes]
+    vs = vowel_set()
+    kinds = ["v" if v in vs else "c" for v in visemes]
+    if _vowel_slot_r(visemes):
+        # the fold: "her" is H R now, and the R is where the ER was - it keys onto the vowel letters, as the ER did
+        kinds = ["v" if v == "R" else k for v, k in zip(visemes, kinds)]
     # assign each viseme a segment index, monotone
     idx = []
     cur = 0
@@ -442,14 +572,16 @@ def fill_word_timed(visemes, n_hops: int, onset_hops) -> list:
     starts[0] = 0
     ends = starts[1:] + [n_hops]
     spans = [[max(s, 0), max(e, s)] for s, e in zip(starts, ends)]
+    vs = vowel_set()
+    slot_r = _vowel_slot_r(visemes)
     for i, v in enumerate(visemes):
-        if v in VOWELS:
+        if v in vs or (slot_r and v == "R"):       # an R in a vowel's slot IS the word's vowel: it lends, it does not borrow
             continue
         ln = spans[i][1] - spans[i][0]
         # A borrow never deletes the vowel it borrows from: the neighbour keeps at least one hop (the grid's one
         # slot) whatever MIN_HOLD says - the holds may be 0 since 2026-10-25 (the User: a hit between two others can be
         # one slot, and any floor loses a different quick hit), and a vowel at 0 hops would be that lost hit.
-        if ln < CONS_HOLD and i + 1 < len(visemes) and visemes[i + 1] in VOWELS:
+        if ln < CONS_HOLD and i + 1 < len(visemes) and visemes[i + 1] in vs:
             take = min(CONS_HOLD - ln, max(0, (spans[i + 1][1] - spans[i + 1][0]) - max(MIN_HOLD, 1)))
             spans[i][1] += take
             spans[i + 1][0] += take
@@ -457,10 +589,52 @@ def fill_word_timed(visemes, n_hops: int, onset_hops) -> list:
         # after; the closing b of "Bob" was 1–2 hops and the min-hold merge
         # gave it to the AH — the User 2026-09-13 03:3x "failed to articulate").
         ln = spans[i][1] - spans[i][0]
-        if ln < CONS_HOLD and i > 0 and visemes[i - 1] in VOWELS:
+        if ln < CONS_HOLD and i > 0 and visemes[i - 1] in vs:
             take = min(CONS_HOLD - ln, max(0, (spans[i - 1][1] - spans[i - 1][0]) - max(MIN_HOLD, 1)))
             spans[i - 1][1] -= take
             spans[i][0] -= take
+    if hit_floor_on():
+        # THE FLOOR: a viseme whose onset rounded onto the next one's hop (two aligner onsets 10 ms apart land on one
+        # semiframe) sits at zero hops here and would never reach the sheet - a hit or a vowel alike (the floor is
+        # universal, 2026-11-05). It takes one hop from the first run that can lend one and keep one: the PRECEDING
+        # run's tail first, so no vowel's START moves - the rescued shape starts a semiframe earlier instead, which for
+        # a closure is where her measured release sits (the shut frame before the burst, -1.56 f) - and only when
+        # nothing before it can lend, the following run's head (a word-initial shape has nothing before it). One-hop
+        # runs between the two slide along by the hop, still one hop. Two adjacent zero-hop shapes each take their own.
+        def donor(i, step, hold_ok=True):
+            j = i + step
+            while 0 <= j < len(visemes) and (spans[j][1] - spans[j][0] <= HIT_FLOOR_HOPS
+                                             or (not hold_ok and _holds(visemes[j]) and not (slot_r and visemes[j] == "R"))):
+                j += step
+            if 0 <= j < len(visemes):
+                return j
+            return None
+
+        for i, v in enumerate(visemes):
+            if spans[i][1] - spans[i][0] >= HIT_FLOOR_HOPS:
+                continue
+            # R HOLDS (the fold): it lends a hop only when no other run can - the floor's one hop outranks the hold, and only then
+            j = donor(i, -1, hold_ok=False)
+            if j is None:
+                j = donor(i, +1, hold_ok=False)
+            if j is None:
+                j = donor(i, -1)
+            if j is None:
+                j = donor(i, +1)
+            if j is None:
+                continue
+            if j > i:
+                spans[i][1] += HIT_FLOOR_HOPS
+                for k in range(i + 1, j):          # the empty spans between slide along, still empty
+                    spans[k][0] += HIT_FLOOR_HOPS
+                    spans[k][1] += HIT_FLOOR_HOPS
+                spans[j][0] += HIT_FLOOR_HOPS
+            else:
+                spans[j][1] -= HIT_FLOOR_HOPS
+                for k in range(j + 1, i):
+                    spans[k][0] -= HIT_FLOOR_HOPS
+                    spans[k][1] -= HIT_FLOOR_HOPS
+                spans[i][0] -= HIT_FLOOR_HOPS
     out = []
     for v, (a, b) in zip(visemes, spans):
         out.extend([v] * max(0, b - a))
@@ -497,7 +671,7 @@ def smooth(seq: list, hop_ms: float = 20) -> list:
                 continue
         if seq[i] == REST and seq[i - 1] != REST:
             last_vowel = next((seq[j] for j in range(i - 1, max(-1, i - 20), -1)
-                               if seq[j] in VOWELS), None)
+                               if seq[j] in vowel_set() or _holds(seq[j])), None)   # the fold: R eases shut as the ER it replaced did
             if last_vowel:
                 for k in range(TAIL_FADE // 2):
                     if i + k < n and seq[i + k] == REST:
@@ -505,7 +679,8 @@ def smooth(seq: list, hop_ms: float = 20) -> list:
             i += TAIL_FADE
         else:
             i += 1
-    # Calm first (off unless asked): what gives way is chosen, not whatever is shortest.
+    # Calm first (the house runs it at 3 hops on every line, see house-speak resolve_calm; this module's own
+    # default is off): what gives way is chosen, not whatever is shortest.
     ch = calm_hops()
     if ch > 0:
         seq = calm(seq, ch)
@@ -639,9 +814,15 @@ def _is_rest(c) -> bool:
     return str(c).lower().startswith("rest")
 
 
-def calm(seq: list, target: int) -> list:
+def calm(seq: list, target: int, hit_floor: bool | None = None) -> list:
+    """Fewer, longer shapes, by choice (above). Under the floor (`hit_floor` None reads HOUSE_MOUTH_HIT_FLOOR) nothing
+    is deleted: a fold gives the short run's hops ABOVE one to the neighbour it would have joined and the run stays at
+    one hop, settled; a swallow takes the neighbour down to one hop, never away. Off, byte for byte the old fold."""
     if target <= 1 or not seq:
         return list(seq)
+    if hit_floor is None:
+        hit_floor = hit_floor_on()
+    vs = VOWELS_V2 if hit_floor else VOWELS
     runs = _runs(seq)
     settled: set = set()
 
@@ -650,7 +831,7 @@ def calm(seq: list, target: int) -> list:
         return j if 0 <= j < len(runs) and not _is_rest(runs[j][0]) else None
 
     for _guard in range(4 * len(seq) + 8):
-        short = [(ln, 0 if c in CALM_WEAK else 1 if c in VOWELS else 2, i)
+        short = [(ln, 0 if c in CALM_WEAK else 1 if c in vs else 2, i)
                  for i, (c, ln) in enumerate(runs)
                  if ln < target and not _is_rest(c) and id(runs[i]) not in settled]
         if not short:
@@ -660,12 +841,32 @@ def calm(seq: list, target: int) -> list:
         left, right = nb(i, -1), nb(i, 1)
 
         def fold(into):
-            runs[into][1] += runs[i][1]
-            del runs[i]
+            # the short run gives way into `into`: all of it; under the floor its hops above one, and it is done
+            if _holds(c):
+                settled.add(id(runs[i]))      # R HOLDS (the fold): it never gives way, floor or no floor
+                return False
+            if not hit_floor:
+                runs[into][1] += runs[i][1]
+                del runs[i]
+                return True
+            give = runs[i][1] - HIT_FLOOR_HOPS
+            if give > 0:
+                runs[into][1] += give
+                runs[i][1] = HIT_FLOOR_HOPS
+            settled.add(id(runs[i]))
+            return give > 0
 
         def swallow(j):
-            runs[i][1] += runs[j][1]
-            del runs[j]
+            # the short run takes its neighbour: all of it; under the floor its hops above one. False = took nothing.
+            if not hit_floor:
+                runs[i][1] += runs[j][1]
+                del runs[j]
+                return True
+            take = runs[j][1] - HIT_FLOOR_HOPS
+            if take > 0:
+                runs[i][1] += take
+                runs[j][1] = HIT_FLOOR_HOPS
+            return take > 0
 
         def borrow():
             # a lip closure may take a neighbour down to one film frame, and from any shape
@@ -673,10 +874,10 @@ def calm(seq: list, target: int) -> list:
             floor = SLOTS_PER_FRAME if c in CALM_KEEP else target
             got = 0
             order = sorted([j for j in (right, left) if j is not None],
-                           key=lambda j: (runs[j][0] not in VOWELS, -runs[j][1]))
+                           key=lambda j: (runs[j][0] not in vs, -runs[j][1]))
             for j in order:
-                if runs[j][0] in CALM_KEEP or (c not in CALM_KEEP and runs[j][0] not in VOWELS):
-                    continue
+                if runs[j][0] in CALM_KEEP or (c not in CALM_KEEP and runs[j][0] not in vs) or _holds(runs[j][0]):
+                    continue              # a closure, a consonant (to a non-closure), or an R (the fold: R is never a donor)
                 take = min(target - runs[i][1], max(0, runs[j][1] - floor))
                 if take > 0:
                     runs[j][1] -= take
@@ -684,7 +885,7 @@ def calm(seq: list, target: int) -> list:
                     got += take
             return got
 
-        vowels = [j for j in (right, left) if j is not None and runs[j][0] in VOWELS]
+        vowels = [j for j in (right, left) if j is not None and runs[j][0] in vs]
         weak = [j for j in (right, left) if j is not None and runs[j][0] in CALM_WEAK]
         if c in CALM_WEAK:
             if vowels:
@@ -693,15 +894,16 @@ def calm(seq: list, target: int) -> list:
                 fold(max([j for j in (left, right) if j is not None], key=lambda j: runs[j][1]))
             else:
                 settled.add(id(runs[i]))
-        elif c in VOWELS:
+        elif c in vs:
             if vowels:
                 j = max(vowels, key=lambda j: runs[j][1])
                 if runs[j][1] >= ln:
                     fold(j)
-                else:
-                    swallow(j)
+                elif not swallow(j):
+                    settled.add(id(runs[i]))
             elif weak:
-                swallow(weak[0])
+                if not swallow(weak[0]):
+                    settled.add(id(runs[i]))
             else:
                 settled.add(id(runs[i]))
         else:
@@ -711,12 +913,11 @@ def calm(seq: list, target: int) -> list:
             if runs[i][1] >= target:
                 continue
             if c in CALM_KEEP:
-                if weak:
-                    swallow(weak[0])
-                else:
+                if not (weak and swallow(weak[0])):
                     settled.add(id(runs[i]))
             elif weak:
-                swallow(weak[0])
+                if not swallow(weak[0]):
+                    settled.add(id(runs[i]))
             elif vowels:
                 fold(vowels[0])
             else:
@@ -735,19 +936,30 @@ def calm(seq: list, target: int) -> list:
     return out
 
 
-def _enforce_min_hold(seq, min_hold):
+def _enforce_min_hold(seq, min_hold, hit_floor: bool | None = None):
+    """Merge every non-rest run shorter than `min_hold` into a neighbour - the clock as it was. Under the floor (the
+    User 2026-11-05, above at HIT_FLOOR_HOPS) the sheet comes back as it is: the merge's only move is a deletion (a
+    run's hops to its neighbour), and no scheduled shape - hit or vowel - is deleted while its word has a hop for it.
+    The first pass (27bf6f612) spared hits alone, and a short vowel beside a kept hit then lost its hops TO the hit
+    (the second "the" of the forward take: TH 4, AH gone) - the floor is universal now. The hold still shapes the
+    fill (fill_word's counts, the cons borrow) and calm(), where a hop above the floor is slack. `hit_floor` None
+    reads HOUSE_MOUTH_HIT_FLOOR."""
+    if hit_floor is None:
+        hit_floor = hit_floor_on()
+    if hit_floor:
+        return list(seq)
     runs = _runs(seq)
     changed = True
     while changed and len(runs) > 1:
         changed = False
         for i, (c, ln) in enumerate(runs):
-            if ln < min_hold and c != REST:
+            if ln < min_hold and c != REST and not _holds(c):      # R is never merged away (the fold), floor or no floor
                 # give the hops to the longer neighbour (prefer a vowel neighbour)
                 left = runs[i - 1] if i > 0 else None
                 right = runs[i + 1] if i + 1 < len(runs) else None
                 target = None
                 for nb in (left, right):
-                    if nb and nb[0] in VOWELS:
+                    if nb and nb[0] in vowel_set():
                         target = nb; break
                 if target is None:
                     target = max([r for r in (left, right) if r], key=lambda r: r[1])
@@ -777,13 +989,14 @@ def _cap_changes(seq, hop_ms=20, max_per_sec=MAX_CHANGES_PER_SEC):
     def speech_idx(rs):
         return [i for i, (c, _) in enumerate(rs) if c != REST]
 
+    vs = vowel_set()
     while len(speech_idx(runs)) > budget and len(runs) > 1:
         inner = speech_idx(runs)
         if len(inner) <= 2:
             break
         cands = [
-            (runs[i][0] in VOWELS, runs[i][1], i)
-            for i in inner[1:-1]
+            (runs[i][0] in vs, runs[i][1], i)
+            for i in inner[1:-1] if not _holds(runs[i][0])          # an R is never merged away (the fold)
         ]
         if not cands:
             break
@@ -792,7 +1005,7 @@ def _cap_changes(seq, hop_ms=20, max_per_sec=MAX_CHANGES_PER_SEC):
         right = runs[i + 1] if i + 1 < len(runs) else None
         target = None
         for nb in (left, right):
-            if nb and nb[0] in VOWELS:
+            if nb and nb[0] in vs:
                 target = nb
                 break
         if target is None:

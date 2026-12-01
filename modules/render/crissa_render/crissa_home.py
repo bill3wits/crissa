@@ -70,9 +70,102 @@ def house_value(key: str, paths: Path | None = None) -> str:
 PACK_NAME = "Crissa"
 
 
-def her_name(paths: Path | None = None) -> str:
-    """Her name as this install shows and says it: the house's own (config `her_name`), else Crissa."""
+def install_name(paths: Path | None = None) -> str:
+    """The install's own name for her: the house's (config `her_name`), else Crissa. The agent record's default (no recursion)."""
     return house_value("her_name", paths) or PACK_NAME
+
+
+def her_name(paths: Path | None = None) -> str:
+    """Her name as this install shows and says it: the worn AGENT's when the agent record is on and a non-Crissa agent is
+    picked (PLAN-20261031-agent-switcher-v2 landing 2; kill CRISSA_AGENT_RECORD unset), else the install's own."""
+    if paths is None:
+        rec = _worn_agent()
+        if rec is not None:
+            return str(rec["name"])
+    return install_name(paths)
+
+
+def her_pronoun(kind: str = "subject") -> str:
+    """she / her / her for Crissa, the worn agent's otherwise (kind: subject | object | possessive)."""
+    rec = _worn_agent()
+    pro = (rec or {}).get("pronoun") or {"subject": "she", "object": "her", "possessive": "her"}
+    return str(pro.get(kind) or {"subject": "she", "object": "her", "possessive": "her"}[kind])
+
+
+_AGENT_CACHE: dict = {"t": 0.0, "rec": None}
+
+# AGENT TEXT (landing 2's literal pass, 2026-11-08): the shown and spoken lines that say "Crissa" and she/her are written once, as
+# today, and put through agent_text() where they leave a module. With no worn non-Crissa agent the filter returns the string
+# unchanged (byte-identical, the house included); with one it swaps the name and the pronouns. "her" is ambiguous (the object of
+# a verb or the possessive): the rule reads the next word and a test pins it over every real line in the files converted.
+import re as _re
+
+_HER_OBJECT = _re.compile(
+    r"\bher\b(?=\s*(?:[.,;:!?)\]]|$)|(?=\s+(?:to|again|back|first|in|on|at|for|if|and|or|but|so|with|from|about|as|up|down|out|off|"
+    r"then|than|before|after|when|while|by|is|are|was|can|will|listening|speaking|know)\b))", _re.I)
+
+
+def agent_text(s: str, rec: dict | None = None) -> str:
+    rec = rec if rec is not None else _worn_agent()
+    if not rec or not isinstance(s, str) or not s:
+        return s
+    pro = rec.get("pronoun") or {}
+    subj, obj, poss = pro.get("subject", "she"), pro.get("object", "her"), pro.get("possessive", "her")
+
+    def cap(w: str, like: str) -> str:
+        return w[:1].upper() + w[1:] if like[:1].isupper() else w
+    out = _re.sub(r"\bCrissa\b", str(rec["name"]), s)
+    out = _re.sub(r"\bherself\b", lambda m: cap(obj + "self", m.group(0)), out, flags=_re.I)
+    out = _re.sub(r"\bhers\b", lambda m: cap(poss if poss.endswith("s") else poss + "s", m.group(0)), out, flags=_re.I)
+    out = _re.sub(r"\bshe\b", lambda m: cap(subj, m.group(0)), out, flags=_re.I)
+    out = _HER_OBJECT.sub(lambda m: cap(obj, m.group(0)), out)
+    out = _re.sub(r"\bher\b", lambda m: cap(poss, m.group(0)), out, flags=_re.I)
+    return out
+
+
+def worn_agent_public() -> dict | None:
+    """What a page needs to word itself for the worn non-Crissa agent: {name, pronoun}, else None (the pages stay as written)."""
+    rec = _worn_agent()
+    return {"name": rec["name"], "pronoun": dict(rec["pronoun"])} if rec else None
+
+
+AGENT_TEXT_KEYS = frozenset({"ask", "note", "why", "error", "lines", "label", "how", "range", "about", "hint", "help", "detail"})
+AGENT_TEXT_SKIP = frozenset({"looks", "libraries", "rows", "people", "persons", "list"})
+
+
+INIT_TEXT_KEYS = AGENT_TEXT_KEYS | {"body", "mic_line", "title", "what", "line", "summary", "text", "say", "eyebrow"}
+
+
+def agent_tree(obj, rec: dict | None = None, _key: str = "", keys: frozenset | None = None):
+    """agent_text over the text-bearing values of a view / result (keys in AGENT_TEXT_KEYS), never inside AGENT_TEXT_SKIP
+    subtrees (a library's title is its product name). No worn agent: the object itself, untouched."""
+    rec = rec if rec is not None else _worn_agent()
+    if not rec:
+        return obj
+    keys = AGENT_TEXT_KEYS if keys is None else keys
+    if isinstance(obj, dict):
+        return {k: (x if k in AGENT_TEXT_SKIP else agent_tree(x, rec, k, keys)) for k, x in obj.items()}
+    if isinstance(obj, list):
+        return [agent_tree(x, rec, _key, keys) for x in obj]
+    if isinstance(obj, str) and _key in keys:
+        return agent_text(obj, rec)
+    return obj
+
+
+def _worn_agent():
+    """The worn non-Crissa agent's record, or None (switch off, no pick, Crissa). Re-read at most every 2 s."""
+    import time
+    try:
+        import crissa_agent_record as ar
+        if not ar.enabled():
+            return None
+        now = time.monotonic()
+        if now - _AGENT_CACHE["t"] > 2.0:
+            r = ar.active()
+            _AGENT_CACHE.update(t=now, rec=None if r["id"] == ar.DEFAULT_ID else r)
+        return _AGENT_CACHE["rec"]
+    except Exception:  # noqa: BLE001  a record that cannot be read is Crissa, never a broken name
+        return None
 
 
 # THE COMPOSER'S ADDRESS (the User 2026-10-07: "the Composer button now links out to store.zoeyos.dev"). A pack
@@ -260,6 +353,157 @@ def security_default(env: dict | None = None, home_dir: Path | None = None) -> s
     return "id_only"
 
 
+# SECURITY AT SETUP, ON A HIGH-END MACHINE WITH A TURNING CAMERA, AFTER LOADING (the User 2026-11-09 ~02:15: "On with
+# moving camera on high system. The constant FF was heavy on laptops. Here constant FF isnt bad. Was mostly about the
+# initial user experience over on macbook ver as it cached the loops ... put that on delay until the caching of loops
+# is complete ... clicking here will initiate security mode in 10 mins after loading is complete").
+#   - the PRE-SELECTED answer at Setup: `on` when the camera turns AND this computer's own check (machine.json: tier
+#     `local`, permission `allow`, i.e. every measured stage cleared its bar) says high-end; else security_default().
+#     A skipped check measured nothing, so it is not high-end. Kill CRISSA_SECURITY_HIGH_END_ON=0 (security_default).
+#   - what Setup chooses is NOT applied at once: it is written to security-pending.json and applied by the launcher's
+#     watch (security_pending_tick) once the mouth-patch build is done / stopped / gone, plus CRISSA_SECURITY_DELAY_S
+#     (600), and at the latest CRISSA_SECURITY_MAX_WAIT_S (5400 = 90 min) after it was chosen. A person's own choice
+#     since then (security.json written after the pending one, by anyone but Setup) cancels it. Kill
+#     CRISSA_SECURITY_AFTER_LOADING=0 (applied at the step's end, at once).
+PENDING_FILE = "security-pending.json"
+
+
+def machine_high_end(home_dir: Path | None = None) -> bool:
+    try:
+        rec = json.loads((Path(home_dir or HOME) / "machine.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(rec, dict) and rec.get("tier") == "local" and rec.get("permission") == "allow"
+
+
+def security_setup_default(env: dict | None = None, home_dir: Path | None = None) -> str:
+    e = os.environ if env is None else env
+    base = security_default(env, home_dir)
+    if str(e.get("CRISSA_SECURITY_HIGH_END_ON", "1")).strip().lower() in _OFFS or is_house():
+        return base
+    if camera_known_to_turn(home_dir) and machine_high_end(home_dir):
+        return "on"
+    return base
+
+
+def after_loading_on(env: dict | None = None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_SECURITY_AFTER_LOADING", "1")).strip().lower() not in _OFFS
+
+
+def _fnum(e: dict, key: str, default: float) -> float:
+    try:
+        return float(str(e.get(key, default)))
+    except ValueError:
+        return float(default)
+
+
+def security_pending(home_dir: Path | None = None) -> dict:
+    try:
+        d = json.loads((Path(home_dir or HOME) / PENDING_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return d if isinstance(d, dict) and d.get("mode") else {}
+
+
+def _write_pending(rec: dict, home_dir: Path | None = None) -> None:
+    p = Path(home_dir or HOME) / PENDING_FILE
+    tmp = p.with_name(p.name + ".tmp")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp.write_text(json.dumps(rec, indent=1), encoding="utf-8")
+    os.replace(tmp, p)
+
+
+def security_pending_clear(home_dir: Path | None = None) -> None:
+    try:
+        (Path(home_dir or HOME) / PENDING_FILE).unlink()
+    except OSError:
+        pass
+
+
+def security_choose(mode: str, by: str = "Setup", home_dir: Path | None = None, env: dict | None = None,
+                    now: float | None = None) -> dict:
+    """Setup's Security answer: written now (the kill, or the house) or, by default, pending until loading is done."""
+    import time as _t
+    e = os.environ if env is None else env
+    m = str(mode or "").strip().lower().replace("-", "_")
+    allowed = SECURITY_POSITIONS if one_toggle(e) else SECURITY_MODES
+    if m not in allowed:
+        return {"ok": False, "error": "unknown security mode %r" % mode}
+    # only the positions that WATCH (On and above: the constant face finding) wait for her loops; Off and ID-only cost
+    # nothing, so they are written now; and with the kill every answer is written now
+    if not after_loading_on(e) or SECURITY_POSITIONS.index(m) < SECURITY_POSITIONS.index("on"):
+        security_pending_clear(home_dir)
+        return dict(set_security_mode(m, by=by, home_dir=home_dir), pending=False)
+    t = _t.time() if now is None else now
+    _write_pending({"mode": m, "by": by, "set_at": t, "delay_s": _fnum(e, "CRISSA_SECURITY_DELAY_S", 600.0),
+                    "max_wait_s": _fnum(e, "CRISSA_SECURITY_MAX_WAIT_S", 5400.0), "finished_at": 0.0}, home_dir)
+    return {"ok": True, "mode": m, "pending": True}
+
+
+def loading_finished(home_dir: Path | None = None, now: float | None = None) -> bool:
+    """The mouth-patch build is done, stopped at its disk budget, or its process is gone; no build at all (a cache that
+    never ran) counts as finished. Read from the build's own progress.json (<state home>/cache/mouth-patch/<print>/, or
+    HOUSE_MOUTH_PATCH_DISK_DIR): NOT through crissa_build, so the painter's import closure (mouth_patch.PAINT_MODULES,
+    tests/test_mouth_patch_print_20261108) does not grow a module the painter never loads."""
+    root = Path(os.environ.get("HOUSE_MOUTH_PATCH_DISK_DIR") or (Path(home_dir or HOME) / "cache" / "mouth-patch"))
+    best = None
+    try:
+        for d in os.scandir(root):
+            if d.is_dir():
+                try:
+                    st = json.loads((Path(d.path) / "progress.json").read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                if isinstance(st, dict) and (best is None or float(st.get("at") or 0) > float(best.get("at") or 0)):
+                    best = st
+    except OSError:
+        return True
+    if not best:
+        return True
+    if best.get("done") or best.get("stopped"):
+        return True
+    try:
+        os.kill(int(best.get("pid") or 0), 0)
+    except (OSError, ValueError, TypeError):
+        return True                                   # its process is gone
+    return False
+
+
+def security_pending_tick(home_dir: Path | None = None, now: float | None = None, env: dict | None = None) -> str:
+    """One look at the pending Security answer: "" (none), "cancelled", "waiting", or "applied:<mode>"."""
+    import time as _t
+    pend = security_pending(home_dir)
+    if not pend:
+        return ""
+    t = _t.time() if now is None else now
+    rec = security_record(home_dir)
+    if rec and float(rec.get("at") or 0) > float(pend.get("set_at") or 0) and not str(rec.get("by") or "").startswith("Setup"):
+        security_pending_clear(home_dir)                       # a person's choice since then wins
+        return "cancelled"
+    if not pend.get("finished_at") and loading_finished(home_dir, t):
+        pend["finished_at"] = t
+        _write_pending(pend, home_dir)
+    due = (pend["finished_at"] + float(pend.get("delay_s") or 0)) if pend.get("finished_at") else None
+    cap = float(pend.get("set_at") or 0) + float(pend.get("max_wait_s") or 0)
+    if not ((due is not None and t >= due) or t >= cap):
+        return "waiting"
+    got = set_security_mode(str(pend["mode"]), by="Setup (after loading)", home_dir=home_dir)
+    security_pending_clear(home_dir)
+    return ("applied:%s" % pend["mode"]) if got.get("ok") else "cancelled"
+
+
+def security_pending_line(home_dir: Path | None = None, now: float | None = None) -> str:
+    """What the Done plate says while an answer is pending ('' = nothing)."""
+    pend = security_pending(home_dir)
+    if not pend:
+        return ""
+    label = SECURITY_LABELS.get(str(pend["mode"]), str(pend["mode"]))
+    mins = int(round(float(pend.get("delay_s") or 0) / 60.0))
+    return ("Security: %s, %d minutes after Crissa finishes loading her loops (at the latest %d minutes after Setup)."
+            % (label, mins, int(round(float(pend.get("max_wait_s") or 0) / 60.0))))
+
+
 def one_toggle(env: dict | None = None) -> bool:
     """Secure and Double Secure are positions of the Security toggle (ONE TOGGLE above); CRISSA_SECURITY_ONE_TOGGLE=0
     is round 17 before it. Never on the house (its Secure is its own)."""
@@ -422,6 +666,10 @@ def set_security_mode(mode: str, by: str = "", home_dir: Path | None = None, not
         return {"ok": False, "error": "the house keeps its own identity system"}
     p = security_path(home_dir)
     try:
+        was = json.loads(p.read_text(encoding="utf-8")).get("mode") or ""
+    except (OSError, ValueError, AttributeError):
+        was = ""
+    try:
         import time as _t
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_suffix(".json.tmp")
@@ -431,8 +679,24 @@ def set_security_mode(mode: str, by: str = "", home_dir: Path | None = None, not
         tmp.write_text(json.dumps(rec), encoding="utf-8")
         os.replace(tmp, p)
     except OSError as e:
+        _audit("security", target="%s -> %s" % (was or "default", m), by=by or "", outcome="not saved",
+               why=type(e).__name__, home_dir=home_dir)
         return {"ok": False, "error": "could not save the setting (%s)" % type(e).__name__}
+    # security.json keeps the one position; the HISTORY is the audit's (CP audit B3, 2026-11-12)
+    _audit("security", target="%s -> %s" % (was or "default", m), by=by or "", outcome="saved", home_dir=home_dir)
     return {"ok": True, "mode": m}
+
+
+def _audit(action: str, *, home_dir: Path | None = None, **kw) -> None:
+    """One dated row in <state home>/logs/security.jsonl (lib/crissa_audit; kill CRISSA_PANEL_AUDIT=0). Never raises,
+    never on the house."""
+    try:
+        if is_house():
+            return
+        import crissa_audit
+        crissa_audit.record(action, home=Path(home_dir) if home_dir else None, **kw)
+    except Exception:  # noqa: BLE001 - a record never stops an action
+        pass
 
 
 # A STRANGER IS LOCKED OUT OF ADJUSTING (the User 2026-10-13: "Switching security from off to on yes, anyone. But a
@@ -556,7 +820,16 @@ def secure_user(presence: dict | None, uid: str | None = None, env: dict | None 
     if u and named and u != named:
         return False, None
     secure = bool(user.get("secure")) or str(p.get("visit_lamp") or "").strip().lower() == "sage"
-    if secure and bool(p.get("user_auth") or user.get("auth")):
+    # SECURE IS PERMANENT AUTH (the User 2026-11-09: "Secure is that anyone can control her. It essentially turns off FF auth in
+    # User mode so perm Auth AND Casual unlocked while Secure ... In double secure the camera is only watching for security
+    # files on entry ID but never trips User mode to Standard as the double-Secure is permanent Auth until clicked Off"):
+    # while Secure (or Double Secure, the keyboard hold) holds, a face-gated owner action GRANTS even in the instant the
+    # lamp's click had dropped his auth (wall.log / presence.log 11-09: Change Look refused "not seen"). Leaving Secure goes
+    # back to FF: presence re-grants when the desk camera sees him (desk_ff, seen in presence.log right after the click-off).
+    # Built on f985e26c5 (the 10-26 grant) and the 10-13 one toggle. Kill CRISSA_SECURE_GRANTS=0 (the old rule: Secure AND
+    # his auth held).
+    grants = str((os.environ if env is None else env).get("CRISSA_SECURE_GRANTS", "1")).strip().lower() not in _OFFS
+    if secure and (grants or bool(p.get("user_auth") or user.get("auth"))):
         sim = user.get("sim") if user.get("sim") is not None else user.get("face_sim")
         try:
             sim = float(sim) if sim is not None else None
@@ -611,6 +884,30 @@ def live_face(presence: dict | None, uid: str | None = None, env: dict | None = 
     if hit and (sim is None or sim >= floor) and fresh:
         return True, sim, "face"
     return False, sim, "not_seen" if fresh else "stale"
+
+
+# SECURE HOLDING IS SAID, NOT HIDDEN (the User 2026-11-09, his Wall: "Says I am not authed but i am in User mode even double
+# secure mode"): after the lamp is clicked and Secure comes back on a keyboard hold, presence has Secure on and his auth
+# dropped, the camera stays on the door, so his face never re-grants and a face-gated action (Change Look) refused with
+# "I couldn't see your face". Secure itself is not changed (the User 10-29: "Secure works perfectly ... don't change
+# Secure"; the camera stays on the door). The refusal now says what is holding: click the lamp to release it. Kill
+# CRISSA_SECURE_REFUSAL_LINE=0 (the old line).
+FACE_SEQ_SECURE = ("Secure is holding the camera on the door, so I can't see your face: click the Secure lamp to "
+                   "release it, then try again. Nothing changed.")
+
+
+def secure_hold_line(presence: dict | None, env: dict | None = None) -> str:
+    """FACE_SEQ_SECURE when presence has Secure on and the User's auth is not held, else ''."""
+    e = os.environ if env is None else env
+    if str(e.get("CRISSA_SECURE_REFUSAL_LINE", "1")).strip().lower() in _OFFS:
+        return ""
+    p = presence if isinstance(presence, dict) else {}
+    user = p.get("user") if isinstance(p.get("user"), dict) else {}
+    secure = bool(user.get("secure")) or str(p.get("visit_lamp") or "").strip().lower() == "sage" \
+        or str(p.get("camera_mode") or "").strip().lower() == "holding"
+    if secure and not bool(p.get("user_auth") or user.get("auth")):
+        return FACE_SEQ_SECURE
+    return ""
 
 
 def face_line(why: str) -> str:
@@ -670,7 +967,8 @@ def face_sequence(fetch=None, *, uid: str | None = None, presence: dict | None =
                 p = {"_err": "unreachable"}
             ok, sim, why = live_face(p, uid, env)
         out["presence"] = p
-    out.update(ok=ok, sim=sim, why=why, waited_s=round(clock() - t0, 2), line="" if ok else face_line(why))
+    out.update(ok=ok, sim=sim, why=why, waited_s=round(clock() - t0, 2),
+               line="" if ok else (secure_hold_line(p, env) if why in ("not_seen", "stale") else "") or face_line(why))
     return out
 
 
@@ -696,6 +994,10 @@ def adjust_gate(action: str, *, fetch=None, ask=None, look=None, target: str | N
         return None
     got = face_sequence(fetch, uid=uid, presence=presence, ask=ask, look=look, wait_s=wait_s, sleep=sleep, clock=clock,
                         env=env)
+    # THE FACE GATE'S OWN RECORD (CP audit B1/B2, 2026-11-12): a pass and a refusal each write one dated row; the reason
+    # is the gate's word (secure, seen, not_seen, stale ...), never a name or a score of a person
+    _audit("face gate", target=a, by="face gate", gate="passed" if got["ok"] else "refused",
+           outcome="allowed" if got["ok"] else "nothing changed", why=str(got.get("why") or ""), home_dir=home_dir)
     if got["ok"]:
         return None
     return {"ok": False, "face": "refused", "needs": needs, "why": got["why"], "error": got["line"],

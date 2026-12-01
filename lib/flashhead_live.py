@@ -1,0 +1,1073 @@
+"""FlashHead pictures on the Wall: the conductor's side of the drawing service (2026-11-24, slice 1, DARK).
+
+WHAT THIS IS. SoulX-FlashHead draws her head area from the sound of her voice. The drawing runs in its own process
+(scripts/flashhead-service.py, in FlashHead's own environment, on the card); this module runs INSIDE the conductor
+and never loads a model or torch. It does three things:
+
+  feed(rows, sr)          the voice's timed sound rows ([[pts0, base64 s16le], ...], straight off /v1/mouth, the same
+                          rows the Wav2Lip slot was given) are queued and sent to the service on loopback by a helper
+                          thread, so the paint loop never waits on the network;
+  (helper thread)         the service's finished pictures come back with their place in the line (picture k of the
+                          line is shown at t0 + k / fps, t0 = the line's first sound) and are kept in a small buffer;
+  paint(frame, mouth, now)  the picture for `now` is pasted into the head-area box with a soft edge and (out, "") is
+                          returned; when there is no picture for that moment the frame comes back unchanged with a
+                          plain reason (service not answering, picture late, head box unknown), and the conductor's
+                          stored-tile strip paints instead. A miss is counted and never raises.
+
+THE SAME CONTRACT AS lib/w2l.Live, so the conductor's existing slot (HOUSE_W2L) holds it: the fields the conductor
+reads (ok, err, provider, sess.load_s, ms, misses, gens, holds, fps) are all here. `fps` is accepted and ignored:
+pictures are picked by time, at the service's own rate (25 a second).
+
+THE HEAD-AREA BOX comes from the library, never from a number typed here: <library>/flashhead.json
+    {"head_box": [x, y, w, h], "frame_wh": [W, H], "still": "anchor.png"}
+`head_box` is in the pixels of a `frame_wh` picture and is scaled to the frame being painted. With no file, the box the
+service reports (it reads the same file to cut its still) is used; with neither, every frame is a miss with the reason
+"head box unknown".
+
+Switch: HOUSE_W2L=flashhead (conductor). Address: HOUSE_FLASHHEAD_URL (default http://127.0.0.1:8392).
+Kill: HOUSE_W2L=off (the default), or POST /v1/mouth-tune {"w2l": "off"}. Checkpoint:
+docs/checkpoints/flashhead-wall-mode-20261124/README.md.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import math
+import os
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from types import SimpleNamespace
+
+import cv2
+import numpy as np
+
+def _default_url() -> str:
+    """the drawing service's address from the one port table (lib/crissa_ports "flashhead"), so an install that moves its ports moves this too"""
+    try:
+        import crissa_ports as _zp
+        return _zp.url("flashhead")
+    except Exception:  # noqa: BLE001 - a pack always carries the port table; this only guards a broken import
+        return ""
+
+
+DEFAULT_URL = _default_url()
+BOX_FILE = "flashhead.json"
+# The soft edge, as a share of the box's width. 0.088 is the 11-23 trial's paste (44 px of feather on a 500 px head
+# cut, scripts/wall_paste.py there), the one that was looked at on film; tunable without a code change.
+FEATHER = float(os.environ.get("HOUSE_FLASHHEAD_FEATHER", "0.088") or 0.088)
+POLL_S = float(os.environ.get("HOUSE_FLASHHEAD_POLL_S", "0.04") or 0.04)
+# A sound row further than this past the line's end (or before its start) begins a NEW line: the mailbox swaps one
+# line's rows for the next without an empty read in between, so a gap is the only sign the conductor gets.
+LINE_GAP_S = float(os.environ.get("HOUSE_FLASHHEAD_LINE_GAP_S", "2.0") or 2.0)
+STALE_ROW_S = float(os.environ.get("HOUSE_FLASHHEAD_STALE_ROW_S", "2.0") or 2.0)
+KEEP_S = 3.0          # pictures more than this far behind the clock are dropped
+RETRY_S = 1.0         # a service that did not answer is asked again after this long
+HEALTH_EVERY_S = 5.0  # how often the helper asks the service for its box and readiness
+# NEVER A FLASH (the owner 2026-11-24: "for the illusion of concious avatar we cannot allow even one of these mouths to
+# flash"): a line is all drawn head, or all tiles, or drawn head then ONE let-go; never back and forth.
+#   HOLD: inside a line, once the drawn head has painted a frame, a frame with no picture (late, the service silent, her head
+#         moving, the face lost, her mouth outside the box) repeats the last painted picture, for at most this long in a row;
+#   LET GO: past that, the line is handed to today's paint (tiles / her film) for the rest of it, once, and never taken back;
+#   TAKEOVER: the drawn head may start a line only this soon after its first sound; later, the whole line stays on the tiles.
+HOLD_CAP_S = float(os.environ.get("HOUSE_FLASHHEAD_HOLD_MS", "320") or 320) / 1000.0
+TAKEOVER_S = float(os.environ.get("HOUSE_FLASHHEAD_TAKEOVER_MS", "240") or 240) / 1000.0
+
+
+# THE PAINTED-PICTURE LOG (G4, dd 11-25, DARK): with HOUSE_FLASHHEAD_K_LOG=1 the slot records, per frame of the line in
+# hand, which drawn picture k it painted (a hold records the held k again), and state() reports what was painted, what was
+# never painted between the first and the last, and how many frames repeated a picture: "never shown" is then counted by
+# the painter itself, not guessed from a proof's capture (which samples at about the drawing's own rate). Off = today.
+K_LOG_CAP = 4000      # frames kept per line (about 80 s at 48 a second); older ones dropped
+
+
+def line_by_name_on() -> bool:
+    """(opus 11-27, the 1.0.20 gate's cause C: in both runs every piece starting < LINE_GAP_S after the one before was let
+    go) HOUSE_FLASHHEAD_LINE_BY_NAME=1: a row that names its drawing-service line (house-speak's prepared line, carried on
+    /v1/mouth) opens THAT line under its own name, and a row of the line in hand never closes it by the gap; rows with no
+    name follow today's rules. Off = today."""
+    return os.environ.get("HOUSE_FLASHHEAD_LINE_BY_NAME", "0") == "1"
+
+
+def takeover_after_fetch_on() -> bool:
+    """(opus 11-27, the 1.0.21 gate's wake case: 0 % drawn) every line opens in this slot about 0.15 s AFTER its first sound
+    (its rows reach the player then), so its pictures can only be fetched after that; the takeover window ran from the
+    painter's first ask, and a first fetch that took 0.25 s (28 pictures decoded while the conductor was busy) left the line
+    to the tiles with its pictures in hand. HOUSE_FLASHHEAD_TAKEOVER_AFTER_FETCH=1: the window starts at the first ask made
+    after the slot's first answer for this line (no later than TAKEOVER_FETCH_S after the line's first sound, so a silent
+    service still leaves it). Nothing is painted without its picture either way. Off = today."""
+    return os.environ.get("HOUSE_FLASHHEAD_TAKEOVER_AFTER_FETCH", "0") == "1"
+
+
+TAKEOVER_FETCH_S = float(os.environ.get("HOUSE_FLASHHEAD_TAKEOVER_FETCH_MS", "600") or 600) / 1000.0
+
+
+def gap_from_sound_on() -> bool:
+    """(opus 11-27, case 8: a 663-character piece glued to the line before it) with HOUSE_FLASHHEAD_GAP_FROM_SOUND=1 a new line
+    starts when a row comes LINE_GAP_S past the line's SOUND (its own rows, and with join on the joined sound the service
+    says it reaches), never past its tail pictures (B2 loop_end): the next piece of her reply, prepared by house-speak as
+    its own line at the service, was glued to the old line's name inside the 2.24 s tail, the service refused those rows
+    as stale, and the slot let the whole piece go. Off = today (the tail counts)."""
+    return os.environ.get("HOUSE_FLASHHEAD_GAP_FROM_SOUND", "0") == "1"
+
+
+def refused_not_down_on() -> bool:
+    """(opus 11-27, case 8 with prespeak: three long pieces on tiles, their house-speak told "not answering") with
+    HOUSE_FLASHHEAD_REFUSED_NOT_DOWN=1 a 400 on /line/feed (the service ANSWERED and refused this line: busy, stale) leaves
+    THAT line to the tiles once and its rows are not sent again; the service stays up. Off = today: any error marks the
+    service down, the refused rows are re-sent every RETRY_S and refused again, so one refused line kept the drawn head
+    "not answering" for its whole length and every piece house-speak started meanwhile skipped the drawing."""
+    return os.environ.get("HOUSE_FLASHHEAD_REFUSED_NOT_DOWN", "0") == "1"
+
+
+def join_on() -> bool:
+    """(b) A REPLY IS ONE DRAWING (2026-11-25, G2): with HOUSE_FLASHHEAD_JOIN=1 the line's end is also what the service says its
+    sound reaches (/pictures sound_until): the rest of her reply, joined there by house-speak before its own sound rows exist,
+    keeps the line (and the drawn head) through the pause between her clauses. Off = the line ends at its own rows, as today."""
+    return os.environ.get("HOUSE_FLASHHEAD_JOIN", "0") == "1"
+
+
+def loop_on() -> bool:
+    """(B1-B3, 2026-11-25) HOUSE_FLASHHEAD_LOOP_ANCHORS=1: the line starts on the loop frame on the glass and ends on the one
+    there at its last picture; the slot paints the drawn head to the line's last TAIL picture (the service's line_end_at) and
+    DISSOLVES in over DISSOLVE_S at its first picture and out over DISSOLVE_S before its end. Off = today."""
+    return os.environ.get("HOUSE_FLASHHEAD_LOOP_ANCHORS", "0") == "1"
+
+
+DISSOLVE_S = float(os.environ.get("HOUSE_FLASHHEAD_DISSOLVE_MS", "320") or 320) / 1000.0
+
+
+def announce_on() -> bool:
+    """(e4 2026-11-28, contract rows 6-9: "a line exists when it is ANNOUNCED, not when its sound happens to arrive")
+    HOUSE_FLASHHEAD_ANNOUNCE=1: house-speak announces each piece by name and t0 (the player's POST /v1/flashhead/announce);
+    the slot opens it from the announcement, its rows only add sound, and no row rule or empty sheet closes it before its own
+    end. Unannounced lines: today's rules, byte for byte. Dark: today = 0."""
+    return os.environ.get("HOUSE_FLASHHEAD_ANNOUNCE", "0") == "1"
+
+
+def empty_sheet_keeps_on() -> bool:
+    """(e4 2026-11-28, JOB 1) HOUSE_FLASHHEAD_EMPTY_SHEET_KEEPS=1: an empty read of the sheet never closes a line whose own
+    sound end is still ahead of now (a line whose sound has ended still closes on it, as before). Dark: today = 0."""
+    return os.environ.get("HOUSE_FLASHHEAD_EMPTY_SHEET_KEEPS", "0") == "1"
+
+
+def dead_line_on() -> bool:
+    """(builder S for foreman ff, 2026-11-29, R2 of share DESIGN-20261129-wait-bridge-for-build-23.md) HOUSE_FLASHHEAD_DEAD_LINE=1:
+    when the slot lets a line go (a hold past HOLD_CAP_S, or the service refused its sound) it tells the service, POST
+    /line/let_go {"line"}, so no card goes to a line nobody paints (pre-check B: 15 s of card for piece 3 after its let-go,
+    while piece 4 waited and fell to tiles). Never a cancel: a cancel drops the queued piece too. Dark: today = 0."""
+    return os.environ.get("HOUSE_FLASHHEAD_DEAD_LINE", "0") == "1"
+
+
+# HER STORED LINES (builder S for foreman ff, 2026-11-29; share DESIGN-20261129-stored-lines.md). HOUSE_SPEAK_STORED_NOTICE=1
+# in the player's env: a line announced as stored:<library>/<id> is drawn from its stored pictures on disk
+# (<CRISSA_HOME>/flashhead/stored-lines/<library>/<id>/pics, made ahead by scripts/flashhead-stored-lines.py), with NO call to
+# the drawing service (no feed, no pictures asked, no end, no cancel, no let-go), so the service goes on drawing the held
+# piece. Dark: today = 0 (such a name is then an ordinary line).
+STORED_PREFIX = "stored:"
+
+
+def stored_on() -> bool:
+    return os.environ.get("HOUSE_SPEAK_STORED_NOTICE", "0") == "1"
+
+
+def is_stored(name) -> bool:
+    return bool(name) and str(name).startswith(STORED_PREFIX) and stored_on()
+
+
+def stored_dir(name: str) -> Path | None:
+    rest = str(name)[len(STORED_PREFIX):]
+    if rest.count("/") != 1 or ".." in rest:
+        return None
+    home = os.environ.get("CRISSA_HOME")
+    if home:
+        base = Path(home).expanduser()
+    else:
+        try:
+            import crissa_home  # noqa: PLC0415
+            base = Path(crissa_home.HOME)
+        except Exception:  # noqa: BLE001
+            base = Path.home() / ".crissa"
+    return base / "flashhead" / "stored-lines" / rest
+
+
+def load_stored(name: str) -> dict | None:
+    """{"pics": {k: image}, "fps", "n", "sound_s"} from a stored line's folder, or None (missing or unreadable)."""
+    d = stored_dir(name)
+    if d is None:
+        return None
+    try:
+        man = json.loads((d / "manifest.json").read_text(encoding="utf-8"))
+        pics = {}
+        for p in sorted((d / "pics").glob("*.jpg")):
+            img = cv2.imdecode(np.frombuffer(p.read_bytes(), np.uint8), cv2.IMREAD_COLOR)
+            if img is not None:
+                pics[int(p.stem)] = img
+    except (OSError, ValueError):
+        return None
+    if not pics:
+        return None
+    return {"pics": pics, "fps": float(man.get("fps") or 25.0), "n": len(pics), "sound_s": float(man.get("sound_s") or 0.0),
+            "mtime": (d / "manifest.json").stat().st_mtime}
+
+
+def k_log_on() -> bool:
+    return os.environ.get("HOUSE_FLASHHEAD_K_LOG", "0") == "1"
+
+
+def k_log_summary(rec: list) -> dict:
+    """[(k, held), ...] -> {"frames", "pictures", "first", "last", "never_painted", "never_painted_ks", "repeated", "held"}."""
+    ks = [k for k, _ in rec]
+    if not ks:
+        return {"frames": 0, "pictures": 0, "first": None, "last": None, "never_painted": 0, "never_painted_ks": [],
+                "repeated": 0, "held": 0}
+    seen = set(ks)
+    miss = [k for k in range(min(ks), max(ks) + 1) if k not in seen]
+    return {"frames": len(ks), "pictures": len(seen), "first": min(ks), "last": max(ks), "never_painted": len(miss),
+            "never_painted_ks": miss[:40], "repeated": sum(1 for a, b in zip(ks, ks[1:]) if a == b),
+            "held": sum(1 for _, h in rec if h)}
+
+
+def _url() -> str:
+    return (os.environ.get("HOUSE_FLASHHEAD_URL") or DEFAULT_URL).rstrip("/")
+
+
+# ---- the head-area box ----------------------------------------------------------------------------------------------
+
+def read_box_file(library) -> dict | None:
+    """<library>/flashhead.json -> {"box": (x, y, w, h), "frame_wh": (W, H) or None, "still": str}; None when the
+    library has no such file or it does not name a usable box."""
+    if not library:
+        return None
+    try:
+        d = json.loads((Path(library) / BOX_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return _box_record(d)
+
+
+def _box_record(d) -> dict | None:
+    if not isinstance(d, dict):
+        return None
+    try:
+        box = tuple(int(round(float(v))) for v in list(d.get("head_box") or d.get("box") or [])[:4])
+    except (TypeError, ValueError):
+        return None
+    if len(box) != 4 or box[2] < 8 or box[3] < 8:
+        return None
+    fwh = d.get("frame_wh")
+    try:
+        fwh = (int(fwh[0]), int(fwh[1])) if fwh and len(fwh) == 2 and int(fwh[0]) > 0 and int(fwh[1]) > 0 else None
+    except (TypeError, ValueError):
+        fwh = None
+    return {"box": box, "frame_wh": fwh, "still": str(d.get("still") or "")}
+
+
+def box_for_frame(rec: dict | None, frame_wh: tuple[int, int]) -> tuple[tuple[int, int, int, int] | None, str]:
+    """The record's box in THIS frame's pixels, or (None, reason). A box given at another picture size is scaled; a
+    box with no size of its own must already fit this frame."""
+    if not rec:
+        return None, "head box unknown (no flashhead.json in the library and none from the drawing service)"
+    W, H = int(frame_wh[0]), int(frame_wh[1])
+    x, y, w, h = rec["box"]
+    src = rec.get("frame_wh")
+    if src and (src[0], src[1]) != (W, H):
+        sx, sy = W / float(src[0]), H / float(src[1])
+        x, y, w, h = (int(round(x * sx)), int(round(y * sy)), int(round(w * sx)), int(round(h * sy)))
+    if x < 0 or y < 0 or w < 8 or h < 8 or x + w > W or y + h > H:
+        return None, "head box is outside this frame (box %d,%d %dx%d on a %dx%d frame)" % (x, y, w, h, W, H)
+    return (x, y, w, h), ""
+
+
+def feather_mask(w: int, h: int, edge: int, solid: tuple[bool, bool, bool, bool] = (False, False, False, False)
+                 ) -> np.ndarray:
+    """h x w weights, 1 inside and falling to 0 at the box's edge over about `edge` px. `solid` = (top, bottom, left,
+    right): a side that lies on the frame's own border stays solid to the edge (there is nothing beyond it to blend
+    with, and a fade there would show her film's head through the drawn one)."""
+    edge = max(1, int(edge))
+    top, bottom, left, right = solid
+    m = np.zeros((h, w), np.float32)
+    y0, y1 = (0 if top else edge), (h if bottom else h - edge)
+    x0, x1 = (0 if left else edge), (w if right else w - edge)
+    if y1 <= y0 or x1 <= x0:
+        return np.ones((h, w), np.float32)
+    m[y0:y1, x0:x1] = 1.0
+    m = cv2.GaussianBlur(m, (0, 0), edge / 2.2)
+    # the blur pulls a solid side down too; put it back (a side on the frame's border has no seam to hide)
+    if top:
+        m[:edge, x0:x1] = np.maximum(m[:edge, x0:x1], 1.0)
+    if bottom:
+        m[h - edge:, x0:x1] = np.maximum(m[h - edge:, x0:x1], 1.0)
+    if left:
+        m[y0:y1, :edge] = np.maximum(m[y0:y1, :edge], 1.0)
+    if right:
+        m[y0:y1, w - edge:] = np.maximum(m[y0:y1, w - edge:], 1.0)
+    return np.clip(m, 0.0, 1.0)
+
+
+def paste_head(frame: np.ndarray, pic: np.ndarray, box: tuple[int, int, int, int],
+               feather: float | None = None, strength: float = 1.0) -> np.ndarray:
+    """A drawn head picture (any size, BGR) into `box` of a copy of `frame`, with a soft edge; `strength` < 1 blends it
+    only partly over the frame (the dissolve)."""
+    x, y, w, h = box
+    H, W = frame.shape[:2]
+    if pic.shape[0] != h or pic.shape[1] != w:
+        interp = cv2.INTER_AREA if pic.shape[0] > h else cv2.INTER_LANCZOS4
+        pic = cv2.resize(pic, (w, h), interpolation=interp)
+    f = FEATHER if feather is None else float(feather)
+    m = feather_mask(w, h, max(1, int(round(f * w))),
+                     solid=(y == 0, y + h >= H, x == 0, x + w >= W))[..., None]
+    if strength < 1.0:
+        m = m * max(0.0, float(strength))
+    out = frame.copy()
+    under = out[y:y + h, x:x + w].astype(np.float32)
+    out[y:y + h, x:x + w] = np.clip(pic.astype(np.float32) * m + under * (1.0 - m), 0, 255).astype(np.uint8)
+    return out
+
+
+# ---- the wire to the service -----------------------------------------------------------------------------------------
+
+class HttpTransport:
+    """JSON over loopback HTTP. Tests hand Live a fake with the same two methods."""
+
+    def __init__(self, url: str | None = None, timeout: float = 0.5) -> None:
+        self.url = (url or _url()).rstrip("/")
+        self.timeout = timeout
+
+    def post(self, path: str, body: dict) -> dict:
+        req = urllib.request.Request(self.url + path, data=json.dumps(body).encode("utf-8"),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=self.timeout) as r:
+            return json.loads(r.read() or b"{}")
+
+    def get(self, path: str) -> dict:
+        with urllib.request.urlopen(self.url + path, timeout=self.timeout) as r:
+            return json.loads(r.read() or b"{}")
+
+
+def _samples(blob: str) -> int:
+    """How many s16 samples a base64 row carries, without decoding it."""
+    n = len(blob) * 3 // 4 - (2 if blob.endswith("==") else 1 if blob.endswith("=") else 0)
+    return max(0, n // 2)
+
+
+class Live:
+    """The conductor's slot for FlashHead's pictures. See the module text."""
+
+    is_flashhead = True
+
+    def __init__(self, device: str = "flashhead", fps: float | None = None, library=None, url: str | None = None,
+                 transport=None, start: bool = True, clock=time.time) -> None:
+        t0 = time.perf_counter()
+        self.device = device
+        self.url = (url or _url()).rstrip("/")
+        self.provider = "flashhead service at %s (CUDA, its own process)" % self.url
+        self.ok = True                # the slot is usable; a service that is down is a per-frame miss, not a dead slot
+        self.err = ""
+        self.fps = float(fps or 0.0)  # read and written by the conductor's grid; pictures are picked by time instead
+        self.ms = 0.0
+        self.pasted_box = None        # the head box the last paint() pasted into, None when it pasted nothing (11-30)
+        self.misses = 0
+        self.gens = 0                 # frames painted from a drawn picture
+        self.holds = 0                # frames that repeated the last painted picture (see HOLD_CAP_S)
+        self.held_why: dict = {}
+        self.let_go = 0               # lines handed to today's paint after a hold ran past its cap
+        self.let_go_why: dict = {}
+        self.lines_drawn = 0          # lines the drawn head took over
+        self.lines_left = 0           # lines left wholly to the tiles (the drawn head was not there in time)
+        self.left_why: dict = {}
+        self.frames_after = 0         # frames of let-go or left lines (today's paint), counted, not misses
+        self._ln = "waiting"          # this line: waiting | drawn | let_go | left
+        self.first_missing_k = None   # the first picture of this line that was missing while later ones were held
+        self._k_log: list = []        # HOUSE_FLASHHEAD_K_LOG: (k painted, held?) per frame of this line
+        self._k_seen = None           # the k _look found for this frame
+        self._last_k = None
+        self._last_pic = None
+        self._hold_since = None
+        self.why: dict = {}           # miss reasons, counted by their words before any "("
+        self._clock = clock
+        self.loop_clock_fn = None      # (C) the player's loop clock ({"frame", "at", "fps", "frames"}), set by the conductor
+        self._clock_sent: set = set()
+        self._tx = transport if transport is not None else HttpTransport(self.url)
+        self._lib_box = read_box_file(library)
+        self._svc_box: dict | None = None
+        self._lock = threading.Lock()
+        # the line in flight
+        self._line: str | None = None
+        self._t0 = 0.0
+        self._end = 0.0               # where the line's sound reaches so far (wall time)
+        self._svc_end = 0.0           # (b) where the service says it reaches (a joined rest included); 0 = not said
+        self._svc_line_end = 0.0      # (B2) where the service says the line's last tail picture ends; 0 = not said
+        self._first_paint = None      # (B1) when this line's first drawn picture was painted (the dissolve in)
+        self._sr = 24000
+        self._seen: set = set()
+        self._pending: list = []      # rows not yet sent
+        self._ended: list = []        # line ids to tell the service are over
+        self._cancel: list = []       # line ids cut on the air: the service drops them (no tail drawn)
+        self._let_go_tx: list = []    # (R2) line ids let go: the service draws nothing more for them (its queued piece kept)
+        self._stored: dict = {}       # (stored lines) name -> its pictures from disk, read once
+        self._cut_at = None           # wall time her line was cut (paint stops the drawn head from here)
+        self._first_ask = None        # when the painter first asked for this line (the takeover window starts there)
+        self._fetched = False         # (takeover after fetch) the slot has had the service's first answer for this line
+        self._pics: dict = {}         # k -> BGR picture
+        self._pic_fps = 25.0
+        self._after = -1              # the last picture index fetched
+        # the service
+        self._up = None               # None = not asked yet, True / False = the last answer
+        self._refused_line = None     # (HOUSE_FLASHHEAD_REFUSED_NOT_DOWN) the line the service refused (400), never re-sent
+        self._ann = None              # (HOUSE_FLASHHEAD_ANNOUNCE) the line in hand when it was opened by its announcement
+        self._ann_pending = None      # (name, t0) announced, not yet open (another line still sounding, or its t0 not come)
+        self._down_why = ""
+        self._retry_at = 0.0
+        self._health_at = 0.0
+        self._ready = False           # the service said it is warm (its /health "ready")
+        self._heard_at = None         # clock time of the service's last answer
+        self._stop = threading.Event()
+        self._thread = None
+        self.sess = SimpleNamespace(load_s=time.perf_counter() - t0)
+        if start:
+            self._thread = threading.Thread(target=self._run, name="flashhead-live", daemon=True)
+            self._thread.start()
+
+    # ---- sound in (never blocks) -----------------------------------------------------------------------------------
+    def feed(self, rows: list, sr: int) -> None:
+        """`rows` = [[pts0, base64 s16le], ...] straight off /v1/mouth. Only new rows are queued for the service."""
+        with self._lock:
+            if announce_on():
+                self._open_due(self._clock())
+            if not rows:
+                if self._line is not None:
+                    announced = self._ann is not None and self._ann == self._line
+                    if announced and self._end <= self._t0:
+                        return                  # (row 9) announced, no sound of it yet: only its end, a cancel or the next one ends it
+                    if (empty_sheet_keeps_on() or announced) and self._clock() < self._sound_end():
+                        # (e4 11-28, JOB 1, his traced run ~11:02) ONE empty read of the sheet - the mailbox wipes its rows
+                        # when a post carries another air_at - closed a DRAWN line with 39 s of its sound still ahead, and
+                        # her tiles painted the rest. Its own sound end is ahead: the line is kept; its rows come back.
+                        return
+                    self._why_closed("no rows on the sheet", None, None)
+                    self._close_line()
+                return
+            try:
+                self._sr = int(sr or self._sr)
+            except (TypeError, ValueError):
+                pass
+            fresh = []
+            now = self._clock()
+            by_name = line_by_name_on()
+            for row in rows:
+                try:
+                    pts, blob = float(row[0]), row[1]
+                except (TypeError, ValueError, IndexError):
+                    continue
+                if not isinstance(blob, str) or not blob:
+                    continue
+                name = str(row[2]) if (len(row) > 2 and row[2] and by_name) else ""
+                key = (round(pts, 4), len(blob))
+                if key in self._seen:
+                    continue
+                if pts < now - STALE_ROW_S and (self._line is None or pts < self._t0 - 0.05):
+                    # (A, his live 1.0.18, 11-26) a row heard long ago (the last reply's rows still on /v1/mouth) never
+                    # opens a line: once the new line opened, _seen was cleared and the old rows looked fresh, so the
+                    # slot flipped between the old line and the new one on every feed (the service: "a new line came")
+                    continue
+                fresh.append((pts, blob, key, name))
+            if not fresh:
+                return
+            fresh.sort(key=lambda r: r[0])
+            for pts, blob, key, name in fresh:
+                if self._ann is not None and self._line == self._ann:
+                    # (contract row 8, ONE ROAD 11-28) an ANNOUNCED line: rows never open, close or extend it (its sound goes
+                    # to the service on house-speak's own road, its end comes with its announcement); the next announced line
+                    # opens at its own t0 (_open_due)
+                    continue
+                end = self._sound_end() if gap_from_sound_on() else self._line_end()
+                if name and self._line is not None and name != self._line and pts < self._t0 - 0.05:
+                    continue                    # the line before's own rows, still on the sheet: never back to it
+                if name and self._line is not None and name != self._line:
+                    self._why_closed("a row of another line, by name (%s)" % name[:40], pts, end)
+                    self._close_line()
+                elif not (name and name == self._line) and self._line is not None and (
+                        pts < self._t0 - 0.05 or pts > end + LINE_GAP_S):
+                    self._why_closed("a row before the line's start" if pts < self._t0 - 0.05 else "a row past the gap",
+                                     pts, end)
+                    self._close_line()
+                if self._line is None:
+                    self._open_line(name or ("%.3f" % pts), pts)
+                self._seen.add(key)
+                self._pending.append([round(pts, 4), blob])
+                self._end = max(self._end, pts + _samples(blob) / float(self._sr or 24000))
+
+    def _open_line(self, name: str, t0: float) -> None:
+        """Lock held. A new line in hand (a row's, or an announced one's): its sound, pictures and state start afresh."""
+        self._line = name
+        self._t0 = t0
+        self._end = t0
+        self._svc_end = 0.0
+        self._svc_line_end, self._first_paint = 0.0, None
+        self._after = -1
+        self._pics = {}
+        self._ln, self._last_pic, self._hold_since = "waiting", None, None
+        self.first_missing_k = None
+        self._k_log, self._last_k = [], None
+        self._cut_at = None
+        self._first_ask = None
+        self._fetched = False
+        self._piece0 = (self.gens, self.misses, self.frames_after, self.holds)   # (e4 11-28) the piece's own counts start here
+        self._close_why = ""
+        st = self._stored.get(name) if is_stored(name) else None
+        if st is not None:
+            # (stored lines) its pictures are on disk: in hand from the start, nothing is asked of the service
+            self._pics = dict(st["pics"])
+            self._pic_fps = st["fps"]
+            self._after = max(self._pics)
+            self._fetched = True
+            if loop_on():
+                self._svc_line_end = t0 + st["n"] / float(st["fps"])      # the dissolve out at its last picture
+
+    # ---- announced lines (e4 11-28, contract rows 6-9; HOUSE_FLASHHEAD_ANNOUNCE) ---------------------------------------
+    def announce(self, name: str, t0=None, state: str = "scheduled", end=None) -> dict:
+        """house-speak names a piece, its first sound's stamp (the t0 it posts in /line/schedule) and, once its voice has made it,
+        its END (t0 + its sound's length, the same frame); or cancels it. ONE ROAD (ruling 11-28): an announced line takes its
+        end from here, never from rows. The same name again re-times it (her air time moved later). Never raises."""
+        try:
+            name = str(name or "")
+            if not name:
+                return {"ok": False, "why": "no line name"}
+            mine = lambda n: bool(n) and (n == name or n.startswith(name + "-s"))      # NAME and house-speak's split NAME-s2 ...
+            if is_stored(name) and str(state or "scheduled") != "cancelled":
+                st = self._stored.get(name)
+                try:
+                    if st is not None and (stored_dir(name) / "manifest.json").stat().st_mtime != st.get("mtime"):
+                        st = None                         # made again since (a changed library or voice)
+                except (OSError, TypeError):
+                    st = None
+                if st is None:
+                    st = load_stored(name)                # read and decoded here, outside the lock, once per line
+                    if st is None:
+                        return {"ok": False, "line": name, "why": "no stored pictures for this line"}
+                    self._stored[name] = st
+            with self._lock:
+                now = self._clock()
+                if str(state or "scheduled") == "cancelled":
+                    self._cancel.append(name)            # to the service too, a name the slot never saw included
+                    out = "unknown here"
+                    if self._ann_pending and mine(self._ann_pending[0]):
+                        self._ann_pending, out = None, "dropped (not yet open)"
+                    if mine(self._line):
+                        if self._line != name:
+                            self._cancel.append(self._line)
+                        self._why_closed("cancelled by its announcement", None, None)
+                        self._close_line()
+                        out = "closed"
+                    return {"ok": True, "line": name, "state": out}
+                t0 = float(t0)
+                end = None if end is None else max(t0, float(end))
+                if self._line == name and self._ann == name:
+                    moved = t0 - float(self._t0)
+                    self._t0 = t0                        # re-timed (the arm step moved her air time later)
+                    self._end = end if end is not None else float(self._end) + moved     # (77 row 2) no end: by the same delta
+                    return {"ok": True, "line": name, "state": "retimed"}
+                if t0 < now - STALE_ROW_S:
+                    return {"ok": False, "line": name, "why": "stale: its first sound was %.1f s ago" % (now - t0)}
+                self._ann_pending = (name, t0, end)
+                self._open_due(now)
+                return {"ok": True, "line": name, "state": "open" if self._line == name else "pending"}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "why": "%s: %s" % (type(e).__name__, str(e)[:80])}
+
+    def _open_due(self, now: float) -> None:
+        """Lock held. The announced line opens: at once when no line is in hand; otherwise at its own t0 once the line in hand
+        has stopped sounding (its tail pictures end at that instant; never earlier, so a tail is not cut in her silence)."""
+        pend = self._ann_pending
+        if pend is None:
+            return
+        name, t0, end = pend
+        if self._line == name:                 # its rows opened it first: it is the announced line from now on
+            self._t0 = t0
+            if end is not None:
+                self._end = end
+            self._ann, self._ann_pending = name, None
+            return
+        if self._line is not None:
+            if now < t0 or now < self._sound_end():
+                return
+            self._why_closed("the next announced line opens (%s)" % name[:40], None, None)
+            self._close_line()
+        self._open_line(name, t0)
+        if end is not None:
+            self._end = end
+        self._ann, self._ann_pending = name, None
+
+    def _why_closed(self, why: str, pts, end) -> None:
+        """Lock held. (opus 11-27, the 1.0.20 gate's long-1: the player opened a second line inside a joined piece and
+        nothing said why) HOUSE_FLASHHEAD_K_LOG: one stderr line naming why the line in hand was closed, with its times."""
+        self._close_why = why                    # (e4 11-28) for the piece line, always
+        if not k_log_on():
+            return
+        print("[flashhead-slot] %s" % json.dumps({
+            "event": "line_closed", "line": self._line, "why": why, "now": round(self._clock(), 3),
+            "row_pts": None if pts is None else round(float(pts), 3), "end_used": None if end is None else round(float(end), 3),
+            "t0": round(float(self._t0 or 0.0), 3), "own_end": round(float(self._end or 0.0), 3),
+            "svc_end": round(float(self._svc_end or 0.0), 3), "svc_line_end": round(float(self._svc_line_end or 0.0), 3),
+            "gap_s": LINE_GAP_S}), file=sys.stderr, flush=True)
+
+    def _sound_end(self) -> float:
+        """Lock held. Where the line's SOUND ends: its own rows', or with join on the service's (a joined rest), never its
+        tail pictures."""
+        return max(self._end, self._svc_end) if join_on() else self._end
+
+    def _line_end(self) -> float:
+        """Lock held. The line's end: its own rows', or (b, HOUSE_FLASHHEAD_JOIN) the service's when later, or (B2,
+        HOUSE_FLASHHEAD_LOOP_ANCHORS) its last tail picture's."""
+        e = max(self._end, self._svc_end) if join_on() else self._end
+        if loop_on() and self._svc_line_end:
+            e = max(e, self._svc_line_end)
+        return e
+
+    def _piece_line(self) -> None:
+        """Lock held. (e4 11-28, ae's ask; log only, always on) ONE line per piece when it closes: drawn / tiles / bare, its own
+        frame counts and why it closed, so his own logs say which pieces she spoke with the drawn head."""
+        try:
+            g0, m0, a0, h0 = getattr(self, "_piece0", (self.gens, self.misses, self.frames_after, self.holds))
+            drawn, tiles, held = self.gens - g0, (self.misses - m0) + (self.frames_after - a0), self.holds - h0
+            st = self._ln
+            result = ("bare" if drawn == 0 and tiles == 0 else "tiles" if drawn == 0 or st == "left"
+                      else "drawn then tiles" if st == "let_go" else "drawn")
+            print("[flashhead-piece] %s" % json.dumps({
+                "line": self._line, "t0": round(float(self._t0 or 0.0), 3), "end": round(float(self._end or 0.0), 3),
+                "result": result, "drawn_frames": drawn, "tile_frames": tiles, "held_frames": held, "state": st,
+                "announced": bool(self._ann is not None and self._ann == self._line),
+                "why_closed": getattr(self, "_close_why", "") or "", "at": round(self._clock(), 3)}), file=sys.stderr, flush=True)
+        except Exception:  # noqa: BLE001 - a log line never breaks the slot
+            pass
+
+    def _close_line(self) -> None:
+        """Lock held. The line is over: forget its sound and pictures; tell the service on the next round."""
+        if self._line is not None:
+            self._piece_line()
+            self._ended.append(self._line)
+        self._line = None
+        self._ann = None
+        self._svc_end = 0.0
+        self._svc_line_end, self._first_paint = 0.0, None
+        self._seen.clear()
+        self._pending = []
+        self._pics = {}
+        self._after = -1
+        self._ln, self._last_pic, self._hold_since = "waiting", None, None
+        self.first_missing_k = None
+        self._k_log, self._last_k = [], None
+        self._first_ask = None
+        self._fetched = False
+
+    # ---- one picture out --------------------------------------------------------------------------------------------
+    def _miss(self, frame, why: str):
+        self.misses += 1
+        bucket = why.split("(")[0].strip()
+        self.why[bucket] = self.why.get(bucket, 0) + 1
+        return frame, why
+
+    def in_line(self, now: float) -> bool:
+        """Is a line in hand for wall-time `now`: between its first sound and the end of the sound fed so far. The slot's own
+        answer (its line, its stamps), not the clock alone; cheap. Between lines, before her first sound: False."""
+        with self._lock:
+            return self._line is not None and self._t0 <= float(now) < self._line_end()
+
+    def note_skip(self, reason: str) -> None:
+        """The conductor kept her film on a frame the drawn head was eligible for (the head-motion guard): counted as a miss
+        with its reason, so the counters tell the truth. Never raises."""
+        try:
+            self._miss(None, str(reason or "skipped by the painter"))
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _box(self, frame) -> tuple:
+        rec = self._lib_box or self._svc_box
+        return box_for_frame(rec, (frame.shape[1], frame.shape[0]))
+
+    def _look(self, frame, mouth, now: float, fail: str | None):
+        """(head box or None, picture or None, why). Reads only; the line's policy is paint()'s."""
+        box, why = self._box(frame)
+        if box is None:
+            return None, None, why
+        if fail:
+            return box, None, fail
+        if mouth is None:
+            return box, None, "no mouth in shot on this frame"
+        try:
+            mx, my = float(mouth[0]) + float(mouth[2]) / 2.0, float(mouth[1]) + float(mouth[3]) / 2.0
+            inside = box[0] <= mx < box[0] + box[2] and box[1] <= my < box[1] + box[3]
+        except (TypeError, ValueError, IndexError):
+            inside = True                              # no readable mouth box: the head box alone decides
+        if not inside:
+            return box, None, "her head has left the head box (mouth at %d,%d)" % (mx, my)
+        with self._lock:
+            t0, fps, up, down_why = self._t0, self._pic_fps, self._up, self._down_why
+            k = int(math.floor((float(now) - t0) * fps + 1e-6))
+            if k < 0:
+                return box, None, "before the line's first picture (%.2f s early)" % (t0 - float(now))
+            pic = self._pics.get(k)
+            have = max(self._pics) if self._pics else -1
+        if pic is not None:
+            self._k_seen = k                           # read by paint() for the painted-picture log only
+            return box, pic, ""
+        if up is False:
+            return box, None, "drawing service not answering (%s)" % (down_why or self.url)
+        if k > have:
+            return box, None, "picture late (pictures reach %.2f s of the line, this frame is at %.2f s)" % (
+                (have + 1) / fps, k / fps)
+        if self.first_missing_k is None:
+            self.first_missing_k = k                   # a hole, not lateness: kept for state() (2026-11-24)
+        return box, None, "no picture for this moment (%.2f s of the line, picture %d)" % (k / fps, k)
+
+    def _log_k(self, k, held: bool) -> None:
+        if k is None:
+            return
+        with self._lock:
+            self._k_log.append((int(k), bool(held)))
+            if len(self._k_log) > K_LOG_CAP:
+                del self._k_log[:len(self._k_log) - K_LOG_CAP]
+
+    def _trace(self, event: str, line, t0: float, now: float, why: str = "") -> None:
+        """HOUSE_FLASHHEAD_K_LOG (dark): one stderr line per decision on a line (drawn / left / let go / cut), with its
+        times and the pictures in hand, so a proof can say WHY a line was left (G2, 11-25)."""
+        if not k_log_on():
+            return
+        with self._lock:
+            ks = sorted(self._pics)
+        print("[flashhead-slot] %s" % json.dumps({"event": event, "line": line, "t0": round(float(t0), 3),
+                                                  "now": round(float(now), 3), "since_t0_s": round(float(now) - float(t0), 3),
+                                                  "pictures": len(ks), "k_first": ks[0] if ks else None,
+                                                  "k_last": ks[-1] if ks else None, "why": why}), file=sys.stderr, flush=True)
+
+    def cut(self, until: float) -> None:
+        """HER LINE WAS CUT ON THE AIR (G2, 11-25: 0.2 s of drawn frames were painted after "Crissa, stop" because the
+        slot knew only the sound rows posted ahead): from `until` nothing drawn is painted for this line, and the
+        service drops it (no line drawn that nobody hears). Never raises."""
+        try:
+            with self._lock:
+                if self._line is None or self._cut_at is not None or float(until) < self._t0 - 0.5:
+                    return                    # no line, already cut (the poller repeats it), or a cut of an older line
+                self._end = min(self._end, float(until))
+                self._svc_end = min(self._svc_end, float(until))
+                self._cut_at = float(until)
+                line, t0 = self._line, self._t0
+                self._cancel.append(line)
+            self._trace("cut", line, t0, until, "her line was cut on the air")
+        except Exception:  # noqa: BLE001
+            pass
+
+    @staticmethod
+    def _count(d: dict, why: str) -> None:
+        b = why.split("(")[0].strip()
+        d[b] = d.get(b, 0) + 1
+
+    def paint(self, frame: np.ndarray, mouth, now: float, fail: str | None = None):
+        """The drawn picture for wall-time `now` in the head-area box: (out, ""), or (frame, plain reason) = today's paint.
+        `fail` = the painter's own reason this frame cannot take a fresh picture (her head moving, the face lost): it is held
+        like a missing picture. The line's policy (HOLD_CAP_S, TAKEOVER_S above): never back and forth."""
+        t = time.perf_counter()
+        self.pasted_box = None                         # the square this call pasted (the player's X-Head-Box, 11-30)
+        try:
+            if frame is None or getattr(frame, "ndim", 0) != 3:
+                return self._miss(frame, "no frame to paint on")
+            with self._lock:
+                if self._ann_pending is not None:
+                    self._open_due(float(now))
+                line, t0, state, end = self._line, self._t0, self._ln, self._line_end()
+            if line is None:
+                return self._miss(frame, "no sound for a line yet")
+            if state in ("let_go", "left"):
+                self.frames_after += 1
+                return frame, ("this line was let go: today's paint to its end" if state == "let_go"
+                               else "this line is left to the tiles")
+            self._k_seen = None
+            box, pic, why = self._look(frame, mouth, now, fail)
+            if pic is None and float(now) >= end:
+                return frame, "after the line's last sound"      # the line is over: today's paint, nothing to count
+            if self._cut_at is not None and float(now) >= self._cut_at:
+                return frame, "her line was cut: today's paint"   # never a drawn mouth after her voice stopped
+            # THE TAKEOVER WINDOW COUNTS FROM THE PAINTER'S FIRST ASK, not from the line's first sound row (G2, 11-25: the
+            # conductor first asks at her first VOICED frame, 0.39-0.46 s after the row that starts the line with the
+            # voice's own silence, and lines with 56-84 pictures in hand were left to the tiles though nothing had painted
+            # them yet). A line whose first ask finds a picture is drawn; one whose asks find none for TAKEOVER_S while
+            # today's paint carries it stays on the tiles (never back and forth).
+            if self._first_ask is None and float(now) >= t0 and (
+                    not takeover_after_fetch_on() or self._fetched or float(now) - t0 >= TAKEOVER_FETCH_S):
+                self._first_ask = float(now)
+            late_start = self._first_ask is not None and (float(now) - self._first_ask) > TAKEOVER_S
+            if state == "waiting":
+                if pic is not None and not late_start:
+                    with self._lock:
+                        if self._line == line:
+                            self._ln = "drawn"
+                    self.lines_drawn += 1
+                    self._trace("drawn", line, t0, now)
+                elif late_start and float(now) >= t0:
+                    with self._lock:
+                        if self._line == line:
+                            self._ln = "left"
+                    self.lines_left += 1
+                    self._count(self.left_why, why or "the drawn head started too late")
+                    self._trace("left", line, t0, now, (why or "the drawn head started too late")
+                                + ("; a picture WAS there" if pic is not None else ""))
+                    self.frames_after += 1
+                    return frame, "started too late, line left to the tiles (%s)" % (why or "no picture in time")
+                else:
+                    return self._miss(frame, why)      # nothing painted yet on this line: nothing to hold
+            if pic is not None and box is not None:
+                strength = 1.0
+                if loop_on() and DISSOLVE_S > 0:
+                    # (B1 / B2) the dissolve: in over DISSOLVE_S from the line's first painted picture, out over DISSOLVE_S
+                    # before its last tail picture
+                    if self._first_paint is None:
+                        self._first_paint = float(now)
+                    strength = min(1.0, (float(now) - self._first_paint + 1.0 / 48.0) / DISSOLVE_S)
+                    if self._svc_line_end:
+                        strength = min(strength, max(0.0, (self._svc_line_end - float(now)) / DISSOLVE_S))
+                out = paste_head(frame, pic, box, strength=strength)
+                self.pasted_box = tuple(box)
+                self._last_pic, self._hold_since = pic, None
+                self.ms = (time.perf_counter() - t) * 1000.0
+                self.gens += 1
+                if k_log_on():
+                    self._last_k = self._k_seen
+                    self._log_k(self._k_seen, False)
+                return out, ""
+            # the drawn head painted this line before: hold its last picture, up to the cap, then let go once
+            if self._hold_since is None:
+                self._hold_since = float(now)
+            if box is not None and self._last_pic is not None and float(now) - self._hold_since <= HOLD_CAP_S:
+                out = paste_head(frame, self._last_pic, box)
+                self.pasted_box = tuple(box)
+                self.holds += 1
+                if k_log_on():
+                    self._log_k(self._last_k, True)
+                self._count(self.held_why, why)
+                self.ms = (time.perf_counter() - t) * 1000.0
+                return out, ""
+            with self._lock:
+                if self._line == line:
+                    self._ln = "let_go"
+                    if dead_line_on():
+                        self._let_go_tx.append(line)       # (R2) the service is told at the next round
+            self.let_go += 1
+            self._count(self.let_go_why, why if box is not None else (why or "head box unknown"))
+            self._trace("let_go", line, t0, now, why)
+            self.frames_after += 1
+            return frame, "let go of the line (%s)" % why
+        except Exception as e:  # noqa: BLE001  never raise into the paint loop
+            return self._miss(frame, "flashhead paste failed (%s)" % type(e).__name__)
+
+    # ---- the helper thread's round ------------------------------------------------------------------------------------
+    def pump(self) -> None:
+        """One round with the service: tell it about ended lines, send new sound, fetch new pictures, drop old ones.
+        Called by the helper thread every POLL_S; tests call it by hand. Never raises."""
+        now = self._clock()
+        if self._up is False and now < self._retry_at:
+            return
+        with self._lock:
+            ended, self._ended = self._ended, []
+            rows, self._pending = self._pending, []
+            line, t0, sr, after = self._line, self._t0, self._sr, self._after
+        try:
+            if now >= self._health_at:
+                self._ask_health(now)
+            with self._lock:
+                cancels, self._cancel = self._cancel, []
+            if stored_on():
+                # (stored lines) the service never hears of a stored line: no cancel, no end, no let-go, no rows
+                cancels = [c for c in cancels if not is_stored(c)]
+                ended = [e for e in ended if not is_stored(e)]
+                if is_stored(line):
+                    rows = []
+            for old in cancels:
+                self._tx.post("/line/cancel", {"line": old})
+            if self._let_go_tx:
+                with self._lock:
+                    lets, self._let_go_tx = self._let_go_tx, []
+                for old in lets:
+                    if old in cancels or is_stored(old):
+                        continue
+                    try:
+                        self._tx.post("/line/let_go", {"line": old})      # (R2) no card for a dead line
+                    except Exception:  # noqa: BLE001 - an older service (404) or a lost post: the line is let go anyway
+                        pass
+            for old in ended:
+                if old not in cancels:
+                    self._tx.post("/line/end", {"line": old})
+            if rows and line is not None:
+                body = {"line": line, "t0": t0, "sr": sr, "rows": rows}
+                if loop_on() and self.loop_clock_fn is not None and line not in self._clock_sent:
+                    # (C, his live 1.0.18 11-26: only house-speak's prepared lines carried the loop clock, so the rest of
+                    # a reply and every plain line started and ended the old way) every line the slot opens carries it
+                    try:
+                        c = self.loop_clock_fn()
+                    except Exception:  # noqa: BLE001 - a hint; without it the line starts as before
+                        c = None
+                    if isinstance(c, dict):
+                        body["loop_clock"] = c
+                    self._clock_sent.add(line)
+                if line == self._refused_line:
+                    rows = []                           # refused by the service (switch on): never sent again
+                else:
+                    try:
+                        self._tx.post("/line/feed", body)
+                    except urllib.error.HTTPError as e:
+                        if not (refused_not_down_on() and getattr(e, "code", 0) == 400):
+                            raise
+                        self._refused(line, e)
+                    rows = []
+            if line is not None and line != self._refused_line and not is_stored(line):
+                got = self._tx.get("/pictures?line=%s&after=%d" % (line, after))
+                self._take(line, got)
+            self._up, self._down_why, self._heard_at = True, "", now
+        except Exception as e:  # noqa: BLE001
+            with self._lock:
+                if rows and line is not None and line == self._line:
+                    self._pending = rows + self._pending      # sent again once the service answers
+                self._ended = ended + self._ended
+            self._went_down(now, e)
+        self._prune(now)
+
+    def _refused(self, line: str, e: Exception) -> None:
+        """(HOUSE_FLASHHEAD_REFUSED_NOT_DOWN) the service answered 400 to this line's sound: the line goes to the tiles
+        once (never back and forth: a line not yet painted is left, one painted is let go), the service stays up."""
+        why = ""
+        try:
+            why = str((json.loads(e.read() or b"{}") or {}).get("why") or "")
+        except Exception:  # noqa: BLE001
+            pass
+        why = "the drawing service refused this line" + (" (%s)" % why[:120] if why else "")
+        with self._lock:
+            self._refused_line = line
+            if self._line != line:
+                return
+            if self._ln == "waiting":
+                self._ln = "left"
+                self.lines_left += 1
+                self._count(self.left_why, why)
+            elif self._ln == "drawn":
+                self._ln = "let_go"
+                self.let_go += 1
+                self._count(self.let_go_why, why)
+                if dead_line_on():
+                    self._let_go_tx.append(line)           # (R2) the service is told at the next round
+            t0 = self._t0
+        self._trace("refused", line, t0, self._clock(), why)
+
+    def _ask_health(self, now: float) -> None:
+        """Raises when the service does not answer (the caller decides what that means)."""
+        self._health_at = now + HEALTH_EVERY_S
+        h = self._tx.get("/health")
+        self._ready = bool(isinstance(h, dict) and h.get("ready"))
+        rec = _box_record({"head_box": h.get("head_box"), "frame_wh": h.get("frame_wh")}) if isinstance(h, dict) \
+            else None
+        if rec:
+            self._svc_box = rec
+
+    def _went_down(self, now: float, e: Exception) -> None:
+        self._up, self._ready = False, False
+        self._down_why = "%s: %s" % (self.url, type(e).__name__)
+        self._retry_at = now + RETRY_S
+
+    def ping(self) -> None:
+        """Between lines: ask the service how it is, every HEALTH_EVERY_S, so the conductor can tell house-speak
+        whether to hold her sound back for the next line. Never raises."""
+        now = self._clock()
+        if now < self._health_at or (self._up is False and now < self._retry_at):
+            return
+        try:
+            self._ask_health(now)
+            self._up, self._down_why, self._heard_at = True, "", now
+        except Exception as e:  # noqa: BLE001
+            self._went_down(now, e)
+
+    def lead_ready(self) -> bool:
+        """True only when the service answered lately AND says it is warm: then her sound may be held back for it.
+        A service that is down, warming up or silent for a while = False (her speech never waits for it)."""
+        heard = self._heard_at
+        return bool(self._up is True and self._ready and heard is not None
+                    and self._clock() - heard <= 3 * HEALTH_EVERY_S)
+
+    def _take(self, line: str, got: dict) -> None:
+        if not isinstance(got, dict) or str(got.get("line") or "") != line:
+            return
+        try:
+            fps = float(got.get("fps") or 25.0)
+        except (TypeError, ValueError):
+            fps = 25.0
+        new = {}
+        for p in got.get("pictures") or []:
+            try:
+                k = int(p["k"])
+                buf = np.frombuffer(base64.b64decode(p["jpg"]), np.uint8)
+                img = cv2.imdecode(buf, cv2.IMREAD_COLOR)
+            except (KeyError, TypeError, ValueError):
+                continue
+            if img is not None:
+                new[k] = img
+        with self._lock:
+            if self._line != line:
+                return
+            self._pic_fps = fps
+            if join_on():
+                try:
+                    su = got.get("sound_until")
+                    self._svc_end = float(su) if su is not None and self._cut_at is None else self._svc_end
+                except (TypeError, ValueError):
+                    pass
+            if loop_on():
+                try:
+                    le = got.get("line_end_at")
+                    if le is not None and self._cut_at is None:
+                        self._svc_line_end = float(le)
+                except (TypeError, ValueError):
+                    pass
+            self._pics.update(new)
+            self._fetched = True
+            if new:
+                self._after = max(self._after, max(new))
+
+    def _prune(self, now: float) -> None:
+        with self._lock:
+            if not self._pics:
+                return
+            oldest = int(math.floor((now - KEEP_S - self._t0) * self._pic_fps))
+            if oldest > 0:
+                for k in [k for k in self._pics if k < oldest]:
+                    del self._pics[k]
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            with self._lock:
+                busy = self._line is not None or self._ended or self._pending
+            if busy:
+                self.pump()
+            else:
+                self.ping()
+            self._stop.wait(POLL_S)
+
+    def close(self) -> None:
+        self._stop.set()
+
+    def state(self) -> dict:
+        """For /v1/state: what the slot is doing, in plain words."""
+        with self._lock:
+            return {"service": self.url, "answering": self._up, "warm": self._ready, "why_down": self._down_why,
+                    "line": self._line, "line_state": self._ln, "pictures_held": len(self._pics), "painted": self.gens,
+                    "k_lowest": min(self._pics) if self._pics else None,
+                    "k_highest": max(self._pics) if self._pics else None, "first_missing_k": self.first_missing_k,
+                    "missed": self.misses, "miss_reasons": dict(self.why),
+                    "held": self.holds, "held_reasons": dict(self.held_why),
+                    "let_go": self.let_go, "let_go_reasons": dict(self.let_go_why),
+                    "lines_drawn": self.lines_drawn, "lines_left_to_tiles": self.lines_left,
+                    "left_reasons": dict(self.left_why), "frames_on_todays_paint": self.frames_after,
+                    "head_box_from": "library" if self._lib_box else ("service" if self._svc_box else "none"),
+                    **({"k_painted": k_log_summary(self._k_log)} if k_log_on() else {}),
+                    **({"announced": self._ann, "announce_pending": list(self._ann_pending) if self._ann_pending else None}
+                       if announce_on() else {})}

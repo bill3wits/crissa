@@ -12,6 +12,9 @@
   Register coach writes them); the face step's progress is on the plate. Static, no external loads.
 -->
 <style>
+  /* 2026-11-12: a key that wants pressing blinks a few times, then stays still (no nag) */
+  @keyframes op-blink { 50% { opacity: 0.25; } }
+  .op-blink { animation: op-blink 0.8s step-start 6; }
 :root {
   --bg: #f6f5f2; --panel: #ffffff; --ink: #1c1b19; --muted: #6b6860; --line: #dedbd3;
   --accent: #2f6f5e; --accent-ink: #ffffff; --bad: #a33b2b; --good: #2f6f5e; --air: #b5651d;
@@ -54,6 +57,9 @@ label { display: block; font-size: 13px; font-weight: 600; margin: 12px 0 4px; }
 label small { font-weight: 400; color: var(--muted); }
 input, select { width: 100%; font: inherit; color: var(--ink); background: var(--bg);
   border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
+/* a checkbox or a radio keeps its own size (11-09: the Done plate's "Start Crissa when this computer turns on" box was
+   stretched to the full width by the rule above and floated centred ABOVE its label) */
+input[type="checkbox"], input[type="radio"] { width: auto; padding: 0; margin: 0 6px 0 0; vertical-align: middle; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; align-items: center; }
 button { font: inherit; border-radius: 6px; padding: 8px 14px; cursor: pointer;
   border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
@@ -205,6 +211,75 @@ footer { grid-column: 1 / -1; font-size: 12px; color: var(--muted); text-align: 
   </div>
 </div>
 <script>
+/* agent-text:begin (display/crissa-agent-text.js is the canonical copy; tests/test_agent_text_pages_20261108.py pins the inline copies byte for byte) */
+window.agentText = (function () {
+  var OBJ = /\bher\b(?=\s*(?:[.,;:!?)\]]|$)|(?=\s+(?:to|again|back|first|in|on|at|for|if|and|or|but|so|with|from|about|as|up|down|out|off|then|than|before|after|when|while|by|is|are|was|can|will|listening|speaking|know)\b))/gi;
+  var rec = null, saved = new WeakMap(), obs = null, busy = false;
+  var SKIP = "SCRIPT,STYLE,TEXTAREA,INPUT,SELECT,OPTION";
+  var KEEP = "[data-avatar-tile],[data-avatar-head],[data-agent-keep]";
+  function cap(w, like) { return /^[A-Z]/.test(like) ? w.charAt(0).toUpperCase() + w.slice(1) : w; }
+  function conv(s, r) {
+    r = r === undefined ? rec : r;
+    if (!r || typeof s !== "string" || !s) return s;
+    var p = r.pronoun || {}, subj = p.subject || "she", obj = p.object || "her", poss = p.possessive || "her";
+    return s.replace(/\bCrissa\b/g, r.name)
+      .replace(/\bherself\b/gi, function (m) { return cap(obj + "self", m); })
+      .replace(/\bhers\b/gi, function (m) { return cap(/s$/.test(poss) ? poss : poss + "s", m); })
+      .replace(/\bshe\b/gi, function (m) { return cap(subj, m); })
+      .replace(OBJ, function (m) { return cap(obj, m); })
+      .replace(/\bher\b/gi, function (m) { return cap(poss, m); });
+  }
+  function textNode(n) {
+    var cur = n.nodeValue, e = saved.get(n);
+    var orig = (e && cur === e.c) ? e.o : cur;          // the page wrote a new value since we converted: that is the new original
+    if (!rec) { if (e) { if (cur === e.c) n.nodeValue = e.o; saved["delete"](n); } return; }
+    var want = conv(orig, rec);
+    if (want !== cur) { saved.set(n, { o: orig, c: want }); n.nodeValue = want; }
+    else if (e && want === orig) saved["delete"](n);
+  }
+  function attrs(el) {
+    ["title", "placeholder", "aria-label"].forEach(function (a) {
+      var k = "data-at-" + a;
+      if (!el.hasAttribute(a) && !el.hasAttribute(k)) return;
+      var orig = el.hasAttribute(k) ? el.getAttribute(k) : el.getAttribute(a);
+      if (!rec) { if (el.hasAttribute(k)) { el.setAttribute(a, orig); el.removeAttribute(k); } return; }
+      if (!el.hasAttribute(k)) el.setAttribute(k, orig);
+      el.setAttribute(a, conv(orig, rec));
+    });
+  }
+  function walk(root) {
+    if (!root || (root.nodeType === 1 && (root.matches(SKIP) || root.closest(KEEP)))) return;
+    if (root.nodeType === 3) { textNode(root); return; }
+    if (root.nodeType !== 1) return;
+    attrs(root);
+    for (var c = root.firstChild; c; c = c.nextSibling) walk(c);
+  }
+  function apply(root) {
+    busy = true;
+    try { walk(root || document.body); if (!root) { var t = document.querySelector("title"); if (t) walk(t.firstChild || t); } }
+    finally { busy = false; }
+  }
+  function watch() {
+    if (obs || !window.MutationObserver) return;
+    obs = new MutationObserver(function (list) {
+      if (busy) return;
+      busy = true;
+      try { list.forEach(function (m) {
+        if (m.type === "characterData") textNode(m.target);
+        else m.addedNodes.forEach(function (n) { walk(n); });
+      }); } finally { busy = false; }
+    });
+    obs.observe(document.body, { childList: true, subtree: true, characterData: true });
+  }
+  function set(r) {
+    var next = (r && r.name && r.name !== "Crissa") ? r : null;
+    if (JSON.stringify(next) === JSON.stringify(rec)) return;
+    rec = next; apply(); if (rec) watch();
+  }
+  return { set: set, text: conv };
+})();
+/* agent-text:end */
+
 "use strict";
 const $ = (id) => document.getElementById(id);
 const S = { snap: null, sig: "", started: false, timer: null, glassTimer: null, camTimer: null, glass: {}, posting: false,
@@ -405,6 +480,10 @@ function connectPlate(p) {
   const offers = el("div", { id: "offers" });
   for (const o of c.offers || []) {
     if (!o.url || o.url === c.url) continue;
+    if (o.pick === false) {            // the probe found nothing answering: shown greyed with the reason, never a pick
+      offers.appendChild(el("div", { class: "offer down", style: "opacity:.55" }, (o.name || o.id) + " - " + (o.down || "not answering")));
+      continue;
+    }
     offers.appendChild(el("div", { class: "offer" }, (o.name || o.id) + " - " + o.url + (o.model ? " (" + o.model + ")" : ""),
       el("button", { type: "button", "data-offer": o.id, text: "Use", on: { click: () => act("connect_adopt", { id: o.id }) } })));
   }
@@ -908,6 +987,7 @@ function donePlate(snap) {
     // Y (the User 2026-10-10): a skipped or failed Voice ID always has its key here, and "Voice ID again" in the menu
     d.voice_id_again ? el("div", { class: "row", id: "voice-id-again-row" }, el("button", { type: "button", id: "voice-id-again",
       text: "Voice ID again", on: { click: () => voiceIdAgain() } })) : null,
+    d.person_only || !d.security_line ? null : el("p", { class: "hint", id: "security-line", text: d.security_line }),
     d.person_only ? null : loginRow(d.login),
     d.person_only ? null : phoneRow(d.phone),
     // THE DESKTOP WALL, NOT A SECOND ONE (round 15): with a desk Wall this window steps aside and the desktop shows her
@@ -957,7 +1037,7 @@ function loginRow(lg) {
   box.checked = !!lg.on;
   box.addEventListener("change", () => act("login", { on: box.checked }));
   return el("div", { class: "row", id: "login-row" },
-    el("label", { for: "login-on" }, box, " " + (lg.label || "Start Crissa when I log in")),
+    el("label", { for: "login-on" }, box, " " + (lg.label || "Start Crissa when this computer turns on")),
     el("p", { class: "hint", id: "login-why", text: lg.why || "" }));
 }
 // SETUP COULD NOT FINISH (round 20, the User 2026-10-14: "No mic detected failed install"): what is missing and Run Setup
@@ -1012,6 +1092,10 @@ const OP_SECS = [
   { id: "room", title: "Your room", film: "room" },
   { id: "files", title: "Your files", film: "" },     // 2026-11-01: only with the knowledge module (one_page.files_section)
   { id: "hours", title: "Your hours", film: "hours" },
+  // 2026-11-09: three choices after Your hours, only when the walk has them (one_page.extra.on); no film of their own
+  { id: "power_on", title: "Start at power-on", film: "", extra: true },
+  { id: "phone", title: "Your phone", film: "", extra: true },
+  { id: "security", title: "Security", film: "", extra: true },
 ];
 const OP_CUE_SEC = { "vid-facing": "vid", "vid-left": "vid", "vid-right": "vid", "count-again": "vid", face: "face",
                      further: "face", done: "done" };
@@ -1048,6 +1132,10 @@ function opBuild(snap) {
   if ((snap.one_page || {}).face_section === false) {
     const fi = OP_SECS.findIndex((s) => s.id === "face");
     if (fi >= 0) OP_SECS.splice(fi, 1);
+  }
+  // 2026-11-09: no Start at power-on / Your phone / Security without the walk's extra steps (one_page.extra.on)
+  if (!((snap.one_page || {}).extra || {}).on) {
+    for (let k = OP_SECS.length - 1; k >= 0; k--) if (OP_SECS[k].extra) OP_SECS.splice(k, 1);
   }
   // 2026-11-01: no "Your files" section without the knowledge module (one_page.files_section false or absent)
   if (!(snap.one_page || {}).files_section) {
@@ -1281,7 +1369,8 @@ async function post(action, body) {
 // locked name, the Redo keys (the User's own file) or the seat question (a new person), then Ready; the proof is
 // asked at that press (his face through presence; the login password box when the player asks for it). A new person
 // then gets the handover plate with its own Ready. From the takes on, the page is Setup's one page as it was.
-S.ids = { sig: "", pw: "" };
+S.ids = { sig: "", pw: "", openedAt: 0, clicked: false, helped: false };
+document.addEventListener("click", () => { S.ids.clicked = true; }, true);   // 2026-11-12: any click ends the idle help
 function idsPre(snap) {
   const st = (snap && snap.ids && snap.ids.stage) || "";
   return !!(snap && snap.ids) && (st === "ready_user" || st === "handover" || st === "dup_ask");
@@ -1353,6 +1442,10 @@ function idsPlate(snap) {
     }
     row.append(el("button", { type: "button", class: "primary", id: "op-ids-ready", text: "Ready",
       on: { click: async () => {
+        if (idsQuiet() && d.who === "me" && !(d.redo || []).length) {   // 2026-11-12: nothing chosen - the Redo keys blink
+          idsBlink(["voice_id", "room", "hours"].map((x) => "op-redo-" + x));
+          return;
+        }
         $("op-ids-ready").disabled = true;
         const body = pw && pw.value ? { password: pw.value } : {};
         if (pw) pw.value = "";
@@ -1388,10 +1481,29 @@ function idsPrime(snap) {
   for (const sec of OP_SECS) if (sec.id === "you") { S.op.addressed.add(sec.id); S.op.said.add((sec.film || "you-mic") + ":" + sec.id); }
   S.op.said.add("you-mic:you"); S.op.said.add("computer:pc"); S.op.addressed.add("pc");
 }
+// 2026-11-12, NO INTRO AFTER THE FIRST RUN (ids.quiet; the User: "Normal section scripts: the same voice and face
+// scripts init uses, just without the intro"): on an Add/Edit IDs run her welcome, "already" and the done hand-off film
+// are never played; the sections' own films are. Kill CRISSA_IDS_QUIET_SCRIPT=0.
+const QUIET_CUT = ["welcome", "already", "done"];
+const IDS_IDLE_S = 10;             // nothing clicked this long on the IDs plate: she says once she waits, Ready blinks
+function idsQuiet() { return !!(S.snap && S.snap.ids && S.snap.ids.quiet); }
+function idsBlink(ids) {           // a few blinks, never a nag (CSS .op-blink runs 6 times)
+  for (const id of ids) { const b = $(id); if (b) { b.classList.remove("op-blink"); void b.offsetWidth; b.classList.add("op-blink"); } }
+}
+function idsIdleHelp() {
+  const d = (S.snap && S.snap.ids) || {};
+  if (!idsQuiet() || d.stage !== "ready_user" || S.ids.helped) return false;
+  if (!S.ids.openedAt) S.ids.openedAt = Date.now();
+  if (S.ids.clicked || Date.now() - S.ids.openedAt < IDS_IDLE_S * 1000) return false;
+  S.ids.helped = true;                                                  // once a run
+  idsBlink(["op-ids-ready"]);
+  if (opFilms().wait) { opLine("wait"); return true; }                 // "Take your time. I'll wait right here."
+  return false;
+}
 function opBusy() { return !!(S.op.playing && !S.op.playing.loop) || S.op.blocked; }
 function opTick() {
   if (!S.op.built || opBusy()) return;
-  if (idsPre(S.snap)) return opLoop();                                   // round 36: nothing before Ready
+  if (idsPre(S.snap)) return idsIdleHelp() ? undefined : opLoop();     // round 36: nothing before Ready (2026-11-12: once, her wait)
   const v = S.op.view;
   const bus = (S.op.glass && S.op.glass.film) || v.film || {};
   if (S.op.cueSeen < 0) S.op.cueSeen = Number(bus.said || 0);          // a page opened again never replays old cues
@@ -1401,7 +1513,12 @@ function opTick() {
   const skipped = before.filter((s) => !S.op.addressed.has(s.id));
   const cue = Number(bus.seq || 0) > S.op.cueSeen && bus.id;
   // 1. a cue the player waits on (her done line only after her welcome and her "already": it ends the page)
-  if (cue && !(bus.id === "done" && (!S.op.said.has("welcome:") || (skipped.length && opFilms().already)))) {
+  const quietSkip = !!(S.snap && S.snap.ids && S.snap.ids.quiet && QUIET_CUT.includes(String(bus.id || "")));
+  if (cue && quietSkip) {                                              // 2026-11-12: a quiet register skips it,
+    S.op.cueSeen = Number(bus.seq);                                    // and says so, so the player's cuer never waits
+    post("film_said", { seq: Number(bus.seq) });
+  }
+  else if (cue && !(bus.id === "done" && (!S.op.said.has("welcome:") || (skipped.length && opFilms().already)))) {
     S.op.cueSeen = Number(bus.seq);
     return opLine(bus.id, Number(bus.seq), bus.about ? [bus.about] : null);   // round 23: `already` on Your face
   }
@@ -1414,8 +1531,11 @@ function opTick() {
   if (v.takes_hold && S.snap && S.snap.ids && (S.op.played || []).length && !S.op.said.has("welcome:")) {
     S.op.said.add("welcome:");
   }
+  // 2026-11-12: an Add/Edit IDs run on his own file is not a first meeting - no welcome film (ids.no_welcome)
+  if (S.snap && S.snap.ids && S.snap.ids.no_welcome && !S.op.said.has("welcome:")) S.op.said.add("welcome:");
+
   if (!S.op.said.has("welcome:")) return opLine("welcome");            // 2. her welcome opens the page
-  if (skipped.length && opFilms().already) {                           // 3. done before she got there: once
+  if (skipped.length && opFilms().already && !idsQuiet()) {            // 3. done before she got there: once
     skipped.forEach((s) => S.op.addressed.add(s.id));
     return opLine("already", 0, skipped.map((s) => s.id));
   }
@@ -1432,7 +1552,8 @@ function opServerSec(snap) {
   const sid = snap.step_id || "", g = S.op.glass || {};
   if (sid === "machine") return (((snap.one_page || {}).sections || {}).you || {}).done ? "pc" : "you";
   if (sid === "voice_id") return g.stage === "face" ? "face" : "vid";
-  return { face: "face", room: "room", files: "files", hours: "hours" }[sid] || "";
+  return { face: "face", room: "room", files: "files", hours: "hours", power_on: "power_on", phone: "phone",
+           security: "security" }[sid] || "";
 }
 function opVidKeys(snap) {
   /* the Voice ID result card (register.state partial: Redo the count | Continue) drawn in the one-page section */
@@ -1579,6 +1700,7 @@ function opUpdate(snap) {
     $("op-hr-from").value = String(h.overnight[0]);
     $("op-hr-to").value = String(h.overnight[1]);
   }
+  opExtra(snap);
   if (snap.status === "done" && !S.op.doneDrawn) {
     S.op.doneDrawn = true;
     $("op-done-body").textContent = "";
@@ -1587,6 +1709,54 @@ function opUpdate(snap) {
   opGlass();
   opPaint();
   opTick();
+}
+// START AT POWER-ON, YOUR PHONE, SECURITY (the User 2026-11-09): a plain choice and a skip, drawn when the walk is on the
+// step; the answer is recorded by POST /v1/init {action: "choice"} and applied by a finished Setup (lib/crissa_init).
+function opExtra(snap) {
+  const sid = snap.step_id || "";
+  if (!["power_on", "phone", "security"].includes(sid) || !$("op-body-" + sid)) return;
+  const c = (snap.plate || {}).extra || {};
+  const sig = sid + ":" + JSON.stringify([c.default, (c.options || []).length, !!c.none, c.label || ""]);
+  if (S.op.extraSig === sig) return;
+  S.op.extraSig = sig;
+  // the section lit and brought into view whole, as Lila's sections are (it has no film, so she is never "on" it): the
+  // acceptance walked it and found its keys below the fold; a person scrolling would too
+  S.op.now = sid;
+  const sec = $("op-" + sid);
+  if (sec) requestAnimationFrame(() => sec.scrollIntoView({ block: "nearest", behavior: "auto" }));
+  const box = $("op-body-" + sid);
+  box.textContent = "";
+  const skip = el("button", { type: "button", class: "op-x-skip", id: "op-x-skip-" + sid, text: c.skip || "Skip",
+                              on: { click: () => act("choice", { verb: "skip" }) } });
+  if (sid === "phone") {
+    const said = el("p", { class: "hint", id: "op-x-said-" + sid });
+    const allow = el("button", { type: "button", class: "primary op-x-allow", id: "op-x-allow-" + sid,
+                                 text: c.label || "Allow my phone on this Wi-Fi", on: { click: () => {
+      allow.disabled = true; said.textContent = "Waiting for the password prompt...";
+      fetch("/v1/phone/allow", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
+        .then((r) => r.json()).then((j) => {
+          if (j && j.ok) { said.textContent = "Done: your phone can open Crissa now."; act("choice", { verb: "done" }); }
+          else { said.textContent = (j && j.said) || "Not changed."; allow.disabled = false; }
+        }).catch(() => { said.textContent = "Not changed."; allow.disabled = false; });
+    } } });
+    box.append(el("p", { class: "hint", text: c.body || "" }), said, el("div", { class: "row" }, allow, skip));
+    return;
+  }
+  const picked = { v: c.default };
+  const list = el("div", { id: "op-x-opts-" + sid });
+  (c.options || []).forEach((o) => {
+    const r = el("input", { type: "radio", name: "op-x-" + sid, id: "op-x-" + sid + "-" + o.value, value: o.value });
+    r.checked = o.value === c.default;
+    r.addEventListener("change", () => { picked.v = o.value; });
+    const lab = el("label", { for: r.id }, r, " " + o.label);
+    if (o.about) lab.append(el("small", { text: " \u2014 " + o.about }));
+    list.append(lab);
+  });
+  const kids = [el("p", { class: "hint", text: c.body || "" }), list];
+  if (c.note) kids.push(el("p", { class: "hint", id: "op-x-note-" + sid, text: c.note }));
+  kids.push(el("div", { class: "row" }, el("button", { type: "button", class: "primary op-x-keep", id: "op-x-keep-" + sid, text: "Keep this",
+    on: { click: () => act("choice", { verb: "set", value: picked.v }) } }), skip));
+  box.append(...kids);
 }
 function opGlass() {
   const g = S.op.glass || {};
@@ -1669,20 +1839,31 @@ function faceBox(snap) {
 }
 function render(snap) {
   S.snap = snap;
+  if (window.agentText) agentText.set(snap && snap.worn_agent);
   wayOut(snap);
+  // a build that lacks a module it claims says so in plain words (never a silent no-op): e.g. the echo check
+  let eu = document.getElementById("echo-unavailable");
+  if (snap.echo && snap.echo.unavailable) {
+    if (!eu) { eu = document.createElement("p"); eu.id = "echo-unavailable"; eu.style.opacity = ".7"; document.querySelector("main").prepend(eu); }
+    eu.textContent = snap.echo.unavailable;
+  } else if (eu) { eu.remove(); }
   // round 35 (.101 round 34: after a cancel the open window drew the old Setup page, Crissa's picture and the step
   // list): a cancelled first boot on a pack shows ONE plate, "Setup was cancelled", and nothing of the walk
   const cancelledOnly = snap.status === "aborted" && snap.setup_again === false;
   document.body.classList.toggle("cancelled-only", cancelledOnly);
   if (cancelledOnly && S.op.built) { $("op").hidden = true; document.querySelector("main").hidden = false; }
   faceBox(snap);
+  // 2026-11-12 (his redo: "she said nothing about why"): an Add/Edit IDs run that ended unsaved says why, on the page
+  const endWhy = snap.status !== "running" && snap.ids_end_why ? "Nothing was saved: " + snap.ids_end_why : "";
   if (opOn(snap)) {
     if (!S.op.built) { opBuild(snap); opGlassPoll(); }
     $("op-cancel").hidden = snap.status !== "running";
     opUpdate(snap);
+    if (endWhy) say(endWhy, "bad");
     return;
   }
   renderSteps(snap);
+  if (endWhy) say(endWhy, "bad");
   const p = snap.plate || {};
   const sig = plateSig(snap);
   if (sig !== S.sig) {

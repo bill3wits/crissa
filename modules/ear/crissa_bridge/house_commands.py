@@ -159,11 +159,13 @@ def match_control(text: str) -> dict[str, Any] | None:
     n = _norm(text)
     if not n or len(n) > 80:
         return None
-    # Prefer cancel/confirm when short
-    if _CANCEL.search(n) and len(n.split()) <= 4:
-        return {"cmd": "cancel", "raw": text}
-    if _CONFIRM.search(n) and len(n.split()) <= 5:
-        return {"cmd": "confirm", "raw": text}
+    # Prefer cancel/confirm when short - but ONLY when a house command is waiting for one (cut 8, 2026-11-11, live: "No, you did." over her reading was matched as a house
+    # CANCEL because the word "no" is in the pattern, so a plain correction needed auth, she said "One moment - confirming it is you" and then "I could not confirm you")
+    if pending_phase() != "idle":
+        if _CANCEL.search(n) and len(n.split()) <= 4:
+            return {"cmd": "cancel", "raw": text}
+        if _CONFIRM.search(n) and len(n.split()) <= 5:
+            return {"cmd": "confirm", "raw": text}
     hits = []
     for cmd, pat in _CMD_PATTERNS:
         if pat.search(n):

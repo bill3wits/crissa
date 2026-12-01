@@ -4,7 +4,8 @@ Created with Grok.
 
 ## Licences and credits
 
-- `LICENSE`: the MIT licence for the source code in this pack.
+- `LICENSE`: the Apache License 2.0, for the source code in this pack. Versions 1.0.0 to 1.0.7 were released under the MIT License.
+- `NOTICE`: says this software includes Crissa by Rocks Cry Out Labs, LLC. If you pass on this software or something built from it, keep that notice.
 - `CREDITS.md`: who and what made her, starting with Grok Imagine.
 - `THIRD-PARTY-NOTICES.md`: third-party code and the tools used to build the data.
 
@@ -15,4 +16,4 @@ logs roll and the Control Panel page (`/panel`). The launcher (`scripts/crissa.p
 and points the wall at it. Its rows are the launcher's own children and the add-on tiles under `~/.crissa/panel.d`;
 Init, the agent framework's rows and the Render Studio are the reference install's and answer a small mark here.
 
-Built from ref `716beb4d8a995f084b663af56d27ea08cb17c96e` by `scripts/crissa-export.py`.
+Built from ref `4c092984ccb341983d3204be5ecdf7d5de52e611` by `scripts/crissa-export.py`.

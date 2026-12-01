@@ -58,7 +58,8 @@ def test_parse_the_pangram_words_from_espeak_output():
     assert cls("s_'I_m_f_@_n_i") == ["S/Z", "EE", "MBP", "FV", "AH", "TDN", "EE"]
     assert cls("k_w_'i:_n") == ["KG", "WOO", "EE", "TDN"]
     # r-coloured vowels keep the R the lips make
-    assert cls("'A@_T_3") == ["AH", "R", "TH", "ER"]
+    er = "R" if getattr(mv, "CLASSES_V3", False) else "ER"            # the class fold (2026-11-05): ER is R
+    assert cls("'A@_T_3") == ["AH", "R", "TH", er]
     assert cls("b_I#_f_,o@") == ["MBP", "EE", "FV", "OH", "R"]
     # variant suffixes (t#, O2, @2) strip; the digit that IS a phoneme stays
     assert cls("w_'O2_n_t_I#_d") == ["WOO", "OH", "TDN", "EE", "TDN"]

@@ -1,0 +1,6 @@
+# The knowledge module's env (modules/knowledge/scripts/crissa-knowledge.py --install): the index service and its CPU
+# embedder. The embedding model is the ONNX export named in locks/embedding.json, run by onnxruntime; its tokenizer by
+# the tokenizers library. SQLite with FTS5 is the standard library's.
+numpy>=1.26,<2.3
+onnxruntime>=1.18,<2
+tokenizers>=0.20,<1

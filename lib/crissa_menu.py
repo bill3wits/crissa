@@ -630,6 +630,11 @@ def _presence() -> dict:
 
 
 def view(home: Path | None = None, *, ear_up=None, presence=None, lead_base_ms: float | None = None) -> dict:
+    """The menu's view with the worn agent's name and pronouns in its lines (crissa_home.agent_tree: untouched with no agent)."""
+    return crissa_home.agent_tree(_view_raw(home, ear_up=ear_up, presence=presence, lead_base_ms=lead_base_ms))
+
+
+def _view_raw(home: Path | None = None, *, ear_up=None, presence=None, lead_base_ms: float | None = None) -> dict:
     """What the menu shows now, for either Wall. `lead_base_ms` is the player's live library lead (dial + zero),
     for the lip sync item's reachable range; None reads as 0."""
     home = Path(home or crissa_home.HOME)
@@ -653,6 +658,7 @@ def view(home: Path | None = None, *, ear_up=None, presence=None, lead_base_ms: 
     except Exception:  # noqa: BLE001
         cap = {"unavailable": []}
     return {"ok": True, "route": ROUTE,
+            "worn_agent": crissa_home.worn_agent_public(),       # the pages word themselves for the worn agent (None = Crissa)
             # what this computer cannot do, with its reason: the same answer the two Control Panels show. The house's
             # own keys (house_*) are greyed on the panels where they stand; the menu never offered them, so it does
             # not list them either
@@ -682,6 +688,7 @@ def view(home: Path | None = None, *, ear_up=None, presence=None, lead_base_ms: 
             "visitors": {} if ids_flow_on() else visitors_view(gate),
             "guests": guests_view(gate),             # round 41 (F2): Edit guest list (Redo / Remove), his proof first
             "help": {"label": LABELS["help"], "lines": help_lines(L["under"])},
+            **({"version": version_view(home, panel)} if version_on() else {}),   # 11-28: the build, its update
             "stop": {"label": LABELS["stop"], "ask": STOP_ASK % start_command(L["under"]), "ok": bool(L["alive"]),
                      "why": "" if L["alive"] else (L["why"] or "the launcher is not running")},
             "fullscreen": desk_screen(home),
@@ -693,6 +700,32 @@ def view(home: Path | None = None, *, ear_up=None, presence=None, lead_base_ms: 
             "build": build_view(home),
             "glass": glass_view(),
             "launcher": L}
+
+
+def version_on() -> bool:
+    try:
+        import crissa_update
+        return crissa_update.on()
+    except ImportError:
+        return False
+
+
+def version_view(home: Path | None, panel: str = "") -> dict:
+    """HER VERSION ON THE MENU (the User 2026-11-28, lib/crissa_update.py; CRISSA_UPDATE=1): the build that runs and when it
+    was installed; with a gated release waiting, the row says so and opens the Control Panel's update section."""
+    try:
+        import crissa_update
+        v = crissa_update.view(home)
+    except Exception as e:  # noqa: BLE001 - the menu never fails for its version row
+        return {"label": "Version: unknown (%s)" % type(e).__name__, "url": ""}
+    r = v.get("running") or {}
+    label = "Crissa %s" % (r.get("version") or "?")
+    if r.get("installed_at"):
+        label += ", installed %s" % r["installed_at"]
+    offer = v.get("offer") or {}
+    if offer:
+        label += " · %s is ready" % offer.get("version")
+    return {"label": label, "url": (panel + "#updBox") if panel else "", "offer": offer.get("version") or ""}
 
 
 def look_view(home: Path | None, panel: str = "") -> dict:
@@ -1453,6 +1486,11 @@ def _run_quiet(argv: list, timeout: float = 30.0) -> "tuple[int, str, str]":
 
 
 def act(action: str, body: dict | None = None, home: Path | None = None, lead_base_ms: float | None = None) -> dict:
+    """The menu's action result with the worn agent's name and pronouns in its lines (untouched with no agent)."""
+    return crissa_home.agent_tree(_act_raw(action, body, home, lead_base_ms))
+
+
+def _act_raw(action: str, body: dict | None = None, home: Path | None = None, lead_base_ms: float | None = None) -> dict:
     body = body or {}
     action = str(action or "").strip().lower()
     if crissa_home.is_house():

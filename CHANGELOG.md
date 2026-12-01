@@ -1,0 +1,94 @@
+# Changelog
+
+Every public release of Crissa, newest first. krew is released with the same version number; its changes are in
+krew's own changelog.
+
+**How this file is kept.** Each release adds one `## <version> (<date>)` entry at the top, written from that
+release's own notes and its record test, before the release is cut: the docs check that runs with every cut
+(`tests/test_public_docs_current.py`) refuses a cut whose version has no entry here. An entry says what a person
+installing it will notice, in plain words, then what is known not to work; a number in it carries its date. Versions
+that were built but never published are named, not described one by one.
+
+## 1.0.23 (2026-11)
+
+The first public release since 1.0.7. Versions 1.0.8 to 1.0.22 were built and tested but not published; everything
+they added is here.
+
+- **Her face drawn live.** On an NVIDIA card with room, Setup times SoulX-FlashHead on your card and, where it
+  passes, fetches it (about 7 GB, checked by sha256): her whole face is then drawn from her voice while she speaks.
+  Every other computer keeps the painted mouth. Measured figures are in the README's specs.
+- **Pocket beside the drawn head.** With the drawn head her voice is Pocket TTS on the processor, so the card only
+  draws her face. Chatterbox-Turbo is her voice only with the painted mouth on an NVIDIA card.
+- **Her looks.** The pack carries the desk Crissa and Crissa Mobile; the older office library is no longer shipped.
+- **Warm starts, made at Setup.** Right after the machine check picks the drawn head, Setup draws the first moments
+  of every start picture once and keeps them (66 pictures in 50 s on the reference desktop). The first picture of
+  each line is ready sooner; how soon her brain answers is unchanged.
+- **The quiet wait is a dial.** She answers after one second of quiet once you stop (it was two). The Control
+  Panel's Ears and mouth lane has a dial from 1 to 3 seconds for people who pause longer as they speak.
+- **Long answers and readings, piece by piece.** Each piece of a reply is named before its sound exists; the next is
+  drawn while the one before is heard; the first line after a restart is drawn.
+- **She reads what she shows.** Asked to read a page she put up, she reads that text; her brain no longer writes it
+  out again. A page she fetches goes on her screen and is read from there.
+- **Stalls instead of glitches.** When her face needs a moment, she plays a short film of her own (a glance, a
+  smile) and is back the moment you speak. She works heads-down through every tool call, and asks before stopping
+  her work when you speak to her.
+- **Words said by their context.** "Read" and "live" are said right for their sentence.
+- **Lip sync holds its setting.** The lead between her voice and her lips no longer follows the Wall's display lag,
+  which drifted under a busy card; `CRISSA_LIPSYNC_GLASS_FOLLOW=1` restores the follow.
+- **Her knowledge.** One local index over her docs, her memories and, only after you say yes in Setup, your folders.
+- **Licence.** The source code is now under the Apache License 2.0, with a NOTICE naming Crissa (1.0.0 to 1.0.7 were
+  MIT). Her films, pictures and voices stay under `MEDIA-LICENSE.md`.
+- **Docs.** Install, architecture, configuration (generated from the shipped files), troubleshooting and plugins
+  pages, and this changelog. The README's brain table shows our suggested setup beside two other brains, measured on
+  one card, so you can choose your own.
+
+Known not to work: see [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) (she sometimes reads out a tool call; the
+cure is built and off).
+
+## 1.0.7 (2026-11-02)
+
+- She knows what she runs on: a small local knowledge index over her own docs and memories.
+- All OS Off stops the whole install; All OS On brings back what was running.
+- A clean first word on the Pocket voice.
+- Steadier lips at bows and turns; her own face shows on the pauses.
+- Crissa Mobile's mouth re-made on the desk's rules.
+- krew 1.0.7: local memory, vector search and web search, a skill builder and a tool builder.
+
+## 1.0.6 (2026-11-01)
+
+- Looks from the Store install, checked against the Store's seal; one tap changes her look.
+- A bought look wears its own tune and its own mouths; her phone follows her look.
+- Remove a look.
+
+## 1.0.5 (2026-10-31)
+
+- Choose your camera in Setup, with a quick camera check; fixed cameras watch the door too.
+- Choose her look.
+
+## 1.0.4 (2026-10-31)
+
+- Secure ends when you walk in.
+- Her chin stays her own while she talks.
+- krew on a cloud brain works on the first call.
+
+## 1.0.3 (2026-10-31)
+
+- "Hey Crissa" is answered where she is; Secure sees the door.
+- A changed look draws fresh; krew installs in one go.
+
+## 1.0.2 (2026-10-30)
+
+- New mouth shapes on both looks; the camera stays on you while you talk.
+- She keeps your screen tidy; your first "Hey Crissa" is heard.
+
+## 1.0.1 (2026-10-29)
+
+- Her new desk; Choose skin; a steadier mouth.
+- Setup measures your room and runs on the first start; the Control Panel is laid out by lanes; one menu on both
+  Walls; she starts after a reboot.
+- Her voice at your speakers' level; krew connects.
+
+## 1.0.0 (2026-10-24)
+
+The first public release: Setup with Lila, Voice ID, the Wall on your desktop, her voice picked for your computer,
+documents beside her, your phone.

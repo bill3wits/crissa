@@ -120,6 +120,9 @@ body.gone .key{pointer-events:none;opacity:.45}
 .readout button.v,#secKeys button.v{background:none; border:1px solid transparent; border-radius:3px; color:var(--ink); cursor:pointer;
   font:inherit; font-size:.86rem; padding:.05rem .4rem; text-align:left; justify-self:start}
 .readout button.v:hover{border-color:#3A4048}
+/* the quiet wait dial (2026-11-30): a range on the lane's own grid, its value beside it */
+.readout .v.dial{display:flex; align-items:center; gap:.5rem; overflow:visible}
+#qwDial{flex:1 1 auto; min-width:5rem; max-width:11rem; accent-color:var(--silk); margin:0}
 .readout button.v[aria-disabled="true"]{color:var(--silk-2); cursor:not-allowed}
 .pip{width:.5rem; height:.5rem; border-radius:50%; background:#2E3239; box-shadow:inset 0 1px 1px rgba(0,0,0,.6); align-self:center;
   transition:background .15s linear, box-shadow .15s linear}
@@ -173,6 +176,7 @@ body.gone .key{pointer-events:none;opacity:.45}
 .key .tip b{color:var(--ink); font-weight:500}
 .key .tip .mon{color:var(--silk-2); letter-spacing:.08em; text-transform:uppercase; font-size:.62rem}
 #scriptDrawer[hidden]{display:none}
+.key[hidden],.chip[hidden]{display:none}   /* .key sets its own display; hidden must still hide it */
 #scriptDrawer .acts{margin-top:.35rem}
 #lineBox{margin-top:.65rem}
 #lineBox summary{cursor:pointer; list-style:none}
@@ -353,6 +357,102 @@ body.gone .key{pointer-events:none;opacity:.45}
 .unit.avatar .week .row label{width:2.6rem;font-size:.7rem}
 .unit.avatar .week select{text-transform:none;letter-spacing:0;font-size:13px;min-width:12rem}
 .unit.avatar .week .say{font-size:.66rem;opacity:.8;margin-top:.25rem}
+/* ── ATTENTION AND THE DRILL-DOWN (the User 2026-11-09, crissa-c5's plan, landed by crissa-b8) ─────────
+   The master lamp says one honest word (All quiet / N need a hand) and names at most three; the units sit in areas
+   (the server's `areas`, from the settings), one area open at a time, the ones asking first and the quiet ones
+   folded; a tile's log slides in from the right as a drawer. Kills: CRISSA_PANEL_ATTENTION=0, CRISSA_PANEL_DRILL=0
+   (the server sends no areas and this page draws the flat sections as before). */
+.master-asks{display:flex; flex-direction:column; gap:.1rem; margin-top:.55rem}
+.master-asks:empty{display:none}
+.ask-line{display:grid; grid-template-columns:minmax(0,max-content) minmax(0,1fr); gap:.7rem; align-items:baseline; text-align:left;
+  background:none; border:0; border-radius:3px; padding:.12rem .3rem .12rem 0; margin-left:-.05rem; color:var(--ink);
+  font-family:var(--readout); font-size:.86rem; cursor:pointer; min-width:0}
+.ask-line:hover .nm,.ask-line:focus-visible .nm{text-decoration:underline; text-underline-offset:.2em}
+.ask-line .nm{white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.ask-line .why{color:var(--silk-2); font-size:.74rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.ask-line.known .nm{color:var(--lamp-a)}
+#areaBar{display:flex; flex-wrap:wrap; gap:.45rem .5rem; align-items:center; margin:0 0 .9rem}
+#areaBar[hidden]{display:none}
+#areaChips{display:flex; flex-wrap:wrap; gap:.45rem; flex:1 1 auto; min-width:0}
+.chip{font-family:var(--silkface); font-weight:600; font-size:.8rem; letter-spacing:.11em; text-transform:uppercase; color:var(--silk);
+  padding:.38rem .75rem .38rem .6rem; border:1px solid #15171B; border-radius:3px; background:linear-gradient(180deg,#2D3137,#24272C);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.07), 0 1px 2px rgba(0,0,0,.5); cursor:pointer; display:inline-flex; align-items:center;
+  gap:.5rem; line-height:1.2; transition:filter .12s linear}
+.chip:hover{filter:brightness(1.15); color:var(--ink)}
+.chip .pip{flex:none}
+.chip .n{font-family:var(--readout); font-weight:400; letter-spacing:0; text-transform:none; font-size:.72rem; color:var(--silk-2)}
+.chip[aria-selected="true"]{color:var(--ink); background:linear-gradient(180deg,#24272C,#2B2F35);
+  box-shadow:inset 0 2px 3px rgba(0,0,0,.55), inset 0 -.16em 0 var(--lamp-a)}
+.chip.off{color:var(--silk-2)}
+.chip.off .pip{background:transparent; box-shadow:inset 0 0 0 1px #545B65}
+#findBox{font-family:var(--readout); font-size:.8rem; color:var(--ink); background:var(--well); border:1px solid var(--edge); border-radius:3px;
+  box-shadow:inset 0 1px 2px rgba(0,0,0,.65); padding:.38rem .6rem; width:13rem; max-width:100%}
+#findBox::placeholder{color:var(--silk-2)}
+.area-note{font-family:var(--readout); font-size:.76rem; color:var(--silk-2); margin:.1rem 0 .6rem; max-width:62rem}
+.area-note b{color:var(--silk); font-weight:500}
+.area-acts{display:flex; gap:.45rem; flex-wrap:wrap; align-items:center; margin:.2rem 0 .8rem}
+/* the tape as a drawer: closed until a tile, a log key or the lamp opens it; Close or Esc puts it away */
+body.drill .work,body.drill .work.log-folded{grid-template-columns:minmax(0,1fr)}
+body.drill #bLogFold{display:none}
+body.drill #logPane{position:fixed; top:0; right:0; bottom:0; width:var(--logw); max-height:none; z-index:8; padding:1rem 1.1rem;
+  background:linear-gradient(180deg,#272A30 0%,#1F2228 100%); border-left:1px solid var(--edge);
+  box-shadow:-.7rem 0 1.8rem rgba(0,0,0,.6), inset 1px 0 0 var(--hi); transform:translateX(104%); visibility:hidden;
+  transition:transform .18s ease-out, visibility 0s linear .18s}
+body.drill.drawer-open #logPane{transform:none; visibility:visible; transition:transform .18s ease-out, visibility 0s}
+body.drill .tape-head,body.drill #svcWhy{flex:none}
+body.drill .tape-body{flex:1 1 auto; min-height:0}
+/* RED ONLY WHERE A HAND IS ASKED (the attention rule): a quiet tile - between runs, off by design, not installed -
+   is grey with its reason, whatever systemd's raw state says */
+.unit.quiet{opacity:.62}
+.unit.quiet .nm,.unit.quiet .st{color:var(--silk-2)}
+.unit.quiet .pip{background:transparent; box-shadow:inset 0 0 0 1px #545B65}
+body.drill #svcJ{height:auto; min-height:0}
+#bDrawerClose{display:none}
+body.drill #bDrawerClose{display:inline-flex}
+@media (max-width:900px){ body.drill #logPane{width:100%; padding:1rem 16px} }
+/* ── THE RENDER AREA (2026-11-09): the stage, what to make, the engine chips with the record's tooltips, the coach
+   seat (the Render host's own library when it is installed, else Crissa), the coach's loops. Greyed with the reason, never red. */
+.studio{display:grid; grid-template-columns:minmax(0,1fr) minmax(16rem,22rem); gap:1.1rem 1.6rem; margin:.2rem 0 1.2rem}
+.studio.greyed .stage{filter:grayscale(1); opacity:.72}   /* the chips and her loops stay readable: learn before switching */
+.stage{background:var(--well); border:1px solid var(--edge); border-radius:3px; box-shadow:inset 0 1px 3px rgba(0,0,0,.75), 0 1px 0 var(--hi);
+  padding:.7rem .8rem .8rem}
+.stage-head{display:flex; align-items:center; gap:.6rem; flex-wrap:wrap; font-family:var(--silkface); font-weight:600; font-size:.74rem;
+  letter-spacing:.22em; text-transform:uppercase; color:var(--silk); margin-bottom:.55rem}
+.stage-head .live{color:var(--lamp-g)}
+.stage-head .why{font-family:var(--readout); font-weight:400; letter-spacing:.01em; text-transform:none; color:var(--silk-2); font-size:.74rem}
+.stage-pic{display:flex; align-items:center; justify-content:center; aspect-ratio:16/9; max-height:42vh; margin:0 auto; background:#07080A; border-radius:2px;
+  overflow:hidden; color:var(--silk-2); font-size:.78rem; text-align:center; padding:0}
+.stage-pic img,.stage-pic video{width:100%; height:100%; object-fit:contain; display:block}
+.versions{display:flex; gap:.35rem; flex-wrap:wrap; margin-top:.55rem}
+.versions a{font-family:var(--readout); font-size:.7rem; color:var(--silk); border:1px solid #2E3239; border-radius:3px; padding:.1rem .45rem;
+  text-decoration:none}
+.versions a:hover{color:var(--ink); border-color:#4A505A}
+.wants-h{font-family:var(--silkface); font-weight:600; font-size:.74rem; letter-spacing:.22em; text-transform:uppercase; color:var(--silk); margin:.9rem 0 .45rem}
+.wants,.engs,.loops{display:flex; gap:.45rem; flex-wrap:wrap; align-items:center}
+.engs{margin-top:.55rem}
+.engs .key .tip{width:21rem}
+.engs .key .tip .fine{display:block; margin-top:.35rem; color:var(--silk-2)}
+.engs .key .tip .no{display:block; margin-top:.35rem; color:var(--lamp-a)}
+.engs .key.sel{color:var(--lamp-a)}
+.want-say{font-family:var(--readout); font-size:.74rem; color:var(--silk-2); margin:.5rem 0 0; min-height:1.1em}
+.loops{margin-top:.9rem}
+.loops .lab{font-family:var(--silkface); font-weight:600; font-size:.72rem; letter-spacing:.2em; text-transform:uppercase; color:var(--silk); margin-right:.3rem}
+.seat{background:var(--well); border:1px solid var(--edge); border-radius:3px; box-shadow:inset 0 1px 3px rgba(0,0,0,.75), 0 1px 0 var(--hi);
+  padding:.7rem; display:flex; flex-direction:column; gap:.55rem; min-width:0}
+.seat-face{position:relative; aspect-ratio:4/3; background:#07080A; border-radius:2px; overflow:hidden}
+.seat-face img{width:100%; height:100%; object-fit:cover; display:block}
+.seat-face .nm{position:absolute; left:.5rem; bottom:.4rem; font-family:var(--silkface); font-weight:600; letter-spacing:.18em; text-transform:uppercase;
+  font-size:.78rem; color:var(--ink); text-shadow:0 1px 2px #000}
+.seat-log{max-height:14rem; overflow:auto; font-size:.76rem; line-height:1.45; display:flex; flex-direction:column; gap:.35rem}
+.seat-log .t{color:var(--silk)}
+.seat-log .t.you{color:var(--silk-2)}
+.seat-log .t b{font-family:var(--silkface); letter-spacing:.12em; text-transform:uppercase; font-size:.68rem; color:var(--silk-2); margin-right:.35rem}
+.seat-log .conf{color:var(--lamp-g)}
+.seat textarea{width:100%; min-height:4.2rem; resize:vertical; font-family:var(--readout); font-size:.8rem; color:var(--ink); background:#0A0C0F;
+  border:1px solid var(--edge); border-radius:3px; padding:.45rem .55rem}
+.seat .acts{margin-top:0}
+.seat .say-no{font-size:.7rem; color:var(--silk-2)}
+@media (max-width:88rem){ .studio{grid-template-columns:1fr} }
 </style>
 </head>
 <body>
@@ -365,9 +465,26 @@ body.gone .key{pointer-events:none;opacity:.45}
     <span class="crown-spacer"></span>
   </header>
 
+  <!-- HER VERSION AND THE UPDATE BUTTON (the User 2026-11-28: "Can we add an update button somewhere?"; lib/crissa_update.py,
+       GET / POST /v1/update, kit switch CRISSA_UPDATE=1). Hidden unless the server says it is on: the same block on both
+       panel pages (the 10-28 two-pages rule); the house's feed has no /v1/update, so there it stays hidden. -->
+  <section class="update" id="updBox" hidden style="margin:.4rem 0 .6rem; padding:.5rem .8rem; border:1px solid rgba(255,255,255,.08); border-radius:4px">
+    <div id="updRun" style="font-size:.85rem">—</div>
+    <div id="updLine" style="font-size:.85rem; margin-top:.25rem"></div>
+    <ul id="updNotes" style="margin:.25rem 0 .25rem 1.1rem; padding:0; font-size:.8rem"></ul>
+    <div class="acts" style="margin-top:.3rem">
+      <button type="button" class="key small" id="updInstall" hidden>Install</button>
+      <button type="button" class="key small" id="updInstallNow" hidden title="Install, and restart her at once even if she is talking or building mouths">Install and restart now</button>
+      <button type="button" class="key small" id="updBack" hidden>Go back to the previous build</button>
+    </div>
+    <div id="updState" role="status" style="font-size:.78rem; margin-top:.25rem; opacity:.85"></div>
+  </section>
+
+
   <section class="master">
     <div class="master-lamp" id="masterLamp">
       <div class="master-word" id="masterWord">Reading</div>
+      <div class="master-asks" id="masterAsks"></div>
       <div class="master-sub" id="svcFleet" title="Show every service log">the services have not answered yet</div>
     </div>
     <div class="occupancy" id="gpu">
@@ -413,6 +530,9 @@ body.gone .key{pointer-events:none;opacity:.45}
       <div class="readout"><i class="pip" id="dMic"></i><span class="k">ear</span><span class="v" id="vMic">reading</span></div>
       <div class="readout"><i class="pip" id="dAec"></i><span class="k">echo cancel</span><span class="v" id="vAec">reading</span></div>
       <div class="readout"><i class="pip" id="dScript"></i><span class="k">dev mode</span><span class="v" id="vScript">off</span></div>
+      <!-- THE QUIET WAIT DIAL (2026-11-30, the User: "Maybe that can be a CP setting if someone is less halting than me in
+           live speech"; "Let's put lowest possible with dials"): talk.json turn.final_s, shipped at its floor; live -->
+      <div class="readout" id="qwRow" title="How long she waits after you stop talking before she answers. Raise it if she answers while you are still thinking."><i class="pip" style="visibility:hidden"></i><span class="k">quiet wait</span><span class="v dial"><input type="range" id="qwDial" min="1" max="3" step="0.1" value="1" aria-label="Quiet wait: how long she waits after you stop talking before she answers" title="How long she waits after you stop talking before she answers. Raise it if she answers while you are still thinking."><span id="vQw">reading</span></span></div>
       <p class="lineNote" id="micNote">The Mic key turns her microphone on and off. The Voices section carries each voice and its log.</p>
       <div class="acts">
         <button type="button" class="key small" id="bVoice" data-act="voice" aria-pressed="false" title="Mic off — click to turn on">Mic</button>
@@ -444,7 +564,7 @@ body.gone .key{pointer-events:none;opacity:.45}
       <div class="keys" id="secKeys"><i class="pip" id="dVisit"></i><span class="k">security</span><span class="v wrap"><span id="bSecurity" hidden></span> <button type="button" class="v" id="bSecure" title="Click turns Secure on or off. A second click within a moment asks for a password and holds it.">Secure</button> <span id="vSecure" class="tip-line">—</span></span></div>
       <div class="readout"><i class="pip" id="dInc"></i><span class="k">incidents</span><span class="v" id="vInc">—</span></div>
       <div class="acts">
-        <button class="key small" data-log="security" aria-describedby="tipSecLog">Security log<span class="tip" id="tipSecLog" data-lead="What was refused: commands heard but not allowed, faces stored or turned away.">What was refused.</span></button>
+        <button class="key small" data-log="security" aria-describedby="tipSecLog">Security log<span class="tip" id="tipSecLog" data-lead="Every key pressed on this panel, every face check and every refused page, dated, newest first; on a camera that turns, the camera's own face and auth lines too.">Dated records, newest first.</span></button>
       </div>
     </div>
 
@@ -454,6 +574,10 @@ body.gone .key{pointer-events:none;opacity:.45}
 
     <div id="leftCol">
       <div class="legend" id="svc">Units<i></i><span class="legend-note">a lit tile is asking for you</span><button type="button" class="key small" id="lampTest">Lamp test</button><button class="key small" type="button" id="bRefresh" title="Look again for units this install has gained or lost">Look again</button></div>
+      <div id="areaBar" hidden>
+        <div id="areaChips" role="tablist" aria-label="Areas"></div>
+        <input id="findBox" type="search" placeholder="find a unit" aria-label="Find a unit by name" autocomplete="off" spellcheck="false"/>
+      </div>
       <div id="svcRow"></div>
       <div class="pane" id="regPane">
         <header><b>Every unit this panel watches</b></header>
@@ -469,6 +593,7 @@ body.gone .key{pointer-events:none;opacity:.45}
       <div class="tape-head">
         <span class="who" id="tape">journal · every service</span>
         <span class="rule"></span>
+        <button class="key small" type="button" id="bDrawerClose" title="Put the log away (Esc)">Close</button>
         <button class="key small" type="button" id="bLogFold" aria-expanded="true" aria-controls="svcJ" title="Hide the log (this browser remembers it)">Hide log</button>
         <button class="key small" type="button" id="bEarlier" hidden title="read the page of log lines before these">Earlier</button>
         <button class="key small" type="button" id="bFollow" hidden title="back to the newest lines, live">Follow</button>
@@ -492,6 +617,75 @@ body.gone .key{pointer-events:none;opacity:.45}
 </div>
 <div id="toast"></div>
 <script>
+/* agent-text:begin (display/crissa-agent-text.js is the canonical copy; tests/test_agent_text_pages_20261108.py pins the inline copies byte for byte) */
+window.agentText = (function () {
+  var OBJ = /\bher\b(?=\s*(?:[.,;:!?)\]]|$)|(?=\s+(?:to|again|back|first|in|on|at|for|if|and|or|but|so|with|from|about|as|up|down|out|off|then|than|before|after|when|while|by|is|are|was|can|will|listening|speaking|know)\b))/gi;
+  var rec = null, saved = new WeakMap(), obs = null, busy = false;
+  var SKIP = "SCRIPT,STYLE,TEXTAREA,INPUT,SELECT,OPTION";
+  var KEEP = "[data-avatar-tile],[data-avatar-head],[data-agent-keep]";
+  function cap(w, like) { return /^[A-Z]/.test(like) ? w.charAt(0).toUpperCase() + w.slice(1) : w; }
+  function conv(s, r) {
+    r = r === undefined ? rec : r;
+    if (!r || typeof s !== "string" || !s) return s;
+    var p = r.pronoun || {}, subj = p.subject || "she", obj = p.object || "her", poss = p.possessive || "her";
+    return s.replace(/\bCrissa\b/g, r.name)
+      .replace(/\bherself\b/gi, function (m) { return cap(obj + "self", m); })
+      .replace(/\bhers\b/gi, function (m) { return cap(/s$/.test(poss) ? poss : poss + "s", m); })
+      .replace(/\bshe\b/gi, function (m) { return cap(subj, m); })
+      .replace(OBJ, function (m) { return cap(obj, m); })
+      .replace(/\bher\b/gi, function (m) { return cap(poss, m); });
+  }
+  function textNode(n) {
+    var cur = n.nodeValue, e = saved.get(n);
+    var orig = (e && cur === e.c) ? e.o : cur;          // the page wrote a new value since we converted: that is the new original
+    if (!rec) { if (e) { if (cur === e.c) n.nodeValue = e.o; saved["delete"](n); } return; }
+    var want = conv(orig, rec);
+    if (want !== cur) { saved.set(n, { o: orig, c: want }); n.nodeValue = want; }
+    else if (e && want === orig) saved["delete"](n);
+  }
+  function attrs(el) {
+    ["title", "placeholder", "aria-label"].forEach(function (a) {
+      var k = "data-at-" + a;
+      if (!el.hasAttribute(a) && !el.hasAttribute(k)) return;
+      var orig = el.hasAttribute(k) ? el.getAttribute(k) : el.getAttribute(a);
+      if (!rec) { if (el.hasAttribute(k)) { el.setAttribute(a, orig); el.removeAttribute(k); } return; }
+      if (!el.hasAttribute(k)) el.setAttribute(k, orig);
+      el.setAttribute(a, conv(orig, rec));
+    });
+  }
+  function walk(root) {
+    if (!root || (root.nodeType === 1 && (root.matches(SKIP) || root.closest(KEEP)))) return;
+    if (root.nodeType === 3) { textNode(root); return; }
+    if (root.nodeType !== 1) return;
+    attrs(root);
+    for (var c = root.firstChild; c; c = c.nextSibling) walk(c);
+  }
+  function apply(root) {
+    busy = true;
+    try { walk(root || document.body); if (!root) { var t = document.querySelector("title"); if (t) walk(t.firstChild || t); } }
+    finally { busy = false; }
+  }
+  function watch() {
+    if (obs || !window.MutationObserver) return;
+    obs = new MutationObserver(function (list) {
+      if (busy) return;
+      busy = true;
+      try { list.forEach(function (m) {
+        if (m.type === "characterData") textNode(m.target);
+        else m.addedNodes.forEach(function (n) { walk(n); });
+      }); } finally { busy = false; }
+    });
+    obs.observe(document.body, { childList: true, subtree: true, characterData: true });
+  }
+  function set(r) {
+    var next = (r && r.name && r.name !== "Crissa") ? r : null;
+    if (JSON.stringify(next) === JSON.stringify(rec)) return;
+    rec = next; apply(); if (rec) watch();
+  }
+  return { set: set, text: conv };
+})();
+/* agent-text:end */
+
 (function(){
 "use strict";
 function $(id){ return document.getElementById(id); }
@@ -564,6 +758,11 @@ function unitTile(s){
   var parked=isParked(s);
   var el=document.createElement("div");
   el.className="unit"+(parked?" parked":(s.health==="warn"?" warn":(s.health==="bad"?" bad":"")))+(s.removed?" removed":"");
+  /* the attention rule's word, where the server sent one (2026-11-09): ask = red, known = amber, quiet = grey */
+  var pipCls=s.health||"";
+  if(s.attn==="ask"){ el.className="unit bad"; pipCls="bad"; }
+  else if(s.attn==="known"){ el.className="unit warn"; pipCls="warn"; }
+  else if(s.attn==="quiet"){ el.className="unit quiet"+(s.removed?" removed":""); pipCls=""; }
   el.setAttribute("data-unit", s.unit||""); el.setAttribute("role","button"); el.setAttribute("tabindex","0");
   var parts=String(s.label||s.unit||"?").split(" - ");
   var faint=(s.unit||"")+(s.port?(" :"+s.port):"");
@@ -571,7 +770,8 @@ function unitTile(s){
   var say = s.note ? s.note : ((s.health && s.health!=="ok") ? st :
     (s.restarts ? (s.restarts===1?"restarted once":("restarted ×"+s.restarts)) : ""));
   el.title=(s.label||s.unit||"")+" · "+st+(s.note?(" · "+s.note):"")+(s.why?(" · found by: "+s.why):"");
-  el.innerHTML='<i class="pip '+esc(s.health||"")+'"></i><div class="top"><span class="nm">'+esc(parts[0])+
+  if(s.attn && s.attn_why && s.attn!=="run") say=s.attn_why;
+  el.innerHTML='<i class="pip '+esc(pipCls)+'"></i><div class="top"><span class="nm">'+esc(parts[0])+
     '</span><span class="st">'+esc(say)+'</span></div>'+(parts.length>1?('<div class="role">'+esc(parts.slice(1).join(" - "))+'</div>'):'')+
     '<div class="sub">'+esc(faint)+'</div>'+
     /* who watches this tile, and when they last checked (the house wiring's line; the kit's watchers are the
@@ -648,6 +848,9 @@ function paintMaster(){
     sub.textContent="this session has no systemd user manager - the tiles show what is installed, not whether it runs";
     return;
   }
+  var at=fl.attention;
+  if(at && paintAttention(lampEl, word, sub, at, g)) return;
+  $("masterAsks").textContent="";
   /* the count is of the tiles shown, and each one is named (2026-10-10): fleet_of() in the server */
   var dn=(fl.down_names||[]).join(", "), wn=(fl.warn_names||[]).join(", ");
   /* "N units running" is THE ONE COUNT both panels say (2026-10-10, round 5): the launcher's own table, read by
@@ -662,6 +865,38 @@ function paintMaster(){
   else if(total){ w="All normal"; s=running+" units running · nothing is asking for you"; }
   else { w="Reading"; s="the services have not answered yet"; }
   word.textContent=w; sub.textContent=s; sub.title=fl.running_what||"";
+}
+/* THE ATTENTION LAMP (2026-11-09): one word - All quiet / 1 needs a hand / N need a hand - then at most three names,
+   each a line that opens its tile, then what is quiet and why (lib/crissa_panel_attention.py, the server's word). A
+   known red (the house's own list) is amber with its note, never red. */
+var ASK_LINES=3;
+function paintAttention(lampEl, word, sub, at, g){
+  var asks=at.asks||[], known=at.known||[], box=$("masterAsks");
+  box.textContent="";
+  if(!at.total && !asks.length){ $("masterAsks").textContent=""; return false; }       /* nothing read yet: as before */
+  var w=at.word||"All quiet";
+  if(asks.length) lampEl.classList.add("bad");
+  else if(known.length){ lampEl.classList.add("warn"); w=known.length===1?"1 known red":(known.length+" known reds"); }
+  else if(g && g.mode==="off"){ w="GPU parked"; }
+  word.textContent=w;
+  var lines=asks.map(function(a){ return {a:a, k:false}; }).concat(known.map(function(a){ return {a:a, k:true}; }));
+  lines.slice(0, ASK_LINES).forEach(function(x){
+    var b=document.createElement("button"); b.type="button"; b.className="ask-line"+(x.k?" known":"");
+    b.setAttribute("data-goto-unit", x.a.unit||""); b.setAttribute("data-goto-area", x.a.area||"");
+    b.title=(x.a.name||"")+" · "+(x.a.why||"")+" · opens its tile";
+    b.innerHTML='<span class="nm">'+esc(x.a.name||x.a.unit||"")+'</span><span class="why">'+esc(x.a.why||"")+'</span>';
+    box.appendChild(b);
+  });
+  var more=lines.length-ASK_LINES, bits=[];
+  if(more>0) bits.push("+"+more+" more");
+  if(at.parked) bits.push(at.parked+" parked by design");
+  if(at.quiet) bits.push(at.quiet+" quiet");
+  var running=(typeof ((SVC&&SVC.fleet)||{}).running==="number")?SVC.fleet.running:(at.running||0);
+  bits.push(running+" running");
+  if(g && g.mode==="off" && !asks.length) bits.push((g.park_what||"the GPU tenants")+" off the card");
+  if(!asks.length && !known.length) bits.push("nothing is asking for you");
+  sub.textContent=bits.join(" · "); sub.title="Show every service log";
+  return true;
 }
 function paintHouse(o){
   var b=$("bHouse"), off=!!o.in_force;
@@ -710,6 +945,8 @@ function paintServices(d){
   if(SVC.title){ $("title").textContent=SVC.title; document.title=SVC.title; }
   paintMaster(); paintHouse(osOff()); paintGpu();
   var box=$("svcRow"); box.textContent="";
+  if((SVC.areas||[]).length){ paintDrill(box); paintMonitorTips(); paintLanes(); return; }
+  $("areaBar").hidden=true; document.body.classList.remove("drill","drawer-open");
   var order=[], bucket={}, ad=SVC.addons||{}, folds=SVC.sections||{};
   var addonNames={};
   (ad.sections||[]).forEach(function(s){ if(s) addonNames[s]=1; });
@@ -750,6 +987,317 @@ function paintServices(d){
   paintMonitorTips();
   paintLanes();
 }
+/* ── THE DRILL-DOWN (2026-11-09) ────────────────────────────────────────────────────────────────────────────────
+   Level 1: the area chips (the server's `areas`: id, title, count, asks, lamp r/a/g/o; a switch area says shown/held;
+   "Not on this computer" says elsewhere). Level 2: the open area's tiles in three bands - asking first, running, the
+   quiet folded. Level 3: a tile opens its log in the drawer. ?area=<id>&unit=<unit> is kept in the address, so a link
+   lands on a tile. The find box looks across every area by label and unit. */
+var AREA=null, FIND="", drillInit=false, LAMP_CLS={r:"bad", a:"warn", g:"ok", o:""};
+function urlArg(k){ var m=new RegExp("[?&]"+k+"=([^&#]*)").exec(location.search); return m?decodeURIComponent(m[1]):""; }
+function keepUrl(unit){
+  if(!window.history || !history.replaceState) return;
+  var q=[]; if(AREA) q.push("area="+encodeURIComponent(AREA)); if(unit) q.push("unit="+encodeURIComponent(unit));
+  try{ history.replaceState(null, "", location.pathname+(q.length?("?"+q.join("&")):"")+location.hash); }catch(e){}
+}
+function areaOf(id){ return ((SVC&&SVC.areas)||[]).find(function(a){ return a.id===id; })||null; }
+function rowsOf(id){ return ((SVC&&SVC.services)||[]).filter(function(s){ return s.area===id; }); }
+function openDrawer(){
+  if(!document.body.classList.contains("drill")) return;
+  $("leftCol").parentNode.classList.remove("log-folded");
+  document.body.classList.add("drawer-open");
+}
+function closeDrawer(){
+  document.body.classList.remove("drawer-open");
+  if(journalTimer){ clearInterval(journalTimer); journalTimer=null; }
+  svcOpen=null; svcTileId=null; logLane=null; markLogSel(); keepUrl("");
+}
+function pickArea(id, focus){
+  AREA=(AREA===id && !FIND)?null:id; FIND=""; $("findBox").value=""; keepUrl("");
+  paintServices(SVC);
+  if(focus){ var c=document.querySelector('#areaChips [data-area="'+id+'"]'); if(c) c.focus(); }
+}
+function gotoUnit(unit, area){
+  if(area) AREA=area; FIND=""; $("findBox").value="";
+  paintServices(SVC);
+  var t=tileOf(unit);
+  if(t){ openJournal(unit, t.id||null); keepUrl(unit);
+    var el=document.querySelector('#svcRow .unit[data-unit="'+(window.CSS&&CSS.escape?CSS.escape(unit):unit)+'"]');
+    if(el && el.scrollIntoView) el.scrollIntoView({block:"nearest"}); }
+}
+function chipFor(a){
+  var b=document.createElement("button"); b.type="button"; b.className="chip"; b.setAttribute("role","tab");
+  b.setAttribute("data-area", a.id); b.setAttribute("aria-selected", (AREA===a.id && !FIND)?"true":"false");
+  var hidden=a.switch && !a.shown && !a.absent;
+  if(hidden || a.elsewhere || a.absent) b.classList.add("off");
+  var n = a.absent ? "not installed" : hidden ? (a.held+" tiles · show") : (a.elsewhere ? String(a.count) :
+          (a.asks ? (a.asks+" asking · "+a.count) : (a.waits ? (a.waits+" wait on the "+String(a.waits_on||"").toLowerCase().replace(/^crissa /,"")+" · "+a.count) : String(a.count))));
+  b.innerHTML='<i class="pip '+(hidden?"":(LAMP_CLS[a.lamp]||""))+'"></i>'+esc(a.title)+' <span class="n">'+esc(n)+'</span>';
+  b.title = hidden ? (a.title+": hidden until Show "+a.title+" is on ("+a.held+" tiles)")
+          : (a.title+": "+a.count+" tiles"+(a.asks?(", "+a.asks+" asking for a hand"):"")+(a.quiet?(", "+a.quiet+" quiet"):""));
+  return b;
+}
+function band(box, label, rows, foldKey){
+  if(!rows.length) return;
+  var head=groupHead(label), grid=document.createElement("div"); grid.className="tiles";
+  if(foldKey){
+    head.classList.add("fold"); head.setAttribute("data-fold", foldKey); head.setAttribute("role","button"); head.setAttribute("tabindex","0");
+    var open=!!secOpen[foldKey]; head.classList.toggle("open", open); grid.hidden=!open;
+    var c=document.createElement("span"); c.className="cnt"; c.textContent=rows.length+" · "+(open?"hide":"show");
+    head.insertBefore(c, head.lastChild);
+  }
+  rows.forEach(function(s){ grid.appendChild(unitTile(s)); });
+  box.appendChild(head); box.appendChild(grid);
+}
+function bands(box, rows, key){
+  var asks=rows.filter(function(s){ return s.attn==="ask" || s.attn==="known"; });
+  var run=rows.filter(function(s){ return s.attn==="run" || s.attn==="skip" || !s.attn; });
+  var quiet=rows.filter(function(s){ return s.attn==="quiet" || s.attn==="parked"; })
+    .sort(function(a,b){ return (/^stopped \(exit 0\)/.test(b.attn_why||"")?1:0)-(/^stopped \(exit 0\)/.test(a.attn_why||"")?1:0); });
+  band(box, "Asking for a hand", asks);
+  band(box, "Running", run);
+  band(box, "Quiet", quiet, "quiet:"+key);
+}
+function setSwitch(a, on){
+  var body={}; body[a.switch]=!!on;            /* the setting's name is the area's (the server's settings table) */
+  fetch("/v1/settings",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})
+    .then(function(r){ return r.json(); })
+    .then(function(d){ if(!d || d.ok===false){ toast((d&&(d.note||d.error))||("Show "+a.title+" did not change"), true); return; }
+      toast(a.title+(on?"'s tiles are shown":"'s tiles are hidden")); paint(); })
+    .catch(function(){ toast("the panel did not answer", true); });
+}
+function switchKey(a){
+  var k=document.createElement("button"); k.type="button"; k.className="key small"+(a.shown?" sw-on":"");
+  k.id="bShow_"+a.id; k.setAttribute("aria-pressed", a.shown?"true":"false"); k.setAttribute("data-switch", a.switch);
+  k.innerHTML="Show "+esc(a.title)+'<span class="sv">'+(a.shown?"on":"off")+"</span>";
+  k.title=a.shown?("Hide "+a.title+"'s tiles: they leave this page and the lamp's count")
+                 :("Show "+a.title+"'s "+(a.held||"")+" tiles here. "+a.title+"'s own installer can turn this on too.");
+  k.onclick=function(){ setSwitch(a, !a.shown); };
+  return k;
+}
+function paintDrill(box){
+  document.body.classList.add("drill"); $("areaBar").hidden=false;
+  var areas=SVC.areas||[];
+  if(!drillInit){
+    drillInit=true;
+    var want=urlArg("area"), u=urlArg("unit");
+    if(location.hash==="#skin") want="her";
+    if(!want && u){ var tu=tileOf(u); if(tu) want=tu.area; }
+    if(!want){ var hot=areas.find(function(a){ return a.asks>0; }); want=hot?hot.id:""; }
+    AREA=areaOf(want)?want:null;
+    if(u && tileOf(u)) setTimeout(function(){ gotoUnit(u, AREA); }, 0);
+  }
+  if(AREA && !areaOf(AREA)) AREA=null;
+  var chips=$("areaChips"), had=document.activeElement && document.activeElement.getAttribute && document.activeElement.getAttribute("data-area");
+  chips.textContent="";
+  areas.forEach(function(a){ chips.appendChild(chipFor(a)); });
+  if(had){ var c=chips.querySelector('[data-area="'+had+'"]'); if(c) c.focus(); }
+  if(FIND){
+    var f=FIND.toLowerCase();
+    var hits=(SVC.services||[]).filter(function(s){ return String(s.label||"").toLowerCase().indexOf(f)>=0 || String(s.unit||"").toLowerCase().indexOf(f)>=0; });
+    var note=document.createElement("p"); note.className="area-note";
+    note.textContent=hits.length?(hits.length+" found for \u201c"+FIND+"\u201d, every area"):("nothing named \u201c"+FIND+"\u201d on this page"+
+      (areas.some(function(a){ return a.switch && !a.shown; })?" (a hidden area's tiles are not searched)":""));
+    box.appendChild(note); bands(box, hits, "find");
+    if(svcOpen) markLogSel();
+    return;
+  }
+  var a=areaOf(AREA);
+  if(!a){
+    var p=document.createElement("p"); p.className="area-note";
+    p.innerHTML="Pick an area to see its units. <b>"+esc(((SVC.fleet||{}).attention||{}).word||"")+"</b>"+
+      " &middot; the lamp above names anything asking for a hand.";
+    box.appendChild(p);
+    return;
+  }
+  if(a.absent){
+    var na=document.createElement("p"); na.className="area-note";
+    na.innerHTML="<b>"+esc(a.title)+"</b> is not installed on this computer. Nothing here depends on it: when it is installed, its tiles come here behind Show "+esc(a.title)+".";
+    box.appendChild(na); return;
+  }
+  if(a.switch && !a.shown){
+    var hp=document.createElement("p"); hp.className="area-note";
+    hp.innerHTML="<b>"+esc(a.title)+"</b>'s "+esc(String(a.held))+" tiles are hidden: they are "+esc(a.title)+"'s own services, not Crissa's, "+
+      "and the lamp does not count them. Show "+esc(a.title)+" puts them here; "+esc(a.title)+"'s own installer may turn it on.";
+    box.appendChild(hp);
+    var ac=document.createElement("div"); ac.className="area-acts"; ac.appendChild(switchKey(a)); box.appendChild(ac);
+    return;
+  }
+  if(a.elsewhere){ paintUnavailable(box); var d=$("naGroup"); if(d) d.open=true; return; }
+  if(a.switch){ var ac2=document.createElement("div"); ac2.className="area-acts"; ac2.appendChild(switchKey(a)); box.appendChild(ac2);
+    var ad=SVC.addons||{}; if(ad.link) box.appendChild(linkNote(ad.link)); }
+  if(a.studio && window.paintStudioArea) window.paintStudioArea(box, a);
+  if(a.id==="her"){ paintVoices(box); }
+  bands(box, rowsOf(a.id), a.id);
+  if(a.id==="her") avatarInsert(box);
+  if(!rowsOf(a.id).length && !a.studio && a.id!=="her"){
+    var e=document.createElement("p"); e.className="area-note"; e.textContent="No units in this area on this computer."; box.appendChild(e); }
+  if(svcOpen) markLogSel();
+}
+$("areaChips").addEventListener("click", function(e){
+  var c=e.target.closest&&e.target.closest("[data-area]"); if(c) pickArea(c.getAttribute("data-area"));
+});
+$("areaChips").addEventListener("keydown", function(e){
+  if(e.key!=="ArrowRight" && e.key!=="ArrowLeft") return;
+  var cs=[].slice.call(document.querySelectorAll("#areaChips .chip")), i=cs.indexOf(document.activeElement);
+  if(i<0) return; e.preventDefault();
+  var n=cs[(i+(e.key==="ArrowRight"?1:cs.length-1))%cs.length]; if(n) n.focus();
+});
+$("findBox").addEventListener("input", function(){ FIND=String($("findBox").value||"").trim(); paintServices(SVC); });
+$("masterAsks").addEventListener("click", function(e){
+  var b=e.target.closest&&e.target.closest("[data-goto-unit]"); if(!b) return;
+  e.stopPropagation(); gotoUnit(b.getAttribute("data-goto-unit"), b.getAttribute("data-goto-area"));
+});
+$("bDrawerClose").addEventListener("click", closeDrawer);
+document.addEventListener("keydown", function(e){
+  if(e.key==="Escape" && document.body.classList.contains("drawer-open")){ e.preventDefault(); closeDrawer(); }
+});
+/* ── THE RENDER AREA (2026-11-09) ───────────────────────────────────────────────────────────────────────────────
+   /v1/studio (the server) says the stage, the engines in groups, the seat and her loops; the page polls it every 2.5 s
+   only while the area is open and the tab is shown. The block is built once and moved, so the picture and what he
+   typed survive the page's 3-second repaint. */
+var STUDIO=null, ST_EL=null, ST_T=null, ST_WANT="picture", ST_ENGINE="", ST_BUSY=false, ST_LOOPS_ALL=false;
+function studioPoll(){
+  if(document.hidden || AREA!=="render" || !document.body.contains(ST_EL)) { ST_T=null; return; }
+  j("/v1/studio").then(function(d){ STUDIO=d||{}; paintStudio(); }).catch(function(){})
+    .then(function(){ ST_T=setTimeout(studioPoll, 2500); });
+}
+function studioBuild(){
+  var el=document.createElement("div"); el.className="studio"; el.id="studio";
+  el.innerHTML=
+    '<div class="stage-col">'+
+      '<div class="stage"><div class="stage-head"><span id="stHead">Stage</span><span class="why" id="stWhy"></span><span id="stKey"></span></div>'+
+        '<div class="stage-pic" id="stPic">reading the studio…</div><div class="versions" id="stVers"></div></div>'+
+      '<div class="wants-h">What do you want to make?</div><div class="wants" id="stWants" role="radiogroup" aria-label="What to make"></div>'+
+      '<p class="want-say" id="stSay"></p><div class="engs" id="stEngs"></div>'+
+      '<div class="loops" id="stLoops"></div>'+
+    '</div>'+
+    '<aside class="seat" aria-label="Coach">'+
+      '<div class="seat-face"><img id="stFace" alt=""/><span class="nm" id="stSeat">Crissa</span></div><div class="say-no" id="stSeatNext"></div>'+
+      '<div class="seat-log" id="stLog"></div>'+
+      '<textarea id="stBrief" placeholder="Say what you want, in your own words" aria-label="Your brief"></textarea>'+
+      '<div class="acts"><button type="button" class="key small" id="stSend">Ask</button>'+
+        '<button type="button" class="key small" id="stMic" hidden title="Studio mic: the coach listens for your next words">Studio mic</button>'+
+        '<button type="button" class="key small" id="stMake">Ask Crissa to make it</button></div>'+
+      '<div class="say-no" id="stMakeWhy"></div>'+
+    '</aside>';
+  el.addEventListener("click", function(e){
+    var w=e.target.closest&&e.target.closest("[data-want]"); if(w){ ST_WANT=w.getAttribute("data-want"); ST_ENGINE=""; paintStudio(); return; }
+    var c=e.target.closest&&e.target.closest("[data-engine]");
+    if(c){ if(c.getAttribute("aria-disabled")==="true"){ toast(c.getAttribute("data-why")||"not on this computer", true); return; }
+      ST_ENGINE=c.getAttribute("data-engine"); paintStudio(); return; }
+    var l=e.target.closest&&e.target.closest("[data-loop]");
+    if(l){ if(l.getAttribute("aria-disabled")==="true"){ toast(l.title, true); return; } playLoop(l.getAttribute("data-loop")); }
+  });
+  el.querySelector("#stSend").addEventListener("click", function(){ coach("help"); });
+  el.querySelector("#stMake").addEventListener("click", function(){
+    if(this.getAttribute("aria-disabled")==="true"){ toast($("stMakeWhy").textContent||"not armed", true); return; } coach("make"); });
+  el.querySelector("#stMic").addEventListener("click", function(){
+    var on=this.getAttribute("aria-pressed")!=="true";
+    fetch("/v1/render-studio-mic",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({on:on})})
+      .then(function(r){ return r.json(); }).then(function(d){ toast(d.ok?(on?"Studio mic on":"Studio mic off"):(d.note||d.error||"no"), !d.ok); })
+      .catch(function(){ toast("the studio did not answer", true); });
+  });
+  el.querySelector("#stBrief").addEventListener("keydown", function(e){ if(e.key==="Enter" && (e.ctrlKey||e.metaKey)){ e.preventDefault(); coach("help"); } });
+  return el;
+}
+function coach(doWhat){
+  if(ST_BUSY) return;
+  var brief=String($("stBrief").value||"").trim();
+  if(!brief && doWhat!=="make"){ toast("Say what you want to make first", true); return; }
+  ST_BUSY=true; $("stSend").classList.add("busy"); $("stMake").classList.add("busy");
+  fetch("/v1/render-coach",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({want:ST_WANT, engine:ST_ENGINE, brief:brief, do:doWhat})})
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+      if(!d || d.ok===false){ toast((d&&(d.why||d.note||d.error))||"the coach did not answer", true); return; }
+      $("stBrief").value=""; if(d.confirmed) toast(d.confirmed);
+      j("/v1/studio").then(function(x){ STUDIO=x||{}; paintStudio(); });
+    })
+    .catch(function(){ toast("the coach did not answer", true); })
+    .then(function(){ ST_BUSY=false; $("stSend").classList.remove("busy"); $("stMake").classList.remove("busy"); });
+}
+function playLoop(key){
+  fetch("/v1/render-loop",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({key:key})})
+    .then(function(r){ return r.json(); }).then(function(d){ toast(d.ok?("on the glass: "+key):(d.why||d.note||d.error||"did not play"), !d.ok); })
+    .catch(function(){ toast("the panel did not answer", true); });
+}
+function paintStudio(){
+  if(!ST_EL) return;
+  var d=STUDIO||{}, st=d.stage||{}, wip=st.wip||{}, inR=!!d.in_render, ok=d.ok!==false;
+  ST_EL.classList.toggle("greyed", !ok || !inR);
+  var g=(SVC&&SVC.gpu)||null, hasRender=!!(g && (g.modes||[]).some(function(m){ return m.id==="render"; }));
+  var live=inR && wip.phase && wip.phase!=="idle";
+  $("stHead").innerHTML=live?('Stage: <span class="live">drawing live</span>'+(wip.max?(" · step "+esc(wip.value)+"/"+esc(wip.max)):"")):"Stage";
+  $("stWhy").textContent = !ok ? (d.why||"no Render on this computer") : (inR ? (st.cue&&!live&&!(st.versions||[]).length?st.cue:"") :
+    ("Not in Render."+(hasRender?" The Render key opens it.":" Render is the GPU's mode; this computer's Graphics card block has no Render key.")));
+  var k=$("stKey"); k.textContent="";
+  if(ok && !inR && hasRender){ var rb=document.createElement("button"); rb.type="button"; rb.className="key small"; rb.textContent="Render";
+    rb.setAttribute("data-act","mode_render"); rb.title="Give the card to the renderer (the Graphics card block's Render key)"; k.appendChild(rb); }
+  var pic=$("stPic"), want="";
+  if(live && wip.preview_url) want='<img alt="what the renderer draws now" src="/render-wip.img?seq='+esc(wip.preview_seq||0)+'"/>';
+  else if(st.video_url) want='<video muted loop autoplay playsinline src="'+esc(st.video_url)+'"></video>';
+  else if(st.still_url) want='<img alt="the newest still" src="'+esc(st.still_url)+'"/>';
+  else want=esc(ok?(inR?"Nothing drawn yet this Render. Ask below.":"The stage shows the picture as it draws, while Render is on."):(d.why||""));
+  if(pic.getAttribute("data-k")!==want){ pic.setAttribute("data-k", want); pic.innerHTML=want; }
+  var vs=$("stVers"); vs.textContent="";
+  (st.versions||[]).slice(0,12).forEach(function(v,i,arr){
+    var a=document.createElement("a"); a.href=v.url||("/render-out/"+encodeURIComponent(v.rel||"")); a.target="_blank"; a.rel="noopener";
+    a.textContent="v"+(arr.length-i); a.title=v.name||v.rel||""; vs.appendChild(a); });
+  var ws=$("stWants"); ws.textContent="";
+  var gs=d.groups||[];
+  if(!gs.some(function(x){ return x.id===ST_WANT; }) && gs.length) ST_WANT=gs[0].id;
+  gs.forEach(function(x){ var b=document.createElement("button"); b.type="button"; b.className="key small"+(x.id===ST_WANT?" lit":"");
+    b.setAttribute("role","radio"); b.setAttribute("aria-checked", x.id===ST_WANT?"true":"false"); b.setAttribute("data-want", x.id);
+    b.textContent=x.title; ws.appendChild(b); });
+  var cur=gs.find(function(x){ return x.id===ST_WANT; })||{};
+  $("stSay").textContent=cur.say||"";
+  var es=$("stEngs"); es.textContent="";
+  var mine=(d.engines||[]).filter(function(e){ return e.group===ST_WANT; });
+  if(!mine.length){ var n=document.createElement("span"); n.className="want-say"; n.textContent=ok?"No renderer for this on this computer.":""; es.appendChild(n); }
+  mine.forEach(function(e){
+    var b=document.createElement("button"); b.type="button"; b.className="key small"+(e.id===ST_ENGINE?" sel":"");
+    b.setAttribute("data-engine", e.id); if(e.why){ b.setAttribute("aria-disabled","true"); b.setAttribute("data-why", e.label+": "+e.why); }
+    b.innerHTML=esc(e.label)+'<span class="tip"><b>'+esc(e.label)+'</b> '+esc(e.tip||"")+(e.fine?('<span class="fine">'+esc(e.fine)+'</span>'):'')+
+      (e.why?('<span class="no">'+esc(e.why)+'</span>'):'')+'</span>';
+    es.appendChild(b); });
+  var lp=$("stLoops"); lp.textContent="";
+  if((d.loops||[]).length){
+    var lb=document.createElement("span"); lb.className="lab"; lb.textContent=(d.seat_name||"")+"'s loops"; lp.appendChild(lb);
+    var LOOPS_SHOWN=8, all=d.loops, extra=all.length-LOOPS_SHOWN;
+    (ST_LOOPS_ALL?all:all.slice(0, LOOPS_SHOWN)).forEach(function(x){ var b=document.createElement("button"); b.type="button"; b.className="key small"; b.setAttribute("data-loop", x.key);
+      b.textContent=x.label; b.title=inR?("Play on the glass: "+x.title):("Plays on the glass while Render is on: "+x.title);
+      if(!inR) b.setAttribute("aria-disabled","true"); lp.appendChild(b); });
+    if(extra>0){ var mo=document.createElement("button"); mo.type="button"; mo.className="key small"; mo.id="stLoopsMore";
+      mo.textContent=ST_LOOPS_ALL?"fewer":("+"+extra+" more"); mo.onclick=function(){ ST_LOOPS_ALL=!ST_LOOPS_ALL; paintStudio(); }; lp.appendChild(mo); }
+  }
+  /* the face is the glass's own picture: the seat's only while Render plays her library */
+  /* never one name over the other's face (crissa-c5's review): out of Render the glass shows Crissa */
+  $("stSeat").textContent=(inR||d.seat!=="coach")?(d.seat_name||"Crissa"):"On the glass now: Crissa";
+  $("stSeatNext").textContent=(!inR && d.seat==="coach")?("In Render, "+(d.seat_name||"")+" takes this seat"):"";
+  var f=$("stFace"), want2="/v1/studio/face.jpg?t="+Math.floor(Date.now()/2500);
+  if(f.getAttribute("src")!==want2) f.setAttribute("src", want2);
+  f.alt=(d.seat_name||"Crissa")+", live";
+  $("stMic").hidden=d.seat!=="coach";
+  var mk=$("stMake"), armed=!!((d.make||{}).armed);
+  if(!armed) mk.setAttribute("aria-disabled","true"); else mk.removeAttribute("aria-disabled");
+  $("stMakeWhy").textContent=armed?"":((d.make||{}).why||"");
+  var log=$("stLog"), rows=(d.turns||[]).slice(-12), key=JSON.stringify(rows.map(function(t){ return [t.ts||0, t.text||t.say||""]; }));
+  if(log.getAttribute("data-k")!==key){
+    log.setAttribute("data-k", key); log.textContent="";
+    if(!rows.length){ var e0=document.createElement("div"); e0.className="t you"; e0.textContent=(d.seat_name||"Crissa")+" coaches here: say what you want to make, pick a chip, Ask."; log.appendChild(e0); }
+    rows.forEach(function(t){ var who=String(t.who||t.role||"").toLowerCase(), you=(who==="you"||who==="user");
+      var r=document.createElement("div"); r.className="t"+(you?" you":"");
+      r.innerHTML="<b>"+esc(you?"you":(d.seat_name||who||""))+"</b>"+esc(t.text||t.say||"")+(t.confirmed?('<div class="conf">'+esc(t.confirmed)+'</div>'):'');
+      log.appendChild(r); });
+    log.scrollTop=log.scrollHeight;
+  }
+}
+window.paintStudioArea=function(box, a){
+  if(!ST_EL) ST_EL=studioBuild();
+  box.appendChild(ST_EL);
+  if(STUDIO) paintStudio();
+  if(!ST_T) studioPoll();
+};
 /* WHAT A LOG KEY WATCHES (the User 2026-10-28): the hover is the key's lead sentence, then the pieces of this install
    that write the lane (caps.lane_units[lane], the server's word) as the roster shows them now - label, unit, port,
    state. A lane nothing here writes lists none and says so, never a blank. */
@@ -805,7 +1353,7 @@ function pullAvatar(force){
   if(!force && Date.now()-avatarAt<6000) return;
   avatarAt=Date.now();
   fetch("/v1/avatar",{cache:"no-store"}).then(function(r){ return r.status===404 ? null : r.json(); })
-    .then(function(d){ var had=!!AVATAR; AVATAR=(d && d.ok)?d:null; if(had!==!!AVATAR || force) paintServices(SVC); })
+    .then(function(d){ if(window.agentText) agentText.set(d && d.worn_agent); var had=!!AVATAR; AVATAR=(d && d.ok)?d:null; if(had!==!!AVATAR || force) paintServices(SVC); })
     .catch(function(){});
 }
 function avatarPick(libs){
@@ -830,7 +1378,7 @@ function avatarTile(){
   el.innerHTML='<i class="pip '+(apply?"warn":(cur?"ok":""))+'"></i>'+
     '<div class="top"><span class="nm">Skin</span><span class="st">'+esc(say)+'</span></div>'+
     '<div class="role">'+esc(libs.length+" librar"+(libs.length===1?"y":"ies")+" installed")+(a.enabled===false?" · picker off":"")+'</div>'+
-    (a.cards ? avatarCards(a, libs) :
+    agentCard(a)+(a.cards ? avatarCards(a, libs) :
     '<div class="keys"><label class="lbl" for="avatarSelect">wear</label>'+
       '<select id="avatarSelect" class="key" data-avatar-select="1" aria-label="Choose skin"'+(a.enabled===false||avatarBusy?" disabled":"")+
       ' title="Every library installed: shipped with her, from the store, or yours">'+
@@ -847,6 +1395,17 @@ function avatarTile(){
 function avatarWorn(libs){
   /* the cards mark what is really picked or worn - never "the first one" the old dropdown had to preselect */
   return libs.find(function(l){ return l.chosen; })||libs.find(function(l){ return l.running; })||null;
+}
+/* THE AGENT CARD (CRISSA_AGENT_PANEL, landing 4): drawn only when more than one agent is installed; a pick wears the agent's library and
+   saves the pick (POST /v1/avatar {agent}). With one agent installed it is nothing at all. */
+function agentCard(a){
+  if(!a || !a.agent_card || !(a.agents||[]).length) return "";
+  var worn=(a.agents.filter(function(x){ return x.worn; })[0])||a.agents[0];
+  return '<div class="keys" data-agent-card="1"><label class="lbl" for="agentSelect">agent</label>'+
+    '<select id="agentSelect" class="key" aria-label="Choose agent"'+(a.enabled===false||avatarBusy?" disabled":"")+'>'+
+    a.agents.map(function(x){ return '<option value="'+esc(x.id)+'"'+(x.id===worn.id?" selected":"")+'>'+esc(x.name)+'</option>'; }).join("")+
+    '</select><button type="button" class="key" data-agent-go="1"'+(a.enabled===false||avatarBusy?" disabled":"")+'>Switch</button></div>'+
+    '<div class="say" data-agent-info="1">'+esc(worn.name+" · "+worn.voice+" · "+worn.wake)+'</div>';
 }
 function avatarCards(a, libs){
   /* a PHONE-ONLY look (Denim Crissa, CRISSA_SKIN_PHONE_ONLY) sits under its agent marked "phone"; its pick is the phone's */
@@ -910,10 +1469,10 @@ function avatarInsert(box){
     setTimeout(function(){ var h=document.getElementById("skin"); if(h && !SKIN_HOLD.done) h.scrollIntoView({block:"start"}); }, 60);
   }
 }
-function pickAvatar(key, sel){
+function pickAvatar(key, sel, agent){
   if(avatarBusy) return;
   avatarBusy=true; if(sel) sel.disabled=true;
-  fetch("/v1/avatar",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({key:key})})
+  fetch("/v1/avatar",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(agent?{agent:key}:{key:key})})
     .then(function(r){ return r.json(); })
     .then(function(d){
       if(!d || d.ok===false){ toast(((d&&d.error)||"Could not pick that library").slice(0,140), true); return; }
@@ -934,6 +1493,12 @@ document.addEventListener("change", function(e){
 document.addEventListener("click", function(e){
   var t=e.target, b;
   if(!t || !t.closest) return;
+  if((b=t.closest("[data-agent-go]"))){
+    var asel=document.getElementById("agentSelect");
+    var wornA=((AVATAR&&AVATAR.agents)||[]).filter(function(x){ return x.worn; })[0];
+    if(asel && !b.disabled && !(wornA && asel.value===wornA.id)) pickAvatar(asel.value, b, true);
+    return;
+  }
   if((b=t.closest("[data-skin-key]"))){
     var worn=avatarWorn((AVATAR&&AVATAR.libraries)||[]);
     if(!b.disabled && !(worn && b.getAttribute("data-skin-key")===worn.key)) pickAvatar(b.getAttribute("data-skin-key"), b);
@@ -1069,7 +1634,9 @@ function readAgent(){
      log is pressed; a viewer's own Show log is kept */
   var f=true; try{ var kept=localStorage.getItem(KEY); if(kept!==null) f=kept==="1"; }catch(e){}
   set(f);
-  window.unfoldLog=function(){ if(w.classList.contains("log-folded")) set(false); };
+  window.unfoldLog=function(){
+    if(document.body.classList.contains("drill")){ w.classList.remove("log-folded"); document.body.classList.add("drawer-open"); return; }
+    if(w.classList.contains("log-folded")) set(false); };
   b.addEventListener("click", function(){ var n=!w.classList.contains("log-folded"); set(n);
     try{ localStorage.setItem(KEY, n?"1":"0"); }catch(e){} });
 })();
@@ -1167,8 +1734,11 @@ function openLane(lane){
     var stick=pre.scrollTop+pre.clientHeight>=pre.scrollHeight-8 || pre.textContent.indexOf("reading ")===0;
     j("/v1/logs?lane="+encodeURIComponent(lane)).then(function(d){
       if(logLane!==lane) return;
-      pre.textContent=(d && d.lines && d.lines.length) ? d.lines.join("\n") : ((d && (d.error || d.note)) || "Nothing recorded yet.");
-      if(stick) pre.scrollTop=pre.scrollHeight;
+      var first=pre.textContent.indexOf("reading ")===0, newest=!!(d && d.order==="newest first");
+      /* a locked lane or a note is said in words above the records (CP audit C): never a stub worded as a record */
+      var head=(d && d.note && d.lines && d.lines.length) ? (d.note+"\n\n") : "";
+      pre.textContent=(d && d.lines && d.lines.length) ? head+d.lines.join("\n") : ((d && (d.error || d.note)) || "Nothing recorded yet.");
+      if(newest){ if(first) pre.scrollTop=0; } else if(stick) pre.scrollTop=pre.scrollHeight;
     }).catch(function(){ pre.textContent="Could not read the "+lane+" log."; });
   }
   refresh(); journalTimer=setInterval(refresh, 3000);
@@ -1344,7 +1914,9 @@ function secOpenKey(url, body){
   if(/\/v1\/(screen|security)$/.test(url)) return true;
   if(/\/v1\/mic$/.test(url)) return !b.on;
   if(/\/v1\/(wall|agent)$/.test(url)) return /_close$/.test(String(b.action||""));
-  if(/\/v1\/action$/.test(url)) return /^(stop|os_off|house_off|mark_off|visit_click|visit_hold)$/.test(String(b.action||""));
+  if(/\/v1\/action$/.test(url)) return /^(stop|os_off|house_off|visit_click|visit_hold)$/.test(String(b.action||""));
+  /* the demo helper (CP audit B10): stopping the lap, Dev mode off and the hold stay open; starting asks */
+  if(/\/v1\/demo-hold$/.test(url)) return b.demo===false || b.mode===false || ("hold" in b);
   return false;
 }
 (function(){
@@ -1473,7 +2045,7 @@ document.addEventListener("click", function(e){
   if(t && !t.getAttribute("data-unit")){                                /* a link tile opens its page */
     if(t.getAttribute("data-href")) window.open(t.getAttribute("data-href"), "_blank", "noopener");
     return; }
-  if(t){ openJournal(t.getAttribute("data-unit"), t.getAttribute("data-id")); return; }
+  if(t){ openJournal(t.getAttribute("data-unit"), t.getAttribute("data-id")); keepUrl(t.getAttribute("data-unit")); return; }
   var lk=e.target.closest&&e.target.closest("[data-log]");
   if(lk){
     if(lk.getAttribute("aria-disabled")==="true"){ toast(lk.title||"not on this computer", true); return; }
@@ -1490,7 +2062,7 @@ document.addEventListener("click", function(e){
     act({action:a}).then(function(){ setTimeout(powerPoll, 1500); });
   }
 });
-$("svcFleet").onclick=function(){ openJournal("all"); };
+$("svcFleet").onclick=function(){ openJournal("all"); openDrawer(); };
 $("bEarlier").onclick=readEarlier;
 $("bFollow").onclick=function(){ tape.paged=false; tape.lines=[]; $("bFollow").hidden=true; refreshTape(); };
 $("bScript").onclick=function(){ if(svcOpen) openScript(svcOpen); };
@@ -1602,6 +2174,8 @@ function setScript(body){
     method:"POST", headers:{"Content-Type":"application/json"},
     body: JSON.stringify(body)
   }).then(function(r){return r.json();}).then(function(d){
+    /* a refusal says what to do (CP audit B10): the face gate's own line, never a bare code */
+    if(d && (d.face==="refused" || d.ok===false)){ toast((d.error||"Look at the camera for a moment."), true); pollScript(); return; }
     paintScript(d);
     if(body.mode===true) toast("Dev mode on. The demo stays off until you start it.");
     else if(body.mode===false) toast("Dev mode off. The scripted lap stays off.");
@@ -1816,6 +2390,36 @@ if(_bAec) _bAec.addEventListener("click", function(){
     }).catch(function(){ toast("The Control Panel did not answer", true); });
 });
 aecPoll(); setInterval(aecPoll, 5000);
+/* THE QUIET WAIT DIAL (2026-11-30): how long she waits after you stop talking before she answers (talk.json
+   turn.final_s). Its range and words come from the server (lib/crissa_talk.DIALS); a release of the slider saves it,
+   and the bridge takes it at once. A value set by the environment is shown and the slider is held. */
+var QW=null, qwBusy=false;
+function paintQw(d){
+  if(!d || d.ok===false){ var e=$("vQw"); if(e && !QW) e.textContent="not answering"; return; }
+  QW=d;
+  var r=$("qwDial"), v=$("vQw"); if(!r || !v) return;
+  r.min=String(d.min); r.max=String(d.max); r.step=String(d.step);
+  if(!qwBusy) r.value=String(d.value);
+  var held = d.set_by==="environment" || d.set_by==="at minimum";
+  r.disabled = held;
+  v.textContent = Number(d.value).toFixed(1) + " s" + (d.value<=d.min ? " (lowest)" : "") + (held ? (" · set by " + d.set_by) : "");
+  if(d.help){ r.title=d.help; var row=$("qwRow"); if(row) row.title=d.help; }
+}
+function qwPoll(){ j("/v1/quiet-wait").then(paintQw).catch(function(){ paintQw(null); }); }
+var _qw=$("qwDial");
+if(_qw){
+  _qw.addEventListener("input", function(){ qwBusy=true; var v=$("vQw"); if(v) v.textContent=Number(_qw.value).toFixed(1)+" s"; });
+  _qw.addEventListener("change", function(){
+    var want=Number(_qw.value);
+    fetch("/v1/quiet-wait",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({value:want})})
+      .then(function(r){ return r.json(); }).then(function(r){
+        qwBusy=false;
+        if(r && r.ok){ paintQw(r); toast("Quiet wait " + Number(r.value).toFixed(1) + " s"); }
+        else { toast((r&&r.error)||"the quiet wait did not change", true); qwPoll(); }
+      }).catch(function(){ qwBusy=false; toast("The Control Panel did not answer", true); });
+  });
+}
+qwPoll(); setInterval(qwPoll, 10000);
 var lineList=$("lineList");
 if(lineList) lineList.addEventListener("click", function(e){
   var t=e.target;
@@ -1825,6 +2429,48 @@ if(lineList) lineList.addEventListener("click", function(e){
   if(rec){ e.preventDefault(); startRec(rec); }
   else if(play){ e.preventDefault(); playLine(play); }
 });
+})();
+</script>
+<script>
+/* HER VERSION AND THE UPDATE BUTTON (2026-11-28, lib/crissa_update.py): the build that runs, when it was installed, the
+   newest gated release in her releases folder with its notes; his click is the install word (the server asks his face
+   while Security is On). Never installs by itself. The same script on both panel pages. */
+(function(){
+  var $u=function(id){return document.getElementById(id);};
+  var offer=null;
+  function txt(el,s){if(el) el.textContent=s||"";}
+  function paint(v){
+    var box=$u("updBox"); if(!box) return;
+    if(!v||!v.on){box.hidden=true; return;}
+    box.hidden=false;
+    var r=v.running||{};
+    txt($u("updRun"),"Crissa "+(r.version||"?")+(r.installed_at?" · installed "+r.installed_at:"")+(r.sha8?" · "+r.sha8:""));
+    offer=v.offer||null;
+    txt($u("updLine"),v.line||v.note||"");
+    var ul=$u("updNotes"); if(ul){ul.innerHTML="";
+      var rows=offer?[].concat((offer.notes||[]).map(function(n){return n;}),(offer.limits||[]).map(function(n){return "Known limit: "+n;})):[];
+      rows.forEach(function(n){var li=document.createElement("li"); li.textContent=n; ul.appendChild(li);});}
+    var st=v.state||{}, running=st.step&&!st.done;
+    $u("updInstall").hidden=!offer||running; $u("updInstallNow").hidden=!offer||running;
+    if(offer){txt($u("updInstall"),"Install "+offer.version);}
+    $u("updBack").hidden=!v.can_go_back||running;
+    txt($u("updState"),st.text?((st.ok===false?"Not done: ":"")+st.text):"");
+  }
+  function read(){fetch("/v1/update",{cache:"no-store"}).then(function(r){return r.ok?r.json():null;}).then(paint).catch(function(){paint(null);});}
+  function press(body,ask){
+    if(ask&&!window.confirm(ask)) return;
+    fetch("/v1/update",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})
+      .then(function(r){return r.json();}).then(function(o){txt($u("updState"),o.ok?"Started.":(o.error||o.note||"Not done."));read();})
+      .catch(function(){txt($u("updState"),"The panel did not answer.");});
+  }
+  function wire(){
+    var a=$u("updInstall"), n=$u("updInstallNow"), b=$u("updBack"); if(!a) return;
+    a.onclick=function(){if(offer) press({action:"install",sha8:offer.sha8},"Install "+offer.version+"? It installs beside the build that runs and restarts her when she is idle; a failed check puts the previous build back.");};
+    n.onclick=function(){if(offer) press({action:"install",sha8:offer.sha8,now:true},"Install "+offer.version+" and restart her now, even mid-sentence?");};
+    b.onclick=function(){press({action:"go-back"},"Go back to the previous build? She restarts on it when she is idle.");};
+    read(); setInterval(read,10000);
+  }
+  if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",wire); else wire();
 })();
 </script>
 </body>

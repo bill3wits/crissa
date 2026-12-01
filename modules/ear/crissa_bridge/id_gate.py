@@ -400,7 +400,15 @@ class ActRefused(Exception):
 
 
 def reply_line(act_ok: bool) -> str:
-    """The system prompt's identity line outside On ("" in On)."""
+    """The system prompt's identity line outside On ("" in On). EAR_BRIDGE_PROMPT_CLEAN=1 (2026-11-29): "house actions"
+    read "actions on this computer" (the kit has no house); every rule the same."""
+    line = _reply_line(act_ok)
+    if str(os.environ.get("EAR_BRIDGE_PROMPT_CLEAN", "0")).strip().lower() in ("1", "true", "yes", "on"):
+        line = line.replace("house actions", "actions on this computer")
+    return line
+
+
+def _reply_line(act_ok: bool) -> str:
     m = mode()
     if m == "off":
         return ("Security is Off on this computer: whoever is talking to you is the person at this computer; help "

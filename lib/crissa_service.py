@@ -423,7 +423,7 @@ def stop_record_cmd(home: Path | None = None) -> str:
 LOGIN_FILE = "login.json"
 LOGIN_DEFAULT = False
 LOGIN_WHY = ("off unless you choose it: Crissa starts when you start her (python3 scripts/crissa.py, or the launcher "
-             "icon); on, she also starts at each login")
+             "icon); on, she starts when this computer turns on (her window opens when you log in)")
 
 
 def login_wanted(home: Path | None = None, env=None) -> bool:
@@ -437,12 +437,103 @@ def login_wanted(home: Path | None = None, env=None) -> bool:
     return bool(got.get("on")) if "on" in got else LOGIN_DEFAULT
 
 
+# HER WINDOW AT LOGIN (power-on start): a tiny oneshot user unit wanted by graphical-session.target. A boot-time launcher has
+# no display, so it holds the desk Wall (scripts/crissa.py boot_headless); this unit runs `crissa.py --attach-session` when
+# the person logs in, which asks the launcher to start the held Wall and opens her window. Written with the launcher's unit and
+# enabled/disabled with the login choice. Kill CRISSA_BOOT_HEADLESS=0 (no hold, no unit use).
+WINDOW_UNIT = "crissa-window.service"
+
+
+def window_unit_file(env=None) -> "Path | None":
+    f = service_file("linux", env)
+    return f.with_name(WINDOW_UNIT) if f else None
+
+
+def window_unit_text(python: str | None = None) -> str:
+    return ("[Unit]\n"
+            "Description=Crissa window: starts the desk Wall and opens her window when you log in (lib/crissa_service)\n"
+            "After=graphical-session.target %s\n"
+            "PartOf=graphical-session.target\n\n"
+            "[Service]\n"
+            "Type=oneshot\n"
+            "WorkingDirectory=%s\n"
+            "ExecStart=%s\n\n"
+            "[Install]\n"
+            "WantedBy=graphical-session.target\n") % (
+        UNIT, str(ROOT).replace("%", "%%"),
+        " ".join(_sd_quote(a) for a in [python or sys.executable, str(ROOT / "scripts" / "crissa.py"), "--attach-session"]))
+
+
+def _window_steps(on: bool, env=None) -> list:
+    f = window_unit_file(env)
+    return [_sd("enable" if on else "disable", WINDOW_UNIT)] if (f and f.exists()) else []
+
+
+# START AT POWER-ON (the User 2026-11-08: "yes make it start at power-on"). On Linux the user's units start at BOOT, not at
+# login, only while the account lingers (`loginctl enable-linger`; polkit lets a person set it for themselves). set_login(on)
+# therefore also turns linger on; set_login(off) turns it off ONLY when Crissa turned it on (a machine whose account already
+# lingered - its brains and gateways start at power-on because of that - is left as it is). If linger is refused the choice
+# falls back to "starts when you log in", with the reason. macOS: launchd's RunAtLoad runs at login (no change). Kill
+# CRISSA_LINGER=0 (login only, as before). The record: login.json {"linger_was", "linger_by_crissa"}.
+def linger_on() -> bool:
+    return os.environ.get("CRISSA_LINGER", "1").strip().lower() not in ("0", "off", "false", "no")
+
+
+def _login_user() -> str:
+    import getpass
+    return getpass.getuser()
+
+
+def linger_state(run: Runner = default_run) -> "bool | None":
+    """Does this account linger now (True / False), or None when it cannot be asked."""
+    rc, so, _se = run(["loginctl", "show-user", _login_user(), "-p", "Linger", "--value"], 10.0)
+    if rc != 0:
+        return None
+    return so.strip().lower() == "yes"
+
+
+def _linger_set(on: bool, run: Runner) -> "tuple[bool, str]":
+    rc, so, se = run(["loginctl", "enable-linger" if on else "disable-linger", _login_user()], 20.0)
+    return rc == 0, "" if rc == 0 else (se or so).strip()[:160]
+
+
+def _apply_linger(on: bool, prev: dict, run: Runner) -> dict:
+    """What set_login does about linger; returns the fields to record and the words to say."""
+    if not linger_on():
+        return {"linger_was": prev.get("linger_was"), "linger_by_crissa": bool(prev.get("linger_by_crissa")),
+                "linger_note": ""}
+    if on:
+        now = linger_state(run)
+        if now:
+            # lingering already: if Crissa's own earlier "on" did it, that stays Crissa's; else it was the person's
+            mine = bool(prev.get("linger_by_crissa"))
+            return {"linger_was": prev.get("linger_was") if mine else True, "linger_by_crissa": mine,
+                    "linger_note": "", "linger": True}
+        ok, why = _linger_set(True, run)
+        if ok:
+            return {"linger_was": False, "linger_by_crissa": True, "linger_note": "", "linger": True}
+        return {"linger_was": now, "linger_by_crissa": False, "linger": False,
+                "linger_note": "starts when you log in instead: this computer would not let Crissa start before login (%s)"
+                % (why or "no reason given")}
+    if prev.get("linger_by_crissa") and prev.get("linger_was") is False:
+        ok, why = _linger_set(False, run)
+        return {"linger_was": None, "linger_by_crissa": not ok, "linger": not ok,
+                "linger_note": "" if ok else "Crissa could not turn start-before-login off again: %s" % why}
+    return {"linger_was": prev.get("linger_was"), "linger_by_crissa": False, "linger_note": "left start-before-login as it was "
+            "(it was on before Crissa)" if prev.get("linger_was") else ""}
+
+
 def set_login(on: bool, *, home: Path | None = None, run: Runner = default_run, platform: str | None = None,
               env=None, by: str = "") -> dict:
-    """Record the choice and apply it to the installed service now (systemd: enable / disable; launchd: RunAtLoad)."""
+    """Record the choice and apply it to the installed service now (systemd: enable / disable + linger; launchd: RunAtLoad)."""
     home = Path(home or HOME)
-    _write(home / LOGIN_FILE, {"on": bool(on), "by": str(by)[:20], "at": time.strftime("%Y-%m-%dT%H:%M:%S")})
+    prev = _read(home / LOGIN_FILE)
     m = manager(platform)
+    lg: dict = {}
+    if m == "systemd":
+        lg = _apply_linger(bool(on), prev, run)
+    _write(home / LOGIN_FILE, {"on": bool(on), "by": str(by)[:20], "at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                               "linger_was": lg.get("linger_was"), "linger_by_crissa": bool(lg.get("linger_by_crissa"))})
     f = service_file(platform, env)
     out = {"ok": True, "on": bool(on), "manager": m, "installed": bool(f and f.exists())}
     if not out["installed"]:
@@ -452,6 +543,9 @@ def set_login(on: bool, *, home: Path | None = None, run: Runner = default_run, 
         rc, so, se = run(_sd("enable" if on else "disable", UNIT), 30.0)
         if rc != 0:
             out.update(ok=False, error=(se or so).strip()[:200])
+        else:
+            for step in _window_steps(bool(on), env):
+                run(step, 30.0)
     elif m == "launchd":
         try:
             d = plistlib.loads(f.read_bytes())
@@ -459,8 +553,16 @@ def set_login(on: bool, *, home: Path | None = None, run: Runner = default_run, 
             f.write_bytes(plistlib.dumps(d))
         except (OSError, ValueError) as e:
             out.update(ok=False, error="%s: %s" % (type(e).__name__, e))
-    out["note"] = ("Crissa starts at each login." if on else "Crissa does not start at login; start her when you want her.") \
-        if out["ok"] else "The choice is kept, but the service did not take it: %s" % out.get("error")
+    if m == "systemd" and on and lg.get("linger"):
+        words = "Crissa starts when this computer turns on."
+    elif on and lg.get("linger_note"):
+        words = "Crissa starts at each login (%s)." % lg["linger_note"]
+    else:
+        words = "Crissa starts at each login." if on else "Crissa does not start by herself; start her when you want her."
+    if not on and lg.get("linger_note"):
+        words += " " + lg["linger_note"] + "."
+    out["linger"] = bool(lg.get("linger"))
+    out["note"] = words if out["ok"] else "The choice is kept, but the service did not take it: %s" % out.get("error")
     return out
 
 
@@ -1102,7 +1204,11 @@ def install(args: list | None = None, *, home: Path | None = None, start: bool |
                 pass
         f.write_text(unit_text(argv, home, env, env_file=ef), encoding="utf-8")
         login = login_wanted(home, env)
+        wf = f.with_name(WINDOW_UNIT)
+        if os.environ.get("CRISSA_BOOT_HEADLESS", "1").strip().lower() not in ("0", "off", "false", "no"):
+            wf.write_text(window_unit_text(python), encoding="utf-8")
         steps = ([_sd("daemon-reload"), _sd("enable" if login else "disable", UNIT)]
+                 + (_window_steps(login, env))
                  + ([_sd("start", UNIT)] if start else []))
     else:
         (home / "logs").mkdir(parents=True, exist_ok=True)
@@ -1152,6 +1258,13 @@ def uninstall(*, run: Runner = default_run, platform: str | None = None, env=Non
         f.unlink()
         out["removed"] = True
     if m == "systemd":
+        wf = f.with_name(WINDOW_UNIT)
+        if wf.exists():
+            run(_sd("disable", WINDOW_UNIT), 30.0)
+            try:
+                wf.unlink()
+            except OSError:
+                pass
         out["pieces"] = _remove_own_desk_units(run, env)
     out["dock"] = _remove_dock(env, home)
     if m == "systemd":

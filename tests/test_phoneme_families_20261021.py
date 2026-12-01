@@ -44,8 +44,9 @@ MISAKI_SEEN = "AIOTWYbdfhijklmnpstuvwzæðŋɑɔəɛɜɡɪɹʃʊʌʒʤʧˈˌθ�
 
 
 def test_nothing_mapped_before_moves():
+    heir = getattr(mv, "heir_of", lambda c: c)                  # the class fold (2026-11-05) is the one move: ER's phones paint R
     for ph, cls in OLD["PHONE_TO_CLASS"].items():
-        assert mv.PHONE_TO_CLASS[ph] == cls, ph
+        assert mv.PHONE_TO_CLASS[ph] == heir(cls), ph
     assert {k: list(v) for k, v in mv.DIPHTHONG.items()} == OLD["DIPHTHONG"], "diphthongs stay two notes"
     for tok, phones in OLD["ESPEAK_PHONE"].items():
         assert mv.ESPEAK_PHONE[tok] == phones, tok
@@ -62,7 +63,8 @@ def test_a_rows_family_is_what_its_phones_say_and_every_family_is_a_class():
     classes, v2 = set(DOC["classes"]), set(DOC["classes_v2"])
     for alpha in ("arpabet", "espeak", "misaki", "house"):
         for ph, row in DOC[alpha].items():
-            assert row["family"] == [mv.PHONE_TO_CLASS[p] for p in row["phones"]], (alpha, ph)
+            heir = getattr(mv, "heir_of", lambda c: c)          # the class fold (2026-11-05): the map paints ER's phones as R
+            assert [heir(c) for c in row["family"]] == [mv.PHONE_TO_CLASS[p] for p in row["phones"]], (alpha, ph)
             assert set(row["family"]) <= classes and set(row["family_v2"]) <= v2, (alpha, ph)
 
 

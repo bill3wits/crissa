@@ -39,7 +39,7 @@ def test_ports_default_to_the_public_numbers():
     assert {k: crissa_ports.port(k, {}) for k in crissa_ports.DEFAULTS} == {
         "player": 8100, "asr": 8096, "stt": 8190, "align": 8195, "tts": 8189, "oracle": 8197, "turbo": 8186, "multilingual": 8185, "audio8": 8187, "pocket": 8188, "presence": 8219, "panel": 8097,
         "camera": 8192, "enroll": 8196, "feed": 8099, "bridge": 8194, "comfy": 8184, "demo": 8124,
-        "chip": 8218, "face_shell": 8088, "browser": 8183, "phone": 8226, "knowledge": 8227}
+        "chip": 8218, "face_shell": 8088, "browser": 8183, "phone": 8226, "knowledge": 8227, "stills": 8181, "flashhead": 8392}
 
 
 def test_a_port_reads_its_own_variable_then_the_old_one_then_the_offset():

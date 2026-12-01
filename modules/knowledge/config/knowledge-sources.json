@@ -1,0 +1,27 @@
+{
+  "_doc": "The knowledge module's sources (crissa_knowledge.sources). An install changes a key in <state home>/knowledge/sources.json (same shape). release.repos: the public repositories whose READMEs and docs are indexed at the installed version's tag (the tags are read with one request a day; the files once per tag); their addresses come from config/knowledge-release.json, written by the release build, or from the install's own sources.json. camera.cameras: per camera (match = a regular expression on the camera's name), the vendor's public documentation pages read at Setup and monthly, and notes of our own.",
+  "release": {
+    "_doc": "The public repositories' addresses are written by the release build into config/knowledge-release.json ({\"repos\": {\"crissa\": \"https://github.com/<owner>/crissa\", \"krew\": \"...\"}}); an install may also name them in <state home>/knowledge/sources.json under release.repos. Nothing here names an owner.",
+    "repos": {}
+  },
+  "camera": {
+    "cameras": [
+      {
+        "match": "insta360|link 2|link2",
+        "vendor": "Insta360",
+        "model": "Insta360 Link 2",
+        "pages": [
+          "https://www.insta360.com/download/insta360-link2",
+          "https://www.insta360.com/product/insta360-link2"
+        ],
+        "notes": [
+          {
+            "title": "How this install drives the Link 2",
+            "text": "The Insta360 Link 2 is a UVC webcam with a motorised gimbal (pan and tilt) and a firmware face tracker. On Linux it appears as two video nodes: the first gives pictures, the second is a metadata node with no picture. The camera grabber (modules/presence, scripts/crissa-camera.py) is the one owner of the device: it serves /snapshot and /mjpeg, keeps a ring buffer, and moves the gimbal (PTZ) through the kernel's pan/tilt controls; its /v1/firmware route reads the firmware's own tracking mode without changing it. Pan and tilt are in firmware units of 1/3600 of a degree. The factory home is pan 0 (the camera looks straight ahead); the room's door is where Setup's Your room put it, and the door watch returns the gimbal there. The firmware face tracker (AI tracking / head framing) is turned off while the install drives the gimbal, so the two never fight over the motor. Only one program may own the camera at a time: a second camera stack on the same device fights it for the motor."
+          }
+        ],
+        "_pages_note": "onlinemanual.insta360.com is drawn by script and yields no text to a plain fetch (measured 2026-11-01: 158 chars), so it is not listed; a page under 200 readable characters is refused and noted."
+      }
+    ]
+  }
+}

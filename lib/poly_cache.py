@@ -172,7 +172,7 @@ _R0_CAP = 8192
 # _TRI (loop, frame, kind, version, rel, band, dials) -> a turn landing ("land") or its pasted picture ("paste"), every
 # frame-sized array cropped to the union of its non-zero pixels (the User 2026-10-18, the phone turn at under 4 fps:
 # "use our cached strategy"). The class only chooses the tile, so a frame held on the Composer is 19 entries.
-# HOUSE_MOUTH_TRI_CACHE=0 rolls it off; HOUSE_MOUTH_TRI_CACHE_MB bounds it (1024).
+# HOUSE_MOUTH_TRI_CACHE=0 rolls it off; its size follows the machine (tri_limit_bytes: a share of MemAvailable) unless HOUSE_MOUTH_TRI_CACHE_MB pins it.
 _TRI: "OrderedDict[tuple, dict]" = OrderedDict()
 _STATS.update({"tri_hit": 0, "tri_miss": 0})
 _BYTES: dict[int, int] = {id(s): 0 for s in (_MAPS, _SOLVE, _CHEEKS, _DIAMOND, _TRI)}
@@ -526,6 +526,22 @@ def mouth_cache_stats() -> dict:
                    if k.startswith(("solve_", "cheeks_", "pin_", "diamond_", "tri_"))}}
 
 
+def picture_sig(img, step: int = 16) -> str:
+    """WHICH PICTURE A LANDING WAS MEASURED ON (crissa-77, 2026-11-13): the nose and chin pins read her film pixels, so a landing
+    belongs to the picture, not to a frame number. On his Mobile bench a build for listen f129 ran on another frame's picture (her chin
+    read at f90's place), was kept under f129's key, on disk, across restarts, and the patches baked from it were wrong all morning.
+    A blake2b of every `step`-th pixel (720x1280 -> 45x80, ~11 KB, ~20 us): the same decoded frame gives the same signature in every
+    process; any other picture (another frame, a cut's blend) another. Kill HOUSE_MOUTH_MAPS_PICTURE_KEY=0 (an empty signature)."""
+    if img is None or os.environ.get("HOUSE_MOUTH_MAPS_PICTURE_KEY", "1").strip().lower() in ("0", "false", "no", "off"):
+        return ""
+    import hashlib
+    try:
+        a = np.ascontiguousarray(np.asarray(img)[::step, ::step])
+    except (TypeError, ValueError, IndexError):
+        return ""
+    return hashlib.blake2b(a.tobytes() + repr((a.shape, a.dtype.str)).encode(), digest_size=8).hexdigest()
+
+
 def nose_key(dst: dict | None) -> tuple[float, float]:
     """The EMA'd dest nose to half a pixel: a wrap reproduces the same EMA
     sequence (the EMA resets on a jump), so the same frame keys the same."""
@@ -552,8 +568,68 @@ def tri_cache_on() -> bool:
     return os.environ.get("HOUSE_MOUTH_TRI_CACHE", "1").strip().lower() not in ("0", "false", "no", "off")
 
 
+# THE TRIANGLE CACHE IS SIZED FROM THE MACHINE, NOT FROM A LITERAL (crissa-df 2026-11-07, the User's no-hard-coded-limits rule; 1c's diagnosis of the
+# slow Crissa Mobile paint): 1024 MB held 749 landings of 1.36 MB, and the 45L turned take needs 361 frames x ~11 tiles, so every tuner pass or reload over new
+# tiles re-built at ~165 ms a mouth (6/s) instead of reading at 0.2 ms (48/s). The cap is a SHARE of MemAvailable (HOUSE_MOUTH_TRI_CACHE_SHARE, 0.10), held
+# between a floor (_MIN_MB 512) and a ceiling (_MAX_MB 8192); MemAvailable is re-read every 30 s so the cap follows the machine and shrinks under memory
+# pressure (the eviction loop in tri_cached does the rest). HOUSE_MOUTH_TRI_CACHE_MB, when set, is still an exact override (the old behaviour); with no
+# readable /proc/meminfo (a Mac) the old 1024 MB stands. HOUSE_MOUTH_TRI_CACHE_SIZING=1 turns the machine sizing ON (default OFF until the scratch-bench before/after is proven); OFF = the old 1024 MB.
+_MEM = {"at": 0.0, "avail": 0}
+
+
+def mem_available_bytes(now: float | None = None, reader=None) -> int:
+    """MemAvailable from /proc/meminfo in bytes, cached 30 s; 0 when unreadable."""
+    import time as _t
+    t = _t.monotonic() if now is None else now
+    if _MEM["at"] and t - _MEM["at"] < 30.0 and reader is None:
+        return _MEM["avail"]
+    try:
+        text = reader() if reader is not None else open("/proc/meminfo", encoding="ascii").read()
+        kb = next(int(ln.split()[1]) for ln in text.splitlines() if ln.startswith("MemAvailable:"))
+        val = kb * 1024
+    except (OSError, StopIteration, ValueError, IndexError):
+        val = 0
+    if reader is None:
+        _MEM["at"], _MEM["avail"] = t, val
+    return val
+
+
 def tri_limit_bytes() -> int:
-    return _env_int("HOUSE_MOUTH_TRI_CACHE_MB", 1024) * 1_000_000
+    if os.environ.get("HOUSE_MOUTH_TRI_CACHE_MB", "").strip():
+        return _env_int("HOUSE_MOUTH_TRI_CACHE_MB", 1024) * 1_000_000          # an exact override
+    if os.environ.get("HOUSE_MOUTH_TRI_CACHE_SIZING", "0").strip().lower() not in ("1", "true", "yes", "on"):
+        return 1024 * 1_000_000          # DEFAULT OFF (1c 2026-11-07: unproven; every conductor that restarts would take ~6.7 GB): the old 1024 MB, byte for byte
+    avail = mem_available_bytes()
+    if avail <= 0:
+        return 1024 * 1_000_000
+    try:
+        share = float(os.environ.get("HOUSE_MOUTH_TRI_CACHE_SHARE", "0.10"))
+    except ValueError:
+        share = 0.10
+    lo = _env_int("HOUSE_MOUTH_TRI_CACHE_MIN_MB", 512) * 1_000_000
+    hi = max(lo, _env_int("HOUSE_MOUTH_TRI_CACHE_MAX_MB", 8192) * 1_000_000)
+    return int(min(hi, max(lo, avail * share)))
+
+
+def fast_nz_on() -> bool:
+    """THE FULL-FRAME NONZERO SCANS, FASTER (1c + the User 2026-11-09, cold AND warm; wall-clock sampler: `(v != 0).any(axis=-1)` over every frame-size array was ~8 % of a cold paint on every
+    station): the same boolean question answered by cv2.compare + cv2.reduce over the rows and columns (the box only needs which rows and which columns hold a nonzero, never the
+    per-pixel mask). The box is IDENTICAL. Default ON in cut 4 (frames bit-identical, 32 of 32; 1c 2026-11-09); kill HOUSE_FAST_NZ=0."""
+    return os.environ.get("HOUSE_FAST_NZ", "1").strip().lower() not in ("0", "off", "false", "no")
+
+
+def nz_rows_cols(v: np.ndarray):
+    """(rows, cols): boolean vectors, True where row / column of the (H, W[, C]) array holds a nonzero in any channel; None when the dtype is not one the fast path answers exactly."""
+    import cv2
+    if v.dtype not in (np.uint8, np.float32) or v.ndim not in (2, 3):
+        return None
+    H, W = v.shape[:2]
+    if v.dtype == np.float32 and not np.isfinite(float(v.sum(dtype=np.float64))):
+        return None                    # a NaN / inf: cv2.compare answers NaN != 0 as False, numpy as True - the numpy scan decides
+    m = cv2.compare(np.ascontiguousarray(v).reshape(H, -1), 0, cv2.CMP_NE)
+    rows = cv2.reduce(m, 1, cv2.REDUCE_MAX).ravel() != 0
+    cols = cv2.reduce(m, 0, cv2.REDUCE_MAX).ravel().reshape(W, -1).max(axis=1) != 0
+    return rows, cols
 
 
 def _crop_frame_arrays(d: dict, hw) -> dict:
@@ -562,12 +638,21 @@ def _crop_frame_arrays(d: dict, hw) -> dict:
     big = [k for k, v in d.items() if isinstance(v, np.ndarray) and v.shape[:2] == tuple(hw)]
     if not big:
         return {"_box": None, **d}
-    nz = np.zeros(tuple(hw), dtype=bool)
-    for k in big:
-        v = d[k]
-        nz |= (v != 0).any(axis=-1) if v.ndim == 3 else (v != 0)
-    ys, xs = np.nonzero(nz)
-    box = (0, 0, 0, 0) if not len(ys) else (int(ys.min()), int(ys.max()) + 1, int(xs.min()), int(xs.max()) + 1)
+    box = None
+    if fast_nz_on():
+        rc = [nz_rows_cols(d[k]) for k in big]
+        if all(x is not None for x in rc):
+            rows = np.logical_or.reduce([x[0] for x in rc])
+            cols = np.logical_or.reduce([x[1] for x in rc])
+            ys, xs = np.flatnonzero(rows), np.flatnonzero(cols)
+            box = (0, 0, 0, 0) if not len(ys) else (int(ys[0]), int(ys[-1]) + 1, int(xs[0]), int(xs[-1]) + 1)
+    if box is None:
+        nz = np.zeros(tuple(hw), dtype=bool)
+        for k in big:
+            v = d[k]
+            nz |= (v != 0).any(axis=-1) if v.ndim == 3 else (v != 0)
+        ys, xs = np.nonzero(nz)
+        box = (0, 0, 0, 0) if not len(ys) else (int(ys.min()), int(ys.max()) + 1, int(xs.min()), int(xs.max()) + 1)
     out = {k: v for k, v in d.items() if k not in big}
     for k in big:
         out[k] = (d[k][box[0]:box[1], box[2]:box[3]].copy(), d[k].dtype, d[k].shape)
@@ -862,17 +947,21 @@ def diamond_maps_cached(*, loop_id, frame_i: int, version, rel, dst: dict | None
     return maps
 
 
-def pin_shift_cached(loop_id, frame_i: int, version, rel, M, nudge, compute):
+def pin_shift_cached(loop_id, frame_i: int, version, rel, M, nudge, compute, pic: str = ""):
     """The pixel pin's answer for (frame × tile × landing): (dx, dy, ncc).
     The landing M (2×3, to 0.01 px) is in the key, so a different take-width
-    fit or EMA'd nose is a different question. `compute()` → (dx, dy, ncc)."""
+    fit or EMA'd nose is a different question. `compute()` → (dx, dy, ncc).
+    `pic` = picture_sig of the picture the match reads (crissa-75, 2026-11-13): the pin matches her nose in PIXELS, so its answer
+    belongs to the picture, not to a frame number. Without it a match made on another frame's picture (a seek or load mid-paint) was
+    kept under frame i and handed to every later build of frame i - which then wrote the wrong landing to the maps disk under the RIGHT
+    picture's signature (his Mobile bench 1.0.19, glance-2 f157 MBP: tile 32 px left, a pale square over her nose). '' = as before."""
     if not pin_cache_on() or pin_cache_limit() <= 0:
         return compute()
     try:
         m_t = m_key_of(M)
     except Exception:  # noqa: BLE001
         return compute()
-    key = (str(loop_id), int(frame_i), version, str(rel or ""), m_t, tuple(nudge or ()))
+    key = (str(loop_id), int(frame_i), version, str(rel or ""), m_t, tuple(nudge or ())) + ((("pic", str(pic)),) if pic else ())
     with _LOCK:
         hit = _PIN.get(key)
         if hit is not None:

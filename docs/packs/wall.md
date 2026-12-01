@@ -4,7 +4,8 @@ Created with Grok.
 
 ## Licences and credits
 
-- `LICENSE`: the MIT licence for the source code in this pack.
+- `LICENSE`: the Apache License 2.0, for the source code in this pack. Versions 1.0.0 to 1.0.7 were released under the MIT License.
+- `NOTICE`: says this software includes Crissa by Rocks Cry Out Labs, LLC. If you pass on this software or something built from it, keep that notice.
 - `MEDIA-LICENSE.md`: the films, images, audio, voices and characters are all rights reserved.
 - `CREDITS.md`: who and what made her, starting with Grok Imagine.
 - `THIRD-PARTY-NOTICES.md`: third-party code and the tools used to build the data.
@@ -60,6 +61,12 @@ her with). On Linux that is a systemd user unit (`crissa-launcher.service`, rest
 launchd agent (`com.crissa.launcher`, kept alive; not yet tested on a Mac). `--service status` shows it, the
 Control Panel's launcher tile shows its state and why it last restarted, and `python3 scripts/crissa.py
 --uninstall` removes it (your `~/.crissa` stays).
+
+**What she keeps a record of.** Every key pressed on the Control Panel, every face check, every change of
+Security and every page from another site that was turned away writes one dated line to
+`~/.crissa/logs/security.jsonl` (readable only by you; kept to about 2 MB plus one older file). A line names the
+key and what it touched, never what was said, a person or a picture. The Control Panel's Security log shows it,
+newest first. It stays with `~/.crissa` when you uninstall; deleting that folder removes it.
 
 ## Her voice
 
@@ -117,7 +124,7 @@ Use Homebrew's Python, not `/usr/bin/python3`. `ffmpeg` brings `ffplay`, which p
 is made; without it a line is played whole with the built-in `afplay`. Sound goes to the Mac's
 default output. The audio switch (`CRISSA_AUDIO_SHIM`) defaults on for macOS.
 
-Built from ref `716beb4d8a995f084b663af56d27ea08cb17c96e` by `scripts/crissa-export.py`. Authoring is off in the
+Built from ref `4c092984ccb341983d3204be5ecdf7d5de52e611` by `scripts/crissa-export.py`. Authoring is off in the
 player (`CRISSA_AUTHORING=0`); the audio shim switch (`CRISSA_AUDIO_SHIM`) is
 left unset, which is off. State (flags, prefs, locks, caches) lives in
 `~/.crissa`; `CRISSA_HOME` moves it.

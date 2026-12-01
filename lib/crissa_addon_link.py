@@ -92,8 +92,47 @@ def unit_active(unit: str, scope: str = "user", run=subprocess.run) -> str:
         return f"unknown ({type(e).__name__})"
 
 
+# WATCH ONLY WHAT RUNS HERE (the User 2026-11-09: the add-on line read "<id> live - watching Crissa and <id>'s 69 units" and
+# listed 44 "down": units of another system put to bed, units this topology masks or never installed (a per-profile
+# gateway on the host-gateway topology, engine templates, optional timers) - while the one gateway the add-on runs was up;
+# he asked whether to add the pack). A manifest tile's unit is watched only when it is RUNNING or ENABLED: a disabled,
+# static, masked or not-found unit is not expected up, and a static oneshot that failed once is not a down service. The
+# note counts the watched units. CRISSA_ADDON_WATCH_ALL=1 brings back every tile (the old behaviour).
+def unit_enabled(unit: str, scope: str = "user", run=subprocess.run) -> str:
+    try:
+        r = run(["systemctl"] + (["--user"] if scope != "system" else []) + ["is-enabled", unit],
+                capture_output=True, text=True, timeout=5)
+        return (r.stdout or "").strip() or "unknown"
+    except Exception as e:  # noqa: BLE001
+        return f"unknown ({type(e).__name__})"
+
+
+def unit_oneshot(unit: str, scope: str = "user", run=subprocess.run) -> bool:
+    """A oneshot service is inactive between its runs: that is not down."""
+    try:
+        r = run(["systemctl"] + (["--user"] if scope != "system" else []) + ["show", "-p", "Type", "--value", unit],
+                capture_output=True, text=True, timeout=5)
+        return (r.stdout or "").strip() == "oneshot"
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def watch_all_on(env=None) -> bool:
+    return str((os.environ if env is None else env).get("CRISSA_ADDON_WATCH_ALL", "0")).strip().lower() in ("1", "true", "on", "yes")
+
+
+def watched(unit: str, state: str, enabled: str) -> bool:
+    """Is this manifest unit one the add-on is expected to run on this install?"""
+    if watch_all_on():
+        return True
+    if state in ("active", "activating", "reloading"):
+        return True
+    return enabled in ("enabled", "enabled-runtime", "linked", "linked-runtime")
+
+
 def link(addon_id: str, home, manifests: list[dict], *, title: str = "", answer: Callable[[str], bool] = answers,
-         active: Callable[..., str] = unit_active, now: float | None = None) -> dict:
+         active: Callable[..., str] = unit_active, enabled: Callable[..., str] = unit_enabled,
+         oneshot: Callable[..., bool] = unit_oneshot, now: float | None = None) -> dict:
     """One add-on: installed? live? and, only while live, the state of each of its pieces."""
     now = time.time() if now is None else now
     man = next((m for m in manifests or [] if m.get("id") == addon_id), None)
@@ -105,14 +144,21 @@ def link(addon_id: str, home, manifests: list[dict], *, title: str = "", answer:
            "live": live, "checked": round(now, 1), "endpoint": live_url or (offers[0]["url"] if offers else ""),
            "manifest": (man or {}).get("file", ""), "offers": [o["id"] for o in offers], "pieces": [], "down": []}
     if live:
-        n = len([t for t in (man or {}).get("tiles") or [] if t.get("unit")])
-        out["note"] = (f"{addon_id} live {DASH} watching Crissa and {addon_id}'s "
-                       f"{n} unit{'s' if n != 1 else ''} and its API")
+        mine = []
         for t in (man or {}).get("tiles") or []:
             u = t.get("unit")
             if not u:
                 continue
-            st = active(u, t.get("scope") or "user")
+            sc = t.get("scope") or "user"
+            st = active(u, sc)
+            if watched(u, st, enabled(u, sc) if st not in ("active", "activating", "reloading") else ""):
+                if st == "inactive" and u.endswith(".service") and oneshot(u, sc):
+                    continue                                  # between its runs
+                mine.append((u, st))
+        n = len(mine)
+        out["note"] = (f"{addon_id} live {DASH} watching Crissa and {addon_id}'s "
+                       f"{n} unit{'s' if n != 1 else ''} and its API")
+        for u, st in mine:
             out["pieces"].append({"unit": u, "state": st})
             if st not in ("active", "activating", "reloading"):
                 out["down"].append(f"{u} is {st}")

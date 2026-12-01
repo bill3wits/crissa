@@ -1269,8 +1269,13 @@ def _host_play(site: Site, key: str, *, cue: bool = True) -> float:
 TURN_FILM_KEY = "lila-reg-turn"
 
 
+# RETIRED IN CUT 4 (the User 2026-11-09, after Lila's turn film looped on his Wall under Crissa Mobile for 18 minutes:
+# "this is relic clips from old init routine in house ... we dont even use it anymore"): the Register coach no longer
+# cues lila-reg-turn under the turn cue on a kit. The routine, its takes and the page's own vid-* films are unchanged;
+# the clip is still SHIPPED this cut (the walk lists it, config/init-sequence-pack.json) and leaves with the next one if
+# nothing needed it. CRISSA_TURN_FILM=1 brings it back for one cut. (Kit and house were on by default before.)
 def turn_film_on() -> bool:
-    if os.environ.get("CRISSA_TURN_FILM", "1").strip().lower() in ("0", "off", "false", "no"):
+    if os.environ.get("CRISSA_TURN_FILM", "0").strip().lower() not in ("1", "on", "true", "yes"):
         return False
     return not _house_tree()
 
@@ -1718,6 +1723,27 @@ def _hold_take() -> bool:
 
 
 from . import register_camera  # noqa: E402  (Init step 4: Register through presence's token, OFF by default)
+
+
+# HER WELCOME WAITS FOR THE GATE (the User 2026-11-12, 08:46 redo: "only the opener which likely should not play here"):
+# the say-welcome thread starts before Register's auth gate so its tool hold comes up early, but its spoken lines now
+# wait for the gate's answer and are never said when Register refuses. Kill CRISSA_REGISTER_OPENER_AFTER_GATE=0.
+OPENER_GATE_WAIT_S = 20.0
+
+
+def opener_after_gate_on(env: dict | None = None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_REGISTER_OPENER_AFTER_GATE", "1")).strip().lower() not in ("0", "off", "false", "no")
+
+
+def _opener_waits_gate(gate: dict | None) -> bool:
+    """True = say the opener. Off: always (as before). On: only once the gate has passed (a gate that never answers in
+    OPENER_GATE_WAIT_S says nothing)."""
+    if not opener_after_gate_on() or not isinstance(gate, dict):
+        return True
+    if not gate["ev"].wait(OPENER_GATE_WAIT_S):
+        return False
+    return bool(gate.get("ok"))
 
 
 def _deny_register(text: str) -> None:
@@ -2427,6 +2453,18 @@ def _film(fid: str, wait: bool = True, about: str = "") -> bool:
     if kept:
         print(f"  film {fid}: her last word {kept:.2f} s ago", flush=True)
     return True
+
+
+# NO INTRO AFTER THE FIRST RUN (the User 2026-11-12, 09:25 and 09:35: "She needs no intro aftert the initial run. She just
+# sits and waits" ... "Normal section scripts: the same voice and face scripts init uses, just without the intro"): a
+# Register that is not first boot (Add/Edit IDs, a section again) never says her opener / welcome (LINE_OPENING,
+# LINE_WELCOME); the section's own script (the counts, the turns, the face photos, the thanks) is said as init has it.
+# First boot is untouched. Kill CRISSA_IDS_QUIET_SCRIPT=0 (her welcome on every loop-hosted Register, as before).
+def no_intro_after_first_run(first_boot: bool, env: dict | None = None) -> bool:
+    e = os.environ if env is None else env
+    if str(e.get("CRISSA_IDS_QUIET_SCRIPT", "1")).strip().lower() in ("0", "off", "false", "no"):
+        return False
+    return not bool(first_boot)
 
 
 def count_film(i: int, away: bool, words: str) -> str:
@@ -3252,6 +3290,11 @@ def run_voice_register(
                 )
         except Exception:
             pass
+        if loop_host and not _opener_waits_gate(gate):
+            return                                   # Register refused: her welcome is never said (2026-11-12)
+        if no_intro_after_first_run(first_boot):
+            print("  no intro after the first run: her welcome is not said", flush=True)
+            return
         if loop_host:
             # the opener, live on the loop, while the other thread does the
             # desk look and the camera (the User's lines, 2026-09-09)
@@ -3272,6 +3315,7 @@ def run_voice_register(
     release_ear_for_enroll()
     have_bins: list[str] = []
     talk: threading.Thread | None = None
+    gate: dict[str, Any] = {"ev": threading.Event(), "ok": False}
     # Opener starts at Look here so synth overlaps the desk AUTH look.
     # Tool-hold closes the ear and allows announcer; it does not take the camera.
     talk = threading.Thread(target=_acquire_and_open, name="say-welcome")
@@ -3282,6 +3326,8 @@ def run_voice_register(
             auth = _user_mode_gate(site, person_id)
         else:
             auth = _auth_desk_like_secure(site, person_id)
+        gate.update(ok=bool(auth.get("ok")))
+        gate["ev"].set()
         if not auth.get("ok"):
             try:
                 cues.request_audio_stop()

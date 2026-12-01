@@ -147,7 +147,7 @@ NO_TEMPERATURE_HOSTS = ("api.anthropic.com",)
 #      ONCE more without what it named (a 400 that names max_completion_tokens as the replacement moves the cap there),
 #      and that endpoint + model is remembered for this process, so the next question is sent right the first time.
 REASONING_MODEL = re.compile(r"^(o\d+([-_.].*)?|gpt-5([-_.].*)?)$", re.I)
-SAMPLING_PARAMS = ("temperature", "max_tokens", "max_completion_tokens", "top_p")
+SAMPLING_PARAMS = ("temperature", "max_tokens", "max_completion_tokens", "top_p", "chat_template_kwargs")
 _REFUSED: dict[tuple[str, str], set] = {}     # (chat url, model) -> the body keys that endpoint refused
 # THE TEST'S BUDGET (2026-10-10): a thinking model spends tokens thinking before its answer, so 48 tokens was a test it
 # could never pass. The test asks with TEST_MAX_TOKENS; a reply that is all thinking (an open <think>, or only
@@ -163,6 +163,59 @@ LEGACY_PROMPTS = (DEFAULT_PROMPT, DEFAULT_PROMPT.replace("Crissa", "Z" + "oey"))
 PERSONA_FILE = Path(__file__).resolve().parent.parent / "avatars" / "crissa" / "persona.md"
 FIELDS = ("url", "key", "model", "preset", "system_prompt", "session_header", "no_prompt", "key_ref", "prompt_from")
 MAX_TOOL_ROUNDS = 2            # a question, then (when she called a tool) its results once: never a loop
+# TOOL MARKUP IS NEVER HER VOICE (2026-11-09, the User: "Please read from Genesis." -> round 2 still offered tools and the model wrote its next
+# call as TEXT, a Qwen <tool_call><function=web_read><parameter=url> block; speakable stripped the tags and the bridge got "tool call function web
+# read parameter url ..."; she never read). The LAST round asks with no tools and a short note to read from the results; any reply that still
+# carries tool markup is never passed to speech and is asked once more without tools. Kill: CRISSA_AGENT_TOOL_MARKUP_GUARD=0.
+TOOL_MARKUP = re.compile(r"<\s*tool_call\b|<\s*function\s*=|<\s*parameter\s*=|<\s*/\s*tool_call\s*>|\btool call function\b", re.I)
+_MARKUP_STARTS = ("<tool_call", "<function=", "<parameter=", "</tool_call")
+FINAL_NOTE = ("Now answer in plain words from the tool results above. Do not call any tool and do not write any tool markup. If the text "
+              "came back, read it aloud from its start; if it did not, say so in one short sentence.")
+
+
+def markup_guard_on() -> bool:
+    return str(os.environ.get("CRISSA_AGENT_TOOL_MARKUP_GUARD", "1")).strip().lower() not in ("0", "false", "no", "off")
+
+
+def markup_at(text: str) -> int:
+    """Index where tool-call markup starts in `text`, or -1."""
+    m = TOOL_MARKUP.search(text or "")
+    return m.start() if m else -1
+
+
+class _PieceGate:
+    """Forwards a stream's pieces to on_piece, but never the start of tool markup: text from the first markup tag on is held back for good, and
+    a trailing '<' that could still turn into a markup tag waits for the next piece. flush() sends what was only waiting."""
+
+    def __init__(self, on_piece):
+        self.on_piece, self.acc, self.sent, self.dead = on_piece, "", 0, False
+
+    def __call__(self, piece):
+        if self.on_piece is None or self.dead:
+            self.acc += piece or ""
+            return
+        self.acc += piece or ""
+        i = markup_at(self.acc)
+        if i >= 0:
+            self.dead = True
+            self._send(self.acc[:i])
+            return
+        cut = len(self.acc)
+        lt = self.acc.rfind("<")
+        if lt >= self.sent and any(t.startswith(self.acc[lt:].lower().replace(" ", "")) for t in _MARKUP_STARTS):
+            cut = lt
+        self._send(self.acc[:cut])
+
+    def _send(self, upto: str):
+        if len(upto) > self.sent:
+            self.on_piece(upto[self.sent:])
+            self.sent = len(upto)
+
+    def flush(self):
+        if not self.dead and self.on_piece is not None:
+            self._send(self.acc)
+
+
 MAX_REPLY_CHARS = 0            # 0 = no cut; a limit, when set, lives in the talk settings (reply.max_chars)
 OFFER_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
@@ -242,13 +295,22 @@ def redacted_ref(ref) -> dict | None:
     return {"env": ref["env"]} if ref.get("env") else {"file": ref.get("file"), "name": ref.get("name")}
 
 
-def stock_persona(path_: Path | None = None) -> str:
-    """The shipped persona (avatars/crissa/persona.md), read each call; the one-line starter when it is missing."""
+def stock_persona(path_: Path | None = None, worded: bool = True) -> str:
+    """The shipped persona (avatars/crissa/persona.md), read each call; the one-line starter when it is missing. `worded`: in the
+    worn agent's name and pronouns (crissa_home.agent_text; the file is written once, as Crissa, and is identical with no worn
+    agent). own_prompt() compares against the unworded text (worded=False): what was stored is the file's own words."""
     try:
         t = (path_ or PERSONA_FILE).read_text(encoding="utf-8").strip()
     except (OSError, UnicodeDecodeError):
         t = ""
-    return t or DEFAULT_PROMPT
+    t = t or DEFAULT_PROMPT
+    if not worded:
+        return t
+    try:
+        import crissa_home
+        return crissa_home.agent_text(t)
+    except Exception:  # noqa: BLE001  a persona that cannot be worded is the stock one
+        return t
 
 
 def _norm(t) -> str:
@@ -258,7 +320,7 @@ def _norm(t) -> str:
 def own_prompt(cfg: dict) -> str:
     """The user's own persona text, or "" when what is stored is empty, the stock persona or the old starter."""
     t = str(cfg.get("system_prompt") or "")
-    if not t.strip() or _norm(t) in {_norm(stock_persona())} | {_norm(x) for x in LEGACY_PROMPTS}:
+    if not t.strip() or _norm(t) in {_norm(stock_persona(worded=False)), _norm(stock_persona())} | {_norm(x) for x in LEGACY_PROMPTS}:
         return ""
     return t
 
@@ -320,6 +382,37 @@ def offers(home: Path | None = None, env: dict | None = None) -> list[dict]:
             row["error"] = why
         out.append(row)
     return out
+
+
+def probe_offers(offs: list[dict], timeout: float = 1.0, env: dict | None = None) -> list[dict]:
+    """Ask each valid offer's endpoint (GET <url>/models with its key), in parallel, ~1 s each (the User 2026-11-08, Setup
+    offered krew's agent while its gateway might be down or its file left behind). An offer that never answers
+    comes back with `alive: False` and `down: <plain reason>`: Connect shows it greyed, never as a pick. Any HTTP answer
+    (even a refusal) means something is listening. Offers already bad (ok False) pass through. Kill CRISSA_CONNECT_PROBE=0."""
+    if os.environ.get("CRISSA_CONNECT_PROBE", "1").strip().lower() in ("0", "off", "false", "no"):
+        return list(offs)
+    import concurrent.futures as cf
+    f = offers_dir()
+
+    def one(o: dict) -> dict:
+        if not o.get("ok") or not o.get("url"):
+            return o
+        headers = {"Accept": "application/json"}
+        try:
+            raw = json.loads((f / (str(o["id"]) + ".json")).read_text(encoding="utf-8"))
+            key = resolve_key(raw.get("key_ref"), env=env) if raw.get("key_ref") else ""
+        except (OSError, ValueError):
+            key = ""
+        if key:
+            headers["Authorization"] = "Bearer " + key
+        got, status, never = _get_models(str(o["url"]).rstrip("/") + "/models", headers, timeout)
+        if never:
+            who = "krew's gateway" if str(o.get("by") or "") == "krew" else str(o.get("name") or o["id"])
+            return dict(o, alive=False, down="%s is not answering" % who)
+        return dict(o, alive=True)
+
+    with cf.ThreadPoolExecutor(max_workers=max(1, min(8, len(offs)))) as ex:
+        return list(ex.map(one, offs))
 
 
 def adopt(offer_id: str, home: Path | None = None) -> dict:
@@ -450,6 +543,11 @@ def save(update: dict, home: Path | None = None, *, adopting: bool = False) -> d
         new["key_ref"] = dict(update["key_ref"])
     elif update.get("clear_key") or host_moved or key_in or ("key_ref" in update and not update["key_ref"]):
         new.pop("key_ref", None)        # a reference never follows a new host either
+    # (11-28, his Wall: "27b-Session-Id" stayed in agent.json on preset local, and the bridge then sent her brain no earlier
+    # turns) a session header belongs to an agent that keeps its own memory (a gateway): never stored for her own engine
+    # (preset local), and like the key it never follows a new host unless the update names one
+    if new.get("preset") == "local" or (host_moved and not str(update.get("session_header") or "").strip()):
+        new.pop("session_header", None)
     # A key this module does not own (the voice's `tts` block) is kept as stored; only the update's FIELDS are read.
     new = {k: v for k, v in new.items() if k not in FIELDS or v not in (None, "", False)}
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -690,11 +788,35 @@ def ask(text: str, cfg: dict, *, history: list | None = None, timeout: float | N
     tools = list(tools or []) if on_tool is not None else []
     url = chat_url(cfg)
     said = ""
+    guard = markup_guard_on()
+    reasked = False
     for round_ in range(MAX_TOOL_ROUNDS):
         calls: dict = {}
-        # the tools go with every ask (an endpoint may refuse a tool result whose tool it was not told of); a call in
-        # the last round still runs, and its result is not sent back (no loop)
-        got = _ask_once(url, cfg, msgs, max_tokens, tools, session_id, timeout, on_piece, on_event, calls)
+        last = round_ == MAX_TOOL_ROUNDS - 1
+        # the tools go with every ask (an endpoint may refuse a tool result whose tool it was not told of) EXCEPT the last
+        # round after tool results: that one asks for words, with no tools and a note (2026-11-09)
+        final_words = guard and last and any(m.get("role") == "tool" for m in msgs)
+        ask_msgs = msgs + [{"role": "user", "content": FINAL_NOTE}] if final_words else msgs
+        gate = _PieceGate(on_piece) if guard else None
+        got = _ask_once(url, cfg, ask_msgs, max_tokens, tools, session_id, timeout,
+                        gate if gate is not None else on_piece, on_event, calls, "none" if final_words else None)
+        if gate is not None:
+            gate.flush()
+        at = markup_at(got) if guard else -1
+        if at >= 0:
+            got = got[:at].strip()                  # the words before the markup stay; the markup itself is never returned
+            if not calls and not reasked:
+                reasked = True
+                said = (said + " " + got).strip() if said and got else (said or got)
+                g2 = _PieceGate(on_piece) if on_piece else None
+                again = _ask_once(url, cfg, msgs + ([{"role": "assistant", "content": got}] if got else [])
+                                  + [{"role": "user", "content": FINAL_NOTE}], max_tokens, tools, session_id, timeout,
+                                  g2, on_event, {}, "none")
+                if g2 is not None:
+                    g2.flush()
+                at2 = markup_at(again)
+                again = again[:at2].strip() if at2 >= 0 else again
+                return (said + " " + again).strip() if said and again else (said or again)
         said = (said + " " + got).strip() if said and got else (said or got)
         if not calls:
             return said
@@ -717,8 +839,8 @@ def ask(text: str, cfg: dict, *, history: list | None = None, timeout: float | N
     return said
 
 
-def _ask_once(url, cfg, msgs, max_tokens, tools, session_id, timeout, on_piece, on_event, calls) -> str:
-    body = request_body(cfg, msgs, max_tokens, tools)
+def _ask_once(url, cfg, msgs, max_tokens, tools, session_id, timeout, on_piece, on_event, calls, tool_choice=None) -> str:
+    body = request_body(cfg, msgs, max_tokens, tools, tool_choice)
     try:
         return _send(url, body, cfg, session_id, timeout, on_piece, on_event, calls)
     except _Refused400 as exc:
@@ -728,7 +850,7 @@ def _ask_once(url, cfg, msgs, max_tokens, tools, session_id, timeout, on_piece, 
         _REFUSED.setdefault((url, str(cfg.get("model") or "")), set()).update(drop)
         if "max_completion_tokens" in exc.moves and body.get("max_tokens"):
             _REFUSED[(url, str(cfg.get("model") or ""))].add("max_tokens->max_completion_tokens")
-        retry = request_body(cfg, msgs, max_tokens, tools)
+        retry = request_body(cfg, msgs, max_tokens, tools, tool_choice)
         print("[agent] %s refused %s: asked once more without it" % (_host(url) or "the agent", ", ".join(sorted(drop))),
               flush=True)
         try:
@@ -743,7 +865,31 @@ def reasoning_model(model: str) -> bool:
     return bool(REASONING_MODEL.match(name))
 
 
-def request_body(cfg: dict, msgs: list, max_tokens: int | None = None, tools: list | None = None) -> dict:
+def local_endpoint(url: str) -> bool:
+    """True for an address on this machine or its private network: the engines the kit serves itself (SGLang/vLLM), not a public API."""
+    try:
+        h = (urllib.parse.urlsplit(str(url or "")).hostname or "").lower()
+    except ValueError:
+        return False
+    if h in ("localhost", "::1") or h.endswith(".local"):
+        return True
+    m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)\.(\d+)", h)
+    if not m:
+        return False
+    a, b = int(m.group(1)), int(m.group(2))
+    return a in (10, 127) or (a == 192 and b == 168) or (a == 172 and 16 <= b <= 31)
+
+
+def thinking_on() -> bool:
+    """The dial that turns a local engine's reasoning back on (CRISSA_AGENT_THINKING=1; CRISSA_ name in the house)."""
+    for k in ("CRISSA_AGENT_THINKING", "CRISSA_AGENT_THINKING"):
+        if str(os.environ.get(k, "")).strip().lower() in ("1", "true", "yes", "on"):
+            return True
+    return False
+
+
+def request_body(cfg: dict, msgs: list, max_tokens: int | None = None, tools: list | None = None,
+                 tool_choice: str | None = None) -> dict:
     """The chat body for this endpoint and model: no temperature for Claude and the reasoning families, the cap in the
     parameter the model takes, and nothing this endpoint already refused (see REASONING MODELS above)."""
     model = str(cfg.get("model") or "")
@@ -762,8 +908,19 @@ def request_body(cfg: dict, msgs: list, max_tokens: int | None = None, tools: li
             body["max_tokens"] = int(max_tokens)
     if model:
         body["model"] = model
+    # A LOCAL ENGINE ANSWERS A SPOKEN TURN WITHOUT REASONING FIRST (2026-11-09, measured on ops :8000, "capital of Japan, one sentence": 126 tokens
+    # and 0.48 s thinking, 8 tokens and 0.06 s with enable_thinking false; ear_bridge's own turn and pipeline.py already send it - "required for
+    # ops ... short spoken answers" - this path missed it). Local addresses only; a refusal is remembered and asked again without it.
+    if (local_endpoint(str(cfg.get("url") or "")) and not thinking_on() and "chat_template_kwargs" not in refused
+            and not model.lower().startswith("claude-")):
+        kw = {"enable_thinking": False}
+        if tools:
+            kw["force_nonempty_content"] = True            # the Nemotron README's agent setting: a tool turn never ends in empty content
+        body["chat_template_kwargs"] = kw
     if tools and "tools" not in refused:
         body["tools"] = list(tools)
+        if tool_choice and "tool_choice" not in refused:
+            body["tool_choice"] = tool_choice           # the last round: words, no more calls (tools stay named so a tool result is accepted)
     return body
 
 

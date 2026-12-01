@@ -51,7 +51,10 @@ def _ear_fn(name):
     return ns[name]
 
 
-def test_he_goes_on_speaking():
+def test_he_goes_on_speaking(monkeypatch):
+    # 11-27: with words needed (the default), the busy flags alone no longer skip the ack (his Wall, 03:59:18);
+    # the flags-alone rule of round 28 is the kill EAR_BRIDGE_ACK_NEEDS_WORDS=0 (tests/ear/bridge/test_wake_ack_needs_words)
+    monkeypatch.setenv("EAR_BRIDGE_ACK_NEEDS_WORDS", "0")
     asked = _ear_fn("asked_after_wake")
     t = {"now": 0.0}
     clock = lambda: t["now"]  # noqa: E731
@@ -60,6 +63,19 @@ def test_he_goes_on_speaking():
         t["now"] += s
     calls = iter([False, False, True])
     assert asked(1.2, hearing=lambda: next(calls), sleep=sleep, clock=clock) is True
+    monkeypatch.delenv("EAR_BRIDGE_ACK_NEEDS_WORDS")
+    t["now"] = 0.0
+    said = {"n": 0}
+    calls = iter([False, False, True] + [True] * 100)
+
+    def words():
+        return said["n"]
+
+    def hear():
+        if t["now"] > 1.5:
+            said["n"] = 1          # his words reach her
+        return next(calls)
+    assert asked(1.2, hearing=hear, sleep=sleep, clock=clock, words=words) is True
     t["now"] = 0.0
     assert asked(1.2, hearing=lambda: False, sleep=sleep, clock=clock) is False, "a bare name: the ack is said"
     assert asked(0.0, hearing=lambda: True) is False, "the kill"
@@ -67,7 +83,7 @@ def test_he_goes_on_speaking():
 
 def test_both_ack_paths_ask_first():
     body = EAR[EAR.index("def bare_wake_ack"):EAR.index("# ---- round 14 (2026-10-12)")]
-    assert body.count("asked_after_wake(ack_wait_s())") == 2
+    assert body.count("asked_after_wake(ack_wait_s(), out=_aw)") == 2
     assert "_post_json(CONDUCTOR_GREET_CANCEL" in body
     assert body.index("if not addressed and (meta.get(\"has_ask\") or asked_after_wake") < body.index("speak_blocking(")   # round 29: .101's has_ask
 

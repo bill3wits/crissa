@@ -4,6 +4,7 @@ Every piece that reaches another reads its port here, so a launcher that moves t
 offset, to run beside another install on the same machine) moves all of them at once:
 
     player   the player (scripts/house-conductor.py): the Wall page, /frame.mjpg, /v1/*
+    flashhead  the GPU tier's drawing service (scripts/flashhead-service.py, the crissa-flashhead package), 8392 (K1 2026-11-25)
     asr      speech to text on the CPU (modules/voice/scripts/crissa-asr.py, the /stt contract)
     stt      the microphone's turns (modules/voice/scripts/crissa-stt.py, /v1/turns)
     align    the word aligner (scripts/crissa-align.py, started by lib/crissa_aligner on first use)
@@ -30,6 +31,12 @@ offset, to run beside another install on the same machine) moves all of them at 
     face_shell  the house-state provider the feed's /v1/house reads (scripts/face-shell-server.py: presence, the ear,
              chat, sitters, weather), 8088 - the house's own number (the User 2026-10-10, .101: it never shipped, so
              the Wall's headline, people, door and roll all read "house upstream down")
+    stills   her still renderer in NORMAL mode (scripts/crissa-stills-serve.py, unit crissa-stills.service): a resident
+             ComfyUI of its own on this port, never the house render Comfy's 8188 (scripts/house-mode reads a Comfy on
+             8188 in normal mode as a LEAK and kills it) and never the render module's 8184. 8181: the first number
+             below `browser` that nothing on the house or in the repo names (grep 2026-11-05; the User: "put that up
+             as her normal mode renderer. With a service in this mode that keeps her and the 2.1 running"). House-only
+             (its model is research-licensed, config/house-only-assets.json); a pack never starts it
     browser  her own browser window's debugging port (lib/crissa_window: Crissa's own Brave / Chromium / Chrome
              instance, its profile under the state home - never the person's browser; the User 2026-10-11), 8183.
              Nothing of Crissa's binds it: the browser does, on loopback, when Crissa opens her window
@@ -52,7 +59,8 @@ import os
 import socket
 
 DEFAULTS = {"player": 8100, "asr": 8096, "stt": 8190, "align": 8195, "tts": 8189, "oracle": 8197, "turbo": 8186, "multilingual": 8185, "audio8": 8187, "pocket": 8188, "presence": 8219, "camera": 8192, "enroll": 8196, "panel": 8097, "feed": 8099, "bridge": 8194, "comfy": 8184, "demo": 8124, "chip": 8218, "face_shell": 8088, "browser": 8183,
-            "phone": 8226, "knowledge": 8227}
+            "phone": 8226, "knowledge": 8227, "stills": 8181,
+            "flashhead": 8392}     # 11-25 (K4): her drawn head's service, the house's own number (offset as every port)
 
 # the variables each piece read before this table existed; still honoured
 LEGACY = {"player": "HOUSE_CONDUCTOR_PORT", "align": "CRISSA_ALIGN_PORT", "tts": "CRISSA_TTS_PORT",

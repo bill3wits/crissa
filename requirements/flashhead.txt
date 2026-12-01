@@ -1,0 +1,2 @@
+# The drawn head builds its own env from config/flashhead-locks (scripts/flashhead-env-setup.py,
+# called by Init through lib/crissa_flashhead_install.py); nothing to pip install here.

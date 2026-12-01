@@ -119,7 +119,7 @@ def panel():
     return _load("crissa_panel_r2", ROOT / "scripts" / "crissa-panel-server.py")
 
 
-def test_g_the_count_is_of_the_tiles_shown_each_named(panel):
+def test_g_the_count_is_of_the_tiles_shown_each_named(panel, monkeypatch):
     data = {"services": [{"unit": "crissa-stt", "label": "STT - the microphone's turns", "health": "bad"},
                          {"unit": "crissa-asr", "label": "ASR - speech to text", "health": "ok"},
                          {"unit": "lane:wall", "label": "Wall", "health": "warn"},
@@ -128,8 +128,12 @@ def test_g_the_count_is_of_the_tiles_shown_each_named(panel):
             "voices": {"tiles": [{"id": "multilingual", "label": "Chatterbox Multilingual V3", "state": "bad",
                                   "unit": "proc:multilingual", "blank": "needs an NVIDIA GPU"},
                                  {"id": "pocket", "label": "Pocket", "state": "ok", "unit": "proc:pocket"}]}}
+    monkeypatch.setenv("CRISSA_PANEL_ATTENTION", "0")      # the old count, behind its kill (2026-11-09)
     fl = panel.fleet_of(data)
     assert fl["down"] == 1 and fl["down_names"] == ["STT"] and fl["warn_names"] == ["Wall"] and fl["total"] == 4
+    monkeypatch.delenv("CRISSA_PANEL_ATTENTION")         # the attention lamp: an amber lane is not a hand asked for
+    fl = panel.fleet_of(data)
+    assert fl["down"] == 1 and fl["down_names"] == ["STT"] and fl["attention"]["word"] == "1 needs a hand"
     page = (ROOT / "display" / "crissa-panel.html").read_text(encoding="utf-8")
     assert "fl.down_names" in page and '"down: "+(dn||down)' in page
 
@@ -342,7 +346,7 @@ def test_l_install_follows_the_choice(pack, tmp_path, monkeypatch):
 
 def test_l_inits_last_step_offers_it(pack, monkeypatch):
     v = zi.done_view({})
-    assert v["login"]["on"] is False and v["login"]["label"] == "Start Crissa when I log in" and v["login"]["why"]
+    assert v["login"]["on"] is False and v["login"]["label"] in ("Start Crissa when this computer turns on", "Start Crissa when I log in") and v["login"]["why"]
     seen = []
     monkeypatch.setattr(S, "set_login", lambda on, **k: seen.append(on) or {"ok": True, "note": "ok"})
     assert zi.apply("login", {"on": True})["ok"] and seen == [True]

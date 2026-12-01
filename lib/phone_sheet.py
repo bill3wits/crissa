@@ -16,15 +16,17 @@ import os
 WIRE19 = ("rest", "MBP", "FV", "TH", "TDN", "L", "R", "KG", "S/Z", "SH/CH", "EE", "EH", "ER", "AH", "OH", "WOO",
           "Y", "H", "rest-open")
 try:
-    from mouth_viseme import CLASSES, CLASS_FALLBACK
+    from mouth_viseme import CLASSES, CLASS_FALLBACK, V2_NEW_CLASSES
 except ImportError:                     # the phone app's own repo: the wire's class order, rest = 0
     CLASSES = WIRE19
     CLASS_FALLBACK = {"Ah": "AH", "Aa": "AH"}
+    V2_NEW_CLASSES = ("Ah", "Aa")
 
 
 def pack_has_v2(have) -> bool:
-    """Does a pack paint his round 41 classes (its manifest's `classes` names Ah and Aa)? None/[] = an old pack."""
-    return bool(have) and all(c in have for c in CLASS_FALLBACK)
+    """Does a pack paint his round 41 classes (its manifest's `classes` names Ah and Aa)? None/[] = an old pack.
+    (By the two new classes, not CLASS_FALLBACK's keys: the class fold of 2026-11-05 added R -> ER to the fallbacks.)"""
+    return bool(have) and all(c in have for c in V2_NEW_CLASSES)
 
 
 def classes_env(have) -> dict[str, str]:

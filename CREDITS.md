@@ -77,6 +77,11 @@ some made her data, and some we used or tried along the way while we made her. T
   no pack carries it; when your machine lacks it, Crissa installs it at start from your system's packages or the
   upstream build (round 40), never shipping it:
   https://github.com/espeak-ng/espeak-ng
+- LivePortrait, by the Kuaishou Visual Generation and Interaction Center (Jianzhu Guo, Dingyun Zhang, Xiaoqiang Liu,
+  Zhizhou Zhong, Yuan Zhang, Pengfei Wan, Di Zhang and contributors; MIT), which we tried in the house on 2026-11-02 as a
+  way to move her own filmed lips instead of landing a cut tile. It is not part of Crissa and no pack carries it; its
+  InsightFace parts were never used (the face points came from MediaPipe):
+  https://github.com/KwaiVGI/LivePortrait · https://huggingface.co/KwaiVGI/LivePortrait
 - "Comma Gets a Cure", by Douglas N. Honorof, Jill McCullough and Barbara Somerville, a passage we used to test
   speech: https://www.dialectsarchive.com/comma-gets-a-cure
 
@@ -88,6 +93,18 @@ some made her data, and some we used or tried along the way while we made her. T
 - face3d, by Yao Feng, where that math began: https://github.com/YadiraF/face3d
 - AuraFace, by fal, and dlib, by Davis King, which we tested for recognising faces:
   https://huggingface.co/fal/AuraFace-v1 · https://github.com/davisking/dlib
+
+**Her drawn head**
+
+- SoulX-FlashHead, by Soul AI Lab (code and the Pro model, Apache-2.0), which draws her whole face from her voice on
+  an NVIDIA card: https://github.com/Soul-AILab/SoulX-FlashHead · https://huggingface.co/Soul-AILab/SoulX-FlashHead-1_3B
+  (paper: arXiv 2602.07449). It is built on Wan 2.1 by the Wan team at Alibaba, whose picture decoder it uses
+  (Apache-2.0).
+- wav2vec 2.0, by Facebook AI (Meta), whose `wav2vec2-base-960h` model reads her voice for it (Apache-2.0):
+  https://huggingface.co/facebook/wav2vec2-base-960h
+- TAEHV, by Ollin Boer Bohan, the small picture decoder she falls back to under load (MIT):
+  https://github.com/madebyollin/taehv
+- PyTorch, torchao and Triton, which run it on the card and make it fast enough to draw her live.
 
 **Her voice**
 

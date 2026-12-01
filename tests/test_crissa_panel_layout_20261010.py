@@ -125,13 +125,14 @@ def test_the_8097_journal_never_overlaps_or_crowds_the_tiles(browser, tmp_path):
 
 def test_the_8099_tape_never_overlaps_or_crowds_the_tiles(browser, tmp_path):
     acc, br, stub = browser
-    _check(acc, br, stub, tmp_path, "/panel", ".tape", ".unit, .lane, .occupancy, .master-lamp", "#svcJ",
+    # the flat layout (?drill=0): with the drill-down on, the tape is a drawer over the tiles on purpose (2026-11-09)
+    _check(acc, br, stub, tmp_path, "/panel?drill=0", ".tape", ".unit, .lane, .occupancy, .master-lamp", "#svcJ",
            # the page stacks at max-width 88rem, a media query's rem being the browser's 16 px (not the page's own)
            lambda w, rem: w - 32 if w <= 88 * 16 else max(22 * rem, min(48 * rem, 0.30 * w)))
 
 
 @pytest.mark.parametrize("url,key,folded", [("/", "#bLogFold", ".work.log-folded"),
-                                            ("/panel", "#bTapeFold", ".deck.tape-folded")])
+                                            ("/panel?drill=0", "#bTapeFold", ".deck.tape-folded")])
 def test_the_fold_is_each_viewers_own_and_survives_a_reload(browser, tmp_path, url, key, folded):
     acc, br, stub = browser
     pg = acc._Page(br, str(tmp_path / "prof"), "http://127.0.0.1:%d%s" % (stub.port, url), str(tmp_path / "b.log"))

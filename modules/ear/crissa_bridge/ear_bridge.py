@@ -28,6 +28,8 @@ from . import own_voice
 from . import id_gate                         # round 17: the Security setting (On / ID-only / Off)
 from . import callouts, connect, thinking
 from . import cancels, heard_roll, over_line   # round 15: the cancel record, the heard roll, said over her line
+from . import think_gate                       # 11-25: <home>/run/brain-busy.json while her brain thinks (dark)
+from . import consider                         # step 3 (2026-11-12): her short think before she answers, REPORT-ONLY
 from . import barge as asr_barge               # round 17: the first word over her line cuts her (crissa_ear/barge.py)
 from .home import HOME, EAR, pack_script
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -50,6 +52,8 @@ from .hear_gate import classify_hear, is_scratch, is_user_pid, media_turn, wake_
 from .hear_gate import apply_join_speaker, join_least_trust_on   # round 46: a joined ask keeps its least-trusted voice
 from .user_mode import (
     GUEST_SYSTEM,
+    guest_system,
+    prompt_clean_on,
     authed_owner,
     evaluate_turn,
     is_user_auth_only,
@@ -62,9 +66,15 @@ from .wake import barge_match, stop_only, user_near_wake, wake_match
 from .wake import _NAME as _HER_NAME
 from . import speculate                       # round 17: her turn before his is final, her mouth after (speculate.py)
 from . import her_words                       # round 18: her reply on the Wall's log as it streams (her_words.py)
+from . import pace                            # way 2 A (11-28, dark): her brain written in bursts kept ahead of her voice
 from . import display_call                    # round 26: her display tool on a spoken turn (display_call.py)
+from . import tool_work                       # 2026-11-29: heads down while a tool round runs (HOUSE_TOOL_WORK_DOWN, dark)
+from . import work_warning                    # 2026-11-29: he speaks while she works: the scripted warning (dark)
+from . import todo_carry                      # 2026-11-27: his whole ask after a tool, and the next turn (dark)
 from . import own_tools                       # cut 15: her own tools and recent days (own_tools.py)
+from . import tool_markup                     # cut 6: tool-call markup is never spoken (tool_markup.py)
 from . import prespeak                        # round 26: the rest of a reply starts while her clause plays
+from . import prepare_hold                    # 2026-11-24: her first clause prepared while his turn may go on (dark)
 
 # THE SESSION IS ITS SPEAKER'S (the User 2026-10-10, .101: with the 180 s session any speech in the room kept it open and
 # was taken as her conversation - test 10's no-wake sentences became `session_utt` minutes after the last wake). A
@@ -123,7 +133,7 @@ def hear_session_open() -> bool:
 
 from .settings import port as _port_num, url as _port_url
 
-_STT = _port_url("stt")
+_STT = (os.environ.get("RAIL_STT_URL") or "").rstrip("/") or _port_url("stt")   # the given ear wins (2026-11-25)
 _PRESENCE_BASE = _port_url("presence")
 _PLAYER = os.environ.get("CRISSA_PLAYER", _port_url("player")).rstrip("/")
 STT_TURNS = os.environ.get("EAR_BRIDGE_TURNS", _STT + "/v1/turns?n=30&via=ear,stt")
@@ -214,6 +224,74 @@ CONDUCTOR_GREET_CANCEL = os.environ.get("EAR_BRIDGE_CONDUCTOR_GREET_CANCEL", _PL
 CLOSE_CONNECT_ONLY = os.environ.get("EAR_BRIDGE_CLOSE_CONNECT_ONLY", "1").strip().lower() not in ("0", "off", "false", "no")
 CLOSE_CONNECT_MIN_S = float(os.environ.get("EAR_BRIDGE_CLOSE_CONNECT_MIN_S", "2.0") or 0)
 CONDUCTOR_FT_DESK = os.environ.get("EAR_BRIDGE_CONDUCTOR_FT_DESK", _PLAYER + "/v1/ft-desk")
+# HEADS DOWN WHILE SHE WORKS A TOOL (2026-11-29, tool_work.py): the player's /v1/tool-work, told DOWN once a tool call has
+# started and her lead-in is said, UP when the answer comes, the turn ends or he speaks. Dark: HOUSE_TOOL_WORK_DOWN=1.
+CONDUCTOR_TOOL_WORK = os.environ.get("EAR_BRIDGE_CONDUCTOR_TOOL_WORK", _PLAYER + "/v1/tool-work")
+tool_work.configure(lambda: tool_work.Turn(post=lambda b: _post_json(CONDUCTOR_TOOL_WORK, b, timeout=2.0),
+                                           hearing=lambda: ear_still_hearing(), log=lambda ev: _log(ev),
+                                           air=lambda: _mouth_air_at(),   # W1: the player's /v1/mouth air_at
+                                           heard=lambda why: stall_end(why, by="tool work"),
+                                           blocked=lambda: work_warning.STATE.listening()))   # no DOWN while she warns
+# A STALL IN FLIGHT ENDS WHEN HE SPEAKS (2026-11-29, build 23's wait bridge; integrator for foreman ff). house-speak asks the
+# player for a short stall clip at a piece boundary (HOUSE_SPEAK_STALL_POST -> POST /v1/stall {need_s, line}); the player
+# has no fresh signal that the owner is speaking, so the bridge ends it wherever it learns he speaks: the heads-down turn's
+# hearing poll (the point that already sends her UP for the tool move), the ear's first word (/v1/barge phase cut, whether
+# or not it may cut her line) and a heard turn whose words reach her. One POST {"op": "end", "why": "he speaks"} on a short
+# timeout, off the caller's thread, at most one per STALL_END_DEBOUNCE_S (one utterance), errors swallowed and logged.
+# Dark: EAR_BRIDGE_STALL_END=1 (default 0 = today: nothing posted). The player's URL: EAR_BRIDGE_CONDUCTOR_STALL.
+CONDUCTOR_STALL = os.environ.get("EAR_BRIDGE_CONDUCTOR_STALL", _PLAYER + "/v1/stall")
+STALL_END_TIMEOUT_S = float(os.environ.get("EAR_BRIDGE_STALL_END_TIMEOUT_S", "0.5") or 0.5)
+STALL_END_DEBOUNCE_S = float(os.environ.get("EAR_BRIDGE_STALL_END_DEBOUNCE_S", "1.0") or 0.0)
+STALL_END_SPAWN = True
+_STALL_END_LAST = {"at": 0.0}
+
+
+def stall_end_on() -> bool:
+    return os.environ.get("EAR_BRIDGE_STALL_END", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def stall_end(why: str = "he speaks", *, by: str = "", spawn: bool | None = None) -> bool:
+    """He speaks: a stall in flight on the player ends (back on her plate within its 0.5 s fade). True when a POST was
+    sent (or started); False off, or inside the debounce. Never raises: a missing player is logged, nothing more."""
+    if not stall_end_on():
+        return False
+    now = time.time()
+    if now - float(_STALL_END_LAST.get("at") or 0.0) < STALL_END_DEBOUNCE_S:
+        return False
+    _STALL_END_LAST["at"] = now
+    body = {"op": "end", "why": str(why or "he speaks"), "by": "bridge: %s" % (by or "?")}
+
+    def _go() -> None:
+        try:
+            r = _post_json(CONDUCTOR_STALL, body, timeout=STALL_END_TIMEOUT_S) or {}
+            ev = {"event": "stall_end", "why": body["why"], "by": body["by"], "playing": r.get("playing"),
+                  "last": r.get("last"), "said": r.get("why")}
+        except Exception as e:  # noqa: BLE001 - no player, a 404 (its switch off), a timeout: no fault of the ear
+            ev = {"event": "stall_end", "why": body["why"], "by": body["by"], "error": type(e).__name__}
+        _log(ev)
+
+    if STALL_END_SPAWN if spawn is None else spawn:
+        threading.Thread(target=_go, name="stall-end", daemon=True).start()
+    else:
+        _go()
+    return True
+# W1 (2026-11-29): which line speak_blocking is saying - her answer (LINE), a callout, or the scripted warning - for the
+# heads-down turn (only her answer brings her up at its air) and the warning (only her answer ends her work).
+_LINE_KIND = threading.local()
+
+
+def _line_kind() -> str:
+    return getattr(_LINE_KIND, "kind", None) or tool_work.LINE
+
+
+def _gateway_tool_event() -> None:
+    """A gateway's tool event frame (its agent runs the tool; W3): the turn's first tool round. Its stream marks no
+    round's end (progress frames come all through a tool), so only the first event of a turn opens a round here."""
+    t = tool_work.TURN
+    if t is not None and t.rounds == 0:
+        t.tool("tool event")
+    if work_warning.STATE.rounds == 0:
+        work_warning.STATE.tool("tool event")
 _CALL_VIEW: dict = {"close_at": 0.0, "moved": False}
 
 
@@ -285,7 +363,63 @@ CONDUCTOR_COMMS = os.environ.get("EAR_BRIDGE_CONDUCTOR_COMMS", _PLAYER + "/v1/co
 CONDUCTOR_HOME = os.environ.get("EAR_BRIDGE_CONDUCTOR_HOME", _PLAYER + "/v1/home")
 DISPLAY_TOOL_URL = os.environ.get("EAR_BRIDGE_DISPLAY_TOOL", _PLAYER + "/v1/display-tool")   # round 26
 OWN_TOOL_GUARD = os.environ.get("EAR_BRIDGE_OWN_TOOL_GUARD", "1").strip().lower() not in ("0", "false", "no", "off")
+# C (2026-11-25): a speculative turn whose tool calls only READ keeps its line before the tool (the draft's clause, held at
+# her mouth's gate) and its calls wait for his turn to be final, instead of the whole turn being stopped and asked again.
+# A call that writes (remember, add_document) keeps today's rule. Dark: EAR_BRIDGE_SPEC_TOOL_KEEP=1.
+SPEC_TOOL_KEEP = os.environ.get("EAR_BRIDGE_SPEC_TOOL_KEEP", "0").strip().lower() in ("1", "true", "yes", "on")
+READ_ONLY_TOOLS = ("display", "recall", "read_source", "web_read", "web_search", "web_read_deep")   # the last two: A4 11-27, offered only with their endpoints
+# THE MODEL'S REASONING IS NOT THE WALL'S THINKING PULSE (2026-11-10, live on 1.0.12: every reading turn came back empty): EAR_BRIDGE_THINKING is the
+# pulse switch (settings.py "thinking", ON in the kit) - cut 6 first read it as the model's reasoning dial, so enable_thinking went True on his box, the ops
+# model reasoned 4 s and returned '' (finish length). The model's dial has its own name; the default is False, as it was before cut 6.
+AGENT_THINKING = os.environ.get("EAR_BRIDGE_AGENT_THINKING", "0").strip().lower() in ("1", "true", "yes", "on")
 OWN_TOOL_ROUNDS = int(os.environ.get("EAR_BRIDGE_OWN_TOOL_ROUNDS", "3") or 0)   # cut 15: asks after a round of her own tools
+# HER IN-BETWEEN WORDS (A4 round 2, 2026-11-27, crissa-05 builder): with =1, words she writes in a LATER round of her
+# own tools that ends in another tool call are not spoken (her first clause is always kept). Dark: unset / 0 = today.
+MIDTEXT_WHOLE = os.environ.get("EAR_BRIDGE_MIDTEXT_WHOLE", "0").strip().lower() in ("1", "true", "yes", "on")
+MIDTEXT_HOLD_CHARS = int(os.environ.get("EAR_BRIDGE_MIDTEXT_HOLD_CHARS", "0") or 0)   # 0 = held to the ask's end
+
+
+def whole_sentences(text: str) -> str:
+    """Only the complete sentences of `text` (what follows its last sentence end goes); '' when none is complete."""
+    t = (text or "").strip()
+    ends = [m.end() for m in re.finditer(r"[.!?][\"')\]\u201d\u2019]*(?=\s|$)", t)]
+    return t[: ends[-1]].strip() if ends else ""
+
+
+def speakable(text: str) -> bool:
+    """A line with a letter or a digit in it (". ." is never handed to her voice)."""
+    return bool(re.search(r"[^\W_]", text or ""))
+
+
+TOOL_MIDTEXT_DROP = os.environ.get("EAR_BRIDGE_TOOL_MIDTEXT_DROP", "0").strip().lower() in ("1", "true", "yes", "on")
+# A SHOWN READING'S HEAD IS ONLY WHAT SHE SAYS (build 24, crissa-77, gate B of kit 1.0.23 pass 3, 2026-11-28 22:26:28):
+# beside the display call her brain wrote '[Spoke while working] "Sure, pulling up Genesis one now."\n</think>' (a thought
+# that leaked past its reasoning parser, under a label of its own). It became the head of the reading, the finished reply
+# no longer began with the lead-in already on the air, ttfs.rest_after_clause gave "" (rest_empty) and none of the 3,884
+# shown characters was read. With this on: a round's words up to its last </think> and a leading [label] are never
+# spoken, and a shown reading whose head is not the clause already said goes as an after-tool reply (said whole after
+# that clause), so it can never be matched away. Dark: EAR_BRIDGE_SHOWN_READ_HEAD_CLEAN=1.
+SHOWN_READ_HEAD_CLEAN = os.environ.get("EAR_BRIDGE_SHOWN_READ_HEAD_CLEAN", "0").strip().lower() in ("1", "true", "yes", "on")
+# (77 11-29) EAR_BRIDGE_PACE_AFTER_OWN_TOOL (default 1; acts only with EAR_BRIDGE_PACE=1 AND EAR_BRIDGE_PACE_TOOLS=1):
+# the answer after her own tools (web_read, recall), which keeps the tools offered, is paced like the answer after a
+# display. 0 = the ask after her own tools is never paced (as 1c37f193a).
+PACE_AFTER_OWN_TOOL = os.environ.get("EAR_BRIDGE_PACE_AFTER_OWN_TOOL", "1").strip().lower() not in ("0", "false", "no", "off")
+_LEAK_LABEL = re.compile(r"^\s*\[[^\]\n]{1,40}\]\s*")
+
+
+def leaked_thought_out(text: str) -> str:
+    """A round's words with a leaked thought taken out: everything up to the last </think>, then one leading [label]."""
+    s = str(text or "")
+    if "</think>" in s:
+        s = s.rsplit("</think>", 1)[1]
+    s = _LEAK_LABEL.sub("", s, count=1)
+    return s.strip()
+
+
+def _starts_with_clause(text: str, clause: str) -> bool:
+    want = [c for c in str(clause or "").casefold() if c.isalnum()]
+    have = [c for c in str(text or "").casefold() if c.isalnum()]
+    return bool(want) and have[:len(want)] == want
 # Desk FT lean-in. Vocative-from-work cues wake, not these.
 USER_TALK_KEY = "laptop-closeup-eyes-down"
 USER_TALK_ENTER = "laptop-closeup-enter"
@@ -326,6 +460,13 @@ def _gateway(profile: str) -> dict:
 
 
 def _overlay_for(http_profile: str, addressed: str | None) -> str:
+    if addressed and prompt_clean_on():
+        name = addressed.strip().capitalize()
+        return (                                   # 2026-11-29: no board or card to send it with (EAR_BRIDGE_PROMPT_CLEAN)
+            f" User addressed {name} by name. You are Crissa, not {name}. "
+            "Do not impersonate them or speak as them. "
+            f"Say in one sentence that you heard it was for {name}."
+        )
     if addressed:
         name = addressed.strip().capitalize()
         who = addressed.strip().lower()
@@ -387,6 +528,26 @@ def _wake_meta(wm: dict, t: dict, session_id: str) -> dict:
 # How often ear-bridge re-polls STT turns. Not random — fixed interval.
 # Lower = faster log/dispatch after a turn lands (CPU/HTTP cost rises slightly).
 POLL = float(os.environ.get("EAR_BRIDGE_POLL", "0.2"))
+# 2026-11-25 (dd's ranked list, item 5; share TRACK-A-first-sound-chain-20261125-09.md): the poll is also when his turn is
+# seen landing and when her turn is found final, so each costs up to one POLL. EAR_BRIDGE_POLL_FAST (seconds, dark: 0 =
+# today) polls that fast ONLY while it matters: the ear in an utterance or decoding, a turn being gathered, or a
+# speculative turn of hers waiting for his to be final. Otherwise POLL as before.
+POLL_FAST = float(os.environ.get("EAR_BRIDGE_POLL_FAST", "0") or 0)
+_STAMPS: dict = {}                     # 11-25: schedule_dispatch's timings, read by the next dispatch event
+
+
+def next_poll_s(status: dict | None, gathering: bool, fast: float | None = None, base: float | None = None) -> float:
+    """The sleep before the next poll: `fast` while his turn is in play (see POLL_FAST), else `base`."""
+    fast = POLL_FAST if fast is None else float(fast)
+    base = POLL if base is None else float(base)
+    if fast <= 0 or fast >= base:
+        return base
+    st = status if isinstance(status, dict) else {}
+    try:
+        spec = speculate.in_flight()
+    except Exception:  # noqa: BLE001
+        spec = False
+    return fast if (gathering or st.get("in_utterance") or st.get("decoding") or spec) else base
 # Ear is VAD-endpointed (frame 0.3s + hangover). Turns land as whole utterances.
 # Gather stitches residual ask chunks; bare "Zoe." does NOT wait 6s for a
 # follow-on (the User 2026-08-12: that BARE_WAKE_SEC hold was deleted).
@@ -649,6 +810,50 @@ SYSTEM = (
     "or someone else is in the doorway."
 )
 
+# HER INSTRUCTIONS WITHOUT THE HOUSE (EAR_BRIDGE_PROMPT_CLEAN=1, 2026-11-29, builder B2 for foreman ff; the owner: "remove
+# the house leftovers from her instructions"). SYSTEM above names a board tool, cards, an orchestrator, team_display, the
+# wall and Cosy, none of which she has, and its CALLOUT RULE ("Long material: one-line callout + put body on the wall")
+# sent "Tell me a story" to the screen 8 times of 10 in the offline replays. On: the same rules in product words, and one
+# paragraph that says only what is true of her. Off = SYSTEM byte for byte.
+SYSTEM_LANGUAGE = ("Every word you say is spoken aloud, in clear American English only. Never use Chinese or any other "
+                   "language unless the User explicitly asks for it. ")
+SYSTEM_PRESENCE = "Presence: when asked who/how many, state named people first, then unknowns. "
+SYSTEM_SPOKEN = (
+    "Be conversational, with contractions, not a briefing; no markdown, no tool names, and never read out a raw tool "
+    "result. After a "
+    "tool, lead with the fact in a sentence or two. When he asks you to tell or explain something, say it aloud "
+    "yourself, however long it is; use the sheet only when he asks to see, show or read a text, or when a list or "
+    "steps are better read than heard. When he asks you to read a text aloud, %s; the reading is done from the sheet. ")
+# (2026-11-29, candidate B's pre-check 09:56:20: "Tell me a story ... lighthouse keeper" asked a third time got "I'm sorry,
+# but I can't tell that story." three times running; her two earlier stories sat in her history as "[read aloud: ...]"
+# beside the rule above that a text read aloud is FETCHED and never typed by her.) What she makes up is hers to say, every
+# time; only an existing text is fetched.
+SYSTEM_SPOKEN_OWN = (
+    "Be conversational, with contractions, not a briefing; no markdown, no tool names, and never read out a raw tool "
+    "result. After a tool, lead with the fact in a sentence or two. When he asks you to tell, make up or explain "
+    "something (a story, a poem, an answer), say it aloud yourself in your own words, however long it is and however "
+    "often he asks, the same thing again included: it needs no page and no tool. Use the sheet only when he asks to "
+    "see, show or read a text, or when a list or steps are better read than heard. When he asks you to read an existing "
+    "text aloud (scripture, a book, an article), %s; the reading is done from the sheet. ")
+READ_ROUTE_SHOW = "fetch it and show it with one web_read call with show=true (do not repeat the text yourself)"
+READ_ROUTE_DISPLAY = "fetch it with web_read and show it with display (what=document)"
+SYSTEM_FIRST = (
+    "FIRST SENTENCE: confirm you understood the ask in one short clause, then the answer. Your voice starts on that "
+    "sentence. Do not talk over him. If he keeps talking after that sentence, do not finish a guess that no longer "
+    "matches — the remainder must follow what he actually said. ")
+SYSTEM_AUTH = ("AUTH: a camera glance (door entry ID) does not drop User AUTH. Hold it until you cannot find him — not "
+               "because the frame is empty or someone else is in the doorway.")
+
+
+def system_text() -> str:
+    """Her turn's system rules: SYSTEM, or with EAR_BRIDGE_PROMPT_CLEAN=1 the same rules without the house."""
+    if not prompt_clean_on():
+        return SYSTEM
+    route = READ_ROUTE_SHOW if own_tools.web_read_show_on() else READ_ROUTE_DISPLAY
+    return (SYSTEM_LANGUAGE + SYSTEM_PRESENCE + (SYSTEM_SPOKEN_OWN % route)
+            + (TOOL_ONLY_THIS_TURN.strip() + " " if HISTORY_TOOL_MARK else "") + SYSTEM_FIRST + SYSTEM_AUTH)
+
+
 REVISE_SYSTEM = (
     "Free-air channel: every word is spoken aloud in clear American English only. "
     "You already said the first sentence aloud. Do not repeat it. "
@@ -659,6 +864,7 @@ REVISE_SYSTEM = (
 
 _speak_lock = threading.Lock()
 _speaking = False
+_SPOKE: dict = {"end": 0.0}                    # step 3 features (2026-11-12): when her last line ended
 _last_reply = ""
 # What she said and when, for own_voice rule 1 (2026-09-30: she answered her own replies for a minute).
 _SAY = own_voice.SayLog()
@@ -741,6 +947,125 @@ def _take_pending() -> tuple[str, dict] | None:
         nxt = _pending
         _pending = None
         return nxt
+
+
+# THE LOOK IS IN FLIGHT ONLY UNTIL IT LANDS (the User 2026-11-12: "swivel camera that BAU requires constant facefinder ID
+# mode during conversation"). The ear used to stamp every turn of an open conversation "a look is in flight"
+# (`_session_looking` is set at the open and cleared only at the drop), so on a swivel camera his live face - re-read
+# every ~2 s while the look held (face age 0-2 s on 11-12 04:51-04:54) - never decided a turn: user_mode read
+# fresh=False on all 57 turns of 04:51-05:01. Now the ear's own mark covers only the aim (LOOK_PENDING_GRACE_S after it
+# asked for the look) and only while presence has not yet said the look landed (face block f2f true, pending_look
+# false); after that presence's own reading stands. Kill: CRISSA_LOOK_PENDING_FOLLOWS_PRESENCE=0 (the whole-session mark).
+LOOK_PENDING_GRACE_S = float(os.environ.get("CRISSA_LOOK_PENDING_GRACE_S", "12") or 12)
+
+
+def _look_pending_follows_presence() -> bool:
+    return os.environ.get("CRISSA_LOOK_PENDING_FOLLOWS_PRESENCE", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def _look_pending(presence: dict | None = None, now: float | None = None) -> bool:
+    """Is the conversation's camera look still on its way (the ear's mark), for evaluate_turn's look_pending."""
+    if not globals().get("_session_looking"):
+        return False
+    if not _look_pending_follows_presence():
+        return True
+    p = presence if isinstance(presence, dict) else {}
+    buf = p.get("face") if isinstance(p.get("face"), dict) else {}
+    if (buf.get("f2f") or p.get("f2f")) and not (buf.get("pending_look") or p.get("pending_look")):
+        return False                              # presence: the look is on him and its scan is in
+    t = time.time() if now is None else float(now)
+    at = float(globals().get("_session_look_at") or 0.0)
+    return bool(at and (t - at) < LOOK_PENDING_GRACE_S)
+
+
+def _mark_look_pending(presence):
+    """The presence dict a turn reads, with the ear's in-flight mark added while _look_pending says so."""
+    if isinstance(presence, dict) and _look_pending(presence):
+        presence = dict(presence)
+        presence["pending_look"] = True
+    return presence
+
+
+# A HELD TURN IS SHOWN AND SAID ONCE, NEVER SILENT (the User 2026-11-12: 7 of his turns at 04:55-04:58 were held
+# await_voice - his face in the room, his voice under the bar - and dropped with no sign; "Did that fail to go
+# through?"). Every held turn is written to the Wall's log (heard_roll: "not sent - not sure that was you"), and the
+# first of a conversation is said once (HELD_SAY), so he knows to say it again. Kill EAR_BRIDGE_HELD_NOTICE=0.
+HELD_REASONS = ("await_voice",)
+HELD_SAY = os.environ.get("EAR_BRIDGE_HELD_SAY", "I'm not sure that was you. Say it again?")
+_held_said = {"on": False}
+
+
+def _held_notice_on() -> bool:
+    return os.environ.get("EAR_BRIDGE_HELD_NOTICE", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def _held_notice(user: str, pid, ev: dict, speak=None) -> str:
+    """Show a held turn on the Wall's log; say HELD_SAY once a conversation. Returns what was done ('' nothing)."""
+    if not _held_notice_on() or str((ev or {}).get("auth_reason") or "") not in HELD_REASONS:
+        return ""
+    try:
+        heard_roll.note(str(pid or "?"), user, "not sent - not sure that was you")
+    except Exception:  # noqa: BLE001
+        pass
+    if _held_said["on"] or not HELD_SAY.strip():
+        return "shown"
+    _held_said["on"] = True
+    _log({"event": "held_notice", "user": (user or "")[:120], "say": HELD_SAY})
+    try:
+        (speak or (lambda t: speak_blocking(t, post_cooldown=1.2)))(HELD_SAY)
+    except Exception as e:  # noqa: BLE001
+        _log({"event": "held_notice_error", "error": type(e).__name__})
+    return "said"
+
+
+# HIS WORDS OVER HER LAST WORDS OPEN HIS NEXT TURN (the User 2026-11-12: "This way I can speak at the tail end of her reply
+# naturally but still get it over to her"). Once her reply has all arrived and at most TAIL_S of it is left to say, words
+# over her line with no stop word and not her name (those cut at the ear, as before) are not put to the over-line ask
+# and never cut her: they are queued as his next turn, joined with what he says after, and that turn tells her model he
+# began it while she was finishing (TAIL_NOTE). Kill: EAR_BRIDGE_OVER_LINE_TAIL=0. EAR_BRIDGE_OVER_LINE_TAIL_S (3).
+TAIL_S = float(os.environ.get("EAR_BRIDGE_OVER_LINE_TAIL_S", "3") or 3)
+TAIL_NOTE = (" He began saying this while you were finishing your last sentence: it is his next turn, not an interruption."
+             " Answer it, and do not repeat what you had just said.")
+_REPLY = {"done_at": 0.0, "chars": 0}
+
+
+def _tail_on() -> bool:
+    return os.environ.get("EAR_BRIDGE_OVER_LINE_TAIL", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def _reply_begin() -> None:
+    _REPLY.update(done_at=0.0, chars=0)
+
+
+def _reply_done(chars: int) -> None:
+    _REPLY.update(done_at=time.time(), chars=int(chars or 0))
+
+
+def _in_her_tail(spoken_chars: int | None = None) -> bool:
+    """Her reply has all arrived and no more than TAIL_S of it is left to say."""
+    if not _tail_on() or not float(_REPLY.get("done_at") or 0.0) or not (_speaking or _speak_proc is not None):
+        return False
+    try:
+        if spoken_chars is None:
+            spoken_chars = int(cancels.position(_SAY.rows()).get("spoken_chars") or 0)
+        left = int(_REPLY.get("chars") or 0) - int(spoken_chars)
+    except Exception:  # noqa: BLE001 - unknown is the over-line ask, as before
+        return False
+    return left <= TAIL_S * cancels.CHARS_PER_S
+
+
+def _tail_queue(user: str, meta: dict) -> None:
+    """His words over her last words: his next turn, marked, never a cut."""
+    global _pending
+    who = str(meta.get("person_id") or (meta.get("stamp") or {}).get("person_id") or "?")
+    meta = dict(meta, began_over_her_tail=True, over_line_done=True)
+    heard_roll.note(who, user, "said over her last words: answered next")
+    _log({"event": "over_line_tail", "user": (user or "")[:100]})
+    with _dispatch_lock:
+        if _dispatch_busy:
+            _pending = coalesce_followup(_pending, user, meta, vocative=False)
+            return
+    schedule_dispatch(user, meta)
 
 
 def _get(url: str, timeout: float = 3.0) -> dict:
@@ -1258,7 +1583,53 @@ def gateway_error_line(who: str | None, refused: bool) -> str:
 _FINISH_RE = re.compile(rb'"finish_reason"\s*:\s*"(\w+)"')
 
 
-def _stream_chat_text(
+# A DUMP OF WHAT HER BRAIN IS SENT (EAR_BRIDGE_DEBUG_DUMP_DIR=<folder>, 2026-11-29, builder B2 for foreman ff; a DEBUG
+# seam for a gate run, OFF by default and never in the shipped defaults): every ask of _stream_chat_text writes one json
+# file - the request body as sent (messages, tools, sampling), the raw reply text, the tool calls collected, the reply
+# meta (finish_reason ...), the error if any, the times. The key is never written (it is not in the body).
+_DUMP_SEQ = {"n": 0}
+_DUMP_LOCK = threading.Lock()
+
+
+def _debug_dump_dir() -> str:
+    return str(os.environ.get("EAR_BRIDGE_DEBUG_DUMP_DIR", "") or "").strip()
+
+
+def _stream_chat_text(url: str, payload: dict, **kw) -> str:
+    d = _debug_dump_dir()
+    if not d:
+        return _stream_chat_text_raw(url, payload, **kw)
+    with _DUMP_LOCK:
+        _DUMP_SEQ["n"] += 1
+        n = _DUMP_SEQ["n"]
+    t0 = time.time()
+    rec: dict = {"seq": n, "t_sent": round(t0, 3), "url": url, "session_id": kw.get("session_id"),
+                 "request": json.loads(json.dumps(payload, default=str))}
+    try:
+        out = _stream_chat_text_raw(url, payload, **kw)
+        rec["reply"] = str(out)
+        return out
+    except BaseException as e:  # noqa: BLE001 - written, then raised as before
+        rec["error"] = "%s: %s" % (type(e).__name__, str(e)[:300])
+        raise
+    finally:
+        rec["ms"] = int((time.time() - t0) * 1000)
+        c = kw.get("calls")
+        try:
+            rec["tool_calls"] = [dict(x) for x in (c.done() if c is not None else [])]
+        except Exception:  # noqa: BLE001
+            rec["tool_calls"] = None
+        m = kw.get("meta")
+        rec["meta"] = {k: v for k, v in (m or {}).items() if isinstance(v, (str, int, float, bool, type(None)))}
+        try:
+            Path(d).mkdir(parents=True, exist_ok=True)
+            (Path(d) / ("%d-%04d.json" % (int(t0 * 1000), n))).write_text(json.dumps(rec, indent=1, default=str),
+                                                                          encoding="utf-8")
+        except OSError:
+            pass                                    # a dump never stops her answer
+
+
+def _stream_chat_text_raw(
     url: str,
     payload: dict,
     *,
@@ -1295,7 +1666,19 @@ def _stream_chat_text(
         headers[hdr] = session_id
     req = urllib.request.Request(url, data=data, headers=headers, method="POST")
     acc = ""
+    _st = {"sent": time.time(), "hdr": None, "first": False}          # 11-25 stamps: her reply's model call
+    if on_delta is not None:
+        _od = on_delta
+
+        def on_delta(*a, **k):                                         # noqa: F811 - the same callback, stamped once
+            if not _st["first"]:
+                _st["first"] = True
+                _log({"event": "model_stamps", "t_sent": round(_st["sent"], 3),
+                      "headers_ms": int(((_st["hdr"] or _st["sent"]) - _st["sent"]) * 1000),
+                      "first_delta_ms": int((time.time() - _st["sent"]) * 1000)})
+            return _od(*a, **k)
     with urllib.request.urlopen(req, timeout=timeout) as r:
+        _st["hdr"] = time.time()
         ct = (r.headers.get("Content-Type") or "").lower()
         if "event-stream" not in ct:
             raw = r.read().decode()
@@ -1311,6 +1694,10 @@ def _stream_chat_text(
                     meta["finish_reason"] = (obj.get("choices") or [{}])[0].get("finish_reason")
                 except Exception:  # noqa: BLE001
                     pass
+            if tool_markup.on():
+                acc, _marked = tool_markup.clip(acc)
+                if _marked and meta is not None:
+                    meta["tool_markup"] = True
             if on_delta and acc:
                 on_delta(acc)
             return acc
@@ -1320,7 +1707,7 @@ def _stream_chat_text(
             if stop is not None and stop():
                 if meta is not None:
                     meta["abandoned"] = True
-                return acc
+                return tool_markup.clip(acc)[0] if tool_markup.on() else acc
             chunk = r.read(256)
             if not chunk:
                 break
@@ -1349,63 +1736,233 @@ def _stream_chat_text(
                 if piece is None:
                     continue
                 if piece == "":
-                    return acc
+                    break
                 acc += piece
                 if on_delta:
-                    on_delta(acc)
+                    on_delta(tool_markup.speakable_prefix(acc) if tool_markup.on() else acc)
+    if tool_markup.on():
+        _held = tool_markup.speakable_prefix(acc) != acc     # the last on_delta left a trailing '<...' waiting
+        acc, _marked = tool_markup.clip(acc)
+        if _marked:
+            if meta is not None:
+                meta["tool_markup"] = True
+        elif _held and on_delta and acc:
+            on_delta(acc)                                   # it was not a tag: it is spoken now
     return acc
 
 
-def _display_round(payload: dict, said: str, calls, gw: dict, session_id, meta: dict, stop, on_delta) -> str:
+def _markup_reask(payload: dict, msgs: list, head: str, gw: dict, session_id, meta: dict, stop, on_delta) -> str:
+    """Her last ask came back with tool-call markup written as text (cut 6, tool_markup.py): ask ONCE more, no tool (tool_choice none), with
+    the note to answer in plain words from the results. Returns what she says (the words before the markup stay in `head`)."""
+    meta.pop("tool_markup", None)
+    again = dict(payload, messages=list(msgs) + ([{"role": "assistant", "content": head}] if head else [])
+                 + [{"role": "user", "content": tool_markup.FINAL_NOTE}], tool_choice="none")
+    _log({"event": "tool_markup_reask", "profile": gw["profile"], "words_before": len(head)})
+
+    def _m(acc2: str) -> None:
+        on_delta((head + " " + acc2).strip() if head else acc2)
+    try:
+        out = _stream_chat_text(gw["url"], again, key=gw["key"], timeout=_env_http_timeout("EAR_BRIDGE_CRISSA_TIMEOUT", 0.0),
+                                session_id=session_id, on_delta=_m, meta=meta, stop=stop, calls=None)
+    except Exception as e:  # noqa: BLE001
+        _log({"event": "tool_markup_reask_error", "profile": gw["profile"], "error": str(e)[:200]})
+        return ""
+    meta.pop("tool_markup", None)                              # asked once: never twice
+    return out
+
+
+def _display_round(payload: dict, said: str, calls, gw: dict, session_id, meta: dict, stop, on_delta, pace_ahead=None) -> str:
     """Round 26: run her display tool's calls at the conductor, then ask once more with the results for her short line
     about it (no tool in that answer is run: tool_choice none). Returns everything she said, both asks.
     Cut 15 (her own tools, own_tools.py): when a round ran one of her own tools (recall, web_read ...) the next ask
     keeps the tools, so she can look something up and then show it - at most OWN_TOOL_ROUNDS asks after the first;
     a round of display alone ends as before."""
     from . import own_tools
+    meta.pop("tool_markup", None)                  # cut 6: only THIS round's markup counts
     head = said.strip()
     msgs = payload["messages"]
     asked = next((str(m.get("content") or "") for m in reversed(payload.get("messages") or [])
-                  if isinstance(m, dict) and m.get("role") == "user"), "")
+                  if isinstance(m, dict) and m.get("role") == "user"
+                  and not (ASKED_HIS_WORDS and str(m.get("content") or "") in _BRIDGE_ASKS)), "")
     rounds, all_ran, more = 0, [], ""
     while True:
+        # W3 (2026-11-29, his words "let's run it for all tool calls"): a later round of the same answer sends her
+        # heads down again (round 1 is the call that already streamed in)
+        _names = [str(c.get("name") or "") for c in (getattr(calls, "calls", None) or {}).values()]
+        tool_work.round_start(rounds + 1, _names)
+        work_warning.STATE.round_start(rounds + 1)
         ran = display_call.run(calls, DISPLAY_TOOL_URL)
         rounds += 1
         all_ran += ran
         own_tools.note_ran(ran)
         for c in ran:
             if c.get("name") == "display":
-                board_pin(False)              # a new page or a clear: the keep was for what was up before
+                board_pin_new_page(str(c.get("args") or ""))   # a new page or a clear: the keep was for what was up before
+            elif c.get("shown_doc"):
+                board_pin_new_page(str(c.get("display_args") or ""))   # web_read show=true put a new page up
             _log({"event": "display_tool" if c.get("name") == "display" else "own_tool", "profile": gw["profile"],
                   "name": c.get("name"), "args": str(c.get("args") or "")[:160],
-                  "result": str(c.get("result") or "")[:160]})
-        msgs = display_call.follow_up(msgs, said if rounds == 1 else more, ran)
+                  "result": str(c.get("result") or "")[:160],
+                  **({"shown": str(c.get("display_result") or "")[:160],
+                      "shown_chars": len(str((c.get("shown_doc") or {}).get("text") or ""))} if c.get("shown_doc") else {})})
+        # HIS ASK TO READ WINS OVER THE SHOWN NOTE (2026-11-27, todo_carry.py; live 16:11 "read for me from Genesis one and
+        # put it on the screen" -> shown, never read: SHOWN_NOTE said "do not read it aloud" whatever he asked). Dark:
+        # EAR_BRIDGE_SHOWN_READ_ASKED=1.
+        _read = bool(todo_carry.shown_read_on() and display_call.shown(ran)
+                     and todo_carry.asked_to_read(asked, also=read_aloud_ask))
+        # web_read show=true (EAR_BRIDGE_WEB_READ_SHOW, 2026-11-29): her brain asked the kit to show AND read the text it
+        # fetched ("you do not repeat the text"): read from the sheet, as a page he asked to hear
+        _kit_shown = any(c.get("shown_doc") for c in ran)
+        _read = _read or _kit_shown
+        _read_done = bool((_read or todo_carry.after_on()) and todo_carry.already_read(head, ran))
+        if _read and _read_done:
+            _read = False                                 # she read it before the tool: today's note (never twice)
+            _log({"event": "shown_read_already", "profile": gw["profile"], "chars": len(head)})
+        if _read:
+            _log({"event": "shown_read_asked", "profile": gw["profile"], "asked": asked[:120]})
+        if _read and (todo_carry.read_from_shown_on() or _kit_shown) and not todo_carry.asks_for_a_part(asked):
+            # SHE READS THE SHOWN TEXT ITSELF (2026-11-28, his question "when she is reading something she doesn't log
+            # it. Does she need to in order to say it?"; his Wall 10:14: she wrote Genesis 1 into the display call, then
+            # wrote it AGAIN as her reply, so her brain wrote on the card for the whole reading). The page's own text is
+            # her reading: no further ask of her brain, the lead-in (head) first. Dark: EAR_BRIDGE_READ_FROM_SHOWN=1.
+            _title, _text = todo_carry.shown_text(ran)
+            _voice, _nums = todo_carry.text_for_voice(_text, _title)
+            if len(_voice) >= READ_SHORT_CHARS:
+                _log({"event": "read_from_shown", "profile": gw["profile"], "chars": len(_voice), "title": _title[:80],
+                      "lead_in": head[:80], "numbers_dropped": _nums, "round": rounds})
+                meta["read_from_shown"] = True
+                meta["finish_reason"] = "stop"
+                if SHOWN_READ_HEAD_CLEAN:
+                    head = leaked_thought_out(head)
+                    _fc = str(meta.get("first_clause_said") or "")
+                    if _fc and not _starts_with_clause(head, _fc):
+                        _log({"event": "shown_read_head_dropped", "profile": gw["profile"], "head": head[:80],
+                              "said": _fc[:80]})
+                        head = ""                         # her lead-in is already on the air: the reading follows it
+                        meta["read_after_clause"] = True
+                head = (head + "\n\n" + _voice) if head else _voice
+                on_delta(head)
+                return head
+            _log({"event": "read_from_shown_skipped", "profile": gw["profile"], "chars": len(_voice),
+                  "why": "short" if _voice else "no shown text"})
         again = (rounds <= OWN_TOOL_ROUNDS and any(own_tools.handles(c.get("name")) for c in ran))
+        # HIS WHOLE ASK AFTER ANY TOOL (2026-11-27, his words: "she really should rememebr a compound request immediately
+        # after her tool call"): the ask after the tool carries his ask again - every part not yet done, in this answer,
+        # never said as a list. Dark: EAR_BRIDGE_AFTER_TOOL_TODO=1. It rides on the SYSTEM message of this one ask, not
+        # in the tool result (live-brain trial: inside the result she began 7 of 10 Genesis answers by reciting a tool
+        # call as words - "tool, display, what, document, title ..."), and never piles up over rounds.
+        _todo = todo_carry.after_tool_note(asked, tools_left=again, read_done=_read_done) if todo_carry.after_on() else ""
+        if _todo:
+            _log({"event": "after_tool_todo", "profile": gw["profile"], "round": rounds, "tools_left": again})
+        if todo_carry.carry_on():
+            todo_carry.CARRY.note_ran(ran)              # for the next turn (EAR_BRIDGE_CARRY_TODO)
+        msgs = display_call.follow_up(msgs, said if rounds == 1 else more, ran,
+                                      shown_note=todo_carry.SHOWN_READ_NOTE if _read else None)
         second = dict(payload, messages=msgs)
+        if _todo and msgs and msgs[0].get("role") == "system":
+            second["messages"] = [dict(msgs[0], content=str(msgs[0].get("content") or "") + _todo)] + list(msgs[1:])
+        if _read:
+            _rb = reply_budget(reading=True)                      # the reading budget, never the shown cap
+            if _rb:
+                second["max_tokens"] = _rb
+            else:
+                second.pop("max_tokens", None)
         if again:
             second.pop("tool_choice", None)
             calls = display_call.Calls()
         else:
             second["tool_choice"] = "none"
             calls = None
-            cap = display_call.short_after(all_ran, asked)        # round 27: a page up is read, not heard
+            cap = None if _read else display_call.short_after(all_ran, asked)   # round 27: a page up is read, not heard
             if cap:
                 second["max_tokens"] = cap
         done_so_far = head
+        # HER IN-BETWEEN WORDS GO WHOLE OR NOT AT ALL (EAR_BRIDGE_MIDTEXT_WHOLE=1, 2026-11-29, his Wall 08:14: "what tools
+        # do you have?"). An ask that may call another tool streamed its words to the reader and the Wall's log as they
+        # came; when they turned out to be working notes (tool_midtext_dropped) the NEXT round's buffer no longer held
+        # them, and every reader of the stream, which keeps its place as a character offset, carried on mid-word in the
+        # new text: his log showed "...not my own tool list. rom my own docs. ." (08:18: the reader ENGAGED on 1,083
+        # characters she wrote before a display call and read the raw list aloud before they were dropped.) On: an ask
+        # that may still call a tool has its words held from the reader until the ask ends - the earliest point at which
+        # the bridge knows no call follows them; ended with no call they go whole, before a call they are dropped whole
+        # (TOOL_MIDTEXT_DROP) or kept as complete sentences. An ask with tool_choice none streams as today. With
+        # EAR_BRIDGE_MIDTEXT_HOLD_CHARS > 0 held words past that length stream after all, and a call after them keeps
+        # their complete sentences instead of dropping them from under the reader.
+        _hold = {"on": MIDTEXT_WHOLE and calls is not None, "out": False, "acc": ""}
 
         def _more(acc2: str) -> None:
+            if _hold["on"] and not _hold["out"]:
+                _hold["acc"] = acc2
+                if not MIDTEXT_HOLD_CHARS or len(acc2) < MIDTEXT_HOLD_CHARS or calls:
+                    return                                  # a note until it is long, or while a call is streaming
+                _hold["out"] = True
+            if _hold["on"]:
+                acc2 = whole_sentences(acc2)                # a call may still follow: only its complete sentences
+                if not acc2:
+                    return
             on_delta((done_so_far + " " + acc2).strip() if done_so_far else acc2)
+        _sc = _stream_chat_text
+        if pace_ahead is not None and (calls is None or PACE_AFTER_OWN_TOOL):
+            # WAY 2 A (EAR_BRIDGE_PACE, dark): the answer after her tool (no tool in it: tool_choice none), e.g. a page read.
+            # (77 11-29, the record gate of 1.0.23, read10 03:48:38: after her own web_reads `again` keeps the tools, so
+            # calls is a Calls() and this ask was never paced: 29.7 s of writing on the card under the first reading piece,
+            # which fell behind and went to tiles) with EAR_BRIDGE_PACE_TOOLS=1 that ask is paced too: a tool call that
+            # begins is never cut (pace.paced_stream) and the bursts after the paced point carry tool_choice none.
+            _pcfg = pace.settings(read_chunk=READ_CHUNK)
+            _road = "after_tool" if calls is None else "after_own_tool"
+            _ok, _why = pace.eligible(gw["url"], second, connect.session_header(), _pcfg)
+            if _ok:
+                _log({"event": "pace_on", "road": _road, "round": rounds, "ahead_chars": _pcfg["ahead_chars"]})
+
+                def _plog(d: dict, _r=_road) -> None:
+                    _log(dict(d, road=_r))
+
+                def _sc(url, pl, **kw):                                   # noqa: E306 - same call, paced
+                    return pace.paced_stream(_stream_chat_text, url, pl, ahead_fn=pace_ahead, log=_plog, cfg=_pcfg, **kw)
+            else:
+                _log({"event": "pace_skip", "road": _road, "round": rounds, "why": _why})
         try:
-            more = _stream_chat_text(gw["url"], second, key=gw["key"],
-                                     timeout=_env_http_timeout("EAR_BRIDGE_CRISSA_TIMEOUT", 0.0),
-                                     session_id=session_id, on_delta=_more, meta=meta, stop=stop, calls=calls)
+            more = _sc(gw["url"], second, key=gw["key"],
+                       timeout=_env_http_timeout("EAR_BRIDGE_CRISSA_TIMEOUT", 0.0),
+                       session_id=session_id, on_delta=_more, meta=meta, stop=stop, calls=calls)
         except Exception as e:  # noqa: BLE001 - the page is up or not; her line about it says which
-            _log({"event": "display_tool_followup_error", "profile": gw["profile"], "error": str(e)[:200]})
+            try:
+                body = e.read().decode("utf-8", "replace")[:300] if hasattr(e, "read") else ""     # cut 10: the model's own words for a 400
+            except Exception:  # noqa: BLE001
+                body = ""
+            _log({"event": "display_tool_followup_error", "profile": gw["profile"], "error": str(e)[:200], "body": body})
             more = ("It's up on the screen." if display_call.shown(all_ran)
                     else "I couldn't put that on the screen." if any(c.get("name") == "display" for c in all_ran)
                     else "I couldn't finish that.")
             _more(more)
             calls = None
+        if tool_markup.on() and meta.get("tool_markup") and not calls:
+            head = (head + " " + more).strip() if head else more
+            more = _markup_reask(payload, msgs, head, gw, session_id, meta, stop, on_delta)
+        _fc = str(meta.get("first_clause_said") or "")
+        if _hold["on"] and calls and _hold["out"] and more.strip():
+            # (EAR_BRIDGE_MIDTEXT_WHOLE) streamed already (past the hold): kept, as its complete sentences
+            _kept = whole_sentences(more)
+            _log({"event": "tool_midtext_kept", "profile": gw["profile"], "chars": len(_kept), "text": _kept[:80]})
+            more = _kept
+        elif calls and TOOL_MIDTEXT_DROP and more.strip() and not (_fc and _fc in more and _fc not in head):
+            # HER IN-BETWEEN WORDS (A4 round 2, 2026-11-27): a later round's words that end in yet another tool call
+            # ("The page is mostly navigation. Let me get the actual verse text.") are her working notes, not her
+            # answer: not spoken, unless her first clause (already on the air) came from them.
+            _log({"event": "tool_midtext_dropped", "profile": gw["profile"], "chars": len(more), "text": more[:80]})
+            more = ""
+        if SHOWN_READ_HEAD_CLEAN and more and ("</think>" in more or _LEAK_LABEL.match(more)):
+            _log({"event": "leaked_thought_dropped", "profile": gw["profile"], "round": rounds, "text": more[:120]})
+            more = leaked_thought_out(more)
+        if _hold["on"] and _hold["out"] and not calls and more.strip():
+            on_delta((done_so_far + " " + more).strip() if done_so_far else more)   # ended with no call: the rest, whole
+        elif _hold["on"] and not _hold["out"] and more.strip():
+            # (EAR_BRIDGE_MIDTEXT_WHOLE) held words kept: they go to the reader now, whole; before another call, only
+            # their complete sentences
+            if calls:
+                more = whole_sentences(more)
+            if more.strip():
+                on_delta((done_so_far + " " + more).strip() if done_so_far else more)
         head = (head + " " + more).strip() if head else more
         if not calls:
             return head
@@ -1436,6 +1993,8 @@ def session_board_fields() -> list[str]:
     for up to an hour (the User 2026-10-09). EAR_BRIDGE_CLEAR_NEWS=1 clears them again.
     """
     fields = ["notes", "notes_title", "doc", "doc_title", "art"]
+    if session_clear_on():
+        fields += ["title", "art_label", "url", "html"]      # 11-28: no title-only card left behind
     if os.environ.get("EAR_BRIDGE_CLEAR_NEWS", "0").strip().lower() in ("1", "true", "yes", "on"):
         fields += ["headline", "note"]
     return fields
@@ -1447,13 +2006,66 @@ def session_board_fields() -> list[str]:
 # the 30 s keeps it. 0 = clear at the pause, as before. Kill EAR_BRIDGE_BOARD_CLEAR_AFTER_S=0.
 BOARD_CLEAR_AFTER_S = float(os.environ.get("EAR_BRIDGE_BOARD_CLEAR_AFTER_S", "30") or 0)
 _board_gen = {"n": 0}
-_board_pin = {"on": False}            # he asked her to leave it up (display_call.KEEP_UP): no clear after the pause
+_board_pin = {"on": False, "fresh": False, "at": 0.0}   # he asked her to leave it up (display_call.KEEP_UP): no clear
+#                                                         after the pause; fresh/at: SESSION_CLEAR's one-conversation keep
+
+# HER DESK IS CLEAR WHEN THE CONVERSATION ENDS (the User 2026-11-28: "the displayed doc shou dbe cleared when the
+# conversation ends. If I request it stays up the it can be kept there but Crissa should keep the desktop cleared. It is
+# her display"). The pause's clear (above, 10-30) took down the doc, notes and art through /v1/screen but left the card's
+# TITLE: the player kept `card up (title)` for hours after every conversation (01:36 on 11-28: "Genesis 3" still up at
+# 05:40) and a pack's desk Wall paints a title-only card as its letter. With EAR_BRIDGE_SESSION_CLEAR=1:
+#   - the pause's clear takes the page down with the display tool's OWN clear (display what=clear: the whole card, the
+#     sheet window closed, the news kept), then her render home, as before;
+#   - "leave it up" keeps it through THIS conversation's end only: it clears at the end of the next conversation unless
+#     he asks again there (one keep = one more conversation), and a keep heard within KEEP_CARRY_S before a new page
+#     ("put it up and leave it up") is for that page, not dropped by it;
+#   - a page left up by a run before this bridge started (her bridge restarted under a card) is cleared through the same
+#     path BOARD_CLEAR_AFTER_S after the start, unless a conversation opens first (a keep does not survive a restart).
+# The 30 s after the pause stays (his 10-30 rule, EAR_BRIDGE_BOARD_CLEAR_AFTER_S). Unset / 0 = today.
+SESSION_CLEAR = os.environ.get("EAR_BRIDGE_SESSION_CLEAR", "0").strip().lower() in ("1", "true", "yes", "on")
+KEEP_CARRY_S = 45.0
+
+
+def session_clear_on() -> bool:
+    return os.environ.get("EAR_BRIDGE_SESSION_CLEAR", "1" if SESSION_CLEAR else "0").strip().lower() in (
+        "1", "true", "yes", "on")
 
 
 def board_pin(on: bool) -> None:
+    if on:
+        _board_pin.update(fresh=True, at=time.time())   # heard (again): this conversation's end keeps it
+    else:
+        _board_pin.update(fresh=False)
     if _board_pin["on"] != bool(on):
         _board_pin["on"] = bool(on)
         _log({"event": "board_pin", "on": bool(on)})
+
+
+def board_pin_new_page(args: str = "") -> None:
+    """A display call ran (a new page or a clear): the keep was for what was up before - unless (SESSION_CLEAR) he asked
+    for the keep in the same breath as a new page (heard within KEEP_CARRY_S). A clear always drops it."""
+    try:
+        what = str((json.loads(args or "{}") or {}).get("what") or "")
+    except (ValueError, AttributeError):
+        what = ""
+    if (session_clear_on() and what != "clear" and _board_pin["on"] and _board_pin["fresh"]
+            and time.time() - float(_board_pin.get("at") or 0.0) <= KEEP_CARRY_S):
+        _log({"event": "board_pin", "on": True, "kept": "asked with this page"})
+        return
+    board_pin(False)
+
+
+def board_keep_due() -> bool:
+    """At the pause: does the keep skip this clear? Today: while pinned. SESSION_CLEAR: only the conversation he asked
+    in; the keep is then spent, so the next conversation's end clears unless he asks again."""
+    if not _board_pin["on"]:
+        return False
+    if not session_clear_on():
+        return True
+    if _board_pin["fresh"]:
+        _board_pin["fresh"] = False
+        return True
+    return False
 
 
 def board_keep() -> None:
@@ -1463,8 +2075,9 @@ def board_keep() -> None:
 
 def clear_session_board_later() -> None:
     """The pause's clear, BOARD_CLEAR_AFTER_S from now unless a session opens first."""
-    if _board_pin["on"]:
-        _log({"event": "session_board_clear_due", "skipped": "he asked to leave it up"})
+    if board_keep_due():
+        _log({"event": "session_board_clear_due", "skipped": "he asked to leave it up",
+              **({"until": "the end of the next conversation unless he asks again"} if session_clear_on() else {})})
         return
     if BOARD_CLEAR_AFTER_S <= 0:
         clear_session_board()
@@ -1474,11 +2087,28 @@ def clear_session_board_later() -> None:
 
     def _later() -> None:
         time.sleep(BOARD_CLEAR_AFTER_S)
-        if _board_gen["n"] == gen and not _board_pin["on"]:
+        kept = _board_pin["on"] and (_board_pin["fresh"] or not session_clear_on())   # SESSION_CLEAR: a spent keep clears
+        if _board_gen["n"] == gen and not kept:
             clear_session_board()
 
     _log({"event": "session_board_clear_due", "in_s": BOARD_CLEAR_AFTER_S})
     threading.Thread(target=_later, name="board-clear-later", daemon=True).start()
+
+
+def clear_left_board_at_start(get=None) -> bool:
+    """SESSION_CLEAR: a card the player still shows when this bridge starts (left by a run before it) is cleared like a
+    pause's. True when the clear was scheduled."""
+    if not session_clear_on():
+        return False
+    try:
+        scr = ((get or _get)(SCREEN_URL, timeout=2.0) or {}).get("screen") or {}
+    except Exception:  # noqa: BLE001 - no player yet: nothing to clear
+        return False
+    if not (isinstance(scr, dict) and scr.get("up")):
+        return False
+    _log({"event": "session_board_left_up", "title": str(scr.get("title") or "")[:60]})
+    clear_session_board_later()
+    return True
 
 
 def clear_session_board() -> None:
@@ -1487,6 +2117,10 @@ def clear_session_board() -> None:
     Notes/doc POST is not enough — a claimed page (panel/board) navigates
     the kiosk tab off the face. Ask VoiceOnly to pin the wall home.
     """
+    if session_clear_on() and display_call.on():
+        # 11-28: the display tool's own clear (the whole card, title too; the sheet window closed; the news kept)
+        ok, res = display_call.take_down(DISPLAY_TOOL_URL)
+        _log({"event": "session_board_clear", "ok": ok, "how": "display clear", "result": str(res)[:120]})
     try:
         _post_json(
             SCREEN_URL,
@@ -1617,7 +2251,7 @@ def authorize(turn: dict, presence: dict) -> str:
             presence,
             stamp,
             person_id=pid or turn.get("person_id"),
-            look_pending=bool(globals().get("_session_looking")),
+            look_pending=_look_pending(presence),
         )
         return str(ev.get("level") or "silent")
 
@@ -2096,6 +2730,38 @@ def request_ensure_user_auth(
         return {"ok": False, "auth": False, "reason": f"ensure_fail:{e}"[:120]}
 
 
+NEVER_EMPTIED = os.environ.get("EAR_BRIDGE_NEVER_EMPTIED", "0").strip().lower() in ("1", "true", "yes", "on")
+# WHAT HER TOOLS DID, NOT IN HER OWN WORDS (EAR_BRIDGE_HISTORY_TOOL_MARK=1, 2026-11-29, builder B2 for foreman ff; default 0
+# = today). Candidate B's pre-check round 4, tool-fast (recorded ask 0006): her history held the turn before as HER OWN
+# text ending "[What I did this turn: searched ...; web_read: NOT DONE ...]" (own_tools.turn_note, appended to her
+# assistant message); asked about another lighthouse she called NOTHING and wrote 1,165 characters narrating a search,
+# three dead links and their snippets, and ended with her own invented "[What I did this turn: searched Harlow Point
+# Lighthouse; web_read: NOT DONE ... x3]". A tool record inside her own words is a pattern to copy. On: the record leaves
+# her assistant text and rides on HIS side of that exchange as a machine line ("[tools called for this: ...]"), the
+# system text says she knows only what a tool returned in THIS turn, and the speech path strips any such bracket.
+HISTORY_TOOL_MARK = os.environ.get("EAR_BRIDGE_HISTORY_TOOL_MARK", "0").strip().lower() in ("1", "true", "yes", "on")
+_TOOL_RECORD = re.compile(r"\s*\[(?:What I did this turn|tools called for this|called)\s*:[^\]]*\]?\s*", re.I)
+TOOL_ONLY_THIS_TURN = (" You only know what a tool returned in THIS turn; never describe a search or a page you did not "
+                       "call for in this turn.")
+
+
+def strip_tool_record(text: str) -> str:
+    """Her reply without any tool-record bracket (she copied one, round 4's tool-fast)."""
+    return re.sub(r"\s{2,}", " ", _TOOL_RECORD.sub(" ", str(text or ""))).strip()
+
+
+# HE ASKED HER TO SAY IT (EAR_BRIDGE_SAY_KEEPS=1, 2026-11-29, builder B2 for foreman ff; default 0 = today): "say ...",
+# "repeat ...", "say exactly this ..." is answered by the words themselves, so the planning filter (ttfs.is_planning_clause:
+# a reply that starts "I will" / "I'll" / "Let me") never empties that reply.
+SAY_KEEPS = os.environ.get("EAR_BRIDGE_SAY_KEEPS", "0").strip().lower() in ("1", "true", "yes", "on")
+_SAY_ASK = re.compile(r"^\W*(?:(?:please|can you|could you|now)\W+)*(?:say|repeat)\b"
+                      r"|\b(?:say|repeat)\s+(?:exactly|after me|this|these words|the words|it back|that back)\b", re.I)
+
+
+def say_ask(text: str) -> bool:
+    return bool(_SAY_ASK.search(str(text or "")))
+
+
 def crissa_guest_complete(user_text: str, *, system: str, on_first_clause=None) -> str:
     """A guest's reply: the same Connect endpoint, no persona of the house, no tools on the wire."""
     soul = _crissa_soul()
@@ -2123,7 +2789,7 @@ def crissa_guest_complete(user_text: str, *, system: str, on_first_clause=None) 
         kicked["v"] = True
         kicked["clause"] = clause
         _log({"event": "ttfs_clause", "ms": int((time.time() - t0) * 1000),
-              "clause": clause[:80]})
+              "t0": round(t0, 3), "t_clause": round(time.time(), 3), "clause": clause[:80]})
         on_first_clause(clause)
 
     gmeta: dict = {}
@@ -2198,6 +2864,7 @@ def crissa_reply(
     reply_meta: dict | None = None,
     stop=None,
     brief_reading: bool = False,
+    pace_ahead=None,
 ) -> str:
     """One turn to the agent. on_more(buf, tool_seen), when given, sees everything streamed so far (round 14: the
     reader that speaks a long answer as it arrives). brief_reading (round 17): a continue turn - her history's
@@ -2210,7 +2877,7 @@ def crissa_reply(
     # House commands still hunt at desk via schedule_dispatch + match_control.
     if level == "guest":
         facts_g = presence_facts_line(presence, person_id=None, level="guest")
-        sys_g = GUEST_SYSTEM + "\n" + facts_g
+        sys_g = guest_system() + "\n" + facts_g
         sys_g += _overlay_for(http_profile, addressed)
         return crissa_guest_complete(
             user_text, system=sys_g, on_first_clause=on_first_clause
@@ -2223,17 +2890,28 @@ def crissa_reply(
             pass
     bullets = _today_memory_bullets()
     if level in ("bau", "allow") and bullets and "no house day events" not in bullets:
-        facts += f"\nToday so far (short-term house memory):\n{bullets}"
+        facts += ("\nToday so far (short-term memory):\n%s" if prompt_clean_on()
+                  else "\nToday so far (short-term house memory):\n%s") % bullets
     if level == "guest":
-        sys = GUEST_SYSTEM + "\n" + facts
+        sys = guest_system() + "\n" + facts
     else:
-        sys = SYSTEM + "\n" + facts
+        sys = system_text() + "\n" + facts
         if level == "soft":
             sys += " Soft ID — help carefully; say if you're unsure who is speaking."
         if level in ("bau", "allow") and not id_gate.gating():
             sys = id_gate.reply_line(user_voice) + sys + id_gate.label_note(text=user_text)   # round 17/20
         elif level in ("bau", "allow"):
-            if user_voice:
+            if user_voice and prompt_clean_on():
+                # 2026-11-29 (EAR_BRIDGE_PROMPT_CLEAN): the same rule without "house service", the wall or the board
+                sys = (
+                    "THIS TURN IS THE SIGNED-IN USER — not guest mode. His face is known and this turn's voice "
+                    "matched. Full service. Use your tools now for anything he asks that needs one. "
+                    "Do not refuse. Do not offer instead of doing. Do not say "
+                    "guest mode. Ignore memory that you are a guest.\n"
+                    + sys
+                    + " The User is signed in by this turn's voice — full service is allowed. Use your tools this turn."
+                )
+            elif user_voice:
                 # Ear is the authority. Hindsight/SOUL guest text must not win.
                 sys = (
                     "THIS TURN IS BAU — not guest mode. The User is face-sticky "
@@ -2245,6 +2923,9 @@ def crissa_reply(
                     + " User is authenticated with this-turn voice — full house "
                     "service is allowed. Execute with tools this turn."
                 )
+            elif prompt_clean_on():
+                sys += (" Face-only session — chat is fine; do NOT use tools this turn (display, memory write, "
+                        "system). Tools need the User's voice.")
             else:
                 sys += (
                     " Face sticky session only — chat OK; do NOT use tools "
@@ -2277,7 +2958,7 @@ def crissa_reply(
         # Round 15: the talk dial reply.max_tokens (EAR_BRIDGE_MAX_TOKENS overrides it), a reading's own budget.
         "max_tokens": int(max_tokens) if max_tokens else reply_budget(),
         "temperature": 0.35,
-        "chat_template_kwargs": {"enable_thinking": False},
+        "chat_template_kwargs": {"enable_thinking": AGENT_THINKING},   # False = a spoken turn does not reason first (ops: required); EAR_BRIDGE_AGENT_THINKING=1 for a trial
         # the owner's recent exchanges when the endpoint keeps none (round 14, history_for)
         "messages": [{"role": "system", "content": sys}]
         + history_for(level, gw, brief_reading=bool(brief_reading and CONTINUE_POSITION))
@@ -2303,10 +2984,15 @@ def crissa_reply(
     # HER DISPLAY TOOL (round 26, display_call.py): offered on a turn whose tools are allowed, else she is told she
     # cannot show anything this turn (.101: "pulling it up now" three times with no tool)
     _d_tools = display_call.tools(gw["url"]) if level not in ("guest", "silent", "deny") else []
-    if _d_tools and "tool_choice" not in payload:
+    if _d_tools and "tool_choice" not in payload and prompt_clean_on():
+        payload["tools"] = _d_tools                # 2026-11-29: the paragraph names exactly the schema's tools
+        payload["messages"][0]["content"] += own_tools.tools_paragraph(
+            [((t or {}).get("function") or {}).get("name") for t in _d_tools])
+        payload["messages"][0]["content"] += display_call.SCREEN_HABIT_LINE
+    elif _d_tools and "tool_choice" not in payload:
         payload["tools"] = _d_tools
         if any(own_tools.handles(((t or {}).get("function") or {}).get("name")) for t in _d_tools):
-            payload["messages"][0]["content"] += own_tools.PROMPT_LINE   # cut 15
+            payload["messages"][0]["content"] += own_tools.prompt_line()   # cut 15; + one search line when web_search is set (A4, 11-27)
         payload["messages"][0]["content"] += display_call.SCREEN_HABIT_LINE
     elif _d_tools:
         payload["messages"][0]["content"] += display_call.NO_SCREEN_LINE
@@ -2323,26 +3009,104 @@ def crissa_reply(
             return
         kicked["v"] = True
         kicked["clause"] = clause
+        if TOOL_MIDTEXT_DROP:
+            rm["first_clause_said"] = clause      # A4 round 2: never drop the words her first clause came from
         _log({
             "event": "ttfs_clause",
             "profile": gw["profile"],
             "ms": int((time.time() - t0) * 1000),
+            "t0": round(t0, 3), "t_clause": round(time.time(), 3),
             "clause": clause[:80],
         })
         on_first_clause(clause)
 
     rm = reply_meta if reply_meta is not None else {}   # round 17: the finish_reason is read on every turn
+    intro = {"text": "", "how": "", "b2": None, "b1": None, "closed": False}   # 11-25: her words before the sheet
+    _intro_lock = threading.Lock()
     try:
         tool_mark = {"at": 0, "seen": False}
 
+        reading_ask = bool(READ_ASK_NOTE in (system_note or "")) and (READ_FILTER_ON or READ_HOLD_ON)
+
         def _delta(buf: str) -> None:
+            if reading_ask and not rm.get("read_from_shown"):
+                # (11-28, EAR_BRIDGE_READ_FROM_SHOWN) the shown text read by the bridge is the page's own words, never
+                # her self-talk: not filtered (the filter would drop a verse like "I will make him a helper")
+                buf = clean_reading(buf, final=False)             # cut 8: her own self-talk is never spoken
+                if READ_HOLD_ON and len(buf) < READ_SHORT_CHARS and not rm.get("abandoned"):
+                    return                                        # held: not yet a reading (a summary / announcement is never spoken)
             _kick(buf)
             if on_more is not None:
                 on_more(buf, tool_mark["seen"])
 
+        def _intro_set(line: str, how: str) -> None:
+            with _intro_lock:
+                if intro["text"] or kicked["v"] or intro["closed"] or not line:
+                    return
+                intro.update(text=line, how=how)
+            _log({"event": "display_intro", "profile": gw["profile"], "how": how,
+                  "ms": int((time.time() - t0) * 1000), "line": line[:80]})
+            _delta(line)
+
+        def _display_first(name: str) -> None:
+            """A tool call is streaming in before any word of hers: her one short line now. display: B1, B2 after the
+            wait (EAR_BRIDGE_DISPLAY_INTRO); any other tool: B1 only, within TOOL_INTRO_WAIT_S (EAR_BRIDGE_TOOL_INTRO)."""
+            tool_work.tool(name)               # 2026-11-29: she goes heads down once her lead-in is said (dark)
+            work_warning.STATE.tool(name)      # 2026-11-29: a tool round of hers is running (any tool)
+            if kicked["v"]:
+                return
+            disp = name == "display"
+            if not (display_call.intro_on() if disp else display_call.tool_intro_on()):
+                return
+            t_tool = time.time()
+
+            def _b1() -> None:
+                note = display_call.INTRO_ASK if disp else display_call.TOOL_INTRO_ASK
+                ask = dict(payload, messages=list(payload["messages"]) + [{"role": "user", "content": note}],
+                           max_tokens=40, stream=True)
+                ask.pop("tools", None)
+                ask.pop("tool_choice", None)
+                try:
+                    line = display_call.clean_intro(_stream_chat_text(gw["url"], ask, key=gw["key"], timeout=3.0,
+                                                                      session_id=None))
+                    if disp or time.time() - t_tool <= display_call.TOOL_INTRO_WAIT_S:
+                        _intro_set(line, "brain" if disp else "brain:" + str(name))
+                    else:
+                        _log({"event": "display_intro_late", "tool": name, "ms": int((time.time() - t_tool) * 1000)})
+                except Exception as e:  # noqa: BLE001 - B2 covers display; any other tool: today's behaviour
+                    _log({"event": "display_intro_error", "error": str(e)[:160]})
+
+            if not disp:
+                def _topic() -> None:          # dd 11-25: no line in time = his topic from the call's own arguments
+                    time.sleep(display_call.INTRO_FALLBACK_S)
+                    _intro_set(display_call.tool_topic_line(name, _d_calls["c"]), "topic:" + str(name))
+                intro["b1"] = threading.Thread(target=_b1, name="tool-intro-b1", daemon=True)
+                intro["b1"].start()
+                intro["b2"] = threading.Thread(target=_topic, name="tool-intro-topic", daemon=True)
+                intro["b2"].start()            # the round waits for it (below); a line from B1 may still come first
+                return
+
+            def _b2() -> None:
+                time.sleep(display_call.INTRO_FALLBACK_S)
+                c = _d_calls["c"]
+                _intro_set(display_call.intro_from_title(c.partial_arg("display", "title") if c else ""), "title")
+            threading.Thread(target=_b1, name="display-intro-b1", daemon=True).start()
+            intro["b2"] = threading.Thread(target=_b2, name="display-intro-b2", daemon=True)
+            intro["b2"].start()
+
         def _call():
-            _d_calls["c"] = display_call.Calls() if payload.get("tools") else None
-            return _stream_chat_text(
+            _d_calls["c"] = display_call.Calls(on_first=_display_first) if payload.get("tools") else None
+            _sc = _stream_chat_text
+            if pace_ahead is not None:
+                # WAY 2 A (EAR_BRIDGE_PACE, dark, pace.py): written in bursts kept a margin ahead of her voice
+                _pcfg = pace.settings(read_chunk=READ_CHUNK)
+                _ok, _why = pace.eligible(gw["url"], payload, connect.session_header(), _pcfg)
+                if _ok:
+                    def _sc(url, pl, **kw):                               # noqa: E306 - same call, paced
+                        return pace.paced_stream(_stream_chat_text, url, pl, ahead_fn=pace_ahead, log=_log, cfg=_pcfg, **kw)
+                else:
+                    _log({"event": "pace_skip", "why": _why})
+            return _sc(
                 gw["url"],
                 payload,
                 key=gw["key"],
@@ -2350,7 +3114,7 @@ def crissa_reply(
                 session_id=session_id,
                 on_delta=_delta,
                 on_tool=speculate.tool_guard(                  # round 17: no tool before his turn is final
-                    id_gate.tool_guard(lambda n: tool_mark.update(at=n, seen=True),
+                    id_gate.tool_guard(lambda n: (tool_mark.update(at=n, seen=True), _gateway_tool_event())[0],
                                        lambda: _get(PRESENCE, timeout=1.0), _log)),   # round 17: ID-only, his face
                 on_tool_info=on_tool_info,
                 meta=rm,
@@ -2388,13 +3152,70 @@ def crissa_reply(
             # ran for them. They run here, before a call is done; refused, the turn says the face line (ActRefused).
             # Kill EAR_BRIDGE_OWN_TOOL_GUARD=0.
             if OWN_TOOL_GUARD:
+                _names = [str(c.get("name") or "") for c in _d_calls["c"].calls.values()]
+                if SPEC_TOOL_KEEP and _names and all(n in READ_ONLY_TOOLS for n in _names):
+                    _w = speculate.wait_tools_final()          # C: her line stays the draft's; the calls wait for final
+                    _log({"event": "spec_tool_kept", "tools": _names, "result": _w})
+                    if _w == "cancelled":
+                        raise speculate.SpecTool("cancelled")   # he went on: dropped, the whole turn is already queued
                 speculate.tool_guard(id_gate.tool_guard(lambda n: None, lambda: _get(PRESENCE, timeout=1.0),
                                                         _log))(len(content))
-            content = _display_round(payload, content, _d_calls["c"], gw, session_id, rm, stop, _delta)
+            if intro["b2"] is not None:
+                intro["b2"].join(max(display_call.INTRO_FALLBACK_S + 0.5, display_call.TOOL_INTRO_WAIT_S))   # decided first
+            if intro["b1"] is not None and not intro["text"]:
+                intro["b1"].join(display_call.TOOL_INTRO_WAIT_S)
+            with _intro_lock:
+                intro["closed"] = True                   # nothing late lands in the middle of her reply
+            if content.strip() and os.environ.get("EAR_BRIDGE_LOG_WORDS_BEFORE_TOOL", "0") == "1":
+                # (77 11-28) her first ask's own words before its tool call, as she wrote them (the lead-in lost at his
+                # Wall's 10:14:47 could not be read from the log: these words were never logged). Log only. Dark.
+                _log({"event": "words_before_tool", "profile": gw["profile"], "chars": len(content),
+                      "text": content.strip()[:160], "tools": [str(c.get("name") or "") for c in _d_calls["c"].calls.values()]})
+            if (intro["text"] and content.strip() and (todo_carry.intro_before_read_on() or todo_carry.read_from_shown_on())
+                    and (reading_ask or todo_carry.asked_to_read(user_text, also=read_aloud_ask))
+                    and not clean_reading(content, final=True).strip()):
+                # HER LEAD-IN IS SAID FIRST (2026-11-28, his Wall 10:14:47: "Pulling up Genesis 1 for you." was made and
+                # never said). PINNED: her first ask wrote self-talk before its tool call ("I'll pull up Genesis 1."); it
+                # took the lead-in's place as the head below, then the reading filter dropped it, so neither was said and
+                # her first words were the text. Those words are all self-talk: the lead-in is the head. Dark:
+                # EAR_BRIDGE_INTRO_BEFORE_READ=1 (and with EAR_BRIDGE_READ_FROM_SHOWN=1).
+                _log({"event": "intro_before_read", "profile": gw["profile"], "dropped": content.strip()[:80],
+                      "intro": intro["text"][:80]})
+                content = ""
+            if intro["text"] and not content.strip():
+                content = intro["text"]                  # 11-25: her words before the sheet are the head of her reply
+            content = _display_round(payload, content, _d_calls["c"], gw, session_id, rm, stop,
+                                     tool_work.on_answer(_delta), pace_ahead=pace_ahead)   # its first words: she comes up
+        elif tool_markup.on() and rm.get("tool_markup"):
+            # cut 6: the first ask wrote its tool call as text and ran none; asked once more for words
+            content = (content + " " + _markup_reask(payload, payload["messages"], content, gw, session_id, rm, stop, _delta)).strip()
         elif _d_offered and "tools" not in payload:
             display_call.refused(gw["url"])      # the endpoint refused `tools` (repair_after_400): not offered again
         content, after_tool = split_after_tool(content, tool_mark["at"])
         content = content.strip()
+        if SHOWN_READ_HEAD_CLEAN and rm.get("read_after_clause"):
+            after_tool = True                             # said whole after the clause on the air, never matched to it
+        if reading_ask and not rm.get("read_from_shown"):
+            content = clean_reading(content, final=True).strip()
+        if (READ_RETRY_ON and not rm.get("read_from_shown") and READ_ASK_NOTE in (system_note or "") and (len(content) < READ_SHORT_CHARS or READ_REFUSED.match(content))
+                and rm.get("finish_reason") != "length" and not rm.get("abandoned") and not (stop is not None and stop())):
+            _head = "" if (READ_HOLD_ON and reading_ask) else content       # held, so never spoken: the retry's text REPLACES a short first answer
+            _p2 = dict(payload, messages=list(payload["messages"]) + ([{"role": "assistant", "content": content}] if content else [])
+                       + [{"role": "user", "content": READ_RETRY_NOTE}])
+            _log({"event": "read_short_retry", "profile": gw["profile"], "chars": len(content)})
+            _c2 = display_call.Calls() if _p2.get("tools") else None
+
+            def _d2(acc2: str) -> None:
+                _delta((_head + " " + acc2).strip() if _head else acc2)
+            _more2 = _stream_chat_text(gw["url"], _p2, key=gw["key"], timeout=_env_http_timeout("EAR_BRIDGE_CRISSA_TIMEOUT", 0.0),
+                                       session_id=session_id, on_delta=_d2, meta=rm, stop=stop, calls=_c2)
+            if _c2:
+                _more2 = _display_round(_p2, _more2, _c2, gw, session_id, rm, stop, _d2)
+            elif tool_markup.on() and rm.get("tool_markup"):
+                _more2 = (_more2 + " " + _markup_reask(_p2, _p2["messages"], _more2, gw, session_id, rm, stop, _d2)).strip()
+            content = (_head + " " + _more2).strip() if _head else _more2.strip()
+            if reading_ask:
+                content = clean_reading(content, final=True).strip()
     except Exception as e:
         if isinstance(e, speculate.SpecTool):     # round 17: a tool before his turn was final - the read stopped, no tool
             _spec_tool_restart(str(e), user_text)
@@ -2425,6 +3246,10 @@ def crissa_reply(
         _log({"event": "gateway_refusal", "profile": gw["profile"], "finish_reason": rm.get("finish_reason"),
               "code": None, "key_refused": False, "chars": len(content), "ms": int((time.time() - t0) * 1000)})
         return declined_reply(kicked.get("clause"))
+    _reply_done(len(content or ""))               # the tail rule: all of her reply has arrived
+    _filler = consider.filler_opener(content or "") if consider.mode() != "off" else ""
+    if _filler:                                    # step 3, report-only: a reply that opens with filler, logged (a day's count)
+        _log({"event": "filler_opener", "opener": _filler, "reply": (content or "")[:80]})
     _log(
         {
             "event": "gateway_ms",
@@ -2440,7 +3265,23 @@ def crissa_reply(
     # Drop leaked think blocks if parser left them in content
     content = re.sub(r"<think>[\s\S]*?</think>", " ", content, flags=re.I)
     content = re.sub(r"</?think>", " ", content, flags=re.I)
+    _before_plan = content
     content = spoken_from_reply(content)
+    if SAY_KEEPS and _before_plan.strip() and not content.strip() and say_ask(user_text):
+        # (candidate B's pre-check, said-right 12:55:30: "say exactly this. I will read it till you live" -> her brain
+        # said the words, and the planning filter took "I will ..." for her planning: an empty reply, the stock "I heard
+        # you, but I have nothing useful to say.") when he asked her to SAY something, her words are the answer
+        content = re.sub(r"\s+", " ", _before_plan).strip()
+        _log({"event": "say_kept", "profile": gw["profile"], "chars": len(content)})
+    elif (NEVER_EMPTIED and _before_plan.strip() and not content.strip()
+          and not (_d_calls.get("c") or tool_mark.get("seen"))):
+        # EAR_BRIDGE_NEVER_EMPTIED (2026-11-29): the planning rule drops a leading "I will / I'll / Let me" sentence only
+        # when something is left, or when a tool call follows it this turn (a lead-in). A whole reply like "I'll keep
+        # that in mind." is her answer: spoken as it is, never the empty-reply line.
+        content = re.sub(r"\s+", " ", _before_plan).strip()
+        _log({"event": "never_emptied", "profile": gw["profile"], "chars": len(content), "text": content[:80]})
+    if HISTORY_TOOL_MARK and content:
+        content = strip_tool_record(content)      # never say a tool record, should her reply ever carry one
     # Framework exceptions are not dialogue (the User 2026-08-04: "API call failed
     # after 3 retries: Connection error." went out her mouth verbatim). Keep
     # the raw words in the journal for the janitor/steward flow; speak human.
@@ -2531,6 +3372,7 @@ def crissa_revise_remainder(
                 "event": "ttfs_clause",
                 "profile": gw["profile"],
                 "ms": int((time.time() - t0) * 1000),
+                "t0": round(t0, 3), "t_clause": round(time.time(), 3),
                 "clause": clause[:80],
                 "revise": True,
             }
@@ -2829,6 +3671,9 @@ def abort_mouth(reason: str = "interrupt") -> None:
         her_words.cut(_rec, reason)           # round 18: the log marks the rest of her row as not said
     _cancel_token += 1
     prespeak.PRE.drop()                       # round 26: a rest started during her clause goes unheard too
+    prepare_hold.PREP.drop()                  # a prepared first clause too (2026-11-24)
+    if announced_on():
+        threading.Thread(target=fh_cancel_older, args=(_cancel_token, reason), daemon=True, name="fh-cancel").start()
     proc = _speak_proc
     _speak_proc = None
     if proc is not None:
@@ -2850,6 +3695,7 @@ def abort_mouth(reason: str = "interrupt") -> None:
     except Exception:
         pass
     _speaking = False
+    _SPOKE["end"] = time.time()   # step 3 features: when her line ended
     with _dispatch_lock:
         _pending = None
     _write_tts_gate(
@@ -2889,7 +3735,12 @@ def barge_from_ear(body: dict) -> dict:
         return {"ok": True, "next": got}
     if asr_barge.STATE.same(bid):
         return {"ok": True, "cut": True, "again": True}
+    stall_end("he speaks", by="barge")    # 2026-11-29: his first word ends a stall in flight, cut or not (dark)
     ok, why = barge_scope()
+    if ok and work_warning.STATE.warning_on_air() and not barge_match(str(body.get("text") or "")).get("hit"):
+        # 2026-11-29: over her scripted warning his "stop it" / "pause it" is his ANSWER (work_warning hears the whole
+        # turn); only her name cuts the warning line
+        ok, why = False, "work_warning"
     if not ok:
         _log({"event": "barge_refused", "id": bid, "why": why, "text": str(body.get("text") or "")[:80]})
         return {"ok": True, "cut": False, "why": why}
@@ -3006,6 +3857,79 @@ def _side_talk_turn(t: dict, text: str, now: float) -> bool:
     heard_roll.note(who, text, "side talk", lane="room", now=s0)
     _log({"event": "side_talk", "text": text[:80], "pid": who, "why": why, "since_start_s": round(now - s0, 2)})
     return True
+
+
+def _work_warning_turn(t: dict, text: str, now: float, gate: dict, sess_open: bool, owner: str | None,
+                       meta: dict) -> bool:
+    """2026-11-29 (work_warning.py, EAR_BRIDGE_WORK_WARNING=1): a whole turn heard while a turn of hers is in flight.
+    While her warning is up, it is his answer (her name keeps today's cut). Else, in the WORKING case only (a tool round
+    running after her lead-in was spoken, nothing of hers on the air), his words are held and she warns that answering
+    pauses the work. True = the turn is taken here (the caller drops it); False = today's path, untouched."""
+    st = t.get("stamp") if isinstance(t.get("stamp"), dict) else {}
+    try:
+        s0 = float(t.get("speech_start_ts")) if t.get("speech_start_ts") is not None else None
+    except (TypeError, ValueError):
+        s0 = None
+    named = bool(barge_match(text).get("hit") or wake_match(text).get("hit"))
+    if named:
+        return False                              # her name: today's cut (it ends a warning with the turn)
+    if not (gate.get("crissa_hears") or sess_open):
+        return False
+    spk = t.get("person_id") or st.get("person_id")
+    try:
+        _user = user_id_from_mode() if SESSION_NONE_FOLLOWS else None
+    except Exception:  # noqa: BLE001
+        _user = None
+    if not session_follow_ok(owner, spk, text, _user):
+        return False                              # another voice in the room: never his answer, never held
+    if work_warning.STATE.listening():
+        return work_warning.STATE.hear(text, s0=s0, log=_log)
+    if stop_only(text) or work_warning.listener_word(text):
+        return False
+    if asr_barge.words_only_on() and _barge_turn_words(t, text) >= 2:
+        return False                              # one of her cut words: today's cut
+    ok, why = work_warning.STATE.working(token=_cancel_token, busy=bool(_dispatch_busy),
+                                         speaking=bool(_speaking or _speak_proc is not None), s0=s0,
+                                         line_end=float(_SPOKE.get("end") or 0.0))
+    if not ok:
+        if why not in ("no turn", "not busy", "no tool round"):
+            _log({"event": "work_warning_not", "why": why, "text": text[:80]})
+        return False
+    if not work_warning.STATE.fire():
+        return False
+    heard_roll.note(str(spk or "?"), text, "held: she asks first whether to pause her work")
+    threading.Thread(target=_work_warning_run, args=(text, dict(meta, text=text), str(spk or "?")),
+                     name="work-warning", daemon=True).start()
+    return True
+
+
+def _work_warning_run(held: str, meta: dict, who: str) -> None:
+    W = work_warning.STATE
+    voice = W.voice
+
+    def _speak(line: str) -> None:
+        _LINE_KIND.kind = tool_work.WARNING
+        try:
+            speak_blocking(line, voice=voice)       # waits for his quiet; her own words to her ear (the say log)
+        finally:
+            _LINE_KIND.kind = None
+
+    def _carry(asked: str) -> None:
+        if todo_carry.carry_on():
+            todo_carry.CARRY.paused(asked, W.lead)
+            _log({"event": "work_warning_carry", "asked": str(asked)[:80]})
+
+    def _resend() -> None:
+        heard_roll.note(who, held, "she paused her work to answer this")
+        schedule_dispatch(held, dict(meta, work_warning_yes=True))
+
+    def _dropped() -> None:
+        heard_roll.note(who, held, "not sent: she kept working")
+        _log({"event": "work_warning_dropped", "held": held[:120]})
+
+    W.run(held, speak=_speak, lift=tool_work.lift, redown=tool_work.redown,
+          cancel=lambda: abort_mouth("work_warning_yes"), resend=_resend, carry=_carry, dropped=_dropped,
+          token_now=lambda: _cancel_token, log=_log)
 
 
 def _barge_tick(now: float) -> None:
@@ -3323,7 +4247,8 @@ def _wait_speak_quiet(token: int, *, quiet_need: float | None = None) -> bool:
     global _cancel_token
     need = speculate.gap(SPEAK_QUIET_SEC) if quiet_need is None else float(quiet_need)
     spec = speculate.on()
-    deadline = time.time() + max(8.0, need + 12.0)
+    t_call = time.time()
+    deadline = t_call + max(8.0, need + 12.0)
     while time.time() < deadline:
         if _cancel_token != token:
             return False
@@ -3334,14 +4259,38 @@ def _wait_speak_quiet(token: int, *, quiet_need: float | None = None) -> bool:
             time.sleep(0.05)
             continue
         if (time.time() - _last_user_speech) >= need:
-            return speculate.commit(token)
+            return _quiet_wait_passed(token, t_call, need, spec)
         time.sleep(0.05)
     return (
         _cancel_token == token
         and not ((speculate.held() or not speculate.final_ok()) if spec else ear_still_hearing())
         and (time.time() - _last_user_speech) >= need
-        and speculate.commit(token)
+        and _quiet_wait_passed(token, t_call, need, spec)
     )
+
+
+# THE QUIET WAIT ON THE LOG (2026-11-30, the User: "exclude forced pause from metric"): one `quiet_wait` record each time
+# her mouth's gate opens, so a first-word number can be counted from the END of the forced pause (the gate report reads
+# `t_open`) and the pause is reported on its own: the dial in force (`final_s`, turn.final_s), the gap after his turn
+# reached the bridge (`gap_s`), when the ear last heard him (`speech_at`, 0 when unknown) and the wait it made
+# (`forced_s` = t_open - speech_at). Kill EAR_BRIDGE_QUIET_WAIT_LOG=0 (no record; the gate is unchanged either way).
+QUIET_WAIT_LOG = os.environ.get("EAR_BRIDGE_QUIET_WAIT_LOG", "1").strip().lower() not in ("0", "off", "false", "no")
+
+
+def _quiet_wait_passed(token: int, t_call: float, need: float, spec: bool) -> bool:
+    at = speculate.last_speech_at() if spec else 0.0
+    ok = speculate.commit(token)
+    if ok and QUIET_WAIT_LOG:
+        now = time.time()
+        try:
+            fs = speculate.final_s() if spec else 0.0
+        except Exception:  # noqa: BLE001
+            fs = 0.0
+        _log({"event": "quiet_wait", "t_open": round(now, 3), "t_call": round(t_call, 3),
+              "turn_at": round(float(_last_user_speech or 0.0), 3), "speech_at": round(at, 3),
+              "final_s": round(float(fs), 3), "gap_s": round(float(need), 3), "speculate": bool(spec),
+              "forced_s": round(now - at, 3) if at else None})
+    return ok
 
 
 def _speak_callout(phrase: str, token: int, gw: dict, turn=None) -> None:
@@ -3372,7 +4321,11 @@ def _speak_callout(phrase: str, token: int, gw: dict, turn=None) -> None:
     if why:
         _log({"event": "callout_dropped", "phrase": phrase, "why": why})
         return
-    speak_blocking(phrase, voice=gw.get("voice"), chalk_title=gw.get("profile") or "crissa", skip_quiet=True)
+    _LINE_KIND.kind = tool_work.CALLOUT       # 2026-11-29: a callout is not her answer (W3: down again after it)
+    try:
+        speak_blocking(phrase, voice=gw.get("voice"), chalk_title=gw.get("profile") or "crissa", skip_quiet=True)
+    finally:
+        _LINE_KIND.kind = None
 
 
 NO_PRINT_LINE = "I don't know your voice yet. Run Voice ID from the menu."
@@ -3414,6 +4367,10 @@ def speak_blocking(
     global _speaking, _last_reply, _speak_proc
     if not text.strip():
         return
+    if MIDTEXT_WHOLE and not speakable(text):
+        _log({"event": "speak_skipped", "why": "no letter or digit", "text": text[:40]})
+        return                                # 2026-11-29: a scrap like ". ." never reaches her voice
+    t_enter = time.time()                     # 11-25 stamps: the line handed to speak_blocking
     token = _cancel_token
     if token != _cancel_token:
         return
@@ -3429,6 +4386,11 @@ def speak_blocking(
             return
     if _cancel_token != token:
         return
+    _kind = _line_kind()
+    if work_warning.STATE.wait_behind(lambda: _cancel_token != token, _kind):   # 2026-11-29: behind her warning
+        if _cancel_token != token:
+            _log({"event": "speak_cancelled", "phase": "behind_work_warning"})
+            return
     mode = REPLY_MODE if REPLY_MODE in ("auto", "type", "voice") else "auto"
     with _speak_lock:
         if _cancel_token != token:
@@ -3438,6 +4400,8 @@ def speak_blocking(
         _SAY.begin(text)
         her_words.on_air(text)                # round 18: where she is in her row on the log
         asr_barge.AIR.line_on(answering=bool(_dispatch_busy))      # round 18: her answer is on the air (side talk)
+        tool_work.line_on(_kind)              # 2026-11-29 (W1): her answer's line: up at its air (dark)
+        work_warning.STATE.line_on(_kind)     # 2026-11-29: her answer on the air: she is not working any more
         # Mouth-open for the wall is Cosy paplay (house-speak), not synth start.
         ok = False
         typed = False
@@ -3448,7 +4412,10 @@ def speak_blocking(
             ok = typed
             _log({"event": "speak_typed", "reason": "mode_or_cosy_down", "ok": ok})
             _speaking = False
+            _SPOKE["end"] = time.time()   # step 3 features: when her line ended
             asr_barge.AIR.line_off()
+            tool_work.line_off(_kind)
+            work_warning.STATE.line_off(_kind)
             # Wall chalk is not speech. Empty last_reply so logs/PA do not
             # treat a Cosy-down type as a spoken line.
             _write_tts_gate(speaking=False, last_reply="", deaf_until=0.0)
@@ -3463,13 +4430,24 @@ def speak_blocking(
                 pin = (voice or CRISSA_VOICE).strip() or CRISSA_VOICE
                 spoken = spoken_form(text)
                 t0 = time.time()
-                _pre = None if not_before else prespeak.PRE.take(spoken, token)   # round 26: started during her clause
-                if _pre is not None:
+                _prep = None if not_before else prepare_hold.PREP.take(spoken, token, log=_log)   # prepared while he spoke
+                if _prep is not None:
+                    proc, tmp = _prep
+                    _pre = None
+                else:
+                    _pre = None if not_before else prespeak.PRE.take(spoken, token)   # round 26: started during her clause
+                if _prep is not None:
+                    pass
+                elif _pre is not None:
                     proc, tmp = _pre
                     _log({"event": "prespeak_used", "chars": len(spoken)})
                 else:
                     proc, tmp = _spawn_speak(spoken, pin, not_before)
-                _LINE_START["t"] = t0
+                _log({"event": "speak_stamps", "t_enter": round(t_enter, 3), "t_popen": round(t0, 3),
+                      "t_spawned": round(time.time(), 3), "enter_to_popen_ms": int((t0 - t_enter) * 1000),
+                      "popen_ms": int((time.time() - t0) * 1000), "prespeak": _pre is not None,
+                      "pid": getattr(proc, "pid", None), "chars": len(spoken)})   # joins house-speak's line log by pid
+                _LINE_START.update(t=t0, text=spoken)   # 11-25: and WHICH line (prespeak waits for its clause's own)
                 _speak_proc = proc
                 # house-speak blocks until paplay ends. A 4096-tok report
                 # can run many minutes (≈10 chars/s spoken).
@@ -3507,9 +4485,12 @@ def speak_blocking(
                     pass
             _speak_proc = None
             _speaking = False
+            _SPOKE["end"] = time.time()   # step 3 features: when her line ended
             _SAY.end()
             her_words.off_air()
             asr_barge.AIR.line_off()
+            tool_work.line_off(_kind)             # 2026-11-29 (W3): after a callout mid-round she goes down again
+            work_warning.STATE.line_off(_kind)
             cancelled = _cancel_token != token
             # Busy Cosy / fail → type the same reply on Voice-Only surface
             # Do not type a cancelled line — the interrupt already posted notice.
@@ -3521,7 +4502,7 @@ def speak_blocking(
                 _write_tts_gate(speaking=False, last_reply=text, deaf_until=0.0)
 
 
-_LINE_START: dict = {"t": 0.0}       # round 26: when the line now speaking was started (prespeak waits for its air)
+_LINE_START: dict = {"t": 0.0, "text": ""}   # round 26: when the line now speaking was started, and its text
 
 
 def spoken_form(text: str) -> str:
@@ -3529,8 +4510,101 @@ def spoken_form(text: str) -> str:
     return text[:SPEAK_CHARS] if SPEAK_CHARS > 0 else text
 
 
-def _spawn_speak(spoken: str, pin: str, not_before: float | None = None):
-    """Start house-speak on `spoken` with this voice: (proc, its text file)."""
+# B3 (2026-11-25, dd; the zero-seam start): a PREPARED line is told when the bridge expects to release it
+# (`--expect-release-at`, epoch s), so house-speak can ask the drawing service for the loop frame on the glass then.
+# Dark: EAR_BRIDGE_PREPARE_RELEASE_AT=1 (off = today's argv; on needs a house-speak that knows the flag). A later release
+# (he speaks on) drops and redraws the line as before; the guess's error is logged at the release (release_late_ms).
+PREPARE_RELEASE_AT = os.environ.get("EAR_BRIDGE_PREPARE_RELEASE_AT", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def expected_release_at(now: float | None = None, status: dict | None = None) -> float:
+    """When her mouth's gate is expected to open for the turn now in hand, on the release's own clock (_wait_speak_quiet):
+    his turn's arrival + the gap; under speculation also the ear's last heard speech + final_s (a turn still in an
+    utterance or decoding: now + final_s), plus half a poll (final is decided on the bridge's poll). Never before now."""
+    now = time.time() if now is None else float(now)
+    t = float(_last_user_speech or now) + speculate.gap(SPEAK_QUIET_SEC)
+    if speculate.on():
+        st = speculate.ear_status() if status is None else status
+        fs = speculate.final_s()
+        if st and (st.get("in_utterance") or st.get("decoding")):
+            t = max(t, now + fs)
+        elif st:
+            try:
+                at = float(st.get("speech_at") or 0.0)
+            except (TypeError, ValueError):
+                at = 0.0
+            if at:
+                t = max(t, at + fs)
+        t += POLL / 2.0
+    return max(t, now)
+
+
+# ANNOUNCED LINES, the bridge's half (2026-11-28, build 23; share CONTRACT-20261128-announced-lines-and-queue.md).
+# EAR_BRIDGE_ANNOUNCED=1 (default off = today byte for byte): every piece the bridge hands to house-speak gets ONE name for
+# life, r<boot>-<cancel token>-p<order> (--fh-line; house-speak uses it for the drawing service and the player, with
+# HOUSE_SPEAK_ANNOUNCED=1), and on a cut / barge every name handed out under an older token and not yet fully said is
+# cancelled by name at the player (POST /v1/flashhead/announce {"line", "state": "cancelled"}; the player's slot passes
+# the cancel to the drawing service), even when its house-speak was killed before it could say so itself.
+FH_NAMES: dict = {"seq": {}, "out": [], "boot": int(time.time()) % 100000}   # out: [{"name", "token", "t", "proc"}]
+FH_NAMES_KEEP_S = 300.0
+
+
+def announced_on() -> bool:
+    return os.environ.get("EAR_BRIDGE_ANNOUNCED", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def fh_name_for(token: int) -> str:
+    """The next piece's name under this turn's token: r<boot>-<token>-p<order> (the boot part: a restarted bridge, whose
+    tokens start again at 0, never reuses a name the service or the player may still hold)."""
+    n = int(FH_NAMES["seq"].get(token, 0)) + 1
+    FH_NAMES["seq"][token] = n
+    return "r%d-%d-p%d" % (int(FH_NAMES["boot"]), int(token), n)
+
+
+def _announce_url() -> str:
+    base = MOUTH_URL.split("/v1/", 1)[0] if "/v1/" in MOUTH_URL else MOUTH_URL.rstrip("/")
+    return base + "/v1/flashhead/announce"
+
+
+def fh_cancel_older(token: int, why: str = "", post=None) -> list:
+    """(ANNOUNCED) Cancel by name every piece handed out under a token older than `token` that was not fully said (its
+    house-speak still running, or ended without rc 0). Returns the names cancelled. Never raises."""
+    if not announced_on():
+        return []
+    now = time.time()
+    keep, gone = [], []
+    for e in FH_NAMES["out"]:
+        if now - float(e.get("t") or now) > FH_NAMES_KEEP_S:
+            continue                                   # long over
+        if int(e.get("token", 0)) >= int(token):
+            keep.append(e)
+            continue
+        proc = e.get("proc")
+        rc = proc.poll() if proc is not None else None
+        if rc == 0:
+            continue                                   # said to its end: nothing to drop
+        gone.append(e["name"])
+    FH_NAMES["out"] = keep
+    for name in gone:
+        body = {"line": name, "state": "cancelled"}
+        try:
+            if post is not None:
+                post(body)
+            else:
+                req = urllib.request.Request(_announce_url(), data=json.dumps(body).encode(),
+                                             headers={"Content-Type": "application/json"}, method="POST")
+                urllib.request.urlopen(req, timeout=0.3).close()
+        except Exception:  # noqa: BLE001 - a cancel that cannot be said: the service's own TTL drops the line
+            pass
+    if gone:
+        _log({"event": "fh_cancel", "names": gone[:12], "why": why, "token": int(token)})
+    return gone
+
+
+def _spawn_speak(spoken: str, pin: str, not_before: float | None = None, hold: bool = False,
+                 release_at: float | None = None):
+    """Start house-speak on `spoken` with this voice: (proc, its text file). `hold`: prepared and held until "go" on its
+    stdin (prepare_hold.py); `release_at` (held lines, B3): when the bridge expects to release it."""
     cmd = [SPEAK_PYTHON, str(HOUSE_SPEAK), "--voice", pin]
     # --text-file so a report is not chopped at 500 chars / ARG_MAX.
     fd, tmp_path = tempfile.mkstemp(prefix="ear-speak-", suffix=".txt")
@@ -3540,7 +4614,36 @@ def _spawn_speak(spoken: str, pin: str, not_before: float | None = None):
     cmd.extend(["--text-file", str(tmp)])
     if not_before and float(not_before) > 0:
         cmd.extend(["--not-before", f"{float(not_before):.3f}"])
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    # 11-28 (flashhead_size, CRISSA_FLASHHEAD_SIZE_TIERS=1): the drawn square for THIS line, from her tile's size on the
+    # glass now; chosen at the line's start, never inside it. Off or unknown: no env, the spawn exactly as before.
+    env_kw = {}
+    try:
+        from . import flashhead_size
+        fs_env = flashhead_size.speak_env(HOME)
+    except Exception:  # noqa: BLE001 - a size is never worth her line
+        fs_env = None
+    if fs_env is not None:
+        env_kw["env"] = fs_env
+        _log({"event": "flashhead_want_size", "size": fs_env.get(flashhead_size.WANT_ENV)})
+    _fh = ""
+    if announced_on():
+        _tok = int(_cancel_token)
+        fh_cancel_older(_tok, "a newer turn")       # a turn moved on since the last piece: its leftovers by name
+        _fh = fh_name_for(_tok)
+        cmd.extend(["--fh-line", _fh])
+    if hold:
+        cmd.append("--prepare-hold")
+        if release_at:
+            cmd.extend(["--expect-release-at", f"{float(release_at):.3f}"])
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                start_new_session=True, **env_kw)
+        if _fh:
+            FH_NAMES["out"].append({"name": _fh, "token": int(_cancel_token), "t": time.time(), "proc": proc})
+        return proc, tmp
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True,
+                            **env_kw)
+    if _fh:
+        FH_NAMES["out"].append({"name": _fh, "token": int(_cancel_token), "t": time.time(), "proc": proc})
     return proc, tmp
 
 
@@ -3552,15 +4655,35 @@ def _mouth_air_at() -> float | None:
         return None
 
 
-def prespeak_rest(rest: str, voice: str | None, token: int) -> None:
-    """Round 26 (prespeak.py): start the rest of a reply while her clause is on the air."""
+def clause_line_start(clause: str, floor: float):
+    """When her clause's OWN line was started in this turn (speak_blocking's spawn), else None: the line on record must
+    be the clause's text and started at or after `floor` (the turn's start). 2026-11-25: any other line (her last line,
+    hours old in the player's air_at; a tool callout of this turn) never opens the rest."""
+    s = _LINE_START
+    t = float(s.get("t") or 0.0)
+    if s.get("text") != spoken_form(clause) or t < float(floor or 0.0):
+        return None
+    return t
+
+
+def prespeak_rest(rest: str, voice: str | None, token: int, clause: str = "", floor: float = 0.0) -> str | None:
+    """Round 26 (prespeak.py): start the rest of a reply while her clause is on the air. 2026-11-25 (G2 by crissa-1d;
+    30 of 86 starts in her own log of 11-09..11-23): armed while the clause still waited for his quiet, it read the
+    PREVIOUS line's start and the rest was heard first, then the clause, then the rest again. Now it waits for the
+    clause's own line, started in this turn (clause_line_start); the give-up is unchanged."""
     t = (rest or "").strip()
+    if t and READ_CHUNK > 0 and len(t) > READ_CHUNK and prespeak_pieces_on():
+        # (opus 11-27) a long rest is said in pieces (speak_long): its FIRST piece is prespoken here, the next ones there
+        t, _ = next_reading_piece(t, 0, target=READ_CHUNK, chunk=READ_CHUNK, done=True)
+        t = (t or "").strip()
     if not t or (READ_CHUNK > 0 and len(t) > READ_CHUNK):
-        return
+        return None
     pin = (voice or CRISSA_VOICE).strip() or CRISSA_VOICE
-    prespeak.PRE.arm(spoken_form(t), token, float(_LINE_START.get("t") or 0.0),
+    since = (lambda: clause_line_start(clause, floor)) if clause else float(_LINE_START.get("t") or 0.0)
+    prespeak.PRE.arm(spoken_form(t), token, since,
                      spawn=lambda txt: _spawn_speak(txt, pin), air_at=_mouth_air_at,
                      token_now=lambda: _cancel_token, log=_log)
+    return t                                  # (opus 11-27) the text armed: a stream reader says exactly this first
 
 
 def speak_ok(rc: int, out: str | None) -> bool:
@@ -3747,17 +4870,88 @@ def ack_wait_s() -> float:
         return 1.2
 
 
-def asked_after_wake(wait_s: float, hearing=None, sleep=time.sleep, clock=time.time) -> bool:
-    """True when the ear hears him again within wait_s (he is asking, not waiting for her)."""
+# THE SKIP NEEDS WORDS (his Wall, kit 1.0.18, 11-27 03:59:18 and 03:59:45, User mode: a bare "Hey, Crissa." got no
+# answer). The ear's busy flags (in_utterance / decoding) were up inside the 1.2 s, NOTHING was heard after, and the ack
+# was skipped: the flags go up on room sound or a breath the ear then drops. So the ack is skipped only when WORDS
+# reach her after the wake (a heard turn, counted in the poll loop). The flags alone only HOLD the ack: once the ear is
+# quiet again for ACK_QUIET_S with no words (from ACK_LATE_S on), or the flags stay up to ACK_LATE_MAX_S (stuck), she
+# says it late. Kill: EAR_BRIDGE_ACK_NEEDS_WORDS=0 (the flags alone skip it, as before).
+ACK_LATE_S = "2.0"
+ACK_LATE_MAX_S = "6.0"
+ACK_QUIET_S = "0.5"
+_HEARD_WORDS = {"n": 0}
+
+
+def note_heard_words(text: str) -> None:
+    """The poll loop: a turn with words reached her (counted for the wake ack's skip)."""
+    if (text or "").strip():
+        _HEARD_WORDS["n"] += 1
+
+
+def heard_words_n() -> int:
+    return int(_HEARD_WORDS["n"])
+
+
+def ack_needs_words() -> bool:
+    return os.environ.get("EAR_BRIDGE_ACK_NEEDS_WORDS", "1").strip().lower() not in ("0", "off", "false", "no")
+
+
+def _ack_dial(name: str, default: str) -> float:
+    try:
+        return max(0.0, float(os.environ.get(name, default)))
+    except ValueError:
+        return float(default)
+
+
+def asked_after_wake(wait_s: float, hearing=None, sleep=time.sleep, clock=time.time, words=None,
+                     out: dict | None = None) -> bool:
+    """True when he goes on after the wake (he is asking, not waiting for her): words reach her within the wait.
+
+    out (optional) gets why: "words" (skip) | "quiet" (nothing heard: the ack now) | "late_quiet" (the ear was busy,
+    went quiet, no words: the ack late) | "late_stuck" (the ear stayed busy to the cap, no words: the ack late) |
+    "flags" (the kill: busy flags alone skip it), and waited_s / saw_hearing."""
+    o = out if isinstance(out, dict) else {}
     if wait_s <= 0:
         return False
     hear = hearing or ear_still_hearing
-    end = clock() + wait_s
-    while clock() < end:
-        if hear():
+    t0 = clock()
+    if not ack_needs_words():
+        end = t0 + wait_s
+        while clock() < end:
+            if hear():
+                o.update(why="flags", waited_s=round(clock() - t0, 2), saw_hearing=True)
+                return True
+            sleep(0.1)
+        o.update(why="quiet", waited_s=round(clock() - t0, 2), saw_hearing=False)
+        return False
+    count = words or heard_words_n
+    n0 = count()
+    late = max(wait_s, _ack_dial("EAR_BRIDGE_ACK_LATE_S", ACK_LATE_S))
+    cap = max(late, _ack_dial("EAR_BRIDGE_ACK_LATE_MAX_S", ACK_LATE_MAX_S))
+    quiet_need = _ack_dial("EAR_BRIDGE_ACK_QUIET_S", ACK_QUIET_S)
+    saw = False
+    quiet_since = None
+    while True:
+        el = clock() - t0
+        if count() != n0:
+            o.update(why="words", waited_s=round(el, 2), saw_hearing=saw)
             return True
+        h = bool(hear())
+        if h:
+            saw = True
+            quiet_since = None
+        elif quiet_since is None:
+            quiet_since = el
+        if el >= wait_s and not saw:
+            o.update(why="quiet", waited_s=round(el, 2), saw_hearing=False)
+            return False
+        if saw and el >= late and quiet_since is not None and el - quiet_since >= quiet_need:
+            o.update(why="late_quiet", waited_s=round(el, 2), saw_hearing=True)
+            return False
+        if el >= cap:
+            o.update(why="late_stuck", waited_s=round(el, 2), saw_hearing=saw)
+            return False
         sleep(0.1)
-    return False
 
 
 # THE WAKE ACK VARIES (the User 2026-10-30: "Hey is good if we can vary it just random. With name too <User> of course";
@@ -3846,19 +5040,27 @@ def bare_wake_ack(meta: dict) -> None:
         _log({"event": "bare_wake_ack_deferred", "to": "conductor",
               "session_id": meta.get("session_id"), "ack": cue.get("greet") or text})
         globals()["_session_extend_until"] = time.time() + idle_sec(bool(globals().get("_comms_hold")))
-        if meta.get("has_ask") or asked_after_wake(ack_wait_s()):   # round 28: he asked (with the name, or went on) - no greet
+        _aw: dict = {}
+        if meta.get("has_ask") or asked_after_wake(ack_wait_s(), out=_aw):   # round 28: he asked (with the name, or went on) - no greet
             try:
                 _post_json(CONDUCTOR_GREET_CANCEL, {"by": "ear"}, timeout=1.0)
             except Exception:  # noqa: BLE001  an older player: its greet stands
                 pass
-            _log({"event": "wake_ack_skipped", "why": "asked", "to": "conductor", "session_id": meta.get("session_id")})
+            _log({"event": "wake_ack_skipped", "why": "asked", "to": "conductor", "session_id": meta.get("session_id"),
+                  "wait": _aw.get("why"), "waited_s": _aw.get("waited_s")})
         return
     # .101 round 28 (the User 14:59, "Hey, Crissa! Help me plan dinner." in one breath: "Yeah?" landed inside her answer):
     # the ask came with the name, so there is nothing to wait for - no "Yeah?".
-    if not addressed and (meta.get("has_ask") or asked_after_wake(ack_wait_s())):   # round 28: no "Yeah?" over his ask
-        _log({"event": "wake_ack_skipped", "why": "asked", "session_id": meta.get("session_id")})
+    _aw = {}
+    if not addressed and (meta.get("has_ask") or asked_after_wake(ack_wait_s(), out=_aw)):   # round 28: no "Yeah?" over his ask
+        _log({"event": "wake_ack_skipped", "why": "asked", "session_id": meta.get("session_id"),
+              "wait": _aw.get("why"), "waited_s": _aw.get("waited_s")})
         globals()["_session_extend_until"] = time.time() + idle_sec(bool(globals().get("_comms_hold")))
         return
+    if _aw.get("why") in ("late_quiet", "late_stuck"):
+        # 11-27: the ear was busy after the wake but no words came - she answers the bare name, late
+        _log({"event": "wake_ack_late", "why": _aw.get("why"), "waited_s": _aw.get("waited_s"),
+              "session_id": meta.get("session_id"), "ack": text})
     hold = vocative_ack_hold_sec(cued, auth_held=_presence_auth_held())
     not_before = (time.time() + hold) if hold > 0 else None
     speak_blocking(
@@ -3910,6 +5112,11 @@ def next_reading_piece(rest: str, pos: int, *, target: int, chunk: int, done: bo
     return None, pos
 
 
+def _words_key(text: str) -> str:
+    """(opus 11-27) a text's letters and digits only, lower case: two cuts of the same words compare equal."""
+    return re.sub(r"[^0-9a-z]+", "", (text or "").lower())
+
+
 def _reading_rest(buf: str, clause: str | None) -> str:
     """The streamed answer after her first clause, think blocks out (an open one ends the usable text)."""
     t = re.sub(r"<think>[\s\S]*?</think>", " ", buf or "", flags=re.I)
@@ -3922,6 +5129,8 @@ def _reading_rest(buf: str, clause: str | None) -> str:
 def _piece_clean(text: str) -> str:
     """One piece of a reading cleaned as a whole reply is (think tags, markdown and links, CJK)."""
     t = re.sub(r"</?think>", " ", text or "", flags=re.I)
+    if HISTORY_TOOL_MARK:
+        t = strip_tool_record(t)                      # 2026-11-29: a tool record is never read aloud
     t = _for_display(t)
     if re.search(r"[一-鿿]", t):
         t = re.sub(r"[一-鿿]+", " ", t)
@@ -4028,6 +5237,19 @@ NO_RESUME_NOTE = (" Earlier you read something aloud to them. Don't wander back 
                   "just said - unless they ask you to read or go on; then do it, from where you stopped if they say so. "
                   "If you are not sure which they mean, ask them (\"Want me to pick up where I stopped?\"); never "
                   "simply refuse.")   # round 38, the User: "unless specified or the like ... A bit unnerving"
+# EAR_BRIDGE_PROMPT_CLEAN (2026-11-29): a long answer of her own is filed as a "reading" too; the note no longer says she
+# READ it, and says a story asked for again is told again
+NO_RESUME_NOTE_CLEAN = (" Earlier you read or told something long aloud to them. Don't wander back into it on your own; answer "
+                        "what they just said - unless they ask you to read or go on; then do it, from where you stopped if "
+                        "they say so. If they ask for a story or an answer again, tell it again in your own words. If you "
+                        "are not sure which they mean, ask them (\"Want me to pick up where I stopped?\"); never simply "
+                        "refuse.")
+
+
+def no_resume_note() -> str:
+    return NO_RESUME_NOTE_CLEAN if prompt_clean_on() else NO_RESUME_NOTE
+
+
 _READING_STATE: dict = {"closed_at": 0.0, "why": ""}
 
 
@@ -4247,11 +5469,19 @@ def position_note(last: dict) -> str:
 READ_ASK_NOTE_ON = os.environ.get("EAR_BRIDGE_READ_ASK_NOTE", "1").strip().lower() not in ("0", "false", "no", "off")
 # The note goes only with an ask to read a text ALOUD (READ_ALOUD_ASK), never with any turn _READ_ASK matches ("did you
 # read my email?" is a question, not a reading).
+BOOKS = (r"(?:genesis|exodus|leviticus|deuteronomy|psalms?|proverbs|ecclesiastes|isaiah|jeremiah|lamentations|ezekiel|revelation"
+         r"|romans|galatians|ephesians|philippians|colossians|hebrews|moby[- ]dick|(?:the )?(?:book|gospel) (?:of|according to) \w+)")
+# (a bare John, Mark, Luke, James, Job, Ruth ... is a person: "read John's email" is not a reading)
 READ_ALOUD_ASK = re.compile(
     r"\b(?:start|begin|keep|go on)\s+reading\b"
     r"|\b(?:read|recite)\s+(?:me\s+|us\s+)?(?:aloud|out loud|to me|to us|from\b|the (?:opening|start|beginning|first|next)\b"
     r"|a (?:story|poem|chapter|passage|page|bit|little)\b|some\b|chapter\b)"
-    r"|\b(?:read|recite)\b.{0,60}\b(?:aloud|out loud|to me|to us)\b", re.I)
+    r"|\b(?:read|recite)\b.{0,60}\b(?:aloud|out loud|to me|to us)\b"
+    # 2026-11-09 ("Just pull up Genesis" got a dictionary answer: the ask never counted as a reading): pull up / bring up / open / read a
+    # named book or a named kind of text is a reading; "pull up the weather" is not
+    r"|\b(?:pull up|bring up|open(?: up)?|read(?: me| us)?)\s+(?:the\s+)?(?:book\s+of\s+)?" + BOOKS + r"\b"
+    r"|\b(?:pull up|bring up|open up)\s+(?:the\s+|a\s+)?(?:chapter|passage|poem|story|verse|psalm|text)\b"
+    r"|\b(?:read|recite)\b[^.?!]{1,60}(?-i:\bby\s+[A-Z][a-z]+\s+[A-Z][a-z]+)", re.I)     # "read If by Rudyard Kipling" (a title by a named author)
 
 
 def read_aloud_ask(text: str) -> bool:
@@ -4408,7 +5638,78 @@ def weather_note(text: str, fetch=None, guess=None) -> str:
 
 READ_ASK_NOTE = (" They asked you to read aloud. Read the text itself aloud from its beginning, at length: several "
                  "paragraphs in this one answer. Do not stop after the first line, do not introduce or summarize it, and "
-                 "do not ask whether to go on.")
+                 "do not ask whether to go on. Begin your answer with the text's own first words: no \"Understood\", no announcement. "
+                 "A name alone (\"pull up Walden\", \"read If by Kipling\") is the same ask - not a request to show it on a screen or to tell about it: "
+                 "read its words aloud; fetch them with web_read if you do not have them. If a fetch answers 404 or comes back empty, try the obvious other "
+                 "address (Project Gutenberg: the -0.txt or .txt.utf-8 form) or a search before you say you could not find it. For a book, search Project Gutenberg for its title "
+                 "FIRST (https://www.gutenberg.org/ebooks/search/?query=the+title) to learn its ebook number - never guess a number - then fetch that book's text. "
+                 "A fetched book opens with a licence header and a table of contents: never read those; use web_read's find on the first chapter's heading (for example CHAPTER 1) "
+                 "and begin with the book's own first sentence. For a single poem or short piece (not a whole book), do not search Project Gutenberg: try "
+                 "https://en.wikisource.org/wiki/<the title> first; if that page is a list of works, open the one by that author (each link shows its address), "
+                 "and use web_read's find on the piece's own first line. "
+                 "Say nothing about your own fetching or corrections: only the text.")
+# THE SCRIPTURE ADDRESS IS FOR SCRIPTURE ONLY (cut 8, 2026-11-11, live: "read Moby Dick, chapter one" -> the model's FIRST fetch was bible-api.com/genesis%201, copied from this
+# very note, then it apologised aloud for the wrong book): the example rides along only when the ask names a book of scripture.
+KIT_NEXT_NOTE = (" If you read that text to its end, go on with its next part: call web_read with show=true for the "
+                 "next chapter (one call), then say one short line and stop; never type the text yourself.")
+READ_SCRIPTURE_NOTE = (" For scripture, https://bible-api.com/genesis%201 works: the book, %20, the chapter.")
+READ_SCRIPTURE_HINT = re.compile(r"\b(?:genesis|exodus|leviticus|deuteronomy|psalms?|proverbs|ecclesiastes|isaiah|jeremiah|lamentations|ezekiel|revelation|romans|galatians|ephesians"
+                                 r"|philippians|colossians|hebrews|bible|scripture|(?:the )?(?:book|gospel) (?:of|according to) \w+)\b", re.I)
+# A READING ASK ANSWERED IN A LINE IS ASKED ONCE MORE (cut 6, 2026-11-09, real-model trial on ops: "Just pull up Genesis" -> "Genesis." and a
+# 267-character snippet in 2 of 5 runs): an answer under READ_SHORT_CHARS to a read-aloud ask is followed by one more ask for the text from its
+# first line, word for word (tools stay offered, so the text can be fetched). Kill EAR_BRIDGE_READ_RETRY=0.
+# SHE SAYS THE TEXT, NOT HER WORK (cut 8, 2026-11-11, live: 'Ishmael begins by explaining how his gloom ... [a summary] I'm sorry, but that was the wrong text. The user asked for Moby Dick,
+# not Genesis. Let me fetch the correct text. Call me Ishmael.'): in a read-aloud turn (a) a sentence that is the model's own self-talk (an apology, 'Let me fetch', 'The user asked',
+# 'I fetched', 'That was the wrong ...') is dropped before speech and from what is kept; (b) the answer is HELD until it is a reading (READ_SHORT_CHARS characters of text) - a
+# short first answer (a summary, an announcement) is never spoken, the one retry's text REPLACES it. Kills: EAR_BRIDGE_READ_FILTER=0, EAR_BRIDGE_READ_HOLD=0.
+READ_FILTER_ON = os.environ.get("EAR_BRIDGE_READ_FILTER", "1").strip().lower() not in ("0", "false", "no", "off")
+READ_HOLD_ON = os.environ.get("EAR_BRIDGE_READ_HOLD", "1").strip().lower() not in ("0", "false", "no", "off")
+_VERBS = r"(?:fetch|get|pull|read|try|look|find|start|begin|check|correct|grab|search|use)"
+_SELFTALK = re.compile(r"^\s*(?:i'?m sorry|sorry,|i apologi[sz]e|unfortunately\b|let me " + _VERBS + r"\b|i'?ll " + _VERBS + r"\b|i will " + _VERBS + r"\b|the user\b|that was the wrong|that wasn'?t the"
+                       r"|i (?:fetched|need to|should|am going to|have fetched|just fetched|found)\b|understood\b|the (?:web )?page\b|the web\b|the text (?:came|did|returned)"
+                       r"|it (?:looks|seems) like (?:the|that)\b|here (?:is|are|'s) (?:the|your)\b)", re.I)
+_SELFTALK_STARTS = ("i'm sorry", "i am sorry", "sorry", "i apologize", "unfortunately", "let me", "i'll", "i will", "the user", "that was", "that wasn't", "i fetched", "i need", "i should",
+                    "i am going", "i found", "understood", "the page", "the web", "the text", "it looks", "it seems", "here is", "here are", "here's")
+
+
+def clean_reading(text: str, final: bool = False) -> str:
+    """The text without the model's own self-talk sentences (see READ_FILTER_ON). A trailing fragment that could still turn into one waits (unless `final`)."""
+    if not READ_FILTER_ON or not text:
+        return text
+    kept, last = [], 0
+    for m in _SENT_END.finditer(text):
+        seg = text[last:m.end()]
+        last = m.end()
+        if not _SELFTALK.match(seg):
+            kept.append(seg)
+    tail = text[last:]
+    if tail.strip():
+        t = tail.strip().lower()
+        if _SELFTALK.match(tail):
+            if final:
+                tail = ""
+            else:
+                tail = ""                                    # a self-talk sentence still arriving: not spoken
+        elif not final and len(t) <= 24 and any(o.startswith(t) for o in _SELFTALK_STARTS):
+            tail = ""                                        # could still become one: wait for the next piece
+        kept.append(tail)
+    return "".join(kept)
+
+
+READ_RETRY_ON = os.environ.get("EAR_BRIDGE_READ_RETRY", "1").strip().lower() not in ("0", "false", "no", "off")
+READ_SHORT_CHARS = int(os.environ.get("EAR_BRIDGE_READ_SHORT_CHARS", "600") or 600)
+READ_REFUSED = re.compile(r"^\s*(?:i'?m sorry|sorry|unfortunately|i (?:don'?t|do not|can'?t|cannot|am unable|'m unable|couldn'?t)\b"
+                          r"|(?:understood|okay|ok|sure|alright)\b[.,!]?\s+(?:i'?ll|i will|let me|i need|i'?m going)"
+                          r"|the user\b|i (?:fetched|need to|will|am going to|have fetched)\b|the (?:web )?page\b|the web\b|let me\b)", re.I)
+READ_RETRY_NOTE = ("Read it aloud now, from its first line, word for word. If you do not have the text, fetch it with web_read first; "
+                   "if that fails, try the obvious other address or a search. Begin with the text's own first words: no commentary, no report on the page.")
+# HIS WORDS, NOT THE BRIDGE'S (EAR_BRIDGE_ASKED_HIS_WORDS=1, 2026-11-29, candidate B's pre-check, show-read 09:56:51): her
+# first answer was short, so the bridge asked again with READ_RETRY_NOTE as the user message; the tool round then took
+# THAT as "what he asked", and "from its first line" read as naming a part of the text (todo_carry.asks_for_a_part):
+# the shown page was never read from the sheet and her brain wrote two verses instead. On: a tool round's `asked` is the
+# last user message that is not one of the bridge's own asks. Off = today.
+ASKED_HIS_WORDS = os.environ.get("EAR_BRIDGE_ASKED_HIS_WORDS", "0").strip().lower() in ("1", "true", "yes", "on")
+_BRIDGE_ASKS = (READ_RETRY_NOTE, tool_markup.FINAL_NOTE)
 
 
 def reading_turn(text: str, mem: "ConvoMemory | None" = None) -> tuple[bool, str]:
@@ -4470,6 +5771,99 @@ class Said(str):
 
 
 GO_ON_ASK = os.environ.get("EAR_BRIDGE_GO_ON_ASK", "Shall I go on?").strip()
+# A READING GOES ON BY ITSELF (cut 7, the User 2026-11-10: "pausing at Shall I go on? ... we want streaming with me getting barge priority"): a reading
+# that ran into its token budget used to STOP and ask. Now, when nothing stopped it (no barge, no new turn, the cancel token unchanged, nothing
+# waiting from him), she goes on through the same resume path round 17 uses after a barge (schedule_dispatch "Go on." with barge_resume), at most
+# READ_AUTOGO_MAX times in a row; his barge cuts her at once as before (the token moves) and his words win over the continuation. Past the limit, or
+# when the answer was empty, she asks as before. Kill: EAR_BRIDGE_READ_AUTOGO=0.
+READ_AUTOGO_ON = os.environ.get("EAR_BRIDGE_READ_AUTOGO", "1").strip().lower() not in ("0", "false", "no", "off")
+READ_AUTOGO_MAX = int(os.environ.get("EAR_BRIDGE_READ_AUTOGO_MAX", "6") or 6)
+READ_AUTOGO_MIN_CHARS = 200
+_AUTOGO: dict = {"n": 0, "at": 0.0, "next": None}
+
+# A READING GOES ON FROM ITS OWN TEXT, NOT FROM THE MODEL'S MEMORY (cut 7, the User 2026-11-10, live on 1.0.12: "Okay. Go ahead. Read it from where you left off." and the
+# barge "Go on." both made the model read Genesis again from verse 1, with the position note in the turn - measured 6 of 6 on ops). The bridge keeps the reading's
+# whole reply and what was said of it; on a go-on or a barge resume it finds where the cut fell in that text and says the rest at once, with NO model call, from the
+# start of the sentence she was in. When the stored text is spent (or was never stored) the model path runs as before, now with the last 400 characters said quoted in
+# its note (measured: the long quote moves the model on instead of back to the start). Kill: EAR_BRIDGE_RESUME_FROM_TEXT=0.
+READ_RESUME_ON = os.environ.get("EAR_BRIDGE_RESUME_FROM_TEXT", "1").strip().lower() not in ("0", "false", "no", "off")
+_READ_STORE: dict = {"reply": "", "said": "", "at": 0.0, "length": False}
+_SENT_END = re.compile(r"[.!?][\"')\]]*\s+")
+
+
+def _norm_map(t: str) -> tuple[str, list[int]]:
+    out, idx = [], []
+    for i, ch in enumerate(t.lower()):
+        if ch.isalnum():
+            out.append(ch)
+            idx.append(i)
+    return "".join(out), idx
+
+
+def resume_rest(store: dict | None = None, now: float | None = None) -> str:
+    """What is left of the stored reading after what was said, from the start of the sentence she was in; "" = nothing stored, no match, or the text is spent."""
+    st = _READ_STORE if store is None else store
+    reply, said = str(st.get("reply") or ""), str(st.get("said") or "")
+    if not READ_RESUME_ON or not reply or not said or (time.time() if now is None else now) - float(st.get("at") or 0) > 1800:
+        return ""
+    nr, ir = _norm_map(reply)
+    ns, _ = _norm_map(said)
+    tail = ns[-80:]
+    if len(tail) < 20:
+        return ""
+    pos = nr.rfind(tail)
+    if pos < 0:
+        return ""
+    end = pos + len(tail)
+    cut = ir[end - 1] + 1                                   # in `reply`, just after the last letter said
+    if str(said).rstrip()[-1:] in ".!?\"')]":                 # she had said the sentence's end: take its punctuation too
+        while cut < len(reply) and reply[cut] in ".!?\"')]":
+            cut += 1
+    head = reply[:cut]
+    start = 0 if not head.strip() else cut
+    if head.rstrip() and head.rstrip()[-1] not in ".!?\"')]":
+        ends = list(_SENT_END.finditer(head))
+        start = ends[-1].end() if ends else 0              # cut inside a sentence: say that sentence again from its start
+    rest = reply[start:].strip()
+    return rest if len(rest) >= 40 else ""
+
+
+def note_reading_store(reply: str, said: str, *, det: bool, length: bool, now: float | None = None) -> None:
+    """Keep this reading for the next go-on: a fresh reading (or a model-made continuation) replaces the store; a continuation made from the store adds what it said."""
+    if not READ_RESUME_ON or not str(said or "").strip():
+        return
+    t = time.time() if now is None else now
+    if det and _READ_STORE.get("reply"):
+        _READ_STORE.update(said=(str(_READ_STORE.get("said") or "") + " " + str(said)).strip(), at=t, length=bool(length))
+    else:
+        _READ_STORE.update(reply=str(reply or said), said=str(said), at=t, length=bool(length))
+
+
+def quoted_tail_note() -> str:
+    """The fallback's extra words: the last 400 characters said, quoted, when the model must continue (the stored text is spent)."""
+    said = str(_READ_STORE.get("said") or "").strip()
+    if not READ_RESUME_ON or len(said) < 60:
+        return ""
+    return (" Already read aloud: <<<%s>>> Your answer must begin with the very next sentence of the same text, the one right after the passage above. "
+            "Never start over and never repeat any of it." % said[-400:])
+
+
+def go_on_by_herself(spoken_user: str, meta: dict, level: str, token: int, said: str) -> bool:
+    """True when the reading will go on by itself (the continuation is queued for `_finish_dispatch`); False = ask "Shall I go on?" as before."""
+    if not READ_AUTOGO_ON or not asr_barge.on():
+        return False
+    if _cancel_token != token or _pending or len(str(said or "").strip()) < READ_AUTOGO_MIN_CHARS:
+        return False
+    now = time.time()
+    is_go = bool(_GO_ON.search(spoken_user or ""))
+    n = (int(_AUTOGO["n"]) + 1) if (is_go and now - float(_AUTOGO["at"]) < 600) else 1
+    if n > READ_AUTOGO_MAX:
+        _AUTOGO.update(n=0, at=now, next=None)
+        return False
+    keep = {k: v for k, v in (meta or {}).items() if k not in ("barge_resume", "resume_level")}
+    _AUTOGO.update(n=n, at=now, next=(asr_barge.RESUME_TEXT, {**keep, "barge_resume": True, "resume_level": level or ""}, token))
+    _log({"event": "read_autogo", "n": n, "of": READ_AUTOGO_MAX, "chars": len(str(said or ""))})
+    return True
 
 
 class StreamReader:
@@ -4481,9 +5875,11 @@ class StreamReader:
     finish() marks the end of the stream; join() waits for the last piece. A moved cancel token (a vocative, a stop)
     ends it between pieces; the piece on the air is stopped by the same abort that moved the token."""
 
-    def __init__(self, speak, token_ok, *, engage=None, first=None, chunk=None, limit=None):
+    def __init__(self, speak, token_ok, *, engage=None, first=None, chunk=None, limit=None, arm=None):
         self._speak = speak
         self._token_ok = token_ok
+        self._arm = arm                       # (EAR_BRIDGE_PRESPEAK_PIECES) arm(cur, nxt, t0): prespeak the next piece
+        self._want: dict = {}                 # (opus 11-27) {pos: raw text armed for the piece starting there}
         self.engage_at = READ_ENGAGE if engage is None else engage
         self.first = READ_FIRST if first is None else first
         self.chunk = READ_CHUNK if chunk is None else chunk
@@ -4503,6 +5899,7 @@ class StreamReader:
         self.first_piece_at: float | None = None
         self._thread: threading.Thread | None = None
         self.title_cb = None                  # round 15: the reading's title for the ear's cancel record
+        self._pace_at = None                  # (way 2 A, EAR_BRIDGE_PACE) (start, end, t) of the piece on the air, in rest offsets
 
     def feed(self, buf: str, tool_seen: bool = False) -> None:
         with self._cv:
@@ -4510,6 +5907,39 @@ class StreamReader:
             self._tool = self._tool or bool(tool_seen)
             self._maybe_engage()
             self._cv.notify_all()
+
+    def prefer_first(self, text: str) -> None:
+        """(opus 11-27, the 1.0.21 gate's door case: round 26 armed the whole rest, 631 characters, cut on the finished
+        reply; the reader, engaged before its stream was marked done, cut 522 + 108 and the prespoken piece was thrown away
+        for a 2.75 s pause) the text armed elsewhere for this reading's first piece: said exactly, when the stream has it."""
+        with self._cv:
+            if text and text.strip():
+                self._want[0] = text.strip()
+            self._cv.notify_all()
+
+    def _wanted(self, rest: str, pos: int):   # under the lock: (piece, npos) for an armed piece the stream now holds
+        want = self._want.get(pos)
+        if not want:
+            return None
+        tail = rest[pos:]
+        s = tail.lstrip()
+        if s.startswith(want) and (len(s) == len(want) or not s[len(want)].isalnum()):
+            return want, pos + (len(tail) - len(s)) + len(want)
+        # (opus 11-27, the fix re-run's door case: armed 744 characters, the stream's rest said the same in 743, one
+        # character of spacing / punctuation apart) the same WORDS at a sentence end of the stream: the armed text is said
+        # (its prespoken voice is used), and the reading carries on after that sentence end
+        key = _words_key(want)
+        if not key:
+            return None
+        lim = len(s) if self._done else min(len(s), len(want) + 80)
+        ends = [m.end() for m in _PIECE_END.finditer(s[:lim])] + ([len(s)] if self._done else [])
+        for e in ends:
+            k = _words_key(s[:e])
+            if k == key:
+                return want, pos + (len(tail) - len(s)) + e
+            if len(k) > len(key):
+                break
+        return None
 
     def clause_said(self, clause: str) -> None:
         with self._cv:
@@ -4554,6 +5984,47 @@ class StreamReader:
     def said(self) -> str:
         return " ".join(self.pieces)
 
+    def pace_unsaid(self, rate: float = 15.0):
+        """(way 2 A, EAR_BRIDGE_PACE, pace.py) characters of the answer written but not yet said, estimated from the piece
+        on the air and her speaking rate (never past that piece's end); None when the answer is not being read as it
+        streams (not engaged, stopped, closed by a tool), so nothing ever waits on it."""
+        with self._cv:
+            if not self.engaged or self.stopped or self._tool or self.capped:
+                return None
+            rest = len(self._rest_now())
+            at = self._pace_at
+            if at is None:
+                return rest
+            a, b, t = at
+            said = a + min(b - a, max(0.0, (time.time() - t) * float(rate)))
+            return max(0, int(rest - said))
+
+    def _rest_now(self) -> str:                # under the lock: the answer past her clause, as _run reads it
+        rest = _reading_rest(self._buf, self._clause)
+        if self._done and self._cut_tail:
+            rest = _drop_partial_tail(rest)
+        return rest
+
+    def _arm_next(self, cur: str, pos: int, used: int, t0: float, over: threading.Event) -> bool:
+        """(EAR_BRIDGE_PRESPEAK_PIECES) while `cur` is said: once the piece after it is FINAL (the stream ended, or more
+        than a whole piece is already there, so _run will cut the very same text), arm it for prespeak. Gives up when
+        `cur` ends, the turn moves or the answer has no next piece. True when armed."""
+        nxt = None
+        with self._cv:
+            while not over.is_set() and self._token_ok():
+                rest = self._rest_now()
+                tail = rest[pos:].lstrip()
+                if self._done or len(tail) > self.chunk:
+                    nxt, _ = next_reading_piece(rest, pos, target=self.chunk, chunk=self.chunk, done=self._done)
+                    if nxt and nxt.strip():
+                        self._want[pos] = nxt.strip()      # (opus 11-27) _run says exactly this, even once the stream ends
+                    break
+                self._cv.wait(0.25)
+        nxt = _piece_clean(nxt) if nxt else ""
+        if not nxt or used + len(nxt) > self.limit or over.is_set():
+            return False
+        return bool(self._arm(cur, nxt, t0))
+
     def _run(self) -> None:
         pos, total = 0, 0
         while True:
@@ -4565,6 +6036,10 @@ class StreamReader:
                     rest = _reading_rest(self._buf, self._clause)
                     if self._done and self._cut_tail:
                         rest = _drop_partial_tail(rest)
+                    got = self._wanted(rest, pos)
+                    if got is not None:
+                        piece, npos = got      # (opus 11-27) the armed piece, exactly: its prespoken voice is used
+                        break
                     piece, npos = next_reading_piece(rest, pos, target=self.first if not self.pieces else self.chunk,
                                                      chunk=self.chunk, done=self._done)
                     if piece is not None or self._done:
@@ -4572,6 +6047,7 @@ class StreamReader:
                     self._cv.wait(0.25)
             if piece is None:
                 return
+            _pace_from = pos                  # (way 2 A) where this piece starts in the answer, for pace_unsaid
             pos = npos
             piece = _piece_clean(piece)
             if not piece:
@@ -4586,7 +6062,17 @@ class StreamReader:
             if self.first_piece_at is None:
                 self.first_piece_at = time.time()
             t_piece = time.time()
-            self._speak(piece)
+            playing = threading.Event()
+            if self._arm is not None and prespeak_pieces_on():
+                # (opus 11-27, the 1.0.20 gate: every later piece of a STREAMED reading paused 2.2-2.75 s, as none was
+                # prespoken; only speak_long armed its next piece) the next piece is armed once it is final in the stream
+                threading.Thread(target=self._arm_next, args=(piece, pos, total + len(piece), t_piece, playing),
+                                 daemon=True, name="prespeak-next").start()
+            self._pace_at = (_pace_from, npos, time.time())    # (way 2 A) the piece on the air from now
+            try:
+                self._speak(piece)
+            finally:
+                playing.set()
             if not self._token_ok():
                 # stopped during this piece (round 15): keep only what was said, for "go on"
                 aired = aired_part(piece, time.time() - t_piece)
@@ -4596,6 +6082,30 @@ class StreamReader:
                 return
             self.pieces.append(piece)
             total += len(piece)
+
+
+def prespeak_pieces_on() -> bool:
+    """(opus 11-27, case 8: a 200-word answer paused 2.65-3.13 s between its pieces, each piece's process spawned only when
+    the one before it returned, about 1 s of it the voice's first audio) EAR_BRIDGE_PRESPEAK_PIECES=1: every piece of a
+    long answer (speak_long) is prespoken while the piece before it plays, as round 26 does for the rest after her first
+    clause (prespeak.py: started once that piece is on the air, played when it ends; a stop or a new turn kills it unheard).
+    Off = today (one after another)."""
+    return prespeak.on() and str(os.environ.get("EAR_BRIDGE_PRESPEAK_PIECES", "0")).strip().lower() in ("1", "on", "true", "yes")
+
+
+def _arm_next_piece(cur: str, nxt: str, t0: float, token: int, pin: str, wait_s: float = prespeak.WAIT_AIR_S,
+                    sleep=time.sleep) -> bool:
+    """(EAR_BRIDGE_PRESPEAK_PIECES) arm `nxt` for prespeak once `cur`'s own line has started in this turn (at or after t0);
+    gives up after wait_s or on a new turn. True when armed."""
+    end = time.time() + wait_s
+    while time.time() < end and _cancel_token == token:
+        if clause_line_start(cur, t0) is not None:
+            prespeak.PRE.arm(spoken_form(nxt), token, lambda: clause_line_start(cur, t0),
+                             spawn=lambda txt: _spawn_speak(txt, pin), air_at=_mouth_air_at,
+                             token_now=lambda: _cancel_token, log=_log)
+            return True
+        sleep(0.05)
+    return False
 
 
 def speak_long(text: str, *, voice: str | None = None, chalk_title: str = "crissa", skip_quiet: bool = False) -> "Said":
@@ -4615,6 +6125,7 @@ def speak_long(text: str, *, voice: str | None = None, chalk_title: str = "criss
             return out
         return Said(t)
     pos, total, said, stopped = 0, 0, [], False
+    pin = (voice or CRISSA_VOICE).strip() or CRISSA_VOICE
     while True:
         piece, pos = next_reading_piece(t, pos, target=READ_CHUNK, chunk=READ_CHUNK, done=True)
         if piece is None:
@@ -4626,6 +6137,15 @@ def speak_long(text: str, *, voice: str | None = None, chalk_title: str = "criss
             stopped = True
             break
         t0 = time.time()
+        if prespeak_pieces_on():
+            # (opus 11-27, case 8) the NEXT piece's house-speak starts once this one is on the air: its voice's first audio
+            # (about 1 s) is made while she speaks this piece, and it plays the moment this one ends (the speech lock)
+            nxt, _ = next_reading_piece(t, pos, target=READ_CHUNK, chunk=READ_CHUNK, done=True)
+            if nxt is not None and total + len(piece) + len(nxt) <= SPEAK_CHARS:
+                # armed only once THIS piece's own line has started: speak_blocking's take of a prespoken process bumps
+                # prespeak's generation, which would cancel an arm made before it (case 8 run long8-four: 0 of 2 armed)
+                threading.Thread(target=_arm_next_piece, args=(piece, nxt, t0, token, pin), daemon=True,
+                                 name="prespeak-next").start()
         speak_blocking(piece, voice=voice, chalk_title=chalk_title, skip_quiet=skip_quiet if not said else True)
         if _cancel_token != token:
             aired = aired_part(piece, time.time() - t0)
@@ -4648,7 +6168,8 @@ OWNER_LEVELS = ("bau", "allow", "legacy", "soft")
 def _history_said(said: str, *, reading: bool, msg_chars: int, stopped: bool = False) -> str:
     """What goes in her history for a reply: clipped; a reading keeps its opening and where she stopped."""
     t = " ".join((said or "").split())
-    stop_note = "the User stopped her here" if stopped else "she stopped here"
+    clean = prompt_clean_on()                    # 2026-11-29: her own long answer is not a text she READ
+    stop_note = "the User stopped her here" if stopped else ("it ends here" if clean else "she stopped here")
     if len(t) <= msg_chars:
         return t + (" [%s]" % stop_note if reading and stopped else "")
     if reading:
@@ -4656,7 +6177,8 @@ def _history_said(said: str, *, reading: bool, msg_chars: int, stopped: bool = F
         head, tail = t[:half], t[-half:]
         head = head[: head.rfind(" ")] if " " in head else head
         tail = tail[tail.find(" ") + 1:] if " " in tail else tail
-        return ("%s ... [read aloud: %d characters; %s:] ... %s" % (head, len(t), stop_note, tail)).strip()
+        return ("%s ... [%s: %d characters; %s:] ... %s" % (head, "said aloud" if clean else "read aloud", len(t),
+                                                             stop_note, tail)).strip()
     cut = t[:msg_chars]
     return (cut[: cut.rfind(" ")] if " " in cut else cut) + " ..."
 
@@ -4701,7 +6223,12 @@ class ConvoMemory:
         now = time.time() if now is None else now
         u = u if len(u) <= self.msg_chars else u[: self.msg_chars] + " ..."
         summ = _history_said(a, reading=reading, msg_chars=self.msg_chars, stopped=stopped)
-        summ += own_tools.turn_note()             # cut 15: "[What I did this turn: display: shown ...]"
+        if HISTORY_TOOL_MARK:
+            # 2026-11-29: the record of her tools rides on HIS side of the exchange, never inside her own words
+            rec = own_tools.turn_record()
+            u = (u + " " + rec) if rec else u
+        else:
+            summ += own_tools.turn_note()             # cut 15: "[What I did this turn: display: shown ...]"
         # the field names the ear's cancel record uses (round 15: title / last_sentence / summary)
         info = ({"title": opening or _opening(a), "last_sentence": _last_sentence(a), "summary": summ,
                  "stopped": bool(stopped), "ts": now, "source": "memory"} if reading else None)
@@ -4784,17 +6311,22 @@ def history_for(level: str, gw: dict, brief_reading: bool = False) -> list[dict]
 def dispatch(user: str, meta: dict) -> None:
     global _dispatch_busy, _pending
     t_turn = time.time()
+    think_gate.busy(_cancel_token)                # 11-25: her brain is thinking her first clause (dark)
+    _reply_begin()                                # the tail rule: this turn's reply has not arrived yet
     note_turn_answered()                          # round 26: her question had an answer (NO REPLY)
     id_gate.turn_text(user)                       # round 20: the ear's label of THIS turn (id_gate.turn_label)
     thinking.start()  # K: his turn is sent - the wall's Crissa dot pulses from here
     own_tools.turn_start()                        # cut 15: what her tools do this turn goes in her history
+    tool_work.turn_start()                        # 2026-11-29: heads down while a tool round runs (dark)
+    if todo_carry.carry_on():
+        todo_carry.CARRY.turn_start()             # 2026-11-27: this turn's tools, for the next turn (dark)
+    _tp = time.time()
     try:
         presence = _get(PRESENCE, timeout=1.5)
     except Exception:
         presence = {"headcount": None, "people": [], "error": "presence_down"}
-    if globals().get("_session_looking") and isinstance(presence, dict):
-        presence = dict(presence)
-        presence["pending_look"] = True
+    _presence_ms = int((time.time() - _tp) * 1000)                       # 11-25 stamps (in the dispatch event)
+    presence = _mark_look_pending(presence)
     pid = meta.get("person_id")
     stamp = meta.get("stamp") if isinstance(meta.get("stamp"), dict) else {}
     # round 17 (asr_barge): she goes on by herself after a cut that gave her no turn - the "go on" of the turn she was
@@ -4807,7 +6339,7 @@ def dispatch(user: str, meta: dict) -> None:
         presence,
         stamp,
         person_id=pid,
-        look_pending=bool(globals().get("_session_looking")),
+        look_pending=_look_pending(presence),
     )
     if resume:
         ev = dict(ev, user_voice=False)
@@ -4827,6 +6359,8 @@ def dispatch(user: str, meta: dict) -> None:
             "route": meta.get("route"),
             "addressed": addressed,
             **({"barge_resume": True} if resume else {}),
+            "t_turn": round(t_turn, 3),           # 11-25 stamps: dispatch entered (this event is logged later)
+            "stamps": {"presence_ms": _presence_ms, **_STAMPS},     # his turn's arrival + the schedule's presence
         }
     )
     # Publish turn voice into Oracle so panel user_auth stays current (round 17: never on a resume - no voice was heard)
@@ -4857,6 +6391,7 @@ def dispatch(user: str, meta: dict) -> None:
                 "user_voice": ev.get("user_voice"),
             }
         )
+        _held_notice(user, pid, ev)
         _finish_dispatch()
         return
 
@@ -4867,6 +6402,7 @@ def dispatch(user: str, meta: dict) -> None:
         cancels.note_request(user)                # round 15: what she is about to answer, for a cancel record
     token = _cancel_token
     spoken_user = user
+    work_warning.STATE.turn_start(user, token, voice=gw["voice"])   # 2026-11-29: the turn the warning may hold for
     co_turn = callouts.Turn()  # L: what she has called out this turn
     first = {"clause": None, "spoken": False}
     first_done = threading.Event()
@@ -4878,8 +6414,14 @@ def dispatch(user: str, meta: dict) -> None:
     cont_opening = ((reading_record(_CONVO) or {}).get("title") or "") if read_note else ""
     # round 16: the reading this turn finds open (a new subject answered closes it), and the no-resume line
     open_reading = reading_record(_CONVO) if (owner and HISTORY and READING_CLOSE and not read_note) else None
-    turn_note = read_note or (NO_RESUME_NOTE if (owner and HISTORY and READING_CLOSE
+    read_note = (read_note + quoted_tail_note()) if (read_note and READ_RESUME_ON) else read_note      # cut 7: the model path quotes what was said
+    turn_note = read_note or (no_resume_note() if (owner and HISTORY and READING_CLOSE
                                                  and (open_reading or _CONVO.has_reading())) else "")
+    if read_note and own_tools.web_read_show_on() and not resume_rest():
+        # 2026-11-29 (EAR_BRIDGE_WEB_READ_SHOW): "keep reading" after a text read to its END (a reading cut part-way goes
+        # on from the stored text with no ask of her brain): its next part is one short web_read show=true call
+        turn_note += KIT_NEXT_NOTE
+        _log({"event": "kit_next_note", "user": spoken_user[:80]})
     ask_note = bool(read_turn and not read_note and READ_ASK_NOTE_ON and read_aloud_ask(spoken_user))
     if ask_note and ASK_WINS:
         # round 38 (.101 round 37: three plain asks to read on were refused, "I understood, but no, I won't continue
@@ -4888,8 +6430,28 @@ def dispatch(user: str, meta: dict) -> None:
         turn_note = READ_ASK_NOTE
     elif ask_note:
         turn_note += READ_ASK_NOTE              # round 20: a first ask reads on (READ_ASK_NOTE)
+    if (not ask_note and not read_note and todo_carry.shown_read_on() and READ_SCRIPTURE_HINT.search(spoken_user or "")
+            and todo_carry.asked_to_read(spoken_user)):
+        # 2026-11-27 (EAR_BRIDGE_SHOWN_READ_ASKED): "read for me from Genesis one and put it on the screen" is an ask to
+        # read that READ_ALOUD_ASK misses, so it got no scripture address and she fetched menus from Bible sites until
+        # her tool rounds ran out (1 to 3 of 10 trial turns per arm): the address alone, not READ_ASK_NOTE (its hold and its "not a
+        # request to show it on a screen" would fight the display half).
+        turn_note += READ_SCRIPTURE_NOTE
+    if ask_note and READ_SCRIPTURE_HINT.search(spoken_user or ""):
+        turn_note += READ_SCRIPTURE_NOTE        # cut 8: the scripture address only for a scripture ask
+    if owner and not resume and todo_carry.carry_on():
+        # WHAT HER LAST TOOL TURN LEFT (2026-11-27, his words: "instinct to review prior turn at least for to do list"):
+        # his last ask, what she did and said, so "can you start reading from it?" lands - on his Wall her brain gets no
+        # history of its own (agent.json names a session header). Dark: EAR_BRIDGE_CARRY_TODO=1.
+        _carry = todo_carry.CARRY.note_for(spoken_user, reading=bool(read_turn or todo_carry.asked_to_read(
+            spoken_user, also=read_aloud_ask)))
+        if _carry:
+            turn_note += _carry
+            _log({"event": "carry_todo", "chars": len(_carry), "user": spoken_user[:80]})
     if resume:
         turn_note += asr_barge.RESUME_NOTE
+    if meta.get("began_over_her_tail") and _tail_on():
+        turn_note += TAIL_NOTE                  # 2026-11-12: he began it over her last words
     if not resume:
         _asked = bool(_GUESS.get("place")) or bool(WEATHER_ASK.search(spoken_user))   # round 26: weather was the ask
         _town = spoken_town(spoken_user)
@@ -4907,9 +6469,11 @@ def dispatch(user: str, meta: dict) -> None:
     rmeta: dict = {}
 
     def _new_reader() -> StreamReader:
+        _pin = (gw["voice"] or CRISSA_VOICE).strip() or CRISSA_VOICE
         r = StreamReader(
             lambda piece: speak_blocking(piece, voice=gw["voice"], chalk_title=gw["profile"], skip_quiet=True),
             lambda: _cancel_token == token,
+            arm=lambda cur, nxt, t0: _arm_next_piece(cur, nxt, t0, token, _pin),
         )
         if not read_note:
             r.title_cb = lambda buf: _name_reading(buf)
@@ -4934,16 +6498,29 @@ def dispatch(user: str, meta: dict) -> None:
     def _kick_clause(clause: str) -> None:
         if first["clause"] or _cancel_token != token:
             return
+        think_gate.done()                         # 11-25: her first clause is in hand (dark)
         first["clause"] = clause
+        tool_work.clause_kicked()                 # 2026-11-29: said first, on the plate, before she goes heads down
+        work_warning.STATE.clause_kicked()
         co_turn.clause = clause
         rd = rbox["r"]                    # this reply's reader (round 15)
 
         def _run() -> None:
+            _log({"event": "clause_stamps", "t_clause": round(time.time(), 3), "chars": len(clause)})   # 11-25: in hand
             try:
+                # PREPARED WHILE HE MAY GO ON (prepare_hold.py, dark): with the drawn head on, her clause's voice and
+                # pictures are made during the wait below; the gate itself is today's.
+                if prepare_hold.wanted(MOUTH_URL.rsplit("/v1/", 1)[0]):   # drawn, or tiles (EAR_BRIDGE_PREPARE_HOLD_TILES)
+                    _pin = (gw["voice"] or CRISSA_VOICE).strip() or CRISSA_VOICE
+                    _exp = expected_release_at() if PREPARE_RELEASE_AT else None   # B3 (dark): when "go" is expected
+                    prepare_hold.PREP.start(spoken_form(clause), token, log=_log,
+                                            spawn=lambda t: _spawn_speak(t, _pin, hold=True, release_at=_exp),
+                                            expect=_exp)
                 # Predict is already streaming. Hold Cosy for SPEAK_QUIET_SEC
                 # so a pause is not a non-sequitur. If he continued during
                 # the wait, skip this clause — remainder/restart edits.
                 if not _wait_speak_quiet(token):
+                    prepare_hold.PREP.drop()      # cancelled: the prepared clause is never heard
                     _log(
                         {
                             "event": "ttfs_held",
@@ -4954,6 +6531,7 @@ def dispatch(user: str, meta: dict) -> None:
                     return
                 extra = _pending_text()
                 if extra and not wake_match(extra).get("hit"):
+                    prepare_hold.PREP.drop()      # his continuation: the prepared clause is never heard
                     _log(
                         {
                             "event": "ttfs_held",
@@ -4973,11 +6551,13 @@ def dispatch(user: str, meta: dict) -> None:
                 )
                 if _cancel_token == token:
                     first["spoken"] = True
+                    work_warning.STATE.lead_in_said(clause)   # 2026-11-29: from here a wait in a tool round is her work
                     rd.clause_said(clause)
                     if not first.get("reply_done"):
                         thinking.start()  # K: the clause is said, the answer is still coming
             finally:
                 first_done.set()
+                tool_work.clause_done()           # 2026-11-29: her lead-in is off the air (said or dropped)
 
         threading.Thread(target=_run, name="ttfs-first", daemon=True).start()
 
@@ -4990,6 +6570,9 @@ def dispatch(user: str, meta: dict) -> None:
             _log({"event": "callout", "tool": d.get("tool"), "phrase": phrase, "label": str(d.get("label") or "")[:80]})
             threading.Thread(target=_speak_callout, args=(phrase, token, gw, co_turn), name="callout",
                              daemon=True).start()
+
+    det = {"used": False}
+    _det_rest = resume_rest() if read_note else ""
 
     def _one_reply(text: str) -> str:
         first["clause"] = None
@@ -5005,6 +6588,17 @@ def dispatch(user: str, meta: dict) -> None:
         def _more(buf: str, tool_seen: bool = False) -> None:
             her_words.grow(buf)                   # round 18: her words as they stream, before her voice says them
             _rd.feed(buf, tool_seen)
+        if _det_rest and held["rev"] == 0:
+            # cut 7: the continuation is the stored text after the cut - no model call
+            det["used"] = True
+            _clause = first_speakable_clause(_det_rest)
+            _log({"event": "read_resume_from_text", "chars": len(_det_rest), "clause": (_clause or "")[:60]})
+            if _clause:
+                _kick_clause(_clause)
+            _more(_det_rest, False)
+            rmeta["finish_reason"] = "length" if _READ_STORE.get("length") else "stop"
+            first["reply_done"] = True
+            return _det_rest
         try:
             return crissa_reply(
             text,
@@ -5030,6 +6624,8 @@ def dispatch(user: str, meta: dict) -> None:
             brief_reading=bool(read_note),       # round 17: a continue sends where she is, never the text
             # held for his words, or stopped ("Hey Crissa, stop"): the rest of this stream is not needed (round 15)
             stop=lambda: held["v"] or (ABANDON_HELD and _cancel_token != token),
+            # WAY 2 A (EAR_BRIDGE_PACE=1, dark): while this answer is read as it streams, it is written only a margin ahead
+            pace_ahead=(lambda: _rd.pace_unsaid(pace.settings()["rate"])) if pace.on() else None,
         )
         finally:
             first["reply_done"] = True
@@ -5037,12 +6633,16 @@ def dispatch(user: str, meta: dict) -> None:
     reply = ""
     tool_kept = False
     reading = False
+    turn_t = time.time()                      # 11-25: the rest waits for her clause's own line of THIS turn
     for rev in range(2):
         held["rev"] = rev
         reply = _one_reply(spoken_user)
         if (first["clause"] and not first_done.is_set() and not getattr(reply, "after_tool", False)
                 and not _pending_text() and _cancel_token == token):
-            prespeak_rest(rest_after_clause(reply, first["clause"]), gw["voice"], token)   # round 26: no gap after it
+            pre = prespeak_rest(rest_after_clause(reply, first["clause"]), gw["voice"], token,
+                                clause=first["clause"], floor=turn_t)                      # round 26: no gap after it
+            if pre:
+                rbox["r"].prefer_first(pre)   # (opus 11-27, 1.0.21 gate door case) the reader's first piece = the armed text
         if first["clause"]:
             first_done.wait(timeout=120)
         reading = rbox["r"].close()
@@ -5098,13 +6698,16 @@ def dispatch(user: str, meta: dict) -> None:
               "capped": reader.capped, "stopped": stopped, "budget_cut": budget_cut,
               "first_piece_s": (round(reader.first_piece_at - t_turn, 2) if reader.first_piece_at else None),
               "profile": gw["profile"]})
-        if budget_cut and not stopped and GO_ON_ASK:
+        if budget_cut and not stopped and GO_ON_ASK and not go_on_by_herself(spoken_user, meta, level, token, said):
             speak_blocking(GO_ON_ASK, voice=gw["voice"], chalk_title=gw["profile"], skip_quiet=True)
         _memory_append("freeair_reply", reply or said, pid=pid or "")
         if owner and said:
+            if todo_carry.carry_on():
+                todo_carry.CARRY.end_turn(spoken_user, said)   # 2026-11-27: a tool turn is carried, any other ends it
             # its title from what the reply says first (even when the stop came before the reading was heard)
             _CONVO.add(spoken_user, said, reading=True, stopped=stopped,
                        opening=cont_opening or _opening(str(reply or said)))
+            note_reading_store(str(reply or said), said, det=det["used"], length=budget_cut)
             if READING_CLOSE and float(_READING_STATE.get("closed_at") or 0) >= t_turn:
                 _CONVO.close_reading()            # round 16: he ended it during this very reading ("for good")
         globals()["_session_extend_until"] = time.time() + after_reply_sec(said or reply,
@@ -5178,7 +6781,8 @@ def dispatch(user: str, meta: dict) -> None:
         # still fails she has said the clause and says nothing more.
         if first["clause"] and not rest and reply and rest_after_clause(reply, None) != "":
             _log({"event": "rest_empty", "clause": (first["clause"] or "")[:80],
-                  "reply": reply[:120]})
+                  "reply": reply[:120], **rest_empty_why(str(reply), first["clause"] or "",
+                                                         after_tool=bool(getattr(reply, "after_tool", False)))})
         if extra:
             edited = crissa_revise_remainder(
                 spoken=first["clause"] or "",
@@ -5217,7 +6821,7 @@ def dispatch(user: str, meta: dict) -> None:
             chalk_title=gw["profile"],
         )
     stopped = bool(getattr(said_rest, "stopped", False) or getattr(said, "stopped", False) or _cancel_token != token)
-    if budget_cut and read_turn and not stopped and GO_ON_ASK and said:
+    if budget_cut and read_turn and not stopped and GO_ON_ASK and said and not go_on_by_herself(spoken_user, meta, level, token, said):
         speak_blocking(GO_ON_ASK, voice=gw["voice"], chalk_title=gw["profile"], skip_quiet=True)
     if open_reading and said and not about_reading(spoken_user, open_reading):
         close_reading("new_subject")              # round 16: he moved on and was answered; the reading is closed
@@ -5227,8 +6831,12 @@ def dispatch(user: str, meta: dict) -> None:
     # refused "keep reading" it would have become the reading's place. Kill: EAR_BRIDGE_REFUSAL_SAY=0.
     if owner and said and not (refusal_on() and (str(reply or "").strip() in SERVICE_LINES
                                                  or getattr(reply, "declined", False))):
+        if todo_carry.carry_on():
+            todo_carry.CARRY.end_turn(spoken_user, said)       # 2026-11-27: a tool turn is carried, any other ends it
         _CONVO.add(spoken_user, said, reading=read_turn or len(said) > READ_CHUNK > 0, stopped=stopped,
                    opening=cont_opening or _opening(str(reply or said)))
+        if read_turn or len(said) > READ_CHUNK > 0:
+            note_reading_store(str(reply or said), said, det=det["used"], length=budget_cut)
         if READING_CLOSE and float(_READING_STATE.get("closed_at") or 0) >= t_turn:
             _CONVO.close_reading()                # round 16: he ended it during this turn ("for good")
     # 15s idle gap after HER reply as well as his (the User 2026-08-30).
@@ -5236,6 +6844,34 @@ def dispatch(user: str, meta: dict) -> None:
                                                                         bool(globals().get("_comms_hold")))
     her_words.done(reply, said, stopped)          # round 18: what she said of her row
     _finish_dispatch(reply=reply)
+
+
+def rest_empty_why(reply: str, clause: str, *, after_tool: bool = False) -> dict:
+    """(2026-11-29, logging only) why ttfs.rest_after_clause found nothing after her first clause: which rule emptied the
+    rest and the characters on either side, so a rest_empty row explains itself without the request recorder."""
+    f = re.sub(r"\s+", " ", (reply or "").strip())
+    c = re.sub(r"\s+", " ", (clause or "").strip())
+    want = [ch for ch in c.casefold() if ch.isalnum()]
+    out = {"after_tool": after_tool, "reply_chars": len(f), "clause_chars": len(c)}
+    if not want:
+        return dict(out, why="the clause has no letters or digits")
+    k = 0
+    for i, ch in enumerate(f):
+        if not ch.isalnum():
+            continue
+        if ch.casefold() != want[k]:
+            return dict(out, why="the reply does not begin with the clause", at=i, matched=k,
+                        reply_here=f[max(0, i - 20):i + 40], clause_here=c[:60],
+                        reply_head=f[:80])
+        k += 1
+        if k == len(want):
+            if i + 1 < len(f) and f[i + 1].isalnum():
+                return dict(out, why="the clause ends inside a word of the reply", at=i + 1,
+                            reply_here=f[max(0, i - 20):i + 40])
+            rest = f[i + 1:].lstrip(" .,;:!?-\u2014\u2013")
+            return dict(out, why="nothing after the clause" if not rest.strip() else "matched (rest found)",
+                        rest_head=rest[:60])
+    return dict(out, why="the reply is shorter than the clause", matched=k, reply_head=f[:80])
 
 
 def _drop_pending(why: str) -> None:
@@ -5258,15 +6894,22 @@ def _finish_dispatch(*, reply: str = "") -> None:
     """Clear busy. Only a vocative may ride behind her mouth."""
     global _dispatch_busy, _pending
     thinking.stop("done")  # K: the turn is over (the wall stops the pulse at her line, or now if none came)
+    tool_work.turn_end("done")   # 2026-11-29: down at her work: up to the plate (dark)
+    work_warning.STATE.turn_end()   # 2026-11-29: no turn of hers in flight: no warning (one held is let go)
     speculate.finished()   # round 17: her turn in flight is over (a cancelled one's refusals end with it)
     her_words.close()      # round 18: a row still open (cancelled before her first word) is marked not said
     prespeak.PRE.drop()    # round 26: a rest started for this turn and never said is not said later
+    prepare_hold.PREP.drop()   # a prepared first clause never released is never said (2026-11-24)
+    think_gate.done()          # 11-25: the turn is over: her brain is no longer thinking a first clause (dark)
     with _dispatch_lock:
         _dispatch_busy = False
         nxt = _pending
         _pending = None
     asr_barge.AIR.answer_end()          # round 18: her answer is over; the session's rules apply again (side talk)
+    _ag, _AUTOGO["next"] = _AUTOGO.get("next"), None
     if not nxt:
+        if _ag and READ_AUTOGO_ON and _ag[2] == _cancel_token:
+            schedule_dispatch(_ag[0], _ag[1])              # cut 7: the reading goes on by itself (nothing of his is waiting)
         return
     u2, m2 = nxt
     if reply and is_echo(u2, reply):
@@ -5305,16 +6948,94 @@ def _over_line_owner(presence: dict, stamp: dict, meta: dict) -> bool:
         if uid and user_voice_prints(uid) == 0:
             return True
         ev = evaluate_turn(presence, stamp, person_id=meta.get("person_id"),
-                           look_pending=bool(globals().get("_session_looking")))
-        return authed_owner(ev)
+                           look_pending=_look_pending(presence))
+        if authed_owner(ev):
+            return True
+        # INSIDE HIS HELD CONVERSATION HIS WORDS OVER HER LINE ALWAYS REACH HER MODEL (the User 2026-11-12: "she sees what I
+        # say even if it doesnt trigger interrupt"; 04:57:20-04:57:54 four lines over her 42 s apology waited behind it).
+        # The held conversation (presence's session_held, his face's AUTH behind it) is enough: her model only decides
+        # PAUSE / STOP / CONTINUE / IGNORE on her own line, never a tool. Kill: EAR_BRIDGE_OVER_LINE_HELD=0.
+        return bool(_over_line_held_on() and ev.get("auth") and ev.get("session_held"))
     except Exception:  # noqa: BLE001 - unknown is the old queue
         return False
+
+
+def _over_line_held_on() -> bool:
+    return os.environ.get("EAR_BRIDGE_OVER_LINE_HELD", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def _consider_ask(msgs: list) -> str | None:
+    """Step 3's one short ask of her chat model (consider.py): one line of JSON. Reasoning off, as the over-line ask; the
+    timeout is past the 1.5 s budget so a day's report measures the ask's whole latency, not only the ones in budget."""
+    gw = _gateway("crissa")
+    payload = {"model": gw["model"], "messages": msgs, "max_tokens": consider.MAX_TOKENS, "temperature": 0.0}
+    if not _public_host(gw["url"]):
+        payload["chat_template_kwargs"] = {"enable_thinking": False}
+    shape_payload(payload, gw["url"])
+    try:
+        return _stream_chat_text(gw["url"], payload, key=gw["key"], timeout=consider.BUDGET_S + 3.0)
+    except Exception as e:  # noqa: BLE001 - report-only: an error is a row, never a cost
+        _log({"event": "consider_error", "error": str(e)[:160]})
+        return None
+
+
+def _consider_features(user: str, her_last: str, meta: dict, mid_line: bool) -> dict:
+    """STEP 3'S FEATURE ROW (the User 2026-11-12, for a preponderance score: "Could some bayesian preponderance metric work without
+    her for a flag? Cost less maybe just voice embeds"): what is already known about this turn, logged, weighted by nothing yet.
+    Only what is at hand: the turn's stamp, one presence read, the bridge's own state, and the knowledge module's text embedder when
+    this Python has it (else null, with why)."""
+    stamp = meta.get("stamp") if isinstance(meta.get("stamp"), dict) else {}
+    uid = (user_id_from_mode() or "").strip().lower()
+    pid = str(meta.get("person_id") or stamp.get("person_id") or "").strip().lower()
+    try:
+        presence = _get(PRESENCE, timeout=1.0)
+    except Exception:  # noqa: BLE001
+        presence = {}
+    face = presence.get("face") if isinstance(presence.get("face"), dict) else {}
+    named = {str((f or {}).get("name") or "").lower(): (f or {}).get("sim") for f in (face.get("faces") or []) if isinstance(f, dict)}
+    ublk = presence.get("user") if isinstance(presence.get("user"), dict) else {}
+    level = stamp.get("rms_db")
+    med = consider.level_median(level, his=bool(uid and pid == uid)) if level is not None else None
+    row = {"voice": {"pid": pid or None, "his": bool(uid and pid == uid), "other_known": bool(pid and pid != uid),
+                     "unknown": not pid, "sim": stamp.get("voice_emb_sim"), "secs": stamp.get("speech_duration_s")},
+           "face": {"his_named": uid in named, "sim": named.get(uid), "n_faces": face.get("n_faces"),
+                    "look": bool(presence.get("f2f") or face.get("f2f")), "fixed": bool(face.get("fixed")), "age_s": face.get("age_s")},
+           "doa": {"beam_angle": stamp.get("beam_angle"), "camera": presence.get("camera") if isinstance(presence.get("camera"), (str, dict)) else None},
+           "session_held": bool(ublk.get("session_held")), "name_said": bool(wake_match(user).get("hit")),
+           "since_her_line_s": (round(time.time() - _SPOKE["end"], 1) if _SPOKE["end"] else None), "mid_line": mid_line,
+           "level": {"rms_db": level, "vs_his_median_db": (round(float(level) - med, 1) if med is not None else None)},
+           "asr_doubt": {k: stamp.get(k) for k in ("asr_confidence", "asr_score", "asr_decode_ms") if stamp.get(k) is not None} or None}
+    row["related"] = consider.relatedness(user, her_last)
+    return row
+
+
+def _consider_run(user: str, her_last: str, token: int, meta: dict | None = None, mid_line: bool = False) -> dict:
+    """Ask, time it, log what she WOULD do (event "consider") and the turn's feature row (event "consider_features");
+    REPORT-ONLY: nothing here touches her turn."""
+    try:
+        _log(dict({"event": "consider_features", "token": token, "user": user[:120]},
+                  **_consider_features(user, her_last, dict(meta or {}), mid_line)))
+    except Exception as e:  # noqa: BLE001 - a row never costs her turn
+        _log({"event": "consider_features_error", "error": str(e)[:160]})
+    t0 = time.time()
+    raw = _consider_ask(consider.messages(user, her_last))
+    ms = (time.time() - t0) * 1000.0
+    got = consider.parse(raw)
+    row = {"event": "consider", "mode": consider.mode(), "user": user[:200], "her_last": (her_last or "")[:120],
+           "ms": int(ms), "got": got, "would": consider.would(got, ms if raw is not None else None, user),
+           "unread": raw is not None and got is None, "token": token}
+    _log(row)
+    return row
 
 
 def _over_line_ask(msgs: list) -> str | None:
     """One short, quick ask of her chat model (over_line.py): the action word and at most one line."""
     gw = _gateway("crissa")
     payload = {"model": gw["model"], "messages": msgs, "max_tokens": 60, "temperature": 0.0}
+    # A SHORT ASK OF A THINKING MODEL NEEDS ITS REASONING OFF (2026-11-10: on ops every over-line decision spent its 60 tokens thinking and came back empty,
+    # so every row of bridge.log said "by": "fallback" - she never decided on his words over her line, and could not stop herself). A public API is not sent the key.
+    if not _public_host(gw["url"]):
+        payload["chat_template_kwargs"] = {"enable_thinking": False}
     shape_payload(payload, gw["url"])
     try:
         return _stream_chat_text(gw["url"], payload, key=gw["key"], timeout=over_line.TIMEOUT_S)
@@ -5387,23 +7108,50 @@ def _spec_tool_restart(why: str, user: str = "") -> None:
     _log({"event": "spec_tool", "why": why, "user": (user or "")[:80], "ask_at_final": got is not None})
 
 
+def command_needs_hunt(ev: dict, tier2_cmd: bool) -> bool:
+    """Must a house command look for him again (a face / voice hunt) before it runs? The old rule hunted on any turn without THIS utterance's User voice, so a short phrase with a
+    low voice match threw away a standing, fresh auth (cut 8, 2026-11-11, live: authed, tier fresh, face present, voice 0.59 on the first turn, then 'confirming it is you' and
+    'I could not confirm you'). Now a STANDING auth - auth true for reason 'ok' (or tools_ok), his face present, nothing contested - passes a non-system command without a hunt; a
+    system-* command (off, reboot) still needs this turn's voice. Kill: EAR_BRIDGE_STANDING_AUTH=0 (the old rule)."""
+    voice_ok = bool(ev.get("user_voice"))
+    face_ok = bool(ev.get("user_present") or ev.get("host_unlocked"))
+    tools_ok = bool(ev.get("tools_ok"))
+    reason = str(ev.get("auth_reason") or "")
+    contested = bool(ev.get("force_reprove")) or reason == "wrong_voice" or reason.startswith("not_user_voice")
+    if reason == "host_locked":
+        return False
+    if contested:
+        return True
+    if (STANDING_AUTH_ON and not tier2_cmd and face_ok and (tools_ok or (bool(ev.get("auth")) and reason == "ok"))):
+        return False
+    if not voice_ok:
+        return True
+    return not (tools_ok and face_ok)
+
+
+STANDING_AUTH_ON = os.environ.get("EAR_BRIDGE_STANDING_AUTH", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
 def schedule_dispatch(user: str, meta: dict) -> None:
     global _dispatch_busy, _pending, _cancel_token
     id_gate.turn_text(user)                       # round 20: a house command's voice fallback reads this turn's label
     # Hard-rail house commands (hybrid/voice/system) — before LLM
+    _tp = time.time()
     try:
         presence = _get(PRESENCE, timeout=1.5)
     except Exception:
         presence = {}
-    if globals().get("_session_looking") and isinstance(presence, dict):
-        presence = dict(presence)
-        presence["pending_look"] = True
+    _STAMPS.update(t_turn_in=round(_tp, 3), presence_schedule_ms=int((time.time() - _tp) * 1000))   # 11-25 stamps
+    presence = _mark_look_pending(presence)
     stamp = meta.get("stamp") if isinstance(meta.get("stamp"), dict) else {}
     # SAID OVER HER LINE (round 15 (b'), over_line.py): not queued behind her line, and not a house command while she
     # speaks; her model decides at once. Her name + a stop word never gets here (the name-interrupt stopped her).
     if ((_speaking or _speak_proc is not None) and over_line.mode() != "off"
             and not (OVER_LINE_ONCE and meta.get("over_line_done"))
             and not wake_match(user).get("hit") and _over_line_owner(presence, stamp, meta)):
+        if _in_her_tail():
+            _tail_queue(user, meta)
+            return
         threading.Thread(target=_over_line_run, args=(user, meta), name="ear-bridge-over-line", daemon=True).start()
         return
     # BAU only: face-authed User + User voice (user_auth_only) or legacy allow
@@ -5418,7 +7166,7 @@ def schedule_dispatch(user: str, meta: dict) -> None:
             presence,
             stamp,
             person_id=meta.get("person_id"),
-            look_pending=bool(globals().get("_session_looking")),
+            look_pending=_look_pending(presence),
         )
         # the User 2026-08-11 command Auth:
         #   voice=the User + face sticky → AUTH execute
@@ -5442,22 +7190,7 @@ def schedule_dispatch(user: str, meta: dict) -> None:
             voice_ok = bool(ev.get("user_voice"))
             face_ok = bool(ev.get("user_present") or ev.get("host_unlocked"))
             tools_ok = bool(ev.get("tools_ok"))
-            need_hunt = not (tools_ok and face_ok)
-            # Contested / wrong_voice / not_user_voice: never session_held alone
-            if (
-                ev.get("force_reprove")
-                or ev.get("auth_reason") == "wrong_voice"
-                or str(ev.get("auth_reason") or "").startswith("not_user_voice")
-            ):
-                need_hunt = True
-            # No this-turn User voice → hunt (tier1 age does not free-air inject)
-            if not voice_ok:
-                need_hunt = True
-            # system-* always demand this-turn voice path
-            if tier2_cmd and not voice_ok:
-                need_hunt = True
-            if ev.get("auth_reason") == "host_locked":
-                need_hunt = False
+            need_hunt = command_needs_hunt(ev, tier2_cmd)
             if need_hunt:
                 _log(
                     {
@@ -5492,7 +7225,7 @@ def schedule_dispatch(user: str, meta: dict) -> None:
                     presence,
                     stamp,
                     person_id=meta.get("person_id"),
-                    look_pending=bool(globals().get("_session_looking")),
+                    look_pending=_look_pending(presence),
                 )
             # HARD: face chase proving User is present must NOT execute a
             # non-User stamp as control inject (tools_ok / this-turn voice).
@@ -5567,20 +7300,28 @@ def schedule_dispatch(user: str, meta: dict) -> None:
                 _pending = _sp
                 _log({"event": "spec_restart", "user": _sp[0][:100], "n": _sp[1].get("spec_restart")})
                 return
+            # 11-25 (his rule, "user never knows the diff"): a piece joined onto a cancelled draft's whole turn (pending from a
+            # speculation restart, her mouth never opened) IS sent with it: no "not sent - queued" row on his heard roll
+            _restart_pending = bool(_pending and not vocative and (_pending[1] or {}).get("spec_restart"))
             joined, m = coalesce_followup(
                 _pending, user, meta, vocative=vocative
             )
             _pending = (joined, m)
             _log({"event": "coalesce", "user": joined[:100],
                   "keep": "vocative" if vocative else "append"})
-            heard_roll.note(str(meta.get("person_id") or "?"), user, "queued: she answers after this")
+            if not _restart_pending:
+                heard_roll.note(str(meta.get("person_id") or "?"), user, "queued: she answers after this")
             return
         _dispatch_busy = True
+        _reply_begin()                        # the tail rule: her new reply has not all arrived
         asr_barge.AIR.answer_begin()          # round 18: a turn is being answered (side talk starts at her first line)
         speculate.begin(user, meta, _cancel_token)     # round 17: speculative until her mouth's gate says go
     threading.Thread(
         target=dispatch, args=(user, meta), name="ear-bridge-dispatch", daemon=True
     ).start()
+    if consider.mode() != "off":               # step 3: beside her draft, never in its way (report-only: logs, changes nothing)
+        threading.Thread(target=_consider_run, args=(user, _last_reply, _cancel_token, dict(meta or {}), bool(_speaking)),
+                         name="ear-bridge-consider", daemon=True).start()
 
 
 def turn_key(t: dict) -> str:
@@ -5824,6 +7565,7 @@ def main() -> int:
         session_owner = pid or None                 # the speaker who opened it (session_follow_ok)
         session_looking = True
         globals()["_session_looking"] = True
+        globals()["_session_look_at"] = time.time()  # _look_pending: the ear's in-flight mark runs from here
         def _look_on() -> None:
             out = request_session_look(
                 on=True, person_id=pid, reason="session_open"
@@ -5854,6 +7596,7 @@ def main() -> int:
         session_until = 0.0
         session_owner = None
         globals()["_session_looking"] = False
+        _held_said["on"] = False                    # a new conversation may say its held line once again
         globals()["_comms_hold"] = False
         globals()["_session_hold_req"] = None
         _set_hear_session(False)
@@ -5878,6 +7621,8 @@ def main() -> int:
         _reset_speech_logs()
     except Exception:
         pass
+    if session_clear_on():                          # 11-28: a page left up before this start is cleared like a pause's
+        threading.Thread(target=clear_left_board_at_start, daemon=True, name="board-left-up").start()
     start_abort_listener()
 
     _log(
@@ -6211,6 +7956,9 @@ def main() -> int:
                         "crissa_hears": gate["crissa_hears"],
                     }
                 )
+                if gate["crissa_hears"] or sess_open:
+                    note_heard_words(text)    # 11-27: words reached her (the wake ack's skip needs these, not the flags)
+                    stall_end("he speaks", by="heard")    # 2026-11-29: a stall in flight ends (EAR_BRIDGE_STALL_END, dark)
                 pa_yield_for_hear(gate, session_open=sess_open)
                 if display_call.keep_heard(text) and (gate["crissa_hears"] or sess_open):
                     board_pin(True)           # "leave it up": the sheet skips the clear after her pause
@@ -6218,6 +7966,13 @@ def main() -> int:
                         and (gate["crissa_hears"] or sess_open or _speaking or _speak_proc is not None or _dispatch_busy)
                         and _display_take_down(text, t)):
                     continue          # round 27: "take it down" is done at once, over her answer too
+                if (not _bt and work_warning.on()
+                        and _work_warning_turn(t, text, now, gate, sess_open, session_owner, {
+                            "kind": "session", "person_id": t.get("person_id") or meta.get("person_id"),
+                            "stamp": t.get("stamp") or meta.get("stamp"), "session_id": free_session_id or meta.get("session_id"),
+                            "profile": session_profile, "route": session_route, "addressed": session_addressed})):
+                    hold_session(now, t.get("person_id"))   # 2026-11-29: held for her warning, or his answer to it
+                    continue
                 if (_bt and asr_barge.STATE.cur.get("cut_why") == "three_words" and not wake_match(text).get("hit")
                         and not barge_match(text).get("hit") and not stop_only(text)):
                     # .101 round 28: three words of someone's cut her; her model decides (_three_word_run)
@@ -6325,7 +8080,7 @@ def main() -> int:
                             presence,
                             stamp_cc,
                             person_id=t.get("person_id"),
-                            look_pending=bool(globals().get("_session_looking")),
+                            look_pending=_look_pending(presence),
                         )
                         if not command_may_execute(ev_cc):
                             _log(
@@ -6665,7 +8420,7 @@ def main() -> int:
         except Exception as e:
             _log({"event": "loop_error", "error": f"{type(e).__name__}: {e}"[:200]})
 
-        time.sleep(POLL)
+        time.sleep(next_poll_s(locals().get("_spec_st"), bool(gather_until)))   # POLL; POLL_FAST while it matters
 
 
 if __name__ == "__main__":

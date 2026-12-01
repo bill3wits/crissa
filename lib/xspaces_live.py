@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 import time
 from pathlib import Path
 
@@ -228,8 +229,28 @@ def settings(path: Path | None = None) -> dict:
     return cfg
 
 
+_DEMO_D_DONE: list = []
+
+
+def _demo_d() -> None:
+    """HIS OWN demo modules (G15, 2026-11-08): `<state home>/demo.d` goes on the import path AFTER the install's own lib, once, so a private
+    demo_synth / demo_extras / demo_drill_sets / demo_krew_drill placed there is found where the kit carries none (the made-question maker and the
+    show-off beats are the house's own and never ship; the lap player does). An absent folder changes nothing; an install that has the module in
+    its lib keeps it. Kill CRISSA_DEMO_D=0."""
+    if _DEMO_D_DONE or os.environ.get("CRISSA_DEMO_D", "1").strip().lower() in ("0", "off", "false", "no"):
+        return
+    _DEMO_D_DONE.append(1)
+    try:
+        d = Path(crissa_home.HOME) / "demo.d"
+        if d.is_dir() and str(d) not in sys.path:
+            sys.path.append(str(d))
+    except Exception:  # noqa: BLE001 - a folder that cannot be read never stops the lap
+        pass
+
+
 def _crew_drill():
     """lib/demo_krew_drill when this install carries it (the house); None in a pack."""
+    _demo_d()
     try:
         import demo_krew_drill
     except ImportError as exc:
@@ -243,6 +264,7 @@ def _show_off():
     """lib/demo_drill_sets when this install carries it (the house's show-off beats, the User 2026-10-13); None in a
     pack. Off unless its own switch is on: then the announcer reads a drill task, she answers live, the announcer
     grades. Absent or off, the lap is the same lap."""
+    _demo_d()
     try:
         import demo_drill_sets
     except ImportError as exc:
@@ -256,6 +278,7 @@ def _synth():
     """lib/demo_synth when this install carries it (the synthetic-user questions and the still beats, the demo
     thread 2026-10-20); None in a pack. Off unless its own switches are on; absent or off, a synth beat plays its
     fallback say beat or is one skipped row, and a still beat is one skipped row."""
+    _demo_d()
     try:
         import demo_synth
     except ImportError as exc:
@@ -268,6 +291,7 @@ def _synth():
 def _extras():
     """lib/demo_extras (the clock and casual-chat beats, the demo thread 2026-10-23) when this install carries it;
     None in a pack, and a clock or chat beat is then one skipped row."""
+    _demo_d()
     try:
         import demo_extras
     except ImportError as exc:

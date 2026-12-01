@@ -138,6 +138,10 @@ def test_profile_take_facing_front_keeps_filmed_mouth():
     assert 'os.environ.get("HOUSE_PROFILE_FRONT_FILMED", "1")' in src
     i = src.index('self.skip = "profile take facing front"')
     assert src.index("abs(float(_y)) < TURN_FRONT_MAX") < i < src.index("return self._fade_out(base)", i)
+    # 2026-11-05: the filmed mouth only where the take's own index has no tile for the frame (the hand-off dial at 45
+    # had read every frame of a 25-deg take as "facing front" and painted nothing)
+    j = src.index("and not playlist_lookup(pl, self.i, vis)")
+    assert src.index("abs(float(_y)) < TURN_FRONT_MAX") < j < i
 
 
 def test_other_side_prefers_its_own_take_then_the_mirror():
@@ -145,7 +149,8 @@ def test_other_side_prefers_its_own_take_then_the_mirror():
     i = src.index("    def turn_source(self, band")
     body = src[i:i + 1800]
     assert body.index("TURN_LIBRARIES_OTHER.get(base)") < body.index("MIRROR_TAG")
-    assert "self._pl_hit, _turn_lib, _ = self.lib.turn_source(band, vis, self.key)" in src
+    # the class fold (2026-11-05) hands the turn library the sheet's context too (an inheriting class wears the coming vowel's opener)
+    assert "self._pl_hit, _turn_lib, _ = self.lib.turn_source(band, vis, self.key, **_ctx)" in src
     assert mp.TURN_LIBRARIES_OTHER == {"45": "profile-45-l", "90": "profile-90-l"}
 
 
@@ -170,7 +175,7 @@ def test_a_turn_tile_never_crosses_faces():
     src = (ROOT / "scripts" / "house-conductor.py").read_text()
     i = src.index("    def _turn_row(")
     assert "face_of(k) != want" in src[i:i + 500]
-    assert "self.lib.turn_source(band, vis, self.key)" in src
+    assert "self.lib.turn_source(band, vis, self.key, **_ctx)" in src     # (+ the sheet's context since the class fold, 2026-11-05)
 
 
 def test_turnfill_gaps_keeps_every_box_and_fills_only_the_blanks(tmp_path, monkeypatch):
@@ -218,3 +223,12 @@ def test_flourish_glance_turn_has_no_blank_frame_with_a_head():
     gaps = [i for i, b in enumerate(fill["frames"]) if not b and i < len(head) and head[i]]
     assert gaps == []
     assert fill["turnfill"]["gaps"]["filled"] == {"45": list(range(45, 55))}
+
+
+def test_the_front_tile_mask_has_its_own_angle_dial():
+    """The User 2026-11-05 ("these look drawn on"): the mouth-region mask and skin match start at HOUSE_MOUTH_TURN_MASK_FROM,
+    unset = the hand-off as before."""
+    src = (ROOT / "scripts" / "house-conductor.py").read_text()
+    assert 'os.environ.get("HOUSE_MOUTH_TURN_MASK_FROM", "")' in src
+    assert "_turned = yaw is not None and abs(yaw) >= MOUTH_TURN_MASK_FROM" in src
+    assert "_turned = yaw is not None and abs(yaw) >= TURN_FRONT_MAX" not in src

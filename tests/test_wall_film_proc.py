@@ -126,7 +126,8 @@ def test_the_reader_queues_each_distinct_frame_and_the_film_draws_the_oldest():
     reader = src.split("def t_frames", 1)[1].split("\ndef ", 1)[0]
     assert reader.count("st.fifo.append(") == 2
     worker = src.split("def render_worker", 1)[1].split("threading.Thread(target=render_worker", 1)[0]
-    assert "frame, frame_stamp, frame_at, frame_mouth, frame_clip = st.fifo.popleft()" in worker   # round 13: + X-Clip
+    # round 13: + X-Clip; 2026-11-30: + X-Head-Box (tests/test_wall_head_region_20261130.py)
+    assert "frame, frame_stamp, frame_at, frame_mouth, frame_clip, frame_head = st.fifo.popleft()" in worker
     assert "backlog = queued and bool(st.fifo)" in worker
 
 

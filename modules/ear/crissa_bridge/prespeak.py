@@ -14,6 +14,12 @@ clause's own start) and gives up after WAIT_AIR_S.
 Only the exact text and the same turn (cancel token) take a started process; anything else - a revised remainder, a
 stop, a new turn - kills it unheard (`take`, `drop`). abort_mouth drops it with the line on the air.
 Kill: EAR_BRIDGE_PRESPEAK=0.
+
+2026-11-25 (crissa-09; found by crissa-1d in G2, then 30 of 86 starts in her own bridge log of 11-09..11-23):
+the line `since` named was not always her clause's. With the clause still in its quiet wait, the bridge passed the
+PREVIOUS line's start, the player's air_at (kept from her last line, hours old) already passed it, and the rest started
+first: he heard the rest, the clause, then the rest again. `since` may now be a callable that returns None until her
+clause's own line has started in this turn (ear_bridge.prespeak_rest); the give-up is unchanged.
 """
 from __future__ import annotations
 
@@ -38,10 +44,11 @@ class Pre:
         self.item: dict[str, Any] | None = None
         self._gen = 0
 
-    def arm(self, text: str, token: int, since: float, *, spawn: Callable[[str], tuple],
+    def arm(self, text: str, token: int, since: float | Callable[[], float | None], *, spawn: Callable[[str], tuple],
             air_at: Callable[[], float | None], token_now: Callable[[], int], log=None,
             wait_s: float = WAIT_AIR_S, sleep=time.sleep) -> threading.Thread | None:
-        """Start `text`'s process once the line begun at `since` is on the air (a thread); None when off or empty."""
+        """Start `text`'s process once the line begun at `since` is on the air (a thread); None when off or empty.
+        `since` as a callable: read on every poll; None = that line has not started yet (keep waiting)."""
         if not on() or not str(text or "").strip():
             return None
         with self._lock:
@@ -56,12 +63,18 @@ class Pre:
                 with self._lock:
                     if gen != self._gen:
                         return
-                a = None
+                s = None
                 try:
-                    a = air_at()
+                    s = since() if callable(since) else since
                 except Exception:  # noqa: BLE001
-                    a = None
-                if a is not None and float(a) >= since - 0.05:
+                    s = None
+                a = None
+                if s is not None:
+                    try:
+                        a = air_at()
+                    except Exception:  # noqa: BLE001
+                        a = None
+                if a is not None and float(a) >= float(s) - 0.05:
                     break
                 if time.time() > end:
                     if log is not None:

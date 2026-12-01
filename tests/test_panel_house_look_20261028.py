@@ -77,3 +77,10 @@ def test_caps_carry_the_lane_writers(tmp_path, monkeypatch):
     monkeypatch.setattr(srv, "proc_view", lambda: (_ for _ in ()).throw(RuntimeError("no table")))
     assert srv.lane_units() == {"camera": [], "voice": [], "security": []}
     assert '"lane_units": lane_units()' in (ROOT / "scripts" / "crissa-panel-server.py").read_text(encoding="utf-8")
+    # CP audit C (2026-11-12): the FaceID and Security log keys name their real writers - presence, and the panel itself
+    monkeypatch.setattr(srv, "proc_view", lambda: {"tiles": [{"unit": "proc:presence"}, {"unit": "proc:ear"}]})
+    monkeypatch.setitem(srv.CFG, "self_unit", "crissa-panel.service")
+    assert srv.lane_units() == {"camera": ["proc:presence"], "voice": ["proc:ear"],
+                                "security": ["crissa-panel", "proc:presence"]}
+    monkeypatch.setenv("CRISSA_PANEL_SECURITY_LANES", "0")
+    assert srv.lane_units()["security"] == [] and srv.lane_units()["camera"] == []

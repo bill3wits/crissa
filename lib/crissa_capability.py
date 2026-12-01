@@ -111,8 +111,27 @@ def _camera(env: dict) -> bool:
     return bool(glob.glob("/dev/video*"))
 
 
+# THE RENDER COACH'S LIBRARY (2026-11-09, the Control Panel's Render area): installed = the settings' studio.coach
+# folder with its CORE.md and the roles the Render host plays. The coach seat is hers when this is true, else Crissa's.
+# The same test as lib/crissa_panel_studio.coach_installed (the panel's package); kept here so the core reaches nothing.
+def _coach(root: Path | None = None) -> bool:
+    root = Path(root or Path(__file__).resolve().parents[1])
+    try:
+        sys.path.insert(0, str(root / "lib")) if str(root / "lib") not in sys.path else None
+        import crissa_panel_conf  # noqa: PLC0415 - the panel's settings, a core module since 1.0.7
+        coach = (crissa_panel_conf.load().get("studio") or {}).get("coach") or {}
+        roles = [r for r in coach.get("roles") or [] if r]
+        lib = root / str(coach.get("library") or "")
+        if not coach.get("library") or not roles or not (lib / "CORE.md").is_file():
+            return False
+        clips = (json.loads((lib / "inventory.json").read_text(encoding="utf-8")) or {}).get("clips") or {}
+    except (OSError, ValueError, AttributeError, ImportError):
+        return False
+    return all(r in clips for r in roles)
+
+
 def facts(home: Path | None = None, env: dict | None = None, *, now: float | None = None) -> dict:
-    """{"house", "nvidia", "krew", "camera"} - cached CACHE_S (the panels read it on every poll)."""
+    """{"house", "nvidia", "krew", "camera", "coach"} - cached CACHE_S (the panels read it on every poll)."""
     e = dict(os.environ if env is None else env)
     home = Path(home or crissa_home.HOME)
     t = time.time() if now is None else now
@@ -121,7 +140,7 @@ def facts(home: Path | None = None, env: dict | None = None, *, now: float | Non
         return dict(_CACHE["facts"])
     house = crissa_home.is_house()
     out = {"house": house, "nvidia": True if house else _nvidia(home, e), "krew": True if house else _krew(home, e),
-           "camera": True if house else _camera(e)}
+           "camera": True if house else _camera(e), "coach": _coach()}
     _CACHE.update(at=t, key=key, facts=dict(out))
     return out
 

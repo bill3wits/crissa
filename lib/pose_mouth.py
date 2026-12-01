@@ -725,6 +725,64 @@ def tone_b(patch: np.ndarray, dst: np.ndarray, w: np.ndarray,
         return patch
 
 
+# SKIN TONE (1c + the User 2026-11-08, "patched" scroll frames: the painted skin around a down tile's mouth sat +6.2 L* lighter than the scroll film, a* +1.1; the b* match above never touches lightness):
+# match the SKIN of the patch to the skin under it in L* and a*, measured on the blend ring where both are skin, applied per pixel only where the patch pixel IS skin (a lip, teeth or the dark of an open mouth keeps its
+# own colour, so the lips are not drained, the reason a* was left alone above). DEFAULT OFF: HOUSE_PLAYLIST_TONE_SKIN=1 turns it on, unset / 0 = the painter exactly as before.
+SKIN_TONE = os.environ.get("HOUSE_PLAYLIST_TONE_SKIN", "0").strip().lower() in ("1", "true", "yes", "on")
+SKIN_SHIFT_L, SKIN_SHIFT_A = 12.0, 6.0        # clamps (Lab units): a mismatch bigger than this is not skin tone (the first 30 / 14 painted an olive patch on a profile cheek)
+
+
+SKIN_FULL_L, SKIN_FULL_A = 45.0, 30.0       # the DOWN-STATION clamps (HOUSE_PLAYLIST_TONE_SKIN_DOWN): a full correction, a down tile's lighting is another take's
+
+
+def skin_match_outside(warped: np.ndarray, base: np.ndarray, a: np.ndarray, on: bool = True, full: bool = False) -> np.ndarray:
+    """HER SKIN OUTSIDE THE PATCH is the target (the first version matched the blend ring inside the ROI, where the dst is the inpainted hole, so it matched nothing): the median L* / a* of her skin on a band just
+    outside the tile's footprint in `base`, against the median of the tile's own skin inside it; the tile's skin pixels (those like its own median, never a lip, teeth or the dark of the mouth) are shifted by the
+    difference. `warped` and `base` are full frames, `a` the tile's alpha. HOUSE_PLAYLIST_TONE_SKIN, default OFF; returns `warped` untouched when off, when there is no band, or when a measure is too thin."""
+    if not on or a is None:
+        return warped
+    try:
+        al = np.asarray(a, dtype=np.float32)
+        al = al[..., 0] if al.ndim == 3 else al
+        foot = (al > 0.02).astype(np.uint8)
+        if int(foot.sum()) < 200:
+            return warped
+        k = lambda n: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (n, n))
+        band = (cv2.dilate(foot, k(41)) > 0) & (cv2.dilate(foot, k(9)) == 0)
+        inside = al > 0.9
+        if int(band.sum()) < 150 or int(inside.sum()) < 150:
+            return warped
+        bl = cv2.cvtColor(np.clip(base, 0, 255).astype(np.uint8), cv2.COLOR_BGR2LAB).astype(np.float32)
+        wl = cv2.cvtColor(np.clip(warped, 0, 255).astype(np.uint8), cv2.COLOR_BGR2LAB).astype(np.float32)
+
+        def skin_median(lab, mask, tl, ta):
+            L, A = lab[..., 0][mask], lab[..., 1][mask]
+            m0 = (np.median(L), np.median(A))
+            keep = (np.abs(L - m0[0]) < tl) & (np.abs(A - m0[1]) < ta)
+            if int(keep.sum()) < 60:
+                return None
+            return float(np.median(L[keep])), float(np.median(A[keep]))
+        tgt = skin_median(bl, band, 15.0, 8.0)
+        src = skin_median(wl, inside, 22.0, 10.0)
+        if tgt is None or src is None:
+            return warped
+        cl, ca = (SKIN_FULL_L, SKIN_FULL_A) if full else (SKIN_SHIFT_L, SKIN_SHIFT_A)
+        dL = float(np.clip(tgt[0] - src[0], -cl, cl))
+        dA = float(np.clip(tgt[1] - src[1], -ca, ca))
+        dist = np.sqrt((wl[..., 0] - src[0]) ** 2 + (2.0 * (wl[..., 1] - src[1])) ** 2)
+        m = np.exp(-(dist / (26.0 if full else 18.0)) ** 2).astype(np.float32)
+        if full:                                           # feathered: the correction fades out with the tile's own alpha, so no edge of it shows on her skin
+            m = m * np.clip(al * 1.5, 0.0, 1.0)
+        else:
+            m = m * (al > 0.0)
+        wl[..., 0] = np.clip(wl[..., 0] + dL * m, 0, 255)
+        wl[..., 1] = np.clip(wl[..., 1] + dA * m, 0, 255)
+        out = cv2.cvtColor(wl.astype(np.uint8), cv2.COLOR_LAB2BGR)
+        return out.astype(warped.dtype) if warped.dtype != np.uint8 else out
+    except cv2.error:
+        return warped
+
+
 def brighten_and_tone(patch: np.ndarray, dst: np.ndarray, w: np.ndarray,
                       tone: bool = True) -> np.ndarray:
     """Brightness gain then b*, the pair the painter always applies together.
@@ -823,9 +881,15 @@ def composite_stamp(base: np.ndarray, box, warped: np.ndarray, dst: dict,
                     tone: bool = True, nose_keep: bool = True,
                     kw: float = 0.28, kh: float = 0.18, scale: float = 1.0,
                     roi: bool | None = None, cover_alpha: bool = False,
-                    hole_within: np.ndarray | None = None
+                    hole_within: np.ndarray | None = None,
+                    erase_extra: np.ndarray | None = None,
+                    brighten: bool = True
                     ) -> np.ndarray:
     """Arch hole + square (or provided) alpha + tone.
+
+    brighten (2026-11-24, HOUSE_MOUTH_TILE_FILM_LIGHT): False skips the runtime brightness gain (her film's mean over the
+    patch's mean) and keeps the b* tone: a tile already lit by her stored light must not be matched again at run time
+    (the 11-10 ruling). True = byte for byte as before.
 
     hole_within (2026-09-29, lips landings on a profile): the hole is erased only inside this mask (her own
     face) and is not grown - the 5 px cover dilation and the plane inpaint filled her filmed lips' front
@@ -839,6 +903,9 @@ def composite_stamp(base: np.ndarray, box, warped: np.ndarray, dst: dict,
     One object for live `_paste_head`, fadebench, phrase_sheet. Desk /
     talking-head / mouthzoom all go through here. Haar `_paste_playlist`
     is the rollback, not a second kit.
+
+    erase_extra (2026-11-08, HOUSE_MOUTH_ERASE_FILMED_LIPS): a 0/255 mask ALSO erased, wherever the tile paints or not - her
+    whole filmed lip loop, so a tile mouth narrower than hers leaves no second (filmed) mouth beside it.
 
     ROI (default): brighten / square_alpha / have / blend run on the
     alpha-live bbox. ``hide_clip_jaw`` stays full-frame (hole is dest
@@ -886,6 +953,8 @@ def composite_stamp(base: np.ndarray, box, warped: np.ndarray, dst: dict,
         if hole_within is not None:
             have = have & (np.asarray(hole_within) > 127)
             dilate = 0
+    if erase_extra is not None:
+        have = np.asarray(have, dtype=bool) | (np.asarray(erase_extra) > 127)
     out = hide_clip_jaw(base, box, plane=plane,
                         hole=("arch" if arch is not None else "ellipse"),
                         arch=arch, cover=have, dst=jaw_dst,
@@ -898,7 +967,7 @@ def composite_stamp(base: np.ndarray, box, warped: np.ndarray, dst: dict,
         if rb is None:
             return out
         x0, y0, x1, y1 = rb
-        if _sf.ON:
+        if _sf.ON and brighten:
             done = _sf.brighten_tone_blend(warped[y0:y1, x0:x1], out[y0:y1, x0:x1], w[y0:y1, x0:x1],
                                            a[y0:y1, x0:x1], tone)
             if done is not None:
@@ -908,11 +977,11 @@ def composite_stamp(base: np.ndarray, box, warped: np.ndarray, dst: dict,
         dstp = out[y0:y1, x0:x1].astype(np.float32)
         ww = w[y0:y1, x0:x1]
         aa = a[y0:y1, x0:x1]
-        patch = brighten_and_tone(patch, dstp, ww, tone=tone)
+        patch = brighten_and_tone(patch, dstp, ww, tone=tone) if brighten else tone_b(patch, dstp, ww, on=tone)
         out[y0:y1, x0:x1] = (dstp * (1 - aa) + patch * aa).astype(np.uint8)
         return out
     patch = warped.astype(np.float32)
     dstp = out.astype(np.float32)
-    patch = brighten_and_tone(patch, dstp, w, tone=tone)
+    patch = brighten_and_tone(patch, dstp, w, tone=tone) if brighten else tone_b(patch, dstp, w, on=tone)
     return (dstp * (1 - a) + patch * a).astype(np.uint8)
 

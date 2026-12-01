@@ -429,6 +429,16 @@ def pocket_face_voice(face: str, mapping: dict | None, home: Path | None = None)
     """The Pocket voice her face speaks with under the chosen style, else None (another face: its own map)."""
     if str(face or "").strip().lower() not in ("crissa", "crissa"):
         return None
+    try:                                   # the worn agent speaks under the front-desk key (landing 3): its stock Pocket voice, read per line
+        import crissa_agent_record as ar
+        import crissa_home
+        worn = crissa_home._worn_agent()
+        if worn is not None:
+            got = ar.engine_voice(worn, "pocket")
+            if got:
+                return got
+    except Exception:  # noqa: BLE001
+        pass
     return HER_VOICE_POCKET[her_voice(home)]
 
 

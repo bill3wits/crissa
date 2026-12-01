@@ -61,7 +61,8 @@ def settings(cfg: dict | None) -> dict:
                           "missing": str(s.get("missing") or "not installed")[:160]})
     paths = [str(p) for p in a.get("paths") or [] if str(p or "").strip()]
     return {"section": str(a.get("section") or DEFAULT_SECTION)[:60], "paths": paths, "slots": slots,
-            "home_env": str(a.get("home_env") or "")[:40]}
+            "home_env": str(a.get("home_env") or "")[:40],
+            "home_from": a.get("home_from") if isinstance(a.get("home_from"), dict) else {}}
 
 
 def _full(u: str) -> str:
@@ -81,13 +82,35 @@ def checked_unit(name) -> str | None:
     return _full(name)
 
 
-def off_file_ok(raw, home_env: str = "") -> str | None:
+def _home_from(spec: dict | None) -> str:
+    """The add-on's home when the panel's environment does not carry home_env: settings `home_from` = {"file": "{state}/x.json",
+    "key": "home"} names a file in the state home (written by the add-on's own installer) and the key in it. Accepted only as an
+    absolute path under $HOME that exists, never $HOME itself. Nothing else in the file is read. '' = none (refused as before)."""
+    try:
+        f = str((spec or {}).get("file") or "")
+        k = str((spec or {}).get("key") or "")
+        if not f or not k:
+            return ""
+        import crissa_home
+        d = json.loads(Path(f.replace("{state}", str(crissa_home.HOME))).read_text(encoding="utf-8"))
+        v = str(d.get(k) or "").strip() if isinstance(d, dict) else ""
+        if not v or not os.path.isabs(v) or not os.path.isdir(v):
+            return ""
+        real, base = os.path.realpath(v), os.path.realpath(os.path.expanduser("~"))
+        return v if real != base and os.path.commonpath([real, base]) == base else ""
+    except (OSError, ValueError, ImportError):
+        return ""
+
+
+def off_file_ok(raw, home_env: str = "", home_from: dict | None = None) -> str | None:
     """An absolute off-switch file under the add-on's home, or None.
 
     The home is the directory named by the add-on settings' home_env. A missing home, a relative path,
     a path outside that home, or a symlink anywhere along the path is refused. The file itself does
     not have to exist yet."""
     home = (os.environ.get(home_env) or "").strip() if home_env else ""
+    if not home and home_from:
+        home = _home_from(home_from)
     path = str(raw or "").strip()
     if not home or not os.path.isabs(path):
         return None
@@ -116,7 +139,7 @@ def off_file_ok(raw, home_env: str = "") -> str | None:
     return abs_path
 
 
-def _extras(t: dict, i: int, errors: list, where: str, home_env: str = "") -> dict:
+def _extras(t: dict, i: int, errors: list, where: str, home_env: str = "", home_from: dict | None = None) -> dict:
     """id, the section the manifest asked for, and run / off keys. A bad key is an errors row and is not drawn.
     The tile itself still draws."""
     extra: dict = {}
@@ -140,7 +163,7 @@ def _extras(t: dict, i: int, errors: list, where: str, home_env: str = "") -> di
     off = t.get("off")
     if off not in (None, "", {}):
         if isinstance(off, dict) and off.get("file"):
-            path = off_file_ok(off.get("file"), home_env)
+            path = off_file_ok(off.get("file"), home_env, home_from)
             if path:
                 extra["off"] = {"file": path}
                 extra["off_now"] = os.path.isfile(path)
@@ -157,7 +180,7 @@ def _extras(t: dict, i: int, errors: list, where: str, home_env: str = "") -> di
     return extra
 
 
-def _tile(t, i: int, errors: list, where: str, home_env: str = "") -> dict | None:
+def _tile(t, i: int, errors: list, where: str, home_env: str = "", home_from: dict | None = None) -> dict | None:
     if not isinstance(t, dict):
         errors.append({"file": where, "why": f"tile {i}: not an object"})
         return None
@@ -178,7 +201,7 @@ def _tile(t, i: int, errors: list, where: str, home_env: str = "") -> dict | Non
             pass
     scope = str(t.get("scope") or "")
     out["scope"] = scope if scope in ("user", "system") else ""
-    extra = _extras(t, i, errors, where, home_env)
+    extra = _extras(t, i, errors, where, home_env, home_from)
     if t.get("status"):
         out.update(kind="status", status=str(t["status"]), stale_s=float(t.get("stale_s") or 900))
         if t.get("unit"):
@@ -239,7 +262,7 @@ def manifests(cfg: dict | None) -> "tuple[list, list]":
                 errors.append({"file": where, "why": f"a second manifest for {aid} (the first one wins)"})
                 continue
             seen.add(aid)
-            tiles = [x for x in (_tile(t, i, errors, where, st["home_env"])
+            tiles = [x for x in (_tile(t, i, errors, where, st["home_env"], st.get("home_from"))
                                  for i, t in enumerate(m.get("tiles") or [])) if x]
             sections = []
             for s in m.get("sections") or []:

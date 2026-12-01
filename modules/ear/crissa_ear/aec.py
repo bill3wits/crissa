@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import threading
 import time
@@ -46,7 +47,21 @@ WATCH_S = float(os.environ.get("CRISSA_EAR_AEC_WATCH_S", "30"))
 _LOCK = threading.Lock()
 
 
+_FORCE: dict[str, str | None] = {"mode": None}
+
+
+def force(mode: str | None) -> str | None:
+    """Setup's echo check (lib/crissa_echo_check): hold the canceller on/off for a measured line, then None to let the
+    person's setting rule again. Never written to disk; an ear restart forgets it. Kill CRISSA_EAR_AEC_FORCE=0."""
+    if os.environ.get("CRISSA_EAR_AEC_FORCE", "1").strip().lower() in ("0", "off", "false", "no"):
+        return None
+    _FORCE["mode"] = mode if mode in ("on", "off") else None
+    return _FORCE["mode"]
+
+
 def setting(env=None) -> str:
+    if _FORCE["mode"]:
+        return str(_FORCE["mode"])
     e = os.environ if env is None else env
     v = str(e.get("CRISSA_EAR_AEC", "auto") or "auto").strip().lower()
     return v if v in ("auto", "on", "off") else "auto"
@@ -96,12 +111,50 @@ def ours(name: str) -> bool:
     return bool(name) and (name == NODE_SOURCE or name == NODE_SINK or name.startswith(NODE_SINK + "."))
 
 
-def mic_cancels_itself(mic: str, env=None) -> bool:
+# A VOICE-PLAYING-ELSEWHERE ARRAY HAS NO REFERENCE (the User's H night 2026-11-09, a reSpeaker XVF3800 array with her voice
+# on a Razer Nommo: the kit chose "off: the microphone cancels echo itself" and her voice came back into the mic). An
+# array or speakerphone cancels its OWN speaker only: its echo reference is the audio played through that same device.
+# So a name in MIC_AEC_MARKS is trusted only when her voice plays on the same device (`same_device`); a virtual canceller
+# (VIRTUAL_AEC_MARKS) always is, it is fed its reference by the sound server. A speaker not known is not a reason to
+# distrust (the old answer). CRISSA_EAR_MIC_HAS_AEC=1 is the person's own word and wins. Kill CRISSA_EAR_AEC_REFERENCE=0
+# (the old name-only answer, byte for byte).
+VIRTUAL_AEC_MARKS = ("echo-cancel", "echocancel")
+
+
+def device_id(name: str) -> str:
+    """The physical device a PipeWire source or sink name belongs to: alsa_input.usb-X-00.analog-stereo and
+    alsa_output.usb-X-01.analog-stereo are both `usb-X`; bluez_input.AA_BB.0 and bluez_output.AA_BB.1 are `AA_BB`."""
+    n = str(name or "").strip().lower()
+    if "." not in n:
+        return n
+    n = n.split(".", 1)[1]
+    if "." in n:
+        n = n.rsplit(".", 1)[0]
+    return re.sub(r"-\d{2}$", "", n)
+
+
+def same_device(mic: str, spk: str) -> bool:
+    a, b = device_id(mic), device_id(spk)
+    return bool(a) and a == b
+
+
+def reference_on(env=None) -> bool:
+    return (os.environ if env is None else env).get("CRISSA_EAR_AEC_REFERENCE", "1").strip().lower() not in ("0", "off", "false", "no")
+
+
+def mic_cancels_itself(mic: str, env=None, spk: str = "") -> bool:
     e = os.environ if env is None else env
     if str(e.get("CRISSA_EAR_MIC_HAS_AEC", "") or "").strip().lower() in ("1", "true", "yes", "on"):
         return True
     m = (mic or "").lower()
-    return any(k in m for k in MIC_AEC_MARKS)
+    if any(k in m for k in VIRTUAL_AEC_MARKS):
+        return True
+    if not any(k in m for k in MIC_AEC_MARKS):
+        return False
+    spk = str(spk or "").strip()
+    if not spk or not reference_on(e):
+        return True
+    return same_device(mic, spk)
 
 
 def speaker(pactl=_pactl, env=None) -> str:
@@ -131,15 +184,49 @@ def _loaded(pactl=_pactl) -> list[tuple[str, str]]:
     return got
 
 
-def release(pactl=_pactl, why: str = "off") -> dict:
-    """Unload ours (only ours), and say so in aec.json."""
+# AN EAR UNLOADS ONLY THE CANCELLER IT LOADED (incident 2026-11-28 06:20-06:23, "now voice not working at all"): a
+# scratch test kit's ear on the same machine released EVERY module-echo-cancel whose sink was named crissa_aec_sink -
+# the owner's live one, which his voice plays into - at every 30 s watch and at its exit, and his live ear's watch
+# loaded it again: his sink flapped every 10-30 s while the scratch kit was up. The name is shared by every ear on the
+# machine; the module index is not. So this process remembers the index of each canceller IT loaded (_OWNED) and
+# unloads only those. A canceller already there (another ear's, or one a crashed ear left) is used when it sits
+# between the same microphone and speaker ("kept (adopted)") and is never unloaded by this process; when it sits
+# between others it is left alone and this ear listens on the microphone, saying why in aec.json. Kill
+# CRISSA_EAR_AEC_OWN_ONLY=0 (the old rule: every canceller named crissa_aec_sink is ours to unload).
+_OWNED: set[str] = set()
+
+
+def own_only(env=None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_EAR_AEC_OWN_ONLY", "1") or "1").strip().lower() not in ("0", "off", "false", "no")
+
+
+def owned() -> list[str]:
+    """The module indices this process loaded and has not unloaded (for a log or a test)."""
+    return sorted(_OWNED)
+
+
+def _unload(pactl, idx: str) -> None:
+    pactl("unload-module", idx)
+    _OWNED.discard(str(idx))
+
+
+def release(pactl=_pactl, why: str = "off", env=None) -> dict:
+    """Unload ours (only the cancellers this process loaded), and say so in aec.json."""
     with _LOCK:
+        left = []
         for idx, _ in _loaded(pactl):
-            pactl("unload-module", idx)
-        return _write_state({"on": False, "why": why})
+            if own_only(env) and idx not in _OWNED:
+                left.append(idx)                 # another process's canceller: never ours to unload
+                continue
+            _unload(pactl, idx)
+        d = {"on": False, "why": why}
+        if left:
+            d["left_alone"] = left
+        return _write_state(d)
 
 
-def _unity(pactl, env=None) -> None:
+def _unity(pactl, env=None, module: str | None = None) -> None:
     """THE CANCELLER IS NOT A VOLUME KNOB (the User 2026-10-29, the first-time walk: "now i can hardly hear her" - her
     sound passed crissa_aec_sink at 54% and then the speakers at 58%, about -30 dB together): its sink is held at 100%
     whenever it is loaded or kept, so the speakers are the one knob. Kill CRISSA_AEC_UNITY=0."""
@@ -150,6 +237,36 @@ def _unity(pactl, env=None) -> None:
         pactl("set-sink-volume", NODE_SINK, "100%")
     except Exception:  # noqa: BLE001 - a sound server that refuses keeps the canceller as it is
         pass
+    _unity_playback(pactl, module)
+
+
+def _unity_playback(pactl, module: str | None) -> None:
+    """THE SECOND KNOB (the User 2026-11-09: "I have to turn wall way up to hear"): the canceller's own PLAYBACK stream
+    ("Echo-Cancel Playback", the one that feeds the speakers) was restored by the sound server's saved stream table to 50% (-18 dB)
+    on every load - one entry keyed by that name, written once by an old duck - so the sink at 100% still played at half. The
+    stream of THIS module is set to 100% after every load or keep (measured: a set on it holds). Another module's stream is
+    never touched. Kill CRISSA_AEC_UNITY=0 (the same switch)."""
+    if not module:
+        return
+    for _ in range(10):                        # a fresh module's stream appears a moment after the load
+        try:
+            rc, out, _e = pactl("list", "sink-inputs")
+        except Exception:  # noqa: BLE001
+            return
+        if rc != 0:
+            return
+        found = False
+        for block in (out or "").split("Sink Input #")[1:]:
+            sid = block.split("\n", 1)[0].strip()
+            if 'media.name = "Echo-Cancel Playback"' in block and ('pulse.module.id = "%s"' % module) in block and sid.isdigit():
+                found = True
+                try:
+                    pactl("set-sink-input-volume", sid, "100%")
+                except Exception:  # noqa: BLE001
+                    pass
+        if found:
+            return
+        time.sleep(0.1)
 
 
 def ensure(mic: str, spk: str | None = None, *, pactl=_pactl, env=None, sleep=time.sleep) -> dict:
@@ -161,25 +278,30 @@ def ensure(mic: str, spk: str | None = None, *, pactl=_pactl, env=None, sleep=ti
     if ours(mic):
         mic = str(st.get("mic") or "")
     if mode == "off":
-        return release(pactl, "off: the Ears and mouth setting")
+        return release(pactl, "off: the Ears and mouth setting", env=e)
     if not mic or mic == "page" or mic.endswith(".monitor"):
-        return release(pactl, "no microphone of this machine's to cancel for")
-    if mode == "auto" and mic_cancels_itself(mic, e):
-        return release(pactl, "the microphone cancels echo itself")
+        return release(pactl, "no microphone of this machine's to cancel for", env=e)
     spk = (spk if spk is not None else speaker(pactl, e)).strip()
+    if mode == "auto" and mic_cancels_itself(mic, e, hardware_sink(spk, pactl) if spk and not ours(spk) else spk):
+        return release(pactl, "the microphone cancels echo itself", env=e)
     if not spk or ours(spk):
-        return release(pactl, "no speaker to cancel against")
+        return release(pactl, "no speaker to cancel against", env=e)
     spk = hardware_sink(spk, pactl)      # 2026-10-26: another canceller's sink is not a speaker; its master is
     with _LOCK:
         loaded = _loaded(pactl)
         want = "source_master=%s sink_master=%s" % (mic, spk)
-        if len(loaded) == 1 and want in loaded[0][1]:
+        if own_only(e):
+            st_own = _own_only_pick(loaded, want, mic, spk, pactl, e)
+            if st_own is not None:
+                return st_own
+            loaded = [x for x in loaded if x[0] in _OWNED]
+        elif len(loaded) == 1 and want in loaded[0][1]:
             if NODE_SOURCE in _names("sources", pactl):
-                _unity(pactl, e)
+                _unity(pactl, e, loaded[0][0])
                 return _write_state({"on": True, "mic": mic, "speaker": spk, "module": loaded[0][0],
                                      "why": "kept"})
         for idx, _ in loaded:
-            pactl("unload-module", idx)
+            _unload(pactl, idx)
         rc0, d_sink, _ = pactl("get-default-sink")
         rc1, d_src, _ = pactl("get-default-source")
         rc, out, err = pactl("load-module", "module-echo-cancel", "aec_method=webrtc", "source_master=" + mic,
@@ -189,12 +311,13 @@ def ensure(mic: str, spk: str | None = None, *, pactl=_pactl, env=None, sleep=ti
                                  "why": "the sound server could not load its echo canceller: %s"
                                         % (err.strip() or out.strip() or "rc %s" % rc)[:200]})
         idx = out.strip().splitlines()[0].strip()
+        _OWNED.add(idx)
         for _ in range(20):
             if NODE_SOURCE in _names("sources", pactl):
                 break
             sleep(0.1)
         else:
-            pactl("unload-module", idx)
+            _unload(pactl, idx)
             return _write_state({"on": False, "mic": mic, "speaker": spk,
                                  "why": "the echo canceller loaded but its microphone never appeared"})
         # the person's defaults stay theirs: a server that made our nodes the default is put back
@@ -207,12 +330,46 @@ def ensure(mic: str, spk: str | None = None, *, pactl=_pactl, env=None, sleep=ti
                 restored.append(kind)
         dead = dead_output(mic, pactl=pactl, env=e)
         if dead:
-            pactl("unload-module", idx)
+            _unload(pactl, idx)
             return _write_state({"on": False, "mic": mic, "speaker": spk, "why": "released: " + dead,
                                  "defaults_put_back": restored})
-        _unity(pactl, e)
+        _unity(pactl, e, idx)
         return _write_state({"on": True, "mic": mic, "speaker": spk, "module": idx, "why": "loaded",
                              "defaults_put_back": restored})
+
+
+def _own_only_pick(loaded, want: str, mic: str, spk: str, pactl, e) -> dict | None:
+    """The own-only rule's keep / adopt / leave-alone answer (called under _LOCK), or None to go on and (re)load ours.
+    A canceller between the wanted microphone and speaker is kept - ours, or another process's (adopted for use, never
+    unloaded here); any other canceller of ours is unloaded. A canceller of another process between OTHER devices is
+    left alone and nothing is loaded (a second module would fight it for the crissa_aec_sink name)."""
+    if not loaded:
+        return None
+    sources_ok = NODE_SOURCE in _names("sources", pactl)
+    match = [x for x in loaded if want in x[1]]
+    keep = None
+    if sources_ok and match:
+        mine = [x for x in match if x[0] in _OWNED]
+        keep = (mine or match)[0]
+    if keep is not None:
+        for idx, _ in loaded:
+            if idx != keep[0] and idx in _OWNED:
+                _unload(pactl, idx)
+        _unity(pactl, e, keep[0])
+        adopted = keep[0] not in _OWNED
+        return _write_state({"on": True, "mic": mic, "speaker": spk, "module": keep[0],
+                             "why": "kept (adopted: another process loaded it; this ear never unloads it)" if adopted
+                             else "kept", **({"adopted": True} if adopted else {})})
+    foreign = [x for x in loaded if x[0] not in _OWNED]
+    if foreign:
+        for idx, _ in loaded:
+            if idx in _OWNED:
+                _unload(pactl, idx)
+        return _write_state({"on": False, "mic": mic, "speaker": spk,
+                             "left_alone": [x[0] for x in foreign],
+                             "why": "another process's echo canceller holds %s (module %s) between other devices: "
+                                    "left alone; listening on the microphone" % (NODE_SINK, foreign[0][0])})
+    return None
 
 
 # THE CANCELLER'S OUTPUT IS MEASURED (the User's walk of 1.0.1, 2026-10-26: Setup's "This computer" card never moved

@@ -1,0 +1,658 @@
+{
+ "schema": "crissa-knowledge-questions/1",
+ "_doc": "The measure (crissa_knowledge.measure; the User 2026-11-01: 'a fixed set of 20 questions per source ... Report how many she answers right with the source cited, before vs after'). Each row: the question, `ref` (a regular expression a right hit's ref or title matches: the file the answer lives in) and `answer` (a regular expression a right answer contains). A set's `source` is the index source it is asked against and `filter` restricts the query to it (the release and krew copies compete with the kit's own docs otherwise). The files and memory sets ask about the SAMPLES the module ships (config/sample-files, config/sample-memory.jsonl), indexed for the measure only and dropped after, never about anyone's own files.",
+ "sources": {
+  "kit": {
+   "source": "kit",
+   "filter": false,
+   "rows": [
+    {
+     "q": "How do I install Crissa on Linux?",
+     "ref": "README\\.md",
+     "answer": "install\\.sh|tar -xzf"
+    },
+    {
+     "q": "Where do my settings, voice prints and face data stay?",
+     "ref": "README\\.md|wall\\.md",
+     "answer": "~/\\.crissa"
+    },
+    {
+     "q": "What does the first start walk me through?",
+     "ref": "README\\.md",
+     "answer": "Setup|Lila|Voice ID"
+    },
+    {
+     "q": "How do I check the download is intact?",
+     "ref": "README\\.md",
+     "answer": "sha256sum"
+    },
+    {
+     "q": "How do I start Crissa after Setup is done?",
+     "ref": "README\\.md|wall\\.md",
+     "answer": "scripts/crissa\\.py"
+    },
+    {
+     "q": "I cloned the repository; how do I get her library?",
+     "ref": "README\\.md",
+     "answer": "get-library\\.sh"
+    },
+    {
+     "q": "How do I run the test suite?",
+     "ref": "README\\.md",
+     "answer": "run-tests\\.py|pytest"
+    },
+    {
+     "q": "What does the pre-push hook do?",
+     "ref": "README\\.md",
+     "answer": "scrub"
+    },
+    {
+     "q": "What happens in the Voice ID step of Setup?",
+     "ref": "init-sequence-pack\\.json",
+     "answer": "[Ff]our short recordings|count to six"
+    },
+    {
+     "q": "On the room clock in Setup, where is the camera and where am I?",
+     "ref": "init-sequence-pack\\.json",
+     "answer": "middle of the clock|6 o'clock"
+    },
+    {
+     "q": "What are overnight and quiet hours?",
+     "ref": "init-sequence-pack\\.json",
+     "answer": "own work while you are away|announcements keep quiet"
+    },
+    {
+     "q": "What does All OS Off do, and how do the services come back?",
+     "ref": "panel\\.md|crissa-panel\\.json",
+     "answer": "Turn On All Services"
+    },
+    {
+     "q": "What address is the Control Panel on?",
+     "ref": "wall\\.md",
+     "answer": "8097"
+    },
+    {
+     "q": "How does Crissa choose which voice engine to use?",
+     "ref": "wall\\.md|README\\.md",
+     "answer": "Chatterbox-Turbo|Pocket|Kokoro"
+    },
+    {
+     "q": "How do I connect an agent to Crissa?",
+     "ref": "wall\\.md|init-sequence-pack\\.json",
+     "answer": "/connect|OpenAI chat"
+    },
+    {
+     "q": "How do I move every port Crissa uses?",
+     "ref": "wall\\.md",
+     "answer": "--port-offset"
+    },
+    {
+     "q": "What does the --plan flag do?",
+     "ref": "wall\\.md",
+     "answer": "prints what would start"
+    },
+    {
+     "q": "How do I keep Crissa running as a service of my login?",
+     "ref": "wall\\.md",
+     "answer": "--service install|crissa-launcher\\.service"
+    },
+    {
+     "q": "What port does the phone app use, and how do I let my phone in through the firewall?",
+     "ref": "phone/README\\.md|phone\\.md",
+     "answer": "8226"
+    },
+    {
+     "q": "What is FF, the face check, and is a Mac ever offered Secure mode?",
+     "ref": "oracle/README\\.md",
+     "answer": "never offered Secure"
+    },
+    {
+     "q": "Which of my files does the knowledge module read, and what leaves the computer?",
+     "ref": "knowledge/README\\.md",
+     "answer": "[Nn]othing leaves|public documentation"
+    },
+    {
+     "q": "Where does the oracle keep the enrolled face, and is a picture kept?",
+     "ref": "oracle/README\\.md",
+     "answer": "user-face\\.json|No picture is kept"
+    }
+   ],
+   "note": "installing, Setup, the Control Panel, All OS Off, the phone, the voices"
+  },
+  "release": {
+   "source": "release",
+   "filter": true,
+   "rows": [
+    {
+     "q": "How do I install Crissa on Linux?",
+     "ref": "release/crissa/files/.*(README\\.md)",
+     "answer": "install\\.sh|tar -xzf"
+    },
+    {
+     "q": "Where do my settings, voice prints and face data stay?",
+     "ref": "release/crissa/files/.*(README\\.md|wall\\.md)",
+     "answer": "~/\\.crissa"
+    },
+    {
+     "q": "What does the first start walk me through?",
+     "ref": "release/crissa/files/.*(README\\.md)",
+     "answer": "Setup|Lila|Voice ID"
+    },
+    {
+     "q": "How do I check the download is intact?",
+     "ref": "release/crissa/files/.*(README\\.md)",
+     "answer": "sha256sum"
+    },
+    {
+     "q": "How do I start Crissa after Setup is done?",
+     "ref": "release/crissa/files/.*(README\\.md|wall\\.md)",
+     "answer": "scripts/crissa\\.py"
+    },
+    {
+     "q": "I cloned the repository; how do I get her library?",
+     "ref": "release/crissa/files/.*(README\\.md)",
+     "answer": "get-library\\.sh"
+    },
+    {
+     "q": "How do I run the test suite?",
+     "ref": "release/crissa/files/.*(README\\.md)",
+     "answer": "run-tests\\.py|pytest"
+    },
+    {
+     "q": "What does the pre-push hook do?",
+     "ref": "release/crissa/files/.*(README\\.md)",
+     "answer": "scrub"
+    },
+    {
+     "q": "What happens in the Voice ID step of Setup?",
+     "ref": "release/crissa/files/.*(init-sequence-pack\\.json)",
+     "answer": "[Ff]our short recordings|count to six"
+    },
+    {
+     "q": "On the room clock in Setup, where is the camera and where am I?",
+     "ref": "release/crissa/files/.*(init-sequence-pack\\.json)",
+     "answer": "middle of the clock|6 o'clock"
+    },
+    {
+     "q": "What are overnight and quiet hours?",
+     "ref": "release/crissa/files/.*(init-sequence-pack\\.json)",
+     "answer": "own work while you are away|announcements keep quiet"
+    },
+    {
+     "q": "What does All OS Off do, and how do the services come back?",
+     "ref": "release/crissa/files/.*(panel\\.md|crissa-panel\\.json)",
+     "answer": "Turn On All Services"
+    },
+    {
+     "q": "What address is the Control Panel on?",
+     "ref": "release/crissa/files/.*(wall\\.md)",
+     "answer": "8097"
+    },
+    {
+     "q": "How does Crissa choose which voice engine to use?",
+     "ref": "release/crissa/files/.*(wall\\.md|README\\.md)",
+     "answer": "Chatterbox-Turbo|Pocket|Kokoro"
+    },
+    {
+     "q": "How do I connect an agent to Crissa?",
+     "ref": "release/crissa/files/.*(wall\\.md|init-sequence-pack\\.json)",
+     "answer": "/connect|OpenAI chat"
+    },
+    {
+     "q": "How do I move every port Crissa uses?",
+     "ref": "release/crissa/files/.*(wall\\.md)",
+     "answer": "--port-offset"
+    },
+    {
+     "q": "What does the --plan flag do?",
+     "ref": "release/crissa/files/.*(wall\\.md)",
+     "answer": "prints what would start"
+    },
+    {
+     "q": "How do I keep Crissa running as a service of my login?",
+     "ref": "release/crissa/files/.*(wall\\.md)",
+     "answer": "--service install|crissa-launcher\\.service"
+    },
+    {
+     "q": "What port does the phone app use, and how do I let my phone in through the firewall?",
+     "ref": "release/crissa/files/.*(phone/README\\.md|phone\\.md)",
+     "answer": "8226"
+    },
+    {
+     "q": "What is FF, the face check, and is a Mac ever offered Secure mode?",
+     "ref": "release/crissa/files/.*(oracle/README\\.md)",
+     "answer": "never offered Secure"
+    }
+   ],
+   "note": "the same facts from the public repository's files at the release tag"
+  },
+  "camera": {
+   "source": "camera",
+   "filter": false,
+   "rows": [
+    {
+     "q": "What resolution does the Insta360 Link 2 record at?",
+     "ref": "insta360\\.com/product",
+     "answer": "4K"
+    },
+    {
+     "q": "How big is the Link 2's sensor?",
+     "ref": "insta360\\.com/product",
+     "answer": "1/2\\\""
+    },
+    {
+     "q": "Does the Link 2 do HDR?",
+     "ref": "insta360\\.com/product",
+     "answer": "HDR"
+    },
+    {
+     "q": "How does the Link 2 focus?",
+     "ref": "insta360\\.com/product",
+     "answer": "Phase Detection|PDAF|Auto ?Focus"
+    },
+    {
+     "q": "Does the Link 2 cancel background noise?",
+     "ref": "insta360\\.com/product",
+     "answer": "[Nn]oise.[Cc]ancel|noise reduction"
+    },
+    {
+     "q": "What audio modes does the Link 2 offer?",
+     "ref": "insta360\\.com/product",
+     "answer": "Voice Focus|Voice Suppression|Music Balance"
+    },
+    {
+     "q": "How does the Link 2 keep me in frame when I move?",
+     "ref": "insta360\\.com/product",
+     "answer": "gimbal.*pans and tilts|pans and tilts"
+    },
+    {
+     "q": "Can I stop the camera tracking me outside an area?",
+     "ref": "insta360\\.com/product",
+     "answer": "[Pp]ause-[Tt]rack|tracking fences"
+    },
+    {
+     "q": "What is DeskView mode?",
+     "ref": "insta360\\.com/product",
+     "answer": "tilt down|capture your desk"
+    },
+    {
+     "q": "Can I control the Link 2 with gestures?",
+     "ref": "insta360\\.com/product",
+     "answer": "[Gg]esture [Cc]ontrol"
+    },
+    {
+     "q": "What is the Link 2's companion app called?",
+     "ref": "insta360\\.com/product",
+     "answer": "Link Controller"
+    },
+    {
+     "q": "Does the Link 2 have a background blur?",
+     "ref": "insta360\\.com/product",
+     "answer": "[Bb]okeh|depth of field"
+    },
+    {
+     "q": "Where do I download the Link 2's firmware and app?",
+     "ref": "insta360\\.com/download",
+     "answer": "Download"
+    },
+    {
+     "q": "In what units does the camera's pan move, and where is its factory home?",
+     "ref": "camera:note",
+     "answer": "1/3600|pan 0"
+    },
+    {
+     "q": "Why does the Link 2 show two video devices on Linux?",
+     "ref": "camera:note",
+     "answer": "metadata node"
+    },
+    {
+     "q": "Which program owns the camera device, and what does it serve?",
+     "ref": "camera:note",
+     "answer": "grabber|/snapshot"
+    },
+    {
+     "q": "Why is the camera's own face tracker turned off?",
+     "ref": "camera:note",
+     "answer": "never fight over the motor|turned off"
+    },
+    {
+     "q": "Where does the camera look when it watches the door?",
+     "ref": "camera:note",
+     "answer": "door is where Setup|Your room"
+    },
+    {
+     "q": "How can I read the camera's firmware tracking mode without changing it?",
+     "ref": "camera:note",
+     "answer": "/v1/firmware"
+    },
+    {
+     "q": "Which camera did Setup pick on this computer?",
+     "ref": "camera:this-camera",
+     "answer": "Setup's choice|camera"
+    }
+   ],
+   "note": "the vendor's pages, our notes, this camera's report"
+  },
+  "files": {
+   "source": "files-sample",
+   "filter": true,
+   "rows": [
+    {
+     "q": "What is wrong with the kitchen tap?",
+     "ref": "kitchen-renovation",
+     "answer": "drips at night"
+    },
+    {
+     "q": "Who is the plumber and when does she come?",
+     "ref": "kitchen-renovation",
+     "answer": "Marisol|Thursday"
+    },
+    {
+     "q": "What is the kitchen worktop made of and how thick is it?",
+     "ref": "kitchen-renovation",
+     "answer": "oak|40 mm"
+    },
+    {
+     "q": "What colour are the kitchen cabinets painted?",
+     "ref": "kitchen-renovation",
+     "answer": "Pebble Grey"
+    },
+    {
+     "q": "Which dishwasher did we buy?",
+     "ref": "kitchen-renovation",
+     "answer": "Bosch Series 4"
+    },
+    {
+     "q": "What filter does the fridge take and how often?",
+     "ref": "kitchen-renovation",
+     "answer": "DA29|six months"
+    },
+    {
+     "q": "How much of the kitchen budget is spent?",
+     "ref": "kitchen-renovation",
+     "answer": "2,100|6,400"
+    },
+    {
+     "q": "When do we fly to Lisbon and back?",
+     "ref": "travel-plan",
+     "answer": "14th|21st"
+    },
+    {
+     "q": "What is the code for the flat's lockbox?",
+     "ref": "travel-plan",
+     "answer": "4471"
+    },
+    {
+     "q": "Where do we get the train to Sintra?",
+     "ref": "travel-plan",
+     "answer": "Rossio"
+    },
+    {
+     "q": "Which pastry shop should we go to in Lisbon?",
+     "ref": "travel-plan",
+     "answer": "Manteigaria"
+    },
+    {
+     "q": "Which day is the tile museum closed?",
+     "ref": "travel-plan",
+     "answer": "Mondays"
+    },
+    {
+     "q": "How much data does the travel e-SIM include?",
+     "ref": "travel-plan",
+     "answer": "10 GB"
+    },
+    {
+     "q": "What book am I reading now and where am I in it?",
+     "ref": "reading-list",
+     "answer": "The Dispossessed|chapter 7"
+    },
+    {
+     "q": "When and where does the book club meet?",
+     "ref": "reading-list",
+     "answer": "first Tuesday|Dana"
+    },
+    {
+     "q": "How many times can I renew a library book?",
+     "ref": "reading-list",
+     "answer": "renewed twice|twice"
+    },
+    {
+     "q": "What is the sourdough recipe?",
+     "ref": "recipes",
+     "answer": "500 g|350 g|100 g starter"
+    },
+    {
+     "q": "How long does the lemon cake bake and at what temperature?",
+     "ref": "recipes",
+     "answer": "45 minutes|170"
+    },
+    {
+     "q": "What is the secret ingredient in the chili?",
+     "ref": "recipes",
+     "answer": "dark chocolate"
+    },
+    {
+     "q": "What is my coffee ratio?",
+     "ref": "recipes",
+     "answer": "18 g|300 g"
+    }
+   ],
+   "note": "the shipped sample notes (config/sample-files)"
+  },
+  "memory": {
+   "source": "memory-sample",
+   "filter": true,
+   "rows": [
+    {
+     "q": "How does the User take his coffee?",
+     "ref": "memories",
+     "answer": "oat milk"
+    },
+    {
+     "q": "When is the User's dentist appointment?",
+     "ref": "memories",
+     "answer": "12th|9:30"
+    },
+    {
+     "q": "What did the User want the Wall to do after ten at night?",
+     "ref": "memories",
+     "answer": "dimmer"
+    },
+    {
+     "q": "What is the User's sister called and where does she live?",
+     "ref": "memories",
+     "answer": "Priya|Leeds"
+    },
+    {
+     "q": "When is the car's MOT due and which garage?",
+     "ref": "memories",
+     "answer": "November|Hollins"
+    },
+    {
+     "q": "Which units and clock does the User prefer?",
+     "ref": "memories",
+     "answer": "Celsius|24-hour|metric"
+    },
+    {
+     "q": "What is the guest Wi-Fi network called?",
+     "ref": "memories",
+     "answer": "Treehouse-guest"
+    },
+    {
+     "q": "What is the User's favourite walk?",
+     "ref": "memories",
+     "answer": "canal path|the lock"
+    },
+    {
+     "q": "How often should the office plant be watered?",
+     "ref": "memories",
+     "answer": "ten days"
+    },
+    {
+     "q": "What did the User ask to be reminded about before the 31st?",
+     "ref": "memories",
+     "answer": "accountant"
+    },
+    {
+     "q": "What is the User's running goal?",
+     "ref": "memories",
+     "answer": "10 km|55 minutes"
+    },
+    {
+     "q": "Where is the printer and what toner does it take?",
+     "ref": "memories",
+     "answer": "second floor|TN-2420"
+    },
+    {
+     "q": "When does the User not want announcements?",
+     "ref": "memories",
+     "answer": "video calls"
+    },
+    {
+     "q": "What is the neighbour's cat called?",
+     "ref": "memories",
+     "answer": "Biscuit"
+    },
+    {
+     "q": "What temperature does the User keep the thermostat at?",
+     "ref": "memories",
+     "answer": "19|17"
+    },
+    {
+     "q": "When does the parking permit expire?",
+     "ref": "memories",
+     "answer": "June"
+    },
+    {
+     "q": "When is Sam's birthday?",
+     "ref": "memories",
+     "answer": "3rd of August"
+    },
+    {
+     "q": "Where is the bike lock code kept?",
+     "ref": "memories",
+     "answer": "password manager"
+    },
+    {
+     "q": "Which day is the User's quiet focus day?",
+     "ref": "memories",
+     "answer": "Friday"
+    },
+    {
+     "q": "Which news sources does the User prefer?",
+     "ref": "memories",
+     "answer": "FT|BBC"
+    }
+   ],
+   "note": "the shipped sample memories (config/sample-memory.jsonl)"
+  },
+  "krew": {
+   "source": "krew",
+   "filter": true,
+   "rows": [
+    {
+     "q": "What is Ada's role in the crew?",
+     "ref": "ada|SOUL|profile",
+     "answer": "orchestrat|decompos|dispatch"
+    },
+    {
+     "q": "What is Vera's role?",
+     "ref": "vera|SOUL|profile",
+     "answer": "review|quality"
+    },
+    {
+     "q": "What does Bash do in the crew?",
+     "ref": "bash|SOUL|profile",
+     "answer": "build|terminal|implement"
+    },
+    {
+     "q": "What is Steward for?",
+     "ref": "steward|SOUL|profile",
+     "answer": "sweep|maintenance|ops"
+    },
+    {
+     "q": "What does Lila do in the crew?",
+     "ref": "lila|SOUL|profile",
+     "answer": "research|browser|clip"
+    },
+    {
+     "q": "What is Scout's job?",
+     "ref": "scout|SOUL|profile",
+     "answer": "improve|search|idea"
+    },
+    {
+     "q": "What is the judge profile and how many verbs does it speak?",
+     "ref": "judge|SOUL|profile",
+     "answer": "one verb|VERB"
+    },
+    {
+     "q": "Which profile is Crissa in krew?",
+     "ref": "crissa|SOUL|profile",
+     "answer": "voice|face|Wall"
+    },
+    {
+     "q": "How does krew connect to a local model engine?",
+     "ref": "README|engines|krew\\.yaml|example",
+     "answer": "8000|8005|engines|vLLM"
+    },
+    {
+     "q": "What port does krew's gateway start searching from?",
+     "ref": "README|install|gateway",
+     "answer": "8792"
+    },
+    {
+     "q": "How do I turn krew's docs index off?",
+     "ref": "docs|README|krew\\.yaml",
+     "answer": "KREW_DOCS_INDEX=0|KREW_DOCS=0"
+    },
+    {
+     "q": "Where does krew keep its docs index?",
+     "ref": "docs|README",
+     "answer": "docs-index/index\\.db"
+    },
+    {
+     "q": "What is krew-mode off?",
+     "ref": "README|mode",
+     "answer": "park|GPU"
+    },
+    {
+     "q": "Which units does krew install for its engines?",
+     "ref": "README|services|engine",
+     "answer": "krew-engine@|engine"
+    },
+    {
+     "q": "How does krew add its tiles to Crissa's Control Panel?",
+     "ref": "README|panel|services",
+     "answer": "panel\\.d|manifest|tiles"
+    },
+    {
+     "q": "What does the krew skill builder make, and where do built skills go?",
+     "ref": "skill-builder|SKILL|built",
+     "answer": "built/|SKILL\\.md"
+    },
+    {
+     "q": "What does the krew tool builder make?",
+     "ref": "tool-builder|SKILL|built",
+     "answer": "tool"
+    },
+    {
+     "q": "How does krew keep its settings, and in which file?",
+     "ref": "krew\\.yaml|settings|example",
+     "answer": "krew\\.yaml"
+    },
+    {
+     "q": "What are krew's tier-0 rails?",
+     "ref": "tier0|rails|README",
+     "answer": "tier0|refuse|rail"
+    },
+    {
+     "q": "Which profiles does krew install?",
+     "ref": "README|profiles",
+     "answer": "ada|vera|steward|scout|judge"
+    }
+   ],
+   "note": "krew's docs and profiles: only with krew installed (its index read live, its manifest folders)"
+  }
+ }
+}

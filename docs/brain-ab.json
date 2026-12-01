@@ -1,0 +1,44 @@
+{
+  "about": "Three brains measured on the reference desktop with the same script, for the README's 'Choose her brain' chart and table (scripts/crissa-public-docs.py writes docs/brain-ab.svg and the table from this file). Every number is a measurement with its date; null = not measured in this release. Crissa ships no brain: these are for choosing your own.",
+  "source": "RESULT-20261129-inkling-2-mini-throughput.md",
+  "source_sha256": "189bc2f8cca325093b1116af3270b20bd9c1674493147689146f6f83ea42b020",
+  "machine": "the reference desktop: one NVIDIA RTX PRO 6000 Blackwell Workstation Edition (96 GB); each brain on SGLang, her face idle",
+  "models": [
+    {"id": "qwen-nvidia", "name": "Qwen3.8-27B, NVIDIA's NVFP4 build", "measured": "2026-11-29", "licence": "Apache-2.0 (its model card)", "suggested": true,
+     "server": "SGLang 0.5.23; EAGLE speculative decoding 3 steps / 4 draft tokens; fp8 KV cache; 131,072 context; 8 requests at once"},
+    {"id": "inkling", "name": "Inkling-2-Mini (Thinking Machines Lab)", "measured": "2026-11-29", "licence": "Apache-2.0 (its model card), with Thinking Machines' acceptable use policy", "suggested": false,
+     "server": "SGLang (its Inkling image); throughput rows at reasoning effort 0.9, request rows at 0.0"},
+    {"id": "qwen-unsloth", "name": "Qwen3.8-27B, Unsloth's NVFP4 build", "measured": "2026-11-30", "licence": "the same base model; its own card was not re-read for this page", "suggested": false,
+     "server": "the same SGLang lane and flags as the NVIDIA build"}
+  ],
+  "metrics": [
+    {"id": "decode_1", "label": "writing one answer", "unit": "tokens/s", "better": "higher", "chart": true,
+     "values": {"qwen-nvidia": 132.9, "inkling": 160.3, "qwen-unsloth": 100.1}},
+    {"id": "decode_4", "label": "four answers at once, in total", "unit": "tokens/s", "better": "higher", "chart": true,
+     "values": {"qwen-nvidia": 516, "inkling": 445, "qwen-unsloth": 333}},
+    {"id": "watts", "label": "card power while writing", "unit": "W", "better": "lower", "chart": false,
+     "values": {"qwen-nvidia": 385, "inkling": 317, "qwen-unsloth": 448}},
+    {"id": "joules", "label": "energy per token", "unit": "J", "better": "lower", "chart": true,
+     "values": {"qwen-nvidia": 2.9, "inkling": 2.0, "qwen-unsloth": 4.5}},
+    {"id": "prefill_4k", "label": "reading a 4k-token prompt", "unit": "s", "better": "lower", "chart": false,
+     "values": {"qwen-nvidia": 0.65, "inkling": 0.25, "qwen-unsloth": 0.70}},
+    {"id": "prefill_16k", "label": "reading a 16k-token prompt", "unit": "s", "better": "lower", "chart": true,
+     "values": {"qwen-nvidia": 3.21, "inkling": 0.97, "qwen-unsloth": 3.3}},
+    {"id": "prefill_65k", "label": "reading a 65k-token prompt", "unit": "s", "better": "lower", "chart": false,
+     "values": {"qwen-nvidia": 25.22, "inkling": 4.79, "qwen-unsloth": null}},
+    {"id": "first_word", "label": "first word of a short spoken answer", "unit": "s", "better": "lower", "chart": false,
+     "values": {"qwen-nvidia": "0.04-0.10", "inkling": 0.35, "qwen-unsloth": "0.04-0.05"}}
+  ],
+  "requests": {
+    "about": "Her real requests, captured from her installed bridge and replayed 10 times each (Inkling at effort 0.0).",
+    "rows": [
+      {"ask": "Tell me a story.", "qwen-nvidia": "put the story on her screen 8 of 10", "inkling": "told it 9 of 10", "qwen-unsloth": null},
+      {"ask": "What is the weather in Denver?", "qwen-nvidia": "web search 10 of 10, 0.09 s", "inkling": "web search 10 of 10, 0.36 s", "qwen-unsloth": "made the tool call, 0.28 s"}
+    ]
+  },
+  "notes": [
+    "Inkling-2-Mini's throughput rows ran at reasoning effort 0.9 (the server's default); the speed of each token does not depend on it. Its first word and request rows ran at 0.0. At 0.0 it still reasons a little.",
+    "The Unsloth 65k prompt was refused by that test server's smaller memory share, not by the model."
+  ],
+  "concurrency": {"about": "output tokens a second in total, every request 1,024 tokens in and 1,024 out (vLLM's bench client). Inkling-2-Mini was measured on 2026-11-30 as a second brain on the same card, beside our setup's Qwen and the drawn face, both idle; past about 16 at once its total stops growing at the server's default memory settings. The Qwen figure is from 2026-11-06, alone on the card. The same sweep for Qwen beside her face is not finished", "rows": [{"n": 1, "inkling": "150 tokens/s"}, {"n": 4, "inkling": "427 tokens/s"}, {"n": 8, "inkling": "690 tokens/s"}, {"n": 16, "inkling": "752 tokens/s"}, {"n": 32, "qwen-nvidia": "2,790 tokens/s (alone on the card)", "inkling": "775 tokens/s"}]}
+}

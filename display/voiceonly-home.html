@@ -5485,6 +5485,20 @@ function ftPaint(){
   var pw  = FEED.live ? CLIP_W : (SRC.ok ? CLIP_W : v.videoWidth);
   var ph  = FEED.live ? CLIP_H : (SRC.ok ? CLIP_H : v.videoHeight);
   var sx, sy, sw, sh;
+  if(FT.room && roomPillarboxOn()){
+    /* A PORTRAIT LIBRARY IS NEVER STRETCHED OR FILLED IN ROOM (the User 2026-11-09, "FT is perfect. Just needs not to
+       stretch or fill in 16:9 (Room) mode"): a picture whose shape is not the window's is fitted INSIDE it on bars,
+       the same numbers as the desk Wall's room_fit (lib/house_wall_ascii_render). Kill: localStorage wall.roomPillarbox=0
+       or ?roompb=0; CRISSA_ROOM_PILLARBOX=0 on the desk Wall. */
+    var rr = roomFitRect(pw, ph, c.width, c.height);
+    if(rr){
+      try{
+        FT.cx.fillStyle = ROOM_BAR; FT.cx.fillRect(0, 0, c.width, c.height);
+        FT.cx.drawImage(pic, 0, 0, pw, ph, rr[0], rr[1], rr[2], rr[3]);
+      }catch(e){}
+      return;
+    }
+  }
   if(FT.room){
     /* Unzoomed: the whole frame, centre-cropped to the window's OWN shape so
        the room is never stretched and never letterboxed. 736×400 into 16/9
@@ -5505,6 +5519,20 @@ function ftPaint(){
   }catch(e){}
 }
 
+/* ROOM tile fit (the same numbers as lib/house_wall_ascii_render.room_fit_rect; a test holds the two): the rect a pw x ph
+   picture takes inside a bw x bh window, or null when its shape is the window's own (within 3 %). Math.floor(x + 0.5). */
+var ROOM_FIT_TOL = 0.03, ROOM_BAR = "#4A5163";   /* the wall's INK3 grey, as room_bar_colour */
+function roomFitRect(pw, ph, bw, bh){
+  var box = bw / Math.max(1, bh);
+  if(Math.abs(pw / Math.max(1, ph) - box) / box <= ROOM_FIT_TOL) return null;
+  var k = Math.min(bw / pw, bh / ph);
+  var dw = Math.max(1, Math.floor(pw * k + 0.5)), dh = Math.max(1, Math.floor(ph * k + 0.5));
+  return [Math.floor((bw - dw) / 2), Math.floor((bh - dh) / 2), dw, dh];
+}
+function roomPillarboxOn(){
+  try{ if(localStorage.getItem("wall.roomPillarbox") === "0") return false; }catch(e){}
+  return !/[?&]roompb=0(&|$)/.test(location.search || "");
+}
 // One character into a row, without rebuilding the string by hand everywhere.
 function setAt(row, i, chr){
   if(i<0 || i>=row.length) return row;

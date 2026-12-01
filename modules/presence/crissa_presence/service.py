@@ -87,6 +87,12 @@ def _moved(obs, frame_sig):
 from . import door_watch as door_watch_module
 from .door_watch import DoorInventory
 from .schema import PersonSlot, RoomPresence, empty_room
+
+# The safety cap on a conversation look when the ear cannot be read (CRISSA_SESSION_LOOK_CAP_S, 180 as before 2026-11-12).
+try:
+    SESSION_LOOK_CAP_S = max(30.0, float(os.environ.get("CRISSA_SESSION_LOOK_CAP_S", "180") or 180))
+except ValueError:
+    SESSION_LOOK_CAP_S = 180.0
 from .sweep import SweepEngine
 from .traits_leave import normalize_traits
 from . import sot_proof
@@ -303,6 +309,12 @@ class _SkipDoorFilter(Exception):
 INSPECTOR_AUTO_OFF = os.environ.get("RAIL_INSPECTOR_AUTO_OFF", "1") not in (
     "0", "false", "no",
 )
+
+
+def reg_hold_keeps_auth_on(env=None) -> bool:
+    """An Add/Edit IDs run's registration hold keeps the User's existing auth from expiring (2026-11-12)."""
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_REG_HOLD_KEEPS_AUTH", "1")).strip().lower() not in ("0", "off", "false", "no")
 
 
 class PresenceService:
@@ -1967,7 +1979,25 @@ class PresenceService:
                 self._beam_rest()
                 return
             since = float(getattr(self, "_f2f_since", None) or 0.0)
-            if since and (now - since) > 180.0:
+            if self._session_look_holds():
+                # THE LOOK LASTS THE CONVERSATION (the User 2026-11-12: "swivel camera that BAU requires constant
+                # facefinder ID mode during conversation ... It swinging to the door is for paused and or Secure mode
+                # conversations"). The look no longer ends 180 s after it began (11-12 04:54:28: session_cap took his
+                # AUTH and session_held mid-talk and every turn after it was judged by voice alone). It ends when the
+                # ear reports the conversation closed (the pause-home loop and the check here), on Secure (above), or
+                # the ear's own session_end POST. Only an ear that cannot be read falls back to the safety cap, counted
+                # from his last sign (look start, his face's hold, his voice), never from the look's start alone.
+                ear_open = self._ear_session_open()
+                if ear_open is True:
+                    return
+                if ear_open is False:
+                    try:
+                        self.set_f2f(False, reason="session_closed")
+                    except Exception:
+                        self._beam_rest()
+                    return
+                since = max(since, self._session_last_sign())
+            if since and (now - since) > SESSION_LOOK_CAP_S:
                 try:
                     self.set_f2f(False, reason="session_cap")
                 except Exception:
@@ -2029,6 +2059,46 @@ class PresenceService:
             val = False
         self._ear_paused_cache = (now, val)
         return val
+
+    def _session_look_holds(self) -> bool:
+        """The swivel's conversation look lasts the conversation (see _beam_maybe_rest). Kill
+        CRISSA_SESSION_LOOK_HOLDS=0: the look ends 180 s after it began, as before 2026-11-12."""
+        return os.environ.get("CRISSA_SESSION_LOOK_HOLDS", "1").strip().lower() not in ("0", "false", "no", "off")
+
+    def _ear_session_open(self) -> bool | None:
+        """The ear's own conversation (rail-voice :8194/health `session_open`), cached 1.5 s: True / False, None when
+        the ear cannot be read (then the safety cap decides, never this)."""
+        if os.environ.get("PYTEST_CURRENT_TEST") and not os.environ.get("RAIL_EAR_HEALTH_URL"):
+            return None    # a test never reads the live ear
+        now = time.time()
+        c = getattr(self, "_ear_session_cache", None)
+        if c and now - c[0] < 1.5:
+            return c[1]
+        val = None
+        try:
+            import urllib.request
+
+            url = os.environ.get("RAIL_EAR_HEALTH_URL", _ports.url("bridge", "/health"))
+            with urllib.request.urlopen(url, timeout=0.5) as r:
+                got = json.loads(r.read() or b"{}").get("session_open")
+            val = got if isinstance(got, bool) else None
+        except Exception:
+            val = None
+        self._ear_session_cache = (now, val)
+        return val
+
+    def _session_last_sign(self) -> float:
+        """The newest sign of the User during a conversation look: his face's hold, his voice, a speech look."""
+        out = 0.0
+        try:
+            hold = (getattr(self, "_face_auth_hold", None) or {}).get(self._user_id()) or {}
+            lv = getattr(self, "_last_user_voice", None) or {}
+            for t in (hold.get("ts"), lv.get("ts") if lv.get("match") else None, getattr(self, "_beam_speech_ts", None)):
+                if t and float(t) > out:
+                    out = float(t)
+        except Exception:
+            pass
+        return out
 
     def _paused_holds_home(self, fresh: bool = False) -> bool:
         """Paused = the camera goes home to the door and stays (the User 2026-10-09). Only the automatic
@@ -6875,6 +6945,18 @@ class PresenceService:
             return None  # manual aim: AUTH as if Secure until the token is back
         if getattr(self, "_f2f", False) or getattr(self, "_f2f_looking", False):
             return None  # a look is in flight; its frames decide
+        # AN ADD/EDIT IDS RUN KEEPS THE AUTH IT FOUND (the User 2026-11-12, 08:46: "she never initiated it"): round 36's
+        # registration hold stood the continual auth down in drop_to_guest and the visit lamp, but not here, so his auth
+        # from the menu's proof expired "user_absent" in the same second and Register refused him. This only PREVENTS
+        # the expiry of a hold that already exists (it never grants); the hold file is Init's, cleared at the run's end
+        # by any path, and a reader treats a file past its max_s (20 min) as none. Kill CRISSA_REG_HOLD_KEEPS_AUTH=0.
+        if reg_hold_keeps_auth_on():
+            try:
+                from .registration_hold import held as _reg_held
+                if _reg_held():
+                    return None
+            except Exception:  # noqa: BLE001
+                pass
         la = getattr(self, "_laptop_auth", None)
         if la is not None and la.session_rule():
             return None  # round 28: a laptop's session (laptop_auth.session_tick) is the one clock under Security On

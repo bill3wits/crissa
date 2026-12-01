@@ -32,12 +32,14 @@ SCHEMA = "crissa-procs/1"
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 ACTIONS = ("restart", "stop", "start")
 BEAT_STALE_S = 15.0          # the launcher beats every loop (0.5 s); this long silent = it is gone
-READY_S = {"player": 120.0, "turbo": 240.0, "multilingual": 240.0, "aligner": 120.0, "presence": 120.0, "stt": 120.0}   # model loads take a while
+READY_S = {"player": 120.0, "turbo": 240.0, "multilingual": 240.0, "aligner": 120.0, "presence": 120.0, "stt": 120.0,
+           "flashhead": 300.0}   # model loads take a while; the drawn head compiles for minutes on its first start (K4)
 READY_DEFAULT_S = 60.0
 
 # label "Name - what it is" and section, by child name. Unknown names get their own name and the default section.
 LABELS = {
     "player": ("Crissa - her picture, docked in the Wall", "Wall services"),
+    "flashhead": ("Her drawn face - FlashHead on the graphics card", "Wall services"),
     "wall": ("Wall - the desk", "Wall services"),
     "panel": ("Control Panel - the Wall's panel", "Wall services"),
     "feed": ("Feed - the Wall's home server: chips, sound, the roll, Register", "Wall services"),
@@ -57,6 +59,7 @@ LABELS = {
     "render": ("Render - the order runner on your ComfyUI", "Render"),
     "oracle": ("Oracle - the camera's face check and door feed", "Wall services"),
     "demo": ("Demo - the demo helper (Dev mode)", "Wall services"),
+    "knowledge": ("Knowledge - what she knows (her docs, the camera's, your files)", "Wall services"),   # the panel's lane label (crissa-panel-server LANE_LABELS); the roster names it since 11-01
     "audio8": ("Audio8 - the announcer's voice", "Voices"),
     "warm": ("Keep-warm - holds a GPU voice ready", "Voices"),
 }

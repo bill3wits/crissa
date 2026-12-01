@@ -73,6 +73,7 @@ import collections
 import copy
 import json
 import os
+import math
 import re
 import signal
 import subprocess
@@ -189,10 +190,11 @@ for _k, _v in crissa_talk.speak_env().items():
     if _k in ("HOUSE_SPEAK_TEMPO", "HOUSE_SPEAK_BUFFER"):
         os.environ.setdefault(_k, _v)
 import mouth_mailbox  # noqa: E402   (the viseme sheet store; a bench serves its own)
+import tool_work_down  # noqa: E402   heads down while she works a tool, HOUSE_TOOL_WORK_DOWN (2026-11-29; dark)
 
 from conductor import (  # noqa: E402
     comms_cores_with, listen_cores,
-    REGISTERS, Graph, Sequencer, envelope_at, viseme_at, mouth_painting,
+    REGISTERS, Graph, Sequencer, envelope_at, viseme_at, mouth_painting, coming_classes,
     mouth_on_air, mouth_paints_on, MOUTH_TAIL_S, HOME, USER_TALK_KEY,
     USER_TALK_ENTER, USER_TALK_LEAVE, USER_TALK_CUT_S, USER_TALK_FADE_S,
     WORK_GLANCE_KEY, VOCATIVE_AT_SEAM,
@@ -246,6 +248,7 @@ def closeup_tile(rel: str | None) -> bool:
     # station bin in the harvested filename (close/0 → …_close_0.png)
     return "_close_0" in Path(s).name
 import mouth_pins as MP  # noqa: E402
+import front3d as _F3K   # HOUSE_MOUTH_FRONT_KERNEL (front3d.front_kernel), the front landings' one resample
 from mouth_playlist import (  # noqa: E402
     PAD as PLAYLIST_PAD,
     FACE_CROP_TAG,
@@ -272,7 +275,15 @@ from mouth_playlist import (  # noqa: E402
     turn_lookup,
     TURN_LIBRARIES,
     TURN_LIBRARIES_OTHER,
+    TURN_LIBRARIES_DOWN,
+    TURN_LIBRARIES_DOWN_OTHER,
+    downturn_row,
+    downturn_own_take,
+    down_own_take,
+    own_bank_fallback,
+    MOUTH_DOWNTURN,
     MIRROR_SUFFIX,
+    TURN_FILL_SIDE,
     note_span,
     rest_open_is_pause,
     pick_series_tile,
@@ -283,7 +294,13 @@ from mouth_playlist import (  # noqa: E402
     viseme_lead_ms,
     viseme_lead_s,
 )
+# the station by her head's own geometry (lib/station_geometry; HOUSE_MOUTH_STATION_GEOMETRY): a module that will not load leaves the fold as before
+try:
+    import station_geometry as STATION_GEO  # noqa: E402
+except Exception:  # noqa: BLE001
+    STATION_GEO = None
 from mouth_viseme import load_class_index, pick_tile, viseme_of  # noqa: E402
+from mouth_viseme import CLASSES_V3 as MOUTH_CLASSES_V3, is_inheriting as mouth_is_inheriting  # noqa: E402  (the class fold, 2026-11-05)
 import maps_ahead  # noqa: E402
 import mouth_patch  # noqa: E402   finished mouth patches, kept and built ahead (2026-10-13, 2026-10-24)
 import paint_cores  # noqa: E402   her paint on cores of its own (2026-10-14)
@@ -404,6 +421,7 @@ from pose_mouth import (  # noqa: E402
     hide_clip_jaw,
     strip_lip_alpha,
     tone_b as _tone_b,
+    skin_match_outside as _skin_match_outside,
     xfade_mix, xfade_ease,
     square_alpha, band_alpha, live_bbox,
 )
@@ -437,7 +455,7 @@ from poly_cache import (  # noqa: E402
     dental_cache_on, dental_cache_stats, dental_maps_limit,
     cheeks_solve_cached, cheeks_maps_cached, pin_shift_cached,
     mouth_cache_stats, reset_mouth_caches, reset_tile_caches, diamond_maps_cached, m_key_of, drop_loop, tri_cached,
-    nose_ema_track,
+    nose_ema_track, picture_sig,
 )
 from avatar import head_geom as _avatar_head_geom, current_name as _avatar_current_name  # noqa: E402
 from avatar import listen_loop as _avatar_listen_loop, boot_loop as _avatar_boot_loop, roles as _avatar_roles  # noqa: E402
@@ -713,6 +731,30 @@ def say_stop_all() -> int:
 # for itself (a baked host line) still takes the air - one voice. The Stop, a new line, barge-in and the bench's
 # follow-clip have their own stops and do not come through here. Kill HOUSE_LINE_NO_SELF_CUT=0.
 LINE_NO_SELF_CUT = os.environ.get("HOUSE_LINE_NO_SELF_CUT", "1").strip().lower() not in ("0", "false", "no", "off")
+# HEADS DOWN WHILE SHE WORKS A TOOL (2026-11-29, his words: "Especially if toolcall as we simply should animate that to heads
+# down working"): the ear bridge's /v1/tool-work asks; the render thread fades her to her library's working film once her
+# lead-in is off the air, and back to the plate when the answer comes, with the loop clock naming the landing
+# (lib/tool_work_down.py). Dark: HOUSE_TOOL_WORK_DOWN=1 (the bridge reads the same name). Off = no route, no tick, no change.
+TOOL_WORK_DOWN = tool_work_down.on()
+# THE STALL (2026-11-29, build 23's wait bridge; his words: "wrap the needed stall sequence into 23 ... get a few kinds to
+# randomize"): POST /v1/stall {"need_s", "line"} plays ONE clip of the library's `stall` pool by the 0.5 s fade from her plate
+# loop and lands her back on the plate, the loop clock naming the landing (lib/tool_work_down.Stall). Dark: HOUSE_STALL_PLAY=1.
+# Off = no route, no tick, no change. The heads-down round's look_up / back_to_work roles: HOUSE_TOOL_WORK_ROLES=1 (dark).
+STALL_PLAY = tool_work_down.stall_on()
+# THE PLANNED STALL (2026-11-29, the stored "Hang on for me." / "Okay, thanks." lines, share DESIGN-20261129-stored-lines.md):
+# /v1/stall {"op": "plan", "need_s"} reserves a pick for 6 s and plays nothing, {"op": "play", "pick", "line"} plays it,
+# {"op": "plate"} fades her to her plate's frame 0 with no stall, the loop clock naming the landing. Dark: HOUSE_STALL_PLAN=1
+# (with HOUSE_STALL_PLAY=1). Off = the stall route exactly as before.
+STALL_PLAN = tool_work_down.stall_plan_on()
+# THE STALL LANDS ON THE PICTURES (2026-11-29, his ruling "No needless gaps"): {op: land, loop_frame, at} fades her from the
+# stall (or a listening loop) to the plate loop AT the frame the held piece was drawn for (lib/tool_work_down.Stall.land).
+# Dark: HOUSE_STALL_LAND=1 (with HOUSE_STALL_PLAY). Off = no op, and a fade still ends on frame 0.
+STALL_LAND = tool_work_down.stall_land_on()
+# THE SPOKEN STALL (2026-11-29, his ruling: her scripted lines are rendered films with their own sound): /v1/stall with a
+# "sequence" (["notice", "stall", "thanks"], ["work_warning"]) plans / plays pool films back to back at the plate seams, the
+# reply naming each film's first moving frame and its wav for house-speak (lib/tool_work_down.Spoken). Dark:
+# HOUSE_STALL_SPOKEN=1 (with HOUSE_STALL_PLAY). Off = the stall route exactly as before.
+STALL_SPOKEN = tool_work_down.spoken_on()
 
 
 def clip_change_cuts_line(deliberate: bool, enters_a_voice: bool) -> bool:
@@ -815,6 +857,7 @@ def _spawn_speak(text: str, who: str = "crissa", wav: str = "", no_hold: bool = 
     # conductor's own live dials below win over both. Shipped: all null, so nothing changes.
     env.update(crissa_talk.speak_env())
     env.update(speak_timing_env())
+    env.update(sheet_tag_env())             # the library's sheet-tag lines ride this line's house-speak
     if _ALIGN_FIRST.pop(text, None) is not None:
         env["HOUSE_SPEAK_BUFFER"] = "1"         # the lip-sync test line: aligned before her first word (NN)
     if no_hold:
@@ -1401,6 +1444,26 @@ if (not IS_HOUSE and "HOUSE_FACE_BANKS" not in os.environ and "lila" not in FACE
     FACE_BANKS["lila"] = _LILA_BANK
     LIPS_ONLY_BANKS.add("lila")
 
+# BANKS FROM THE INSTALLED LIBRARIES (S1 stage 1, 2026-11-07; docs/plans/LIBRARY-OBJECTS-20261106.md): a pack in
+# <state home>/libraries/<key>/ whose pack.json names a `face` is a bank too - at boot and on POST /v1/library
+# {"rescan": true}. The env list and the Lila lips bank above stay (the snapshot is taken AFTER them) and always win a name. OFF (CRISSA_LIBRARY_HOTSWAP unset) = the table as it was.
+import crissa_library_banks  # noqa: E402
+_ENV_FACE_BANKS: dict[str, Path] = dict(FACE_BANKS)
+
+
+def rescan_face_banks() -> dict:
+    """Rebuild FACE_BANKS in place (every reader holds the one dict) from the env list + the installed packs. Answers
+    {"banks": [...], "added": [...], "dropped": [...]}; with the switch off it changes nothing."""
+    before = dict(FACE_BANKS)
+    want = crissa_library_banks.build(_ENV_FACE_BANKS, POSE_DIR, crissa_home.HOME / "libraries")
+    FACE_BANKS.clear()
+    FACE_BANKS.update(want)
+    return {"banks": sorted(FACE_BANKS), "added": sorted(set(want) - set(before)), "dropped": sorted(set(before) - set(want))}
+
+
+if crissa_library_banks.enabled():
+    rescan_face_banks()
+
 
 # THE WORN LIBRARY OWNS ITS OWN FACE (crissa-6a 2026-10-31, MP 11.ae/11.ah: the Lila Mobile bench painted 0 of 8650
 # frames). A bank claims a key by its prefix, so a worn library whose own keys share it (Lila Mobile, Classic Lila:
@@ -1650,6 +1713,14 @@ IS_BENCH = ROLE == "bench"
 # /v1/say to every page; the house keeps ON. An env value still wins.
 AUTHORING = os.environ.get("CRISSA_AUTHORING", house_default("1", "0")).strip().lower() not in (
     "0", "false", "no", "off")
+# AN AUTHORING BENCH PLAYS CASUAL TAKES (MP H2's owed item; crissa-38's order for the User 2026-11-13, his casual walks: he cannot
+# judge walk-out8 or the two older casual walks in the Composer otherwise): a casual clip plays only while Secure (the visit lamp's sage),
+# and a bench runs no lamp thread, so /v1/play and a transport load refused them (409). On a bench (HOUSE_CONDUCTOR_ROLE=bench) with
+# CRISSA_AUTHORING on, a casual clip may be loaded and played for inspection; /v1/state says `casual_on_bench` and the Composer shows a
+# CASUAL badge. The Wall (any other role) keeps can_take, drop_casual and the queue gates exactly as they are.
+# Kill HOUSE_BENCH_PLAYS_CASUAL=0 (the bench refuses casual again).
+BENCH_PLAYS_CASUAL = (ROLE == "bench" and AUTHORING
+                      and os.environ.get("HOUSE_BENCH_PLAYS_CASUAL", "1").strip().lower() not in ("0", "false", "no", "off"))
 
 # Authoring POSTs. Deliberately NOT here: /v1/play, /v1/cue, /v1/mouth,
 # /v1/state, /v1/kit, /v1/home, /v1/reload, /v1/tour, /v1/comms, /v1/register,
@@ -1690,12 +1761,146 @@ def mouth_pins_where(ph) -> tuple:
     return cell, yaw
 
 
+# THE WORN LINE (crissa-75 2026-11-13, for crissa-38's truth audit: the Composer's labels named another clip's cell, the stamps bar
+# lied, the Doctor line went empty): ONE record of what the bench painted on THIS frame, from the painter's own notes - the tile (take, frame,
+# word), the cell, the angle, the anchor (nose / nostril / lips / her film, with the reason), what kind of pick the tile is (the picker's, a
+# best effort, his correction, or a stand-in the playlist wears with no picks row), and cached / painted cold. A frame the painter did not
+# paint says so. Kill HOUSE_COMPOSER_WORN=0 (no record; the page shows no line).
+COMPOSER_WORN = os.environ.get("HOUSE_COMPOSER_WORN", "1") != "0"
+_WORN_PICKS: dict = {}
+
+
+def _worn_pick(rel: str) -> dict:
+    """{kind, word, by} for a tile from the picks files of its library (cached by the files' mtimes)."""
+    base, _mir = _unmirror(rel)
+    name = Path(base).name
+    m = re.search(r"_f(\d+)", name)
+    take, f = tile_take(base), (int(m.group(1)) if m else None)
+    out = {"take": take, "f": f, "kind": "stand-in", "word": None, "by": None, "mirrored": bool(_mir)}
+    from mouth_playlist import tile_stems as _tile_stems
+    pdir = bank_dir(base) / "visemes" / "picks"
+    try:
+        files = sorted(pdir.glob("map-best-*.json"))
+        sig = tuple((str(x), x.stat().st_mtime_ns) for x in files)
+    except OSError:
+        return out
+    ent = _WORN_PICKS.get(str(pdir))
+    if ent is None or ent[0] != sig:
+        idx = {}
+        for fp in files:
+            try:
+                d = json.loads(fp.read_text())
+            except (OSError, ValueError):
+                continue
+            for _k, rows in ((d.get("map") or {}).items()):
+                for r in (rows if isinstance(rows, list) else [rows]):
+                    if not isinstance(r, dict) or r.get("f") is None:
+                        continue
+                    for stem in _tile_stems(str(r.get("clip") or "")):
+                        idx.setdefault((stem, int(r["f"])), r)
+        ent = (sig, idx)
+        _WORN_PICKS[str(pdir)] = ent
+    r = ent[1].get((take, f))
+    if r is None:
+        out["word"] = _worn_map_word(base) or None          # a stand-in: the harvest map's word for the tile
+        return out
+    how = str(r.get("how") or "")
+    out["kind"] = ("his" if r.get("fix") else "best effort" if how.startswith("best-effort") or r.get("best_effort")
+                   else "picker" if how.startswith("map-pick") or "picker" in str(r.get("by") or "") else "hand")
+    out["word"] = r.get("word")
+    out["by"] = (str(r.get("by") or "")[:120] or None)
+    return out
+
+
+def _worn_map_word(base: str) -> str | None:
+    mp = bank_dir(base) / "visemes" / "phoneme-map" / "map.json"
+    try:
+        sig = mp.stat().st_mtime_ns
+    except OSError:
+        return None
+    ent = _WORN_PICKS.get(str(mp))
+    if ent is None or ent[0] != sig:
+        idx = {}
+        try:
+            for e in (json.loads(mp.read_text()).get("entries") or []):
+                if e.get("tile"):
+                    idx[Path(str(e["tile"])).name] = e.get("word") or None
+        except (OSError, ValueError):
+            pass
+        ent = (sig, idx)
+        _WORN_PICKS[str(mp)] = ent
+    return ent[1].get(Path(base).name)
+
+
+def _worn_anchor(ph, lp: dict) -> str:
+    """The anchor in words, from the landing's own record (_lip_dbg): her film, her own frame, the nostril / nose tip / nose+lip on a
+    turned landing, its lips when the attach found nothing, or the front pin's name."""
+    p = lp.get("placed")
+    if not p:
+        return "?"
+    if p == "filmed":
+        return "her film"
+    if p == "own":
+        return "her own frame"
+    if p in ("head", "bend", "tri"):
+        a = lp.get("attach") if isinstance(lp.get("attach"), dict) else {}
+        if a.get("shift_px") is not None:
+            try:
+                tip = (ph._turn_cfg() or {}).get("attach") == "nose"
+            except Exception:  # noqa: BLE001
+                tip = False
+            return ("nose tip" if tip else "nostril") + " (turn, %s)" % p
+        if a.get("nose_was_off_px") is not None:
+            return "nose+lip (turn, %s)" % p
+        if a.get("why"):
+            return "lips - the nostril attach failed: %s (turn, %s)" % (str(a["why"])[:60], p)
+        return "lips (turn, %s)" % p
+    return "lips" if p == "lips" else "%s pin" % p
+
+
+def worn_state(ph) -> dict | None:
+    """What the bench painted on THIS frame (see COMPOSER_WORN). Never raises."""
+    if ph is None or not COMPOSER_WORN:
+        return None
+    try:
+        i = int(ph.i)
+        src = dict(getattr(ph, "_paint_src", None) or {})
+        lp = dict(getattr(ph, "_lip_dbg", None) or {})
+        br = (getattr(ph, "_branch_dbg", None) or {}).get("branch")
+        fresh = src.get("key") == ph.key and src.get("frame") == i and (time.time() - float(src.get("at") or 0)) < 1.5
+        out = {"key": ph.key, "frame": i, "painted": bool(fresh), "branch": br, "semi": (SCRUB.get("semi") if SCRUB.get("frame") == i else None)}
+        if not fresh:
+            out["why"] = str(getattr(ph, "skip", None) or br or "no paint this frame")
+            return out
+        rel = str(src.get("rel") or "")
+        lp_now = lp if lp.get("frame") == i else {}
+        out.update({"tile": Path(_unmirror(rel)[0]).name, "cell": getattr(ph, "_pl_cell", None), "class": getattr(ph, "_pl_class", None),
+                    "yaw": lp_now.get("yaw", (None if getattr(ph, "_pl_yaw", None) is None else round(float(ph._pl_yaw), 2))),
+                    "pitch": (lambda _p: None if _p is None else round(float(_p), 2))(_row_pitch(ph)), "cache": src.get("how"),
+                    "placed": lp_now.get("placed"), "attach": lp_now.get("attach"), "why": lp_now.get("why"),
+                    "skip": getattr(ph, "skip", None) if lp_now.get("placed") == "filmed" else None})
+        out.update({("pick_" + k): v for k, v in _worn_pick(rel).items()})
+        if not out.get("pick_word"):
+            out["pick_word"] = _worn_map_word(_unmirror(rel)[0])
+        out["anchor"] = _worn_anchor(ph, lp_now)
+        _f3 = getattr(ph, "_front3d_dbg", None) or {}
+        if FRONT3D and _f3.get("frame") == i and _f3.get("why") and lp_now.get("placed") != "front3d":
+            out["front3d"] = _f3["why"]               # MF did not seat this frame, in words (38's ruling 2026-11-14)
+        return out
+    except Exception as e:  # noqa: BLE001 - a label never costs a frame
+        return {"painted": None, "why": "worn: %s" % e}
+
+
 def mouth_pins_state(ph) -> dict:
     cell, yaw = mouth_pins_where(ph)
     return {"ok": True, "on": MOUTH_PIN_CELLS, "turn_place": MOUTH_TURN_PLACE,
             "cell": cell, "yaw": None if yaw is None else round(yaw, 2),
             "pins": MP.load(POSE_DIR), "file": str(POSE_DIR / MP.PINS_NAME),
-            "lip_place": getattr(ph, "_lip_dbg", None) if ph is not None else None}
+            "lip_place": getattr(ph, "_lip_dbg", None) if ph is not None else None,
+            # the page's pin bar loads the opened cell's OWN value at THIS frame's yaw with the same interpolation (MP.pin_at), and knows
+            # which frame this answer is about (crissa-75 2026-11-13, truth audit T9 / T4)
+            "span": float(getattr(MP, "PIN_SPAN", 0.0) or 0.0), "key": getattr(ph, "key", None) if ph is not None else None,
+            "frame": int(getattr(ph, "i", -1)) if ph is not None else None}
 
 
 def mouth_pins_post(ph, body: dict, who: str) -> tuple[int, dict]:
@@ -2125,6 +2330,39 @@ VEL_LO, VEL_HI = 1.2, 3.0  # box-widths/sec; fade out while the head moves
 # HOUSE_MOUTH_CLIP_TALLY=0.
 MOUTH_CLIP_TALLY = os.environ.get("HOUSE_MOUTH_CLIP_TALLY", "1").strip().lower() not in ("0", "false", "no", "off")
 MOUTH_SCALE = 1.00         # patch size against the strip's ruler
+# SIZE BY CLASS (the User 2026-10-31 on Lila in the Composer: "Rest open looks too open ... add a control there for size";
+# crissa-6a): one more multiplier on MOUTH_SCALE for the tiles of ONE class ({class: k}, 0.50-2.00 each, the scale's
+# own range), a library dial like `scale` (locked in mouth-dials.json `class_scale`). It enters the paint as the tile's
+# effective scale at the cheeks solve + maps and the affine landing (class_scale_of), so the poly caches, keyed by scale,
+# separate per class by themselves. OFF (HOUSE_MOUTH_CLASS_SCALE=1 arms it): the dial is neither read, reported nor
+# locked, so every lock and every paint is byte-for-byte what it was.
+MOUTH_CLASS_SCALE: dict = {}
+CLASS_SCALE_ON = os.environ.get("HOUSE_MOUTH_CLASS_SCALE", "0").strip().lower() in ("1", "on", "true", "yes")
+
+
+def class_scale_of(cls) -> float:
+    """The tile's effective scale: MOUTH_SCALE x its class's own k (1 when the switch is off or the class has none)."""
+    if not CLASS_SCALE_ON or not MOUTH_CLASS_SCALE or cls is None:
+        return MOUTH_SCALE
+    return MOUTH_SCALE * float(MOUTH_CLASS_SCALE.get(str(cls), 1.0))
+
+
+def parse_class_scale(v) -> dict:
+    """{class: k} from a dict or its JSON; each k clamped to the scale's range, a k of 1 dropped (it changes nothing)."""
+    if isinstance(v, str):
+        try:
+            v = json.loads(v or "{}")
+        except ValueError:
+            return {}
+    out = {}
+    for c, k in (v or {}).items() if isinstance(v, dict) else ():
+        try:
+            k = max(0.5, min(2.0, float(k)))
+        except (TypeError, ValueError):
+            continue
+        if abs(k - 1.0) > 1e-6:
+            out[str(c)] = round(k, 4)
+    return out
 # WHICH WARP PUTS THE TILE ON HER FACE. dental = pixels sag inside the
 # still-rectangle (2D tiles). plane = dest vertices drop along v (U
 # footprint) — gated competitor, not default. affine is the flat rollback.
@@ -2144,6 +2382,13 @@ if MOUTH_TURN_TRI:
     MOUTH_WARP = "cheeks"
 TURN_TRI_ON = os.environ.get("HOUSE_MOUTH_TURN_TRI", "1").strip().lower() not in ("0", "false", "off", "no")
 TURN_EDGE_ON = os.environ.get("HOUSE_MOUTH_TURN_EDGE", "1").strip().lower() not in ("0", "false", "off", "no")
+EDGE_DISK = os.environ.get("HOUSE_EDGE_DISK", "1").strip().lower() not in ("0", "false", "off", "no")        # the edge stat kept in the library (edge-stats.json), keyed on the film's / tile takes' mtimes: a restart skips the compute
+EDGE_STAT_V = 1
+TILE_PREFETCH_MAX = 80
+TILE_PREFETCH = os.environ.get("HOUSE_TILE_PREFETCH", "1").strip().lower() not in ("0", "false", "off", "no")   # the clip-entry read of the playlist's tiles + their anchors / hulls (see Playhead.tile_prefetch)
+_EDGE_DISK_LOCK = threading.Lock()
+EDGE_PREFETCH = os.environ.get("HOUSE_EDGE_PREFETCH", "1").strip().lower() not in ("0", "false", "off", "no")   # the clip-entry edge-stat prefetch + its one-compute lock (see Playhead._edge_stat)
+WARM_LOW = os.environ.get("HOUSE_WARM_LOW", "1").strip().lower() not in ("0", "false", "off", "no")            # the boot warm pool yields: nice 19 + a 25 % duty cycle (see Library.warm)
 # THE BEND on a side turn (the User 2026-10-02; lib/mouth_pins.arch_reproject): the tile is re-projected across her
 # face along the dental arch from the angle it was filmed at to the angle she is at, and drawn along her face at the
 # head-size ratio - not squeezed between her nose and a chin its own open jaw has dropped. OFF by default:
@@ -2547,6 +2792,16 @@ def _tile_carries_cheeks(rec: dict | None) -> bool:
 PLAYLIST_PAD_Y = float(os.environ.get("HOUSE_PLAYLIST_PAD_Y", str(PLAYLIST_PAD)))
 # Match the pasted mouth's b* to the face it lands on. Off with =0.
 PLAYLIST_TONE = os.environ.get("HOUSE_PLAYLIST_TONE", "1") != "0"
+# Match the pasted mouth's SKIN (L*, a*) to the skin it lands on (lib/pose_mouth.tone_skin). DEFAULT OFF; HOUSE_PLAYLIST_TONE_SKIN=1 turns it on. Named PLAYLIST_TONE_* so the landing / patch keys carry it.
+PLAYLIST_TONE_SKIN = os.environ.get("HOUSE_PLAYLIST_TONE_SKIN", "0").strip().lower() in ("1", "true", "yes", "on")
+PLAYLIST_TONE_SKIN_DOWN = os.environ.get("HOUSE_PLAYLIST_TONE_SKIN_DOWN", "0").strip().lower() in ("1", "true", "yes", "on")   # approach B, down-station tiles only; default OFF
+
+
+def skin_tone(warped, base, a_cut, rel=None):
+    """HOUSE_PLAYLIST_TONE_SKIN (default OFF): the tile's skin L* / a* matched to her skin just outside it (lib/pose_mouth.skin_match_outside). HOUSE_PLAYLIST_TONE_SKIN_DOWN (default OFF): a FULL correction, feathered by
+    the tile's alpha, for a DOWN-STATION tile only (its name carries `_desk_` / `_downturn_`: another take's lighting, the orange block from lips to chin on a bowed loop)."""
+    down = bool(PLAYLIST_TONE_SKIN_DOWN and rel and any(t in Path(str(rel)).name for t in ("_desk_", "_downturn_")))
+    return _skin_match_outside(warped, base, a_cut, on=(PLAYLIST_TONE_SKIN or down), full=down)
 
 
 def tone_b(patch, dst, w):
@@ -2584,6 +2839,110 @@ TURN_DEFAULTS = {"from": "nearest", "landing": "head", "bend": True, "cap": "fro
 # them wears the kit's chin cut and jaw cut (lib/pack_turns' template, his "magical keystone" of 10-20); a face that sets
 # its own keeps its own, so Crissa and Lila paint byte for byte as before. Kill: HOUSE_NECK_CUT_JAW=0.
 NECK_CUT_JAW = os.environ.get("HOUSE_NECK_CUT_JAW", "1").strip().lower() not in ("0", "false", "off", "no")
+PROFILE_NO_CHIN_CUT = os.environ.get("HOUSE_MOUTH_PROFILE_CHIN_CUT", "0").strip().lower() not in ("1", "true", "yes", "on")
+# THE PROFILE CUT GROWS WITH THE TURN (the User 2026-11-07 and 11-08: "the fade neck cut is chopping lips still"; "profile lips
+# being cut by polygon shaped cut needs expansion across the profile side turn where lips and nose protrude"): the profile_cut
+# polygon (nose tip -> upper lip -> lower lip -> chin, from her FILMED lip marks) is a straight chain, and on a turned head the
+# tile's own lips and nose stand out past it (a protruding feature moves sideways by depth x sin(yaw)), so the cut shaved the lip
+# tip and the nostril. The nose, upper-lip and lower-lip vertices move out along her facing direction by DEPTH x head size x
+# sin(|yaw|): the MEASURED turn, no fixed pad, nothing at yaw 0, the back side and the chin untouched (the neck stays trimmed).
+# Every library, no dial. Kill HOUSE_MOUTH_PROFILE_KEEP_GROW=0 (the polygon on her filmed marks, as before).
+# THE COLD LANDING IN ITS BOX (1c + the User 2026-11-09, "on time, cold AND warm"; measured with a wall-clock sampler: bend_maps' full-frame float64 arch_eval is 60 % of every NEW turn landing,
+# 300-600 ms): the bend grid is evaluated only over the box the paste can read - the cover's own support, pulled back through the jaw / rot affines, plus a margin - and remapped there;
+# outside it the landed picture is 0 (every read of it is weighted by the cover, whose support is inside the box). Default OFF until the frames are bit-identical on forward / 45L / down.
+# Kill HOUSE_BEND_ROI=0 (the full grid, as before).
+BEND_ROI = os.environ.get("HOUSE_BEND_ROI", "0").strip().lower() in ("1", "true", "on", "yes")
+MOUTH_CARRY_FADE = os.environ.get("HOUSE_MOUTH_CARRY_FADE", "0").strip().lower() in ("1", "true", "on", "yes")   # item 6b (see the fade)
+MOUTH_CARRY_FLOOR = float(os.environ.get("HOUSE_MOUTH_CARRY_FLOOR", "0.3"))
+# ONE RESAMPLE (HANDOFF-20261115-3d item 1 fix 1, his "teeth are not as sharp"; crissa-opus 2026-11-15): the landing resampled the
+# tile up to four times in a row, each with INTER_LINEAR (the bend / lip-size maps or the affine M, then the jaw, the rot and the
+# nostril shift T), about 14 % of the fine detail lost on a ~110 px mouth. With this on, the jaw / rot / T steps only compose their
+# affine; the picture is drawn ONCE from the tile after the nostril step (the affine path: one warpAffine with the final M; the maps
+# path: the maps read back through the composed affine, then one remap), with HOUSE_MOUTH_RESAMPLE_KERNEL (cubic | lanczos | linear).
+# Placement, masks, footprint and the nostril solve are unchanged (they never read the pixels). DARK: default OFF, owed his eye.
+ONE_RESAMPLE = os.environ.get("HOUSE_MOUTH_ONE_RESAMPLE", "0").strip().lower() in ("1", "true", "on", "yes")
+RESAMPLE_KERNEL = {"cubic": cv2.INTER_CUBIC, "lanczos": cv2.INTER_LANCZOS4, "linear": cv2.INTER_LINEAR}.get(
+    os.environ.get("HOUSE_MOUTH_RESAMPLE_KERNEL", "cubic").strip().lower(), cv2.INTER_CUBIC)
+
+def resample_key_part():
+    """THE KERNEL SWITCHES ARE IN THE PATCH KEY WHEN SET (crissa-opus 2026-11-16): HOUSE_MOUTH_FRONT_KERNEL / HOUSE_MOUTH_ONE_RESAMPLE /
+    HOUSE_MOUTH_RESAMPLE_KERNEL change the painted pixels, and the patch store is shared by every pair of one state home (<home>/cache/mouth-patch):
+    a test library painting cubic over the same clip keys and tiles as his library must never hand its patches to his pair, or take his. () when
+    every switch is at its default, so every existing key - and every existing cache - is unchanged."""
+    fk = os.environ.get("HOUSE_MOUTH_FRONT_KERNEL", "linear").strip().lower() or "linear"
+    one = os.environ.get("HOUSE_MOUTH_ONE_RESAMPLE", "0").strip().lower() in ("1", "true", "on", "yes")
+    rk = os.environ.get("HOUSE_MOUTH_RESAMPLE_KERNEL", "cubic").strip().lower() or "cubic"
+    pt = (("pitch-term", PITCH_TERM_K, PITCH_TERM_KC, PITCH_TERM_TC),) if globals().get("PITCH_TERM") else ()
+    if globals().get("MESH_ARM"):
+        pt = pt + (("mesh-arm", MESH_REGION, bool(MESH_SHADE), MESH_FROM, MESH_TO, MESH_BACK_FROM, MESH_BACK_TO, "squash2"),)
+    if fk == "linear" and not one:
+        return (pt[0] if len(pt) == 1 else tuple(pt)) if pt else ()
+    return ("resample", fk, bool(one), rk if one else "") + pt
+
+
+PROFILE_KEEP_GROW = os.environ.get("HOUSE_MOUTH_PROFILE_KEEP_GROW", "1").strip().lower() not in ("0", "off", "false", "no")
+PROFILE_KEEP_DEPTH = float(os.environ.get("HOUSE_MOUTH_PROFILE_KEEP_DEPTH", "0.12"))     # lip/nose standing-out, in head sizes
+
+
+def profile_keep_mask(hw, pts, uf, pad: float = 0.0, lips=None):
+    """The profile cut's keep region (0/255, hw = (h, w)): her profile chain nose tip -> upper lip -> lower lip -> chin, with
+    everything behind it (against her facing direction `uf`) kept. `pad` (profile_keep_pad_px) moves the nose and lip vertices
+    out along `uf`, the chin and the back side stay (the neck is still trimmed there); `lips` (a 0/255 fill of her own lip
+    loop) is always kept whole."""
+    pts = [np.asarray(q, dtype=np.float64).ravel()[:2].copy() for q in pts]
+    u = np.asarray(uf, dtype=np.float64).ravel()[:2]
+    if pad > 0.0:
+        for j in (0, 1, 2):                      # nose tip, upper lip, lower lip
+            pts[j] = pts[j] + float(pad) * u
+    far = 4.0 * float(max(hw))
+    poly = np.array(pts + [pts[3] - far * u, pts[0] - far * u], dtype=np.float32)
+    keep = np.zeros(tuple(hw), dtype=np.uint8)
+    cv2.fillPoly(keep, [np.round(poly).astype(np.int32)], 255)
+    if lips is not None:
+        keep = cv2.bitwise_or(keep, np.asarray(lips, dtype=np.uint8))
+    return keep
+
+
+# THE NOSE STANDS OUT TOO (the User 2026-11-08): the nose cap in square_alpha (head_frame.dest_nose_keep) is the tracked tip plus
+# 6 px; on a turned head the nose underside hangs below it and the tile's upper-lip piece cut a hard rectangular notch into it.
+# nose_keep_grow_px grows the cap and the line under it by DEPTH x head size x sin(|yaw|). Kill HOUSE_MOUTH_NOSE_KEEP_GROW=0.
+# THE DOUBLE MOUTH (the User 2026-11-08; 1c: "a closed-lip slit left of the pasted open mouth" at +29.8): a turned take's mouth is
+# narrower than hers and the erase reaches only where the tile paints, so the far part of her FILMED mouth stays beside the tile's.
+# Two OFF-by-default switches, to be judged on the sheet: HOUSE_MOUTH_ERASE_FILMED_LIPS=1 erases her whole filmed lip loop (the
+# inpaint fills what the tile does not cover); HOUSE_MOUTH_WIDEN_TILE_MOUTH=1 draws the tile's mouth as wide as hers (never
+# narrower, at most 1.6x, only while her head is turned LESS than the tile was filmed).
+ERASE_FILMED_LIPS = os.environ.get("HOUSE_MOUTH_ERASE_FILMED_LIPS", "0").strip().lower() in ("1", "on", "true", "yes")
+WIDEN_TILE_MOUTH = os.environ.get("HOUSE_MOUTH_WIDEN_TILE_MOUTH", "0").strip().lower() in ("1", "on", "true", "yes")
+# A TURN TILE WEARS THE SIDE ITS PICTURE FACES (the User 2026-11-08, talk-45-l f75/f120: "the pasted mouth sits as a SEPARATE mouth to
+# its right, under the nose"): the face's own LEFT library ("45m": her head turned the other way) indexed tiles cut from a take
+# that faces the same way as the right library (measured: head +29.8, tile yaw -51.1 on its own take, NOT mirrored), and `_tile_yaw`
+# read the tile's angle from the LIBRARY's take playlist at the tile's frame number (24.1) instead of the take the tile was cut from
+# (51). The tile's own take now answers its angle, and a tile whose measured side contradicts the band's is drawn mirrored
+# (turn_source). Kill HOUSE_MOUTH_TILE_SIDE_FIX=0 (the library's word, as before).
+TILE_SIDE_FIX = os.environ.get("HOUSE_MOUTH_TILE_SIDE_FIX", "1").strip().lower() not in ("0", "off", "false", "no")
+TURN_MAP_ISOLATE = os.environ.get("HOUSE_MOUTH_TURN_MAP_ISOLATE", "1").strip().lower() not in ("0", "off", "false", "no")
+NOSE_KEEP_GROW = os.environ.get("HOUSE_MOUTH_NOSE_KEEP_GROW", "1").strip().lower() not in ("0", "off", "false", "no")
+NOSE_KEEP_DEPTH = float(os.environ.get("HOUSE_MOUTH_NOSE_KEEP_DEPTH", "0.10"))
+# THE TILE'S OWN WALL STAYS OUT (see the landing): the cover stays inside the tile's ungrown outline except over her lips.
+# Kill HOUSE_MOUTH_TILE_EDGE_TIGHT=0.
+TILE_EDGE_TIGHT = os.environ.get("HOUSE_MOUTH_TILE_EDGE_TIGHT", "1").strip().lower() not in ("0", "off", "false", "no")
+
+
+def nose_keep_grow_px(yaw, head_size) -> float:
+    if not NOSE_KEEP_GROW or yaw is None:
+        return 0.0
+    return float(NOSE_KEEP_DEPTH * float(head_size) * abs(np.sin(np.radians(min(90.0, abs(float(yaw)))))))
+
+
+def profile_keep_pad_px(yaw, head_size, depth: float = None) -> float:
+    """How far the profile polygon's nose and lip vertices move out, in paint pixels: depth x head size x sin(|yaw|) (0 at
+    yaw 0, none when the kill is set or the yaw is unknown)."""
+    if not PROFILE_KEEP_GROW or yaw is None:
+        return 0.0
+    d = PROFILE_KEEP_DEPTH if depth is None else float(depth)
+    return float(d * float(head_size) * abs(np.sin(np.radians(min(90.0, abs(float(yaw)))))))
+
+
 NECK_CUT_JAW_RULES = {"chin_cut": {"lip_half": 0.5, "chin_half": 0.22, "fade": 0.06}, "front_cut": {"from": 20, "jaw": True}}
 MOUTH_TURN_U = float(os.environ.get("HOUSE_MOUTH_TURN_U", "0"))
 MOUTH_TURN_V = float(os.environ.get("HOUSE_MOUTH_TURN_V", "0"))
@@ -2599,6 +2958,16 @@ HELD_SAY_PAINTS = os.environ.get("HOUSE_HELD_SAY_PAINTS", "0").strip().lower() i
 DRILL_LOOP_WRAP = os.environ.get("HOUSE_DRILL_LOOP_WRAP", "0").strip().lower() in ("1", "true", "yes", "on")
 # Dest-nose EMA per clip frame. Hopping pin: 0.35 ≈ 3 frames. 0 = off.
 MOUTH_NOSE_EMA = float(os.environ.get("HOUSE_MOUTH_NOSE_EMA", "0.35"))
+# THE TURN LANDING IS A PURE FUNCTION OF THE FILM FRAME (the User's standing painter rule, MOUTH-JAW-PINS: "Zero: holds, leads, pads, nose_ema ... the smoothing is the in-frame dissolve plus the intake's centered
+# SG-5 head track, never a trailing smoother"; 1c's ruling 2026-11-08, engine at 48 step 2): the turn landing's live trailing EMA of its anchor (contiguous frames only) made every turned paint depend on which
+# frames and tiles the painter happened to paint before it, so it could never be keyed, kept or baked (45L: 100 % unsafe, p99 177-379 ms). With the switch ON (default) the turn landing
+# reads k = 0 (copy through: this frame's own anchor from the head track, plus the per-tile nudge as data) whatever the nose_ema dial says, so it keys on (frame, tile, dials) and bakes completely.
+# Kill HOUSE_MOUTH_TURN_PURE=0 (the old live EMA).
+TURN_PURE = os.environ.get("HOUSE_MOUTH_TURN_PURE", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def turn_ema_k() -> float:
+    return 0.0 if TURN_PURE else float(MOUTH_NOSE_EMA)
 # One EMA'd nose per loop frame, looked up by index (2026-09-19); 0 = the live EMA that
 # snaps to the raw nose on every dropped frame (poly_cache.nose_ema_track)
 NOSE_EMA_TRACK = os.environ.get("HOUSE_NOSE_EMA_TRACK", "1").strip().lower() not in ("0", "false", "no", "off")
@@ -2641,6 +3010,31 @@ MIRROR_TAG = "#mirror"
 # TURN_FRONT_MAX with lip marks on both sides (<stem>.lipmarks.json) lands the tile by a similarity from
 # its lips to hers instead of the nose. Both OFF by default; both report into /v1/state `lip_place`.
 MOUTH_PIN_CELLS = os.environ.get("HOUSE_MOUTH_PIN_CELLS", "0").strip().lower() in ("1", "true", "yes", "on")
+# the cell pin on a turned landing rides the landing's own head axes (crissa-75 2026-11-13; see _tri_land). DARK until the turn-kit landing
+# (=1 there): his two saved u40 / v40 rows on talk-45-l would otherwise start moving those cells the moment a kit carrying this swaps in.
+TURN_PIN_AXES = os.environ.get("HOUSE_MOUTH_TURN_PIN_AXES", "0").strip().lower() in ("1", "true", "yes", "on")
+# a turned take paints its own frames from its own bins before the fill's library (crissa-75 2026-11-13; see turn_source). Dark.
+TURN_OWN_TAKE_FIRST = os.environ.get("HOUSE_TURN_OWN_TAKE_FIRST", "0").strip().lower() in ("1", "true", "yes", "on")
+TURN_DUMP = os.environ.get("HOUSE_MOUTH_TURN_DUMP", "").strip()             # a folder: the turned paste's alpha / erase masks as PNGs (diagnosis only)
+# THE LANDING CHECK (crissa-opus 2026-11-16, crissa-78's order after the User's "that horrible ellipse we eliminated the very first day":
+# neither an eye nor a paint count is a gate). HOUSE_LANDING_CHECK=<file.jsonl> (DARK, REPORT ONLY: it never changes a pixel) writes one row per
+# landing: the frame's pose vs the tile's source-frame pose (pitch, yaw, roll; pose.json on both sides, else the head track's pose on both), and the
+# painted glass vs her film in the alpha ring around the lips (the mouth box excluded). A row is flagged past HOUSE_LANDING_CHECK_BOUNDS
+# ("pitch:6,yaw:12,roll:8" degrees) or HOUSE_LANDING_CHECK_TONE (5 grey levels). Summary: scripts/landing-check-report.py. MOUTH-JAW-PINS §8.
+LANDING_CHECK = os.environ.get("HOUSE_LANDING_CHECK", "").strip()
+def _landing_bounds(v: str) -> dict:
+    out = {"pitch": 6.0, "yaw": 12.0, "roll": 8.0}
+    for part in (v or "").split(","):
+        k, _, n = part.partition(":")
+        try:
+            if k.strip() in out:
+                out[k.strip()] = float(n)
+        except ValueError:
+            pass
+    return out
+LANDING_BOUNDS = _landing_bounds(os.environ.get("HOUSE_LANDING_CHECK_BOUNDS", ""))
+LANDING_TONE = float(os.environ.get("HOUSE_LANDING_CHECK_TONE", "5") or 5)
+_LANDING_LOCK = threading.Lock()
 MOUTH_TURN_PLACE = os.environ.get("HOUSE_MOUTH_TURN_PLACE", "nose").strip().lower()
 # THE FACE MASK ON A LIPS LANDING (the User 2026-09-29, "can't we make that background transparent?" ...
 # "the oval is perfect there"): a tile placed by lips paints only inside BOTH face outlines - its own
@@ -2670,11 +3064,526 @@ MOUTH_LIPS_SCALE = os.environ.get("HOUSE_MOUTH_LIPS_SCALE", "take").strip().lowe
 # motion is skipped on those frames (the marks are per frame; there is nothing to fade from).
 MOUTH_LIPS_JAW = os.environ.get("HOUSE_MOUTH_LIPS_JAW", "1").strip().lower() not in ("0", "false", "off", "no")
 MOUTH_LIPS_ALL = os.environ.get("HOUSE_MOUTH_LIPS_ALL", "0").strip().lower() in ("1", "true", "yes", "on")
+# ONE FRONT TILE POSED IN 3D (lib/front3d, crissa-75 2026-11-13): LATERAL tester, dark; scratch benches only. Width of the painted mouth region
+# in mouth widths (0.62 measured on 7a: 0.95 carried more of the source's cheek light).
+def _front3d_lib_line(name: str, default: str) -> str:
+    """MF IS THE LIBRARY'S SWITCH (crissa-75 for 38, 2026-11-14, plan PLAN-20261114-75-MF-product): the env first, else the library's own
+    turn-fill.env line (as HOUSE_MOUTH_BOW_TIERS / HOUSE_DOWN_ROW_BY_PITCH), else the default."""
+    v = os.environ.get(name)
+    if v is not None and v.strip():
+        return v.strip()
+    try:
+        for ln in (POSE_DIR / "turn-fill.env").read_text(encoding="utf-8").splitlines():
+            if ln.startswith(name + "="):
+                return ln.split("=", 1)[1].split("#", 1)[0].strip()
+    except OSError:
+        pass
+    return default
+
+
+# THE PITCH TERM IN THE BEZIER WARP (crissa-opus 2026-11-16; lib/head_frame.pitch_term_dh; the User 03:30 "Why don't I see convincing attempts
+# to tilt the warp to fit up angles?"; MOUTH-JAW-PINS §8 compound angle): warp=cheeks lands a tile cut at one pitch with her lip spacing and corner
+# line at the frame's own pitch (the tile's source-frame pose vs the frame's, pose.json on both, else the head track on both; per frame, unsmoothed).
+# The LIBRARY's switch (env first, else turn-fill.env), DARK: HOUSE_MOUTH_PITCH_TERM=1. Dials: _K (the knot slopes x k, 1 = as measured on her
+# Mobile films), _KC (the corner drop x kc), _TC (where her corners sit on the cheek curve, t). Off = today's maps, byte for byte.
+PITCH_TERM = _front3d_lib_line("HOUSE_MOUTH_PITCH_TERM", "0").lower() in ("1", "true", "yes", "on")
+PITCH_TERM_K = float(_front3d_lib_line("HOUSE_MOUTH_PITCH_TERM_K", "1.0") or 1.0)
+PITCH_TERM_KC = float(_front3d_lib_line("HOUSE_MOUTH_PITCH_TERM_KC", "1.0") or 1.0)
+PITCH_TERM_TC = float(_front3d_lib_line("HOUSE_MOUTH_PITCH_TERM_TC", "0.30") or 0.30)
+# THE MESH ARM (lib/mesh_arm; crissa-opus 2026-11-16; the User 04:35: "a rendered body with the 3d mask pinned at three axes", the mesh-posed mouth
+# "the answer for action angles"): the class's ONE forward tile (its take's film frame + mesh) posed on the rigid upper face onto her mesh, his mask
+# (HOUSE_MOUTH_MESH_REGION lowerhead = the whole lower head below the nose base, jaw-clipped, no shrink | patch = front3d's 0.62, a comparison arm),
+# blended over today's paint by the three-axis pose difference (0 below _FROM deg, 1 past _TO: today's Bezier stays near forward). The LIBRARY's
+# switch, DARK: HOUSE_MOUTH_MESH_ARM=1. HOUSE_MOUTH_MESH_SHADE=1 (off) = the low-frequency shading match, HIS word owed. HOUSE_MOUTH_MESH_LOG=<jsonl>
+# writes one row per mesh landing. Off = today's frames byte for byte; the MF front-only (11-14) and nostril (11-13) defaults are untouched.
+MESH_ARM = _front3d_lib_line("HOUSE_MOUTH_MESH_ARM", "0").lower() in ("1", "true", "yes", "on")
+MESH_REGION = (_front3d_lib_line("HOUSE_MOUTH_MESH_REGION", "lowerhead") or "lowerhead").lower()
+# THE 3D-HEAD RENDER TILES (crissa-opus 2026-11-17 for 78): HOUSE_MOUTH_MESH_RENDER3D=1 poses the class's nearest render (render3d-index.json,
+# clip-render3d-<class>.mp4 + its mesh478 + pose) instead of the forward tile; MESH_RENDER3D_BAND deg of crossfade at the midpoint of two bins.
+# HOUSE_MOUTH_MESH_ANY_SIZE=1: a tile's source frame may differ in size from the film (the triangles map source px -> frame px; a render is
+# always accepted). HOUSE_MOUTH_MESH_SOFT_CHIN_PX: the arm's paint fades over that many px below the posed lower lip (df 11-17: the jaw-clipped
+# bottom edge read -17..-53 gray at the fitted chin, 0 two px lower). All DARK (0 / off = byte for byte); module values, in every patch key.
+MESH_RENDER3D = _front3d_lib_line("HOUSE_MOUTH_MESH_RENDER3D", "0").lower() in ("1", "true", "yes", "on")
+# THE PUPPET ARM (crissa-27 2026-11-19; lib/mouth_puppet.py, PLAN-20261119-one-tile-moving-mesh.md, RESULTS-20261119-27-one-tile-moving-mesh.md):
+# HOUSE_MOUTH_PUPPET=1 paints a FRONT frame's mouth as ONE picture of her moved by its mesh to the class's recorded shape, with rigid teeth and a
+# dark inside behind the lips, from the library's puppet-kit/ (scripts/build-puppet-kit.py); it goes first, and a frame it does not paint (her
+# absolute turn past _PUPPET_MAX_YAW by the peg, no measured mesh, no angle, closed rest, no kit) falls to the arms below unchanged. The LIBRARY's
+# switch, DARK; underscored (not a dial): when on it enters the key through puppet_key_part. Off = byte for byte.
+_MESH_PUPPET = _front3d_lib_line("HOUSE_MOUTH_PUPPET", "0").lower() in ("1", "true", "yes", "on")
+try:
+    _PUPPET_MAX_YAW = float(_front3d_lib_line("HOUSE_MOUTH_PUPPET_MAX_YAW", "25") or 25)     # the front limit measured 11-05 (front tile clean to 25 deg)
+except ValueError:
+    _PUPPET_MAX_YAW = 25.0
+_RENDER3D_ALWAYS = os.environ.get("HOUSE_MOUTH_MESH_RENDER3D_ALWAYS", "1").strip().lower() not in ("0", "false", "no", "off")   # a render tile never handed back by the hand-over weight
+MESH_ANY_SIZE = _front3d_lib_line("HOUSE_MOUTH_MESH_ANY_SIZE", "0").lower() in ("1", "true", "yes", "on")
+try:
+    MESH_RENDER3D_BAND = float(_front3d_lib_line("HOUSE_MOUTH_MESH_RENDER3D_BAND", "4") or 4)
+    MESH_SOFT_CHIN_PX = float(_front3d_lib_line("HOUSE_MOUTH_MESH_SOFT_CHIN_PX", "0") or 0)
+except ValueError:
+    MESH_RENDER3D_BAND, MESH_SOFT_CHIN_PX = 4.0, 0.0
+# THE RENDER'S OWN PROFILE (crissa-opus for crissa-78, 2026-11-18; lib/mesh_arm.profile_reach): on a render tile, past the posed dot mesh on
+# the profile side (nose base to her chin hollow) the render's own alpha decides, and her filmed lip past the render's silhouette takes her backdrop.
+# The LIBRARY's switch, DARK: HOUSE_MOUTH_MESH_R3D_PROFILE=1; _REACH = how far past the mesh, as a share of her nose-base -> chin length (0.15).
+# Underscored: not a dial (default keys unchanged); when on it enters the key through render3d_key_part. Off = byte for byte.
+_MESH_R3D_PROFILE = _front3d_lib_line("HOUSE_MOUTH_MESH_R3D_PROFILE", "0").lower() in ("1", "true", "yes", "on")
+# THE LOWER HALF OF THE HEAD for a 3-D head tile (crissa-ed 2026-11-21; the User "cannot cut off the upper lip", "lower half of head ... to her nose
+# and cheekbones"): lib/mesh_arm.render(lower_half=True) paints from just under her nose base, the cheeks beside the nose up toward the cheekbones,
+# past the chin; her nose never painted. With it, a set and a clip's stored light built at different blurs (film_light SIG_MW) give no stored light
+# (the paint as without a light file). The LIBRARY's line, default off = byte for byte; enters the 3-D head key only when on.
+_MESH_LOWER_HALF = _front3d_lib_line("HOUSE_MOUTH_MESH_LOWER_HALF", "0").lower() in ("1", "true", "yes", "on")
+# THE JAW FIT AND CHIN KEEP ON A 3-D HEAD (crissa-ed 2026-11-21, ff: "a recorded fix that a newer path bypassed"): the LIBRARY's line, dark;
+# enters the 3-D head key only when on.
+_MESH_R3D_JAW = _front3d_lib_line("HOUSE_MOUTH_MESH_R3D_JAW", "0").lower() in ("1", "true", "yes", "on")
+# THE LIVE MASK ARM (crissa-ed 2026-11-21, for the foreman crissa-ff; lib/mask_live.py): the 3-D mouth DRAWN per semiframe by one draw
+# service on this machine (_MASK_LIVE_URL) at her angles from the peg, flat (lit=0), placed by the draw's own 478 dots, pasted as the lower half of
+# the head and lit by ONE multiply of her stored light. It goes first; a frame it cannot paint (service down / slow / no dots / no measured mesh /
+# no angle / a class the service does not draw) is DECLINED: her film shows, never another arm. The LIBRARY's line, dark; underscored (not a dial):
+# when on it enters the key through mask_live_key_part. Off = byte for byte.
+_MASK_LIVE = _front3d_lib_line("HOUSE_MOUTH_MASK_LIVE", "0").lower() in ("1", "true", "yes", "on")
+_MASK_LIVE_URL = _front3d_lib_line("HOUSE_MOUTH_MASK_LIVE_URL", "http://127.0.0.1:8342") or "http://127.0.0.1:8342"
+_MASK_LIVE_MODE = _front3d_lib_line("HOUSE_MOUTH_MASK_LIVE_MODE", "v1") or "v1"
+_MASK_LIVE_DOTS_STUB = _front3d_lib_line("HOUSE_MOUTH_MASK_LIVE_DOTS_STUB", "")      # the draw's dots from files until the service sends them
+# THE LEAN PASTE for the pose-true draw (2026-11-21, lib/mask_paste.py): one placement pinned on her nose, the lower-half region from the draw's own
+# dots, the old seam fade, one multiply of her stored light, the mouth-and-jaw box only (8.5-10.8 ms against mesh_arm.render's 34-46). The
+# LIBRARY's line, dark; 0 = the arm pastes through mesh_arm.render as before. Enters the key through mask_live_key_part only when on.
+_MASK_LIVE_LEAN = _front3d_lib_line("HOUSE_MOUTH_MASK_LIVE_LEAN", "0").lower() in ("1", "true", "yes", "on")
+# THE CHIN PIN ON THE LIVE ARM (crissa-72 2026-11-23, lane 1 step 1.2, af's go): the arm pasted through mesh_arm.render with jaw=None and
+# chin_keep=False written in, so the recorded chin fixes (the chin pin nose+chin-pixel + jaw fill, fix-checks "chin / jaw sizing" <= 3 px; the
+# mesh chin cut HOUSE_MOUTH_MESH_CHIN_KEEP, fix-checks "chin_hers") never acted: the paint stopped 12-18 px above her chin and her own chin showed
+# below it (the doubled jaw line). On: the same jaw pair as the render3d path (the head's drop = its nose->chin over the service's closed MBP draw
+# at the same angle, hers = jaw_fill.drop_frac on her closed ruler) goes to the paste, which moves the drawn jaw line onto hers (jaw_to_hers) and
+# keeps her chin where the drops agree (the library's HOUSE_MOUTH_MESH_CHIN_KEEP + its chin side). The LIBRARY's line, dark; 0 = byte for byte
+# today. Enters the key through mask_live_key_part only when on.
+_MASK_LIVE_JAW = _front3d_lib_line("HOUSE_MOUTH_MASK_LIVE_JAW", "0").lower() in ("1", "true", "yes", "on")
+# THE TURN RULES ON THE LIVE ARM (crissa-72 2026-11-23, lane 1 step 1.6, af's go): the arm placed every frame by the upper-face + nose fit
+# and then pinned the head's lip line onto her film's (MESH_PLACE), at any turn, and passed no profile reach: at 52 deg the head's lip points sat
+# 9-10 px off hers and the mouth read 38-48 % wide, nostrils 5-6 px off. The recorded rules for a turned paint: it aligns the NEAR NOSTRIL
+# (mouth-turn.json "attach": "nostril", from its "from" turn; the User 11-13 "so no profile pins to render's lip", "nailed it with the nostril"),
+# keeps its own lips at their size, and past her profile the render's own lips show (HOUSE_MOUTH_MESH_R3D_PROFILE, the profile reach). On: the
+# nostril weight rises smoothly over +-5 deg around the library's turn "from" and the lip-line place hands over to it; the profile reach as the
+# render3d path reads it. The LIBRARY's line, dark; 0 = byte for byte today. Enters the key through mask_live_key_part only when on.
+_MASK_LIVE_TURN = _front3d_lib_line("HOUSE_MOUTH_MASK_LIVE_TURN", "0").lower() in ("1", "true", "yes", "on")
+# THE MOUTH-ONLY PASTE ON THE LIVE ARM (crissa-72 2026-11-23, af's go; the 11-21 ruling: the mask paints only where it is no worse than his
+# tiles, her own nose kept): the painted frame is kept over her lips, the opening and the chin pad only (mask_live.mouth_only: the hull of her
+# filmed outer lip ring + chin pad, grown _GROW x her mouth width, feathered _FEATHER px), her film everywhere else. On talk-map-1 it took away the
+# head's pale jaw-side line (every head frame) and the trained skin's cheek cast. The LIBRARY's line, dark; 0 = byte for byte today. Enters the key
+# through mask_live_key_part only when on.
+_MASK_LIVE_MOUTH_ONLY = _front3d_lib_line("HOUSE_MOUTH_MASK_LIVE_MOUTH_ONLY", "0").lower() in ("1", "true", "yes", "on")
+# HIS TILE WHERE THE ARM HAS NOTHING (crissa-72 2026-11-23, af's go): a declined frame (no head for the cell, past the paintable turn, the
+# service down, no measured mesh, a fault) left HER FILM unpainted; on, it falls back to today's paint (his tile), so a service that serves only some
+# sounds (the captured heads: SH, closed, EE) shows his tiles on every other sound. The LIBRARY's line, dark; 0 = byte for byte today. Enters the
+# key through mask_live_key_part only when on.
+_MASK_LIVE_TILE_FALLBACK = _front3d_lib_line("HOUSE_MOUTH_MASK_LIVE_TILE_FALLBACK", "0").lower() in ("1", "true", "yes", "on")
+# THE HEAD LANDED AS HIS TILE (crissa-72 2026-11-24, af's full-Bezier order; the User 08:3x "can we go full bezier on the 3d and hybrids?",
+# 08:32 "full 3d would be better with full tiles. I am sseing too much clipping and an ellipse."; the 11-15 law: a new landing path may not bypass
+# an earlier fix): the arm no longer pastes the head itself (mesh_arm.render + the mouth-only oval). It asks the service for the head drawn at the
+# VIEW OF HIS TILE'S OWN SOURCE FRAME (the tile's take and frame from its name, the peg's angles there), lights it with that frame's stored light
+# (as the tile was filmed), puts it into his tile's PNG space by one similarity on the rigid dots (lib/mask_live.as_tile: never the lips), keeps
+# his tile's alpha, and hands that picture to the tile's OWN landing (MF front / cheeks Bezier / bend / chin / nose_keep / square alpha / turned
+# triangle) with every record of his tile unchanged. A frame it cannot draw falls back as the arm does (his tile with _TILE_FALLBACK, else her
+# film). The LIBRARY's line, dark; 0 = byte for byte today. Enters the key through mask_live_key_part (and the turn landing's cache key) only when on.
+_MASK_LIVE_AS_TILE = _front3d_lib_line("HOUSE_MOUTH_MASK_LIVE_AS_TILE", "0").lower() in ("1", "true", "yes", "on")
+try:
+    _MASK_LIVE_MOUTH_ONLY_GROW = float(_front3d_lib_line("HOUSE_MOUTH_MASK_LIVE_MOUTH_ONLY_GROW", "0.15") or 0.15)
+    _MASK_LIVE_MOUTH_ONLY_FEATHER = float(_front3d_lib_line("HOUSE_MOUTH_MASK_LIVE_MOUTH_ONLY_FEATHER", "12") or 12)
+except ValueError:
+    _MASK_LIVE_MOUTH_ONLY_GROW, _MASK_LIVE_MOUTH_ONLY_FEATHER = 0.15, 12.0
+# with the lean paste, the draw comes as the service's crop to the paste's region, raw BGRA (frame=lowerface, fmt=raw: the same pixels, no PNG
+# encode); HOUSE_MOUTH_MASK_LIVE_LOWERFACE=0 asks the full PNG draw as before
+_MASK_LIVE_LOWERFACE = _front3d_lib_line("HOUSE_MOUTH_MASK_LIVE_LOWERFACE", "1").lower() not in ("0", "false", "no", "off")
+# THE DRAW'S VIEW (2026-11-24, the foreman crissa-dd's ruling A1, after the measure: the service's 44 cm head view draws her mouth at 65-97 px at
+# 720 and the paste enlarges it: lip-band sharpness 3.1 against the head's own 12.4): "lower" asks the service's 13 cm nose-to-chin view (the mouth
+# about 3.4x larger at the same picture size, the same number of pixels to draw). The library's line HOUSE_MOUTH_MASK_LIVE_VIEW, DARK: "head" = before.
+_MASK_LIVE_VIEW = "lower" if _front3d_lib_line("HOUSE_MOUTH_MASK_LIVE_VIEW", "head").strip().lower() == "lower" else "head"
+# AN INHERITING CLASS IS NEVER BORROWED BY THE 3-D PATH (2026-11-24, the foreman crissa-dd: the 3-D service's own borrow map sent H to the rest-open
+# head, a bypass of THE FINAL CLASS SET law of 11-05: KG H Y L wear their own merged cell / the next vowel's opener, "never the rest-open tile"): with
+# HOUSE_MOUTH_MASK_LIVE_NO_INHERIT_BORROW=1 the arm draws an inheriting class only from a head of that class's own cell; a borrow declines, and the tile
+# fallback paints his tile, as the painter's own chain resolves it. DARK: 0 = the service's borrow as before.
+# The same line = "across" (the foreman 11-24, the hybrid rule: tiles wherever a head is not the cell's own): ANY borrow across classes declines (AH -> Ah,
+# Aa and the vowel setups -> EH, the louds -> Ah, EH@setup -> rest-open, S/Z -> EE, rest -> MBP): a cell is drawn ONLY from a head built for its own
+# class (ER counts as R: the class law reads ER as R). Within a class (a setup / loud / narrow drawn with its base head) is not touched here.
+_ML_NIB = _front3d_lib_line("HOUSE_MOUTH_MASK_LIVE_NO_INHERIT_BORROW", "0").strip().lower()
+_MASK_LIVE_NO_INHERIT_BORROW = "across" if _ML_NIB == "across" else ("inherit" if _ML_NIB in ("1", "true", "yes", "on") else "")
+
+
+def _mask_live_inherit_borrowed(klass, cell) -> bool:
+    """True when the service would draw another class's head for this cell and the line forbids it: "inherit" for an inheriting class
+    (mouth_viseme.INHERIT), "across" for any class; ER and R count as one class"""
+    mode = globals().get("_MASK_LIVE_NO_INHERIT_BORROW")
+    if mode is True:
+        mode = "inherit"
+    if not mode or not klass or not cell:
+        return False
+    import mouth_viseme as _MVk
+    one = lambda c: "R" if c == "ER" else c   # noqa: E731 - the class law reads ER as R
+    base, drawn = one(str(klass).split("@", 1)[0]), one(str(cell).split("@", 1)[0])
+    if base == drawn:
+        return False
+    return mode == "across" or base in getattr(_MVk, "INHERIT", ())
+
+
+# THE DRAW'S SIZE FOLLOWS HER MOUTH (2026-11-24, the foreman's ruling L-S: "the training size is a ceiling, the draw size is a dial", floor = the
+# painted mouth): HOUSE_MOUTH_MASK_LIVE_MOUTH_X = k (unset = the fixed HOUSE_MOUTH_MASK_LIVE_PX as before). Each draw is sized so the drawn mouth
+# is k x her mouth on THIS frame (her dots 61-291, film px); the drawn mouth per picture pixel is learned from the service's own dots on the
+# previous draw of the same view (the first draw uses HOUSE_MOUTH_MASK_LIVE_PX); the size is rounded to 16 px (the draw cache) within 128..1440.
+try:
+    _MASK_LIVE_MOUTH_X = float(_front3d_lib_line("HOUSE_MOUTH_MASK_LIVE_MOUTH_X", "0") or 0)
+except ValueError:
+    _MASK_LIVE_MOUTH_X = 0.0
+_ML_MOUTH_RATIO: dict = {}
+
+
+def _mask_live_draw_px(D, view: str) -> int:
+    """the draw's picture size for this frame (see _MASK_LIVE_MOUTH_X); the fixed size when the dial is off or nothing is learned yet"""
+    if _MASK_LIVE_MOUTH_X <= 0 or D is None:
+        return int(_MASK_LIVE_PX)
+    r = _ML_MOUTH_RATIO.get(view)
+    if not r:
+        return int(_MASK_LIVE_PX)
+    Dn = np.asarray(D, np.float64)
+    mw = float(np.linalg.norm(Dn[61, :2] - Dn[291, :2]))
+    return int(min(1440, max(128, 16 * round(_MASK_LIVE_MOUTH_X * mw / r / 16.0))))
+
+
+def _mask_live_learn_ratio(S, px: int, view: str) -> None:
+    """the drawn mouth per picture pixel, from the service's own dots on this draw (a running mean)"""
+    if S is None or px <= 0:
+        return
+    Sn = np.asarray(S, np.float64)
+    r = float(np.linalg.norm(Sn[61, :2] - Sn[291, :2])) / float(px)
+    if r > 0:
+        _ML_MOUTH_RATIO[view] = r if view not in _ML_MOUTH_RATIO else 0.7 * _ML_MOUTH_RATIO[view] + 0.3 * r
+
+
+def _mask_live_view_key() -> tuple:
+    """the draw's view and size dial for the bake key (2026-11-24): empty unless set, so default keys stay as they were"""
+    v = globals().get("_MASK_LIVE_VIEW", "head")
+    x = float(globals().get("_MASK_LIVE_MOUTH_X") or 0)
+    return ((("view", v),) if v != "head" else ()) + ((("mouth-x", x),) if x > 0 else ())
+
+
+try:
+    _MASK_LIVE_PX = int(float(_front3d_lib_line("HOUSE_MOUTH_MASK_LIVE_PX", "720") or 720))
+    _MASK_LIVE_TIMEOUT = float(_front3d_lib_line("HOUSE_MOUTH_MASK_LIVE_TIMEOUT_S", "3") or 3)
+except ValueError:
+    _MASK_LIVE_PX, _MASK_LIVE_TIMEOUT = 720, 3.0
+# THE LINE SOLVED AHEAD for the live arm (lib/mesh_waypoints through mask_live.take_mixes): on with the library's HOUSE_MOUTH_MESH_WAYPOINTS AND a
+# table path in the PROCESS environment (HOUSE_MOUTH_MASK_LIVE_TABLE: read where it lies, never copied, never a library line); the cap per
+# semiframe in the table's units (her film's 0.130 a film frame, outer-eye units, into eye-centre units, halved).
+_MASK_LIVE_SOLVE = _front3d_lib_line("HOUSE_MOUTH_MESH_WAYPOINTS", "0").lower() in ("1", "true", "yes", "on")
+_MASK_LIVE_TABLE = os.environ.get("HOUSE_MOUTH_MASK_LIVE_TABLE", "").strip()
+try:
+    _MASK_LIVE_CAP = float(_front3d_lib_line("HOUSE_MOUTH_MASK_LIVE_CAP", "0.0925") or 0.0925)
+except ValueError:
+    _MASK_LIVE_CAP = 0.0925
+try:
+    _MESH_R3D_PROFILE_REACH = max(0.0, float(_front3d_lib_line("HOUSE_MOUTH_MESH_R3D_PROFILE_REACH", "0.15") or 0.15))
+except ValueError:
+    _MESH_R3D_PROFILE_REACH = 0.15
+# ...AT PROFILE ONLY (11-18, glance-2 f100 / f116 at +12 / +8: near face-on "past the mesh on the nose-tip side" is past her lip CORNER, and the
+# reach broke the corner): the reach scales with her ABSOLUTE turn (the peg's yaw), 0 below the first angle, full from the second (smooth between)
+_MESH_R3D_PROFILE_YAW = (25.0, 35.0)
+
+
+def _r3d_profile_reach(yaw) -> float:
+    """the profile reach for her absolute turn (deg): 0 near face-on, the full reach at profile; 0 with no angle"""
+    if yaw is None:
+        return 0.0
+    u = min(1.0, max(0.0, (abs(float(yaw)) - _MESH_R3D_PROFILE_YAW[0]) / max(1e-6, _MESH_R3D_PROFILE_YAW[1] - _MESH_R3D_PROFILE_YAW[0])))
+    return float(_MESH_R3D_PROFILE_REACH) * u * u * (3.0 - 2.0 * u)
+# THE RENDER'S TONE MATCHED TO HER FILM, READ AHEAD (crissa-opus 11-18 for 78; share RESULTS-20261118-opus-far-cheek-patch.md: past ~45 deg the
+# render's back cheek painted 11-29 gray darker and less red than her side-lit film): the library's render3d-tone.json (scripts/render3d-tone.py:
+# per clip and per render bin, a low-frequency gain per face dot + a gentle lip gain) is READ here, never measured (the User 11-16: "shading match
+# preprocessing yes. at runtime? no."). Its share follows her absolute turn like the profile reach (0 near face-on: face-on stays today's).
+# Library line, dark: HOUSE_MOUTH_MESH_R3D_TONE=1.
+_MESH_R3D_TONE = _front3d_lib_line("HOUSE_MOUTH_MESH_R3D_TONE", "0").lower() in ("1", "true", "yes", "on")
+# THE FILM'S OWN LIGHT, MADE AHEAD (crissa-fb 2026-11-19, lib/film_light.py; the User: "go with advance, keep runtime as fallback"): with a
+# LIGHT-FREE render set (scripts/render3d-delight-set.py: lt0 in its bins) a 3D-head paint is the flat tile x the clip's stored light
+# (<lib>/clip-<key>.light.npz, scripts/film-light-build.py); a clip with no file takes the tile's own level back, then the live match if on.
+# The LIBRARY's switch, DARK: HOUSE_MOUTH_FILM_LIGHT=1. A light-free set is never painted flat with the switch off (its own level comes back).
+_FILM_LIGHT = _front3d_lib_line("HOUSE_MOUTH_FILM_LIGHT", "0").lower() in ("1", "true", "yes", "on")
+# HIS TILES BLEACHED AHEAD, HER LIGHT AT THE PASTE (track L step L1a, opus builder 2026-11-24 for the foreman crissa-dd; the User 11-24: "those
+# tiles need bleaching. All different shadings"; "clean those tiles shading like we did the others then let local shading handle it"): the 3-D sets'
+# scheme above (render3d-delight-set.py + film_light, fb 11-19/20) carried to his photo tiles. A tile listed in the library's tile-light/index.json
+# (written AHEAD by scripts/tile-bleach-write.py: the tile divided by the stored light of ITS OWN source frame, in its own PNG space, one width 0.08) is
+# painted as that light-free picture times THIS frame's stored light, carried into the tile's pixels by one similarity on the rigid dots; its lips
+# get back exactly their own shading (one number, lt0, both ways). Nothing is measured at play time (the 11-10 ruling: no runtime skin match).
+# The LIBRARY's switch, DARK: HOUSE_MOUTH_TILE_FILM_LIGHT=1. Off, or a tile not listed, or no light / no dots for the frame = his tile untouched.
+_TILE_FILM_LIGHT = _front3d_lib_line("HOUSE_MOUTH_TILE_FILM_LIGHT", "0").lower() in ("1", "true", "yes", "on")
+_TILE_LIGHT_IX: dict = {}
+
+
+def _tile_light_index():
+    """the library's tile-light/index.json (and the flat pictures read once), re-read when the index changes; None when the library has none"""
+    p = POSE_DIR / "tile-light" / "index.json"
+    try:
+        st = p.stat()
+    except OSError:
+        return None
+    ck = (str(p), st.st_mtime_ns)
+    if _TILE_LIGHT_IX.get("ck") != ck:
+        _TILE_LIGHT_IX.clear()
+        _TILE_LIGHT_IX.update(ck=ck, ix=json.loads(p.read_text(encoding="utf-8")), pics={})
+    return _TILE_LIGHT_IX
+
+
+def _tile_relight(flat, lt0, Tt, D, stored, lip_mw: float):
+    """A light-free tile (tile px, BGR or BGRA) times THIS frame's stored light carried into tile px: one similarity on the rigid dots (mesh_arm.ANCH,
+    never the lips) from her dots D (frame px) to the tile's own dots Tt (tile px) moves the stored light box into the tile's pixels; then
+    film_light.gain with the TILE's own lip zone and lt0 (the writer's exact mirror). None when the fit fails."""
+    import film_light as _FL
+    import mesh_arm as _MA
+    H, W = flat.shape[:2]
+    idx = [i for i in _MA.ANCH if i < len(D) and i < len(Tt)]
+    A, _inl = cv2.estimateAffinePartial2D(np.asarray(D, np.float64)[idx, :2].astype(np.float32), np.asarray(Tt, np.float64)[idx, :2].astype(np.float32))
+    if A is None:
+        return None
+    (bx0, by0, bx1, by1), L = stored
+    Lb = cv2.resize(L, (max(1, bx1 - bx0), max(1, by1 - by0)), interpolation=cv2.INTER_LINEAR)
+    M = np.hstack([A[:, :2], (A[:, :2] @ np.array([bx0, by0], np.float64) + A[:, 2]).reshape(2, 1)])
+    Lt = cv2.warpAffine(Lb, M, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    G = _FL.gain(((0, 0, W, H), Lt), (0, 0), flat.shape, lt0, Tt, Tt, _FL.mouth_width(Tt), own_outside=False, lip_mw=lip_mw)
+    out = np.clip(flat[..., :3].astype(np.float32) * G, 0, 255).astype(np.uint8)
+    return np.dstack([out, flat[..., 3]]) if flat.ndim == 3 and flat.shape[2] == 4 else out
+
+
+def tile_film_light_key_part(rel, stem: str):
+    """THE BLEACHED TILE IN THE BAKE KEY: None unless HOUSE_MOUTH_TILE_FILM_LIGHT is on (default keys byte for byte today's); then the index, the
+    tile's light-free picture and THIS clip's light file by content, and the code (a re-written light or picture never serves an old bake)."""
+    if not globals().get("_TILE_FILM_LIGHT"):      # read by name: the record tests exec key parts with their own globals
+        return None
+    T = _tile_light_index()
+    e = ((T or {}).get("ix") or {}).get("tiles", {}).get(str(rel)) if T else None
+    if e is None:
+        return ("tile-light", "none" if T is None else "not listed")
+    import film_light as _FLk
+    key = stem[len("clip-"):] if stem.startswith("clip-") else stem
+    lp = _FLk.light_path(POSE_DIR, key)
+    return ("tile-light", _file_digest(POSE_DIR / "tile-light" / "index.json"), _file_digest(POSE_DIR / "tile-light" / e["flat"]),
+            _file_digest(lp) if lp.exists() else None, _src_digest(_FLk.gain), _src_digest(_tile_relight), "stamp-gain-off")
+
+
+_MESH_R3D_TONE_YAW = (25.0, 40.0)
+
+
+def _r3d_tone_share(yaw) -> float:
+    """the share of the stored tone for her absolute turn (deg): 0 near face-on, all of it at profile; 0 with no angle"""
+    if yaw is None:
+        return 0.0
+    u = min(1.0, max(0.0, (abs(float(yaw)) - _MESH_R3D_TONE_YAW[0]) / max(1e-6, _MESH_R3D_TONE_YAW[1] - _MESH_R3D_TONE_YAW[0])))
+    return u * u * (3.0 - 2.0 * u)
+# HER OWN 3-D DOTS IN THE PEG (lib/pose_peg.face3d_angles; HOUSE_PEG_FACE3D, dark): the switch and the library's face3d.json content enter every
+# patch key here (the peg's angles move the hand-over, the jaw fill and the tilt pin).
+PEG_FACE3D = _front3d_lib_line("HOUSE_PEG_FACE3D", "0").lower() in ("1", "true", "yes", "on")
+if PEG_FACE3D:
+    os.environ["HOUSE_PEG_FACE3D"] = "1"
+try:
+    import hashlib as _hl3
+    PEG_FACE3D_DIGEST = _hl3.blake2b((POSE_DIR / "face3d.json").read_bytes(), digest_size=8).hexdigest() if PEG_FACE3D else ""
+except OSError:
+    PEG_FACE3D_DIGEST = ""
+MESH_SHADE = _front3d_lib_line("HOUSE_MOUTH_MESH_SHADE", "0").lower() in ("1", "true", "yes", "on")
+MESH_FROM = float(_front3d_lib_line("HOUSE_MOUTH_MESH_FROM", "12") or 12)
+MESH_TO = float(_front3d_lib_line("HOUSE_MOUTH_MESH_TO", "22") or 22)
+MESH_BACK_FROM = float(_front3d_lib_line("HOUSE_MOUTH_MESH_BACK_FROM", "35") or 35)   # the hand-back to today's turned rows (crissa-78 2026-11-16)
+MESH_BACK_TO = float(_front3d_lib_line("HOUSE_MOUTH_MESH_BACK_TO", "40") or 40)
+MESH_LOG = os.environ.get("HOUSE_MOUTH_MESH_LOG", "").strip()
+MESH_LIPS_FULL = _front3d_lib_line("HOUSE_MOUTH_MESH_LIPS_FULL", "0").lower() in ("1", "true", "yes", "on")   # the lip loop never faded (his 11-16 "less fading ... show the lip")
+MESH_OWN_JAW_MAX_YAW = float(_front3d_lib_line("HOUSE_MOUTH_MESH_OWN_JAW_MAX_YAW", "15") or 15)     # past this |yaw| her own jaw outline rules
+MESH_PLACE = _front3d_lib_line("HOUSE_MOUTH_MESH_PLACE", "0").lower() in ("1", "true", "yes", "on")   # the posed tile's lip line onto hers along her tilt axis (dark)
+MESH_FAST = _front3d_lib_line("HOUSE_MOUTH_MESH_FAST", "1").lower() not in ("0", "false", "off", "no")   # one remap + the box (76-115 -> 15-18 ms a paint)
+MESH_FEATHER = float(_front3d_lib_line("HOUSE_MOUTH_MESH_FEATHER", "1.0") or 1.0)                        # the top ramp + seam fade scale (0.5 = half)
+MESH_OWN_JAW = _front3d_lib_line("HOUSE_MOUTH_MESH_OWN_JAW", "1").lower() not in ("0", "false", "off", "no")    # the mask follows the tile's own jaw (lib/mesh_arm)
+# THE MESH ARM'S JAW FILL (crissa-78 / the User 2026-11-16, the up-tilt tester: the posed tile's own chin drew a second line inside her face from
+# ~15 deg): the posed jaw line goes onto HER jaw line by the paste's jaw-fill rule (lib/mesh_arm.jaw_to_hers, lib/jaw_fill.targets); her neck shows
+# below. The library's switch, DARK: HOUSE_MOUTH_MESH_JAW=1 (0 / unset = the tile's own posed jaw, byte for byte).
+MESH_JAW = _front3d_lib_line("HOUSE_MOUTH_MESH_JAW", "0").lower() in ("1", "true", "yes", "on")
+# THE CHIN IS HERS (the User 2026-11-16 on the up-tilt jaw sheet: "4th best. Not perfect loses her cleft chin"; crissa-78: paint only as much of
+# the lower face as the class needs): when the class drops its jaw no further than her film does (lib/mesh_arm.chin_keep_weight on the jaw fill's
+# drop rulers), the posed region ends above her chin pad with a soft edge (lib/mesh_arm.chin_keep_alpha) and her chin, cleft and jaw are her film;
+# an open class that drops past hers keeps the fitted tile chin. Rides on HOUSE_MOUTH_MESH_JAW (its drops). The library's switch, DARK:
+# HOUSE_MOUTH_MESH_CHIN_KEEP=1 (0 / unset = byte for byte).
+MESH_CHIN_KEEP = _front3d_lib_line("HOUSE_MOUTH_MESH_CHIN_KEEP", "0").lower() in ("1", "true", "yes", "on")
+# HER CHIN IS HERS ON THE FLAT PIN TOO (crissa-78 2026-11-16, the guard row: listen f60 MBP painted 11.5 gray off her chin pad): the same law
+# as the mesh arm's - the same rulers (lib/jaw_fill.drop_frac on THE PEG, through the tilt pin's jaw fill) and the same cut (lib/mesh_arm
+# chin_keep_weight x chin_keep_room, chin_keep_alpha) - applied inside the paste's own chin cut (_chin_keep). Rides on HOUSE_MOUTH_JAW_FILL (its
+# drops and the landed lower lip). The library's switch, DARK: HOUSE_MOUTH_PIN_CHIN_KEEP=1 (0 / unset = byte for byte).
+PIN_CHIN_KEEP = _front3d_lib_line("HOUSE_MOUTH_PIN_CHIN_KEEP", "0").lower() in ("1", "true", "yes", "on")
+# NO HALF-KEPT CHINS (crissa-78 2026-11-16, tester f26: k 0.83 left 17 % of the tile over her chin pad, 12.9 gray): the drop window where her chin
+# goes from kept to the tile's, |tile - her drop| in her closed nose->chin, both paths. 0.13,0.17 measured: listen 34 half-kept frames -> 0, no flips;
+# the talking tester 106 -> 39 half-kept, flips 9 -> 17 in 15 s. "0.10,0.20" = the window as first folded (acf3a5d60 / d67069f1a).
+try:
+    CHIN_KEEP_DROP = tuple(float(x) for x in (_front3d_lib_line("HOUSE_MOUTH_CHIN_KEEP_DROP", "0.13,0.17") or "0.13,0.17").split(",")[:2])
+    assert len(CHIN_KEEP_DROP) == 2 and CHIN_KEEP_DROP[1] > CHIN_KEEP_DROP[0]
+except (ValueError, AssertionError):
+    CHIN_KEEP_DROP = (0.13, 0.17)
+# THE CHIN'S SIDE HOLDS (crissa-78 2026-11-16, the flicker clip f99-146 on the talking tester: her chin pad jumped > 4 gray 12-13 times in 2 s
+# against her film's 2): the drop rule's weight is decided as a SIDE - her chin kept (1) or the tile's (0) - and the side changes only after N
+# frames in a row want her chin back (going TO the tile's chin is immediate: one-sided); a repaint of the same frame does not count, a non-consecutive frame (a seek, a loop wrap) starts fresh
+# from this frame (the pitch fold's seek-fresh rule). The room term (lower lip on her fold) still multiplies. A STOPGAP: the flicker exists only
+# where her filmed mouth moves (listen: 0 switches); the cure is the "film mouth not at rest" rule (share PROPOSAL-20261116-opus-film-mouth-not-at-rest).
+# The library's switch, DARK: HOUSE_MOUTH_CHIN_HOLD=<frames> (12 measured: the tester 17 -> 6 switches); 0 / unset = per frame, byte for byte.
+try:
+    CHIN_HOLD = max(0, int(float(_front3d_lib_line("HOUSE_MOUTH_CHIN_HOLD", "0") or 0)))
+except ValueError:
+    CHIN_HOLD = 0
+# THE CHIN IS ROUND (crissa-opus 2026-11-17, the User: "her chin looks a bit pointed"): the jaw fill's drop profile along the jaw line,
+# lib/jaw_fill.jaw_weight - `tent` (as before) | `cos` (flat at the chin) | `arc` (her chin arc drops whole: her own chin angle; recommended). The library's switch, DARK; read here so its
+# value enters every patch key (jaw_fill is not a paint-print module), and handed to jaw_fill through the env it reads.
+JAW_WEIGHT = _front3d_lib_line("HOUSE_MOUTH_JAW_WEIGHT", "tent").strip().lower()
+if JAW_WEIGHT != "tent":
+    os.environ["HOUSE_MOUTH_JAW_WEIGHT"] = JAW_WEIGHT
+# HER CHIN IS HERS ON AN UP TILT, EVERY CLASS (the User 2026-11-17: "consider cutting tile under lips to show chin for up angles. The current fattens
+# her neck or something vs raw"): on a frame whose head is back from the tile's (THE PEG's pitch difference, frame minus tile), the chin keep's
+# side is at least the tilt pin's own ramp (lib/jaw_fill.pitch_weight: 0 within 1.5 deg, 1 from 6) - the tile is cut just under its lower lip
+# for every class, not only the closed ones the drop rule keeps. The room term still multiplies (an open lower lip landing on her fold keeps the
+# tile's chin: counted, see MOUTH-JAW-PINS). Rides on HOUSE_MOUTH_MESH_CHIN_KEEP / HOUSE_MOUTH_PIN_CHIN_KEEP (their rulers and cut).
+# The library's switch, DARK: HOUSE_MOUTH_UP_CHIN_CUT=1 (0 / unset = byte for byte).
+UP_CHIN_CUT = _front3d_lib_line("HOUSE_MOUTH_UP_CHIN_CUT", "0").lower() in ("1", "true", "yes", "on")
+PIN_CHIN_FADE = float(_front3d_lib_line("HOUSE_MOUTH_PIN_CHIN_FADE", "0.20") or 0.20)    # the pin path's cut fade, mouth widths (0.10 left a light band
+#                                                                                           where the pasted skin is lighter: listen f163; 0.20 measured clean)
+# THE HAND-OVER, ONE PLACE (crissa-78 / the User 2026-11-16): which method paints - the flat tilt pin, the mesh-posed tile, or a HOLD (her filmed
+# mouth) - from lib/pose_peg.handover (the peg's difference) and config/pose-handover.json; an axis with no measured row keeps today's rule (the mesh
+# arm's HOUSE_MOUTH_MESH_FROM/TO/BACK on the REST of the difference). The library's switch, DARK: HOUSE_POSE_HANDOVER=1 (0 / unset = today, byte for byte).
+POSE_HANDOVER = _front3d_lib_line("HOUSE_POSE_HANDOVER", "0").lower() in ("1", "true", "yes", "on")
+
+
+FRONT3D = _front3d_lib_line("HOUSE_MOUTH_FRONT3D", "0").lower() in ("1", "true", "yes", "on")
+# MF PASTE (the User 2026-11-15, desk video: "MF paste is better ... Masks are best to the cheek"; crissa-49's ruling; DARK, kill HOUSE_MOUTH_FRONT3D_PASTE=0): on a FRONT frame
+# MF supplies only the LANDING (the fitted pose as one similarity, lib/front3d.fit_affine) and today's own paste stack paints it unchanged (square alpha + edge_s, chin cut,
+# jaw handling, everything mouth-turn.json sets). The library's switch (env first, else turn-fill.env, as FRONT3D); needs both mesh sidecars (`<clip>.mesh478.json` of the film and
+# of the tile's source take), else the frame keeps today's landing. A plain module setting: it enters every patch key.
+FRONT3D_PASTE = _front3d_lib_line("HOUSE_MOUTH_FRONT3D_PASTE", "0").lower() in ("1", "true", "yes", "on")
+FRONT3D_PASTE_HAND = os.environ.get("HOUSE_MOUTH_FRONT3D_PASTE_HAND", "1").strip().lower() not in ("0", "false", "off", "no")
+# THE JAW FILL (the User 2026-11-16 on Crissa Mobile's up tilts: "keep jaw corners pinned and chin pinned should give dimensions for stretched tile";
+# "The tile needs to stay pinned and expand at the lower end to fill jaw as it appears behind it"; lib/jaw_fill, crissa-opus; DARK): on the cheeks
+# landing, IN PLACE OF the chin pin's whole-tile stretch, the tile's lips and nose stay where the landing put them and its jaw line (one jaw corner ->
+# chin -> the other, the take's own mesh478) goes onto hers on this frame (the film's mesh, raw); an open class keeps its jaw drop. Same clips as the
+# chin pin (a film that talks keeps its own: HOUSE_MOUTH_CHIN_STILL_ONLY); no mesh on either side or a mirrored tile = the chin pin as today.
+# The library's switch (env first, else turn-fill.env); kill HOUSE_MOUTH_JAW_FILL=0. It enters the maps key.
+JAW_FILL = _front3d_lib_line("HOUSE_MOUTH_JAW_FILL", "0").lower() in ("1", "true", "yes", "on")
+# the turned row calls it too - OFF until its far side is right (11-16 glance-2 f43: the bend residual + jaw targets tore the far lip corner)
+JAW_FILL_TURNED = _front3d_lib_line("HOUSE_MOUTH_JAW_FILL_TURNED", "0").lower() in ("1", "true", "yes", "on")
+YAW_SIGN = float(os.environ.get("HOUSE_MOUTH_YAW_SIGN", "1") or 1)                 # the yaw term's direction (measured, not assumed: see the record)
+JAW_FILL_BEND = _front3d_lib_line("HOUSE_MOUTH_JAW_FILL_BEND", "1").lower() not in ("0", "false", "off", "no")   # the bend residual (cheeks across her axis)
+JAW_FILL_CAP = float(os.environ.get("HOUSE_MOUTH_JAW_FILL_CAP", "1.2"))                                           # a closed tile's chin stretch ceiling
+JAW_FILL_NOSE = _front3d_lib_line("HOUSE_MOUTH_JAW_FILL_NOSE", "1").lower() not in ("0", "false", "off", "no")   # with the fill: the top pinned at her nose
+NOSE_RES_DBG = os.environ.get("HOUSE_MOUTH_NOSE_RES", "0").strip().lower() in ("1", "true", "yes", "on")   # debug: the MF landing's residual at her nose
+JAW_FILL_MAX = float(os.environ.get("HOUSE_MOUTH_JAW_FILL_MAX", "0.45"))    # a jaw-line point moved more than this x her nose->chin = a bad mesh: refuse
+
+
+def paste_hand_scale(M, k: float, centre_tile_xy):
+    """the 2x3 landing M (tile px -> paint px) with its size multiplied by k about the paint point where `centre_tile_xy` (tile px) lands:
+    that point does not move; k = 1 returns M unchanged in value"""
+    M = np.array(M, dtype=np.float64).copy()
+    c = M @ np.array([float(centre_tile_xy[0]), float(centre_tile_xy[1]), 1.0])
+    M[:, :2] *= float(k)
+    M[:, 2] = float(k) * (M[:, 2] - c) + c
+    return M
+
+
+def paste_hand_px(nudge, pin_shift) -> tuple:
+    """(dx, dy) in paint px that his hand adds to a mesh landing: the nose_u / nose_v dial's nudge plus the cell's saved pin shift; either may be None"""
+    dx = dy = 0.0
+    for v in (nudge, pin_shift):
+        if v is None:
+            continue
+        try:
+            ax, ay = float(v[0]), float(v[1])
+        except (TypeError, ValueError, IndexError):
+            continue
+        dx, dy = dx + ax, dy + ay
+    return dx, dy
+# SHEET TAGS ARE A LIBRARY'S SWITCH (the User 2026-11-15: "keep eveything systemic ... local patches ... are harmful"; crissa-49: a switch is
+# turned on through the library's own turn-fill.env, never a launcher file). The env first, else the library's turn-fill.env line (as FRONT3D), else
+# off. house-speak is spawned per line and reads its env once, so _spawn_speak hands it the library's value (sheet_tag_env). lib/sheet_tags.
+SHEET_TAGS = _front3d_lib_line("HOUSE_MOUTH_SHEET_TAGS", "0").lower() in ("1", "true", "yes", "on")
+EMOTES = _front3d_lib_line("HOUSE_MOUTH_EMOTES", "")            # the emotes this library has series cells for ("smile,smirk,frown"); empty = lib/sheet_tags' default
+SMILE_S = _front3d_lib_line("HOUSE_MOUTH_SMILE_S", "")           # the library's own length for the non-verbal smile; empty = lib/sheet_tags' default
+
+
+def sheet_tag_env() -> dict:
+    """what a spawned house-speak needs to know of this library's sheet-tag lines; {} when the library has them off"""
+    if not SHEET_TAGS:
+        return {}
+    return {"HOUSE_MOUTH_SHEET_TAGS": "1", **({"HOUSE_MOUTH_SMILE_S": SMILE_S} if SMILE_S else {}), **({"HOUSE_MOUTH_EMOTES": EMOTES} if EMOTES else {})}
+
+
+A2F_SIZE = os.environ.get("HOUSE_MOUTH_A2F_SIZE", "0").strip().lower() in ("1", "true", "yes", "on")   # dark: lib/a2f_sheet.size_cell_at (2026-11-14)
+# MF PASTE JAW (crissa-20 for crissa-49, 2026-11-15; the User on his player: "How do we get it to fill her lower jaw? It is cut off?"; measured on listen f155 held Aa, a wide loud tile): the
+# chin cut's taper (mouth-turn.json chin_cut: lip_half narrowing to chin_half at HER chin, on to half of chin_half past it) is a V sized for a closed mouth; a wide open tile's own jaw is wider and
+# lower than her chin, so the V shows as a hard point under the chin. With this switch (the library's: env else turn-fill.env; DARK; off = byte-identical; paste frames only) the taper ends at the LOWER of
+# her chin and the posed tile's own chin, and its chin half-width is at least the tile's own posed jaw half-width (mesh 148-377), so an open or loud tile keeps its jaw and a closed tile is as today.
+FRONT3D_JAW = _front3d_lib_line("HOUSE_MOUTH_FRONT3D_JAW", "0").lower() in ("1", "true", "yes", "on")
+# TURN REACH (crissa-20 for crissa-49, 2026-11-15; the User on his player: the tile "lands in a lighter patch"; measured on multitask-2 f94 / f111, yaw -17.5 / -18.6, the turn's bend landing): the tile
+# covers a region 0.67 face-widths wide, on the near-cheek side up to about 0.2 face-width past her mouth, and removing that reach alone removes about 35 % of the patch's visibility (tone alone: 0-2 %).
+# HOUSE_MOUTH_TURN_REACH = a fraction of her head size s (the library's switch: env else turn-fill.env; 0 / unset = off, byte-identical): the cover and the erase fade to nothing by that distance from her
+# outer lip loop (full inside half of it), so a turned tile paints her mouth and a margin, never the cheek. A rule, not a per-clip dial.
+TURN_REACH = float(_front3d_lib_line("HOUSE_MOUTH_TURN_REACH", "0") or 0)
+# FRONT HAND-OFF UNDER THE MESH LANDING (crissa-20 for crissa-49, 2026-11-15; DARK; moves the NUMBER of his rule, so it goes to him as a yes / no): `front_to` (mouth-turn.json, 15 on Mobile, in the
+# playlist head-track's units) was set for the Bezier SQUARE; between it and the turn hand-over (`from`, 22.5) the loop's own tile lands as a turn tile ("gap": "tilt", the shifted square that shows as the
+# lighter patch). With HOUSE_MOUTH_FRONT3D_FRONT_TO=<deg> (head-track units; the library's switch, env else turn-fill.env; 0 = off, byte-identical) a frame up to that yaw whose paste CAN land (both mesh
+# sidecars) takes the front landing (cheekroll, jaw), the turn beyond it as before. The yaw is the pose file's (gate scale, x HOUSE_POSE_YAW_K = 1.15, the measured head-track / gate ratio, r -1.00 over
+# 10471 Mobile frames) when it exists, else the head track; a band (in = X, out = X - 1) like the pitch fold's, a seek decides at the middle.
+FRONT3D_FRONT_TO = float(_front3d_lib_line("HOUSE_MOUTH_FRONT3D_FRONT_TO", "0") or 0)
+POSE_YAW_K = float(_front3d_lib_line("HOUSE_POSE_YAW_K", "1.15") or 1.15)
+LOOPS_FILM = os.environ.get("HOUSE_TURN_LOOPS_FILM", "0").strip().lower() in ("1", "true", "yes", "on")   # mouth-turn.json loops_film (dark)
+NOSTRIL_NO_MESH_FILM = os.environ.get("HOUSE_MOUTH_NOSTRIL_NO_MESH_FILM", "1").strip().lower() not in ("0", "false", "off", "no")
+TURN_NOSTRIL = os.environ.get("HOUSE_MOUTH_TURN_NOSTRIL", "1").strip().lower() not in ("0", "false", "off", "no")   # ruled 11-13; needs mesh sidecars
+VEL_SEEK_FRESH = os.environ.get("HOUSE_MOUTH_VEL_SEEK_FRESH", "0").strip().lower() in ("1", "true", "yes", "on")   # dark until his eye (head_alpha)
+FRONT3D_REGION_W = float(os.environ.get("HOUSE_MOUTH_FRONT3D_REGION_W", "0.62"))
+# THE NOSTRIL ANCHOR, EVERY CELL, THE LOWER FACE ON A TURN (the User 2026-11-13: "nailed it with the nostril", "green columns final two are great",
+# "lower half of face seems best always"; share SHEET-20261113-mobile-NOS-nostril.jpg): under HOUSE_MOUTH_FRONT3D the pose is fitted on
+# HOUSE_MOUTH_FRONT3D_ANCHOR = "cheekroll" (MF paste only: as nosroll, with the SIZE from the cheekbone-to-cheekbone span, her frame against the tile source; crissa-20 2026-11-15), "nosroll" (MF paste only: roll + scale from the upper face, position from the near nostril; crissa-20 2026-11-15), "nos" (near nostril + nose base + near jaw angle; lips never) or "lower" (the 11-13 morning fit);
+# HOUSE_MOUTH_FRONT3D_SCOPE = "all" poses every cell's tile (turned rows too), "forward" only front-cut tiles (the morning tester);
+# a frame turned past HOUSE_MOUTH_FRONT3D_TURN_FROM deg paints the LOWER FACE (HOUSE_MOUTH_FRONT3D_TURN_W mouth widths, back to the jaw).
+FRONT3D_ANCHOR = os.environ.get("HOUSE_MOUTH_FRONT3D_ANCHOR", "nos").strip().lower()
+# "front" (THE PRODUCT, 38's ruling 2026-11-14 on 75's Mobile sheet: MF is FRONT ONLY; a turned frame keeps the User's 11-13 nostril rule untouched):
+# a frame is posed only where the painter's OWN turn hand-off says front (no turn weight, |yaw| inside _front_to): the same test the bend path
+# uses, so no frame is seated by both.
+FRONT3D_SCOPE = _front3d_lib_line("HOUSE_MOUTH_FRONT3D_SCOPE", "front").lower()
+FRONT3D_TURN_FROM = float(os.environ.get("HOUSE_MOUTH_FRONT3D_TURN_FROM", "12.5"))
+FRONT3D_TURN_W = float(os.environ.get("HOUSE_MOUTH_FRONT3D_TURN_W", "2.2"))
+# THE POSED TILE FADES OUT BEFORE ITS OWN EDGE (crissa-75 2026-11-14, lib/front3d.tile_fade): the library's edge_s dial, measured in the tile's own pixels.
+# Kill HOUSE_MOUTH_FRONT3D_EDGE=0 (the 11-13 region feather alone). A plain module setting: it enters every patch key.
+FRONT3D_EDGE = os.environ.get("HOUSE_MOUTH_FRONT3D_EDGE", "1").strip().lower() not in ("0", "false", "off", "no")
+# THE FRONT TILE IS CLIPPED TO HER FACE AND MOUTH FROM ITS OWN ANGLE (the User 2026-11-05, watching the front tile held through
+# glance-2's whole turn: "these look drawn on" - from ~17 deg the square tile's own background shows past her far cheek and its jaw
+# under her chin, and nothing clipped it because the mouth-region mask + skin match switched on only at the yaw HAND-OFF, which the
+# test margin had put at 45). HOUSE_MOUTH_TURN_MASK_FROM (deg) is the angle the lips landing starts clipping to her mouth region and
+# toning the skin, independent of where the side tiles take over; unset = the hand-off, as before. A library dial (turn-fill.env).
+def _mask_from() -> float:
+    v = os.environ.get("HOUSE_MOUTH_TURN_MASK_FROM", "").strip()
+    try:
+        return float(v) if v else float(TURN_FRONT_MAX)
+    except ValueError:
+        return float(TURN_FRONT_MAX)
+MOUTH_TURN_MASK_FROM = _mask_from()
+# THE TILE SIZED TO HER SEGMENTS (the User 2026-11-01, Crissa Mobile's head-moving frames: "We just need to size to
+# nose-chin segment" / "just math to lengthen the tile for that segment nos chin" / "stretch to ear and lower corner
+# jaw"; "not for this frame, clip, or library - for MP"): the `size` dial. "head" = today (the head-size landing, then
+# jaw_stretch and the chin pin). "segments" = after whichever landing drew the tile (cheeks maps, the affine pin, the
+# lips landing, the turn landing) ONE anisotropic scale about her lip line: along her nose->chin axis to her own
+# |nose-chin|, square to it to her face's own width (MP.chord on the lipmarks hull, cut `size_level` of the way from
+# her lip line to her chin; the tile's width is cut the same way on its own film frame and landed). jaw_stretch and
+# the chin pin are skipped under it, so nothing is stretched twice. Each factor outside SIZE_LO..SIZE_HI is a bad mark
+# and leaves that axis alone (measured, no clamp inside it). Lock keys `size`, `size_level`; HOUSE_MOUTH_SIZE kills.
+MOUTH_SIZE = os.environ.get("HOUSE_MOUTH_SIZE", "head").strip().lower()
+MOUTH_SIZE_LEVEL = float(os.environ.get("HOUSE_MOUTH_SIZE_LEVEL", "0.0"))
+MOUTH_SIZE_LO = float(os.environ.get("HOUSE_MOUTH_SIZE_LO", "0.5"))
+MOUTH_SIZE_HI = float(os.environ.get("HOUSE_MOUTH_SIZE_HI", "2.0"))
 # A lips landing paints the MOUTH, not the tile's lower face: her outer lip loop grown by this x s
 # (HOUSE_MOUTH_LIPS_REGION_S; 0 = the whole face-mask area as before). Her own jaw and chin stay filmed.
 MOUTH_LIPS_REGION_S = float(os.environ.get("HOUSE_MOUTH_LIPS_REGION_S", "0.10"))
 # Tone the landed tile's skin to hers (lib/mouth_pins.match_skin; bun-wobble's heads-down shadow). Kill =0.
-MOUTH_LIPS_SKIN = os.environ.get("HOUSE_MOUTH_LIPS_SKIN", "1").strip().lower() not in ("0", "false", "off", "no")
+# NO RUNTIME SKIN / TONE MATCH (the User 2026-11-10: "we got to get that out. It will match if we stay with local tiles ... every look gets
+# one upper and lower ... Certainly out from runtime"; "preserve it in case backup generic tile is required"): the three paint-path matches
+# (the lips-path turn match, the pitch fold's, the front patch's) are DEFAULT OFF; every anchor wears its own tiles, so they match by
+# construction. match_skin / match_skin_roi stay in lib/mouth_pins.py for the OFFLINE tone of a lent or generic fallback tile (written as the
+# hub's own at install). Measured cold on a scratch Mobile copy: c_al_skin 31 ms p50, 71 ms max per fold/front paint, 0.0 off.
+# HOUSE_MOUTH_LIPS_SKIN=1 / HOUSE_PITCH_FOLD_SKIN=1 / HOUSE_FRONT_SKIN=1 bring each back (old behaviour).
+MOUTH_LIPS_SKIN = os.environ.get("HOUSE_MOUTH_LIPS_SKIN", "0").strip().lower() in ("1", "true", "on", "yes")
+FRONT_SKIN = os.environ.get("HOUSE_FRONT_SKIN", "0").strip().lower() in ("1", "true", "on", "yes")
 # ...on the painted box grown by 3 sigma, not the whole frame (the User 2026-10-18, the phone turn at under 4 fps: the
 # full-frame tone match was 150 of a turn paint's 225 ms at 720x1280; match_skin_roi is the pitch fold's, 10-16). Kill =0.
 MOUTH_SKIN_ROI = os.environ.get("HOUSE_MOUTH_SKIN_ROI", "1").strip().lower() not in ("0", "false", "off", "no")
@@ -2687,6 +3596,18 @@ MOUTH_SKIN_ROI = os.environ.get("HOUSE_MOUTH_SKIN_ROI", "1").strip().lower() not
 MOUTH_HEADBACK_FADE = os.environ.get("HOUSE_MOUTH_HEADBACK_FADE", "1").strip().lower() not in ("0", "false", "off", "no")
 HEADBACK_FROM = float(os.environ.get("HOUSE_MOUTH_HEADBACK_FROM", "10"))
 HEADBACK_TO = float(os.environ.get("HOUSE_MOUTH_HEADBACK_TO", "20"))
+
+
+def _handover_owns_up() -> bool:
+    """THE HAND-OVER owns the up axis: POSE_HANDOVER on and config/pose-handover.json has a measured up row (pin_to + mesh_to)"""
+    if not POSE_HANDOVER:
+        return False
+    try:
+        import pose_peg as _PG
+        r = (_PG.handover_config().get("axes") or {}).get("up") or {}
+        return r.get("pin_to") is not None and r.get("mesh_to") is not None
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def headback_k(pitch: float, lo: float | None = None, hi: float | None = None) -> float:
@@ -2724,13 +3645,26 @@ PITCH_FOLD_MP = os.environ.get("HOUSE_PITCH_FOLD_MP", house_default("0", "1")).s
 # jaw, one row per degree): "-14 up jaw", "-15 up", "-16 up", "-23 is first down" -> -22.5. Her desk tiles were filmed
 # at -20..-26 on this scale (talk-down-template).
 PITCH_FOLD_MP_AT = float(os.environ.get("HOUSE_PITCH_FOLD_MP_AT", "-22.5") or -22.5)
+# PER-FRAME POSE (crissa-20 for crissa-49, 2026-11-15; the User's design, handoff item 6): the fold reads each frame's pitch from `<stem>.pose.json` (lib/pose_frames: the mesh sidecars' rigid fit,
+# on the gate's mobile_measure scale, measured r >= 0.9 / residual 0.5 deg on 28 of 41 Mobile takes) instead of the playlist head track / tilt.json (several degrees off on loops). The library's two dials are in
+# that scale (HOUSE_POSE_FOLD_IN / _OUT; Mobile's forward and desk tiles meet near -15). Same hysteresis, seek-fresh rule and hold as the fold. A clip with no pose file keeps today's source. DARK;
+# the library's switch (env, else turn-fill.env); off = byte-identical.
+POSE_PER_FRAME = _front3d_lib_line("HOUSE_POSE_PER_FRAME", "0").lower() in ("1", "true", "yes", "on")
+POSE_FOLD_IN = float(_front3d_lib_line("HOUSE_POSE_FOLD_IN", "-16") or -16)
+POSE_FOLD_OUT = float(_front3d_lib_line("HOUSE_POSE_FOLD_OUT", "-15") or -15)
 # NO "YEAH?" OVER HIS ASK (round 28, .101 2026-10-17 05:31: "Hey, Crissa." then "Help me plan dinner." a second later; her
 # "Yeah?" went on the air while he was still talking). The close-up greet waits WAKE_GREET_HOLD_S after the close-up
 # starts and is not said when the ear has posted /v1/greet-cancel since the wake (he went on speaking). A pack's
 # default; the house says it at once. Kill: HOUSE_WAKE_GREET_HOLD_S=0.
 WAKE_GREET_HOLD_S = float(os.environ.get("HOUSE_WAKE_GREET_HOLD_S", house_default("0", "0.8")) or 0)
 PITCH_FOLD_REPICK = os.environ.get("HOUSE_PITCH_FOLD_REPICK", house_default("0", "1")).strip().lower() not in ("0", "false", "off", "no")
-PITCH_FOLD_SKIN = os.environ.get("HOUSE_PITCH_FOLD_SKIN", "1").strip().lower() not in ("0", "false", "off", "no")
+PITCH_FOLD_SKIN = os.environ.get("HOUSE_PITCH_FOLD_SKIN", "0").strip().lower() in ("1", "true", "on", "yes")   # DEFAULT OFF 2026-11-10 (see MOUTH_LIPS_SKIN)
+# THE FOLD SKIN MATCH'S PER-CHANNEL GAIN BOUNDS (1c + the User 2026-11-08, the orange block on the bowed scroll loop: with the fold skin match OFF the block is gone): default 0.7,1.4 = the old fixed bounds; HOUSE_FOLD_SKIN_CLAMP=lo,hi narrows them.
+try:
+    FOLD_SKIN_LO, FOLD_SKIN_HI = [float(x) for x in os.environ.get("HOUSE_FOLD_SKIN_CLAMP", "0.7,1.4").split(",")[:2]]
+except ValueError:
+    FOLD_SKIN_LO, FOLD_SKIN_HI = 0.7, 1.4
+FOLD_SKIN_CACHE = os.environ.get("HOUSE_FOLD_SKIN_CACHE", "1").strip().lower() not in ("0", "false", "off", "no")
 # THE BOW MAP (.101's bowed-harvest ask, the User 2026-10-24): no talking tile was filmed deeper than -28.8, so a bow
 # past it (bun-wobble -37, the walk-ins -36) wore a stretched desk tile that detached, and a bowed turn wore a frontal
 # tile warped 27-61 deg. scripts/pose-bow-map.py writes <stem>.bow.json per painting clip: per frame null (today's
@@ -2952,7 +3886,30 @@ MOUTH_TEMPO = _env_float("HOUSE_SPEAK_TEMPO", 1.0, 0.6, 1.6)
 PLAY_RATE = 1.0
 # THE SCRUB HOLD (2026-09-24): POST /v1/scrub {"frame": n} holds this playhead on frame n
 # (painted from the plan); {"frame": null} lets it run again at PLAY_RATE.
-SCRUB: dict = {"key": None, "frame": None}
+SCRUB: dict = {"key": None, "frame": None, "semi": None}
+# THE PLAYER STEPS IN SEMIFRAMES (the User 2026-11-15, the player spec: "each film frame is two steps ... each step showing the mouth painted for that semiframe"): /v1/scrub {frame, semi: 0|1} holds
+# the film frame AND names which of its two sheet slots (mouth_timing.SLOTS_PER_FRAME) the held mouth is painted for - the take's own sched.json slot 2*frame+semi. A take with no sched.json
+# (a loop, a flourish) paints the same picture for both. Kill HOUSE_PLAYER_SEMI=0 (a semi in the body is ignored).
+PLAYER_SEMI = os.environ.get("HOUSE_PLAYER_SEMI", "1").strip().lower() not in ("0", "false", "off", "no")
+_SCHED_SEMIS: dict = {}
+
+
+def sched_class_at(key: str, frame: int, semi: int) -> str | None:
+    stem = str(key) if str(key).startswith("clip-") else "clip-" + str(key)
+    p = POSE_DIR / "visemes" / (stem + ".sched.json")
+    try:
+        mt = p.stat().st_mtime_ns
+    except OSError:
+        return None
+    got = _SCHED_SEMIS.get(stem)
+    if not got or got[0] != mt:
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+            got = (mt, {int(x["s"]): str(x["k"]) for x in (d.get("semis") or []) if isinstance(x, dict) and "s" in x and x.get("k")})
+        except (OSError, ValueError, TypeError, KeyError):
+            return None
+        _SCHED_SEMIS[stem] = got
+    return got[1].get(2 * int(frame) + int(semi))
 # TILES DRILL — the pacer car (the User 2026-09-13 05:2x: "letting spoken video
 # play with mouth tiles is very revealing … practice on the clip on which
 # mouths were cut … it could measure its own accuracy"). /v1/drill {"key",
@@ -3000,15 +3957,20 @@ AUTOTUNE: dict = {"proc": None, "log": None, "started": None, "key": None, "mode
 # the tuner owns the dials while it runs, a loop-default write is refused while a
 # guest's dials are live, a winner is offered only for the run that made it, and
 # the tick that ends a pass does not advance the film.
-# Default OFF = byte-for-byte today's behaviour. Kill: HOUSE_COMPOSER_TRANSPORT=0.
-COMPOSER_TRANSPORT = os.environ.get("HOUSE_COMPOSER_TRANSPORT", "0").strip().lower() in ("1", "true", "yes", "on")
+# Default ON for a BENCH since 2026-11-03 (composer-page-20261103, plan 7 stage 8 / 2(b) fix 4: the User's nine-row checklist passed 09-26);
+# the wall (role != bench) stays byte-for-byte as it was. Kill: HOUSE_COMPOSER_TRANSPORT=0 (and ?transport=0 for one tab).
+COMPOSER_TRANSPORT = os.environ.get("HOUSE_COMPOSER_TRANSPORT", "1" if ROLE == "bench" else "0").strip().lower() in ("1", "true", "yes", "on")
 # THE TUNER'S FILM SOLVE (landing B, 2026-09-25): ON spawns scripts/mouth-drill-optimize-film.py
 # (the known slope in film frames at the drill's pace; a stop restores the dials), OFF spawns
 # scripts/mouth-drill-optimize.py — today's tuner, untouched. Two files, because a spawned
 # script takes a commit at once: the tuner is run from disk per run, so the fixes could not
 # sit in the old path without going live under a bench nobody restarted or locked.
 TUNER_FILM_SOLVE = os.environ.get("HOUSE_TUNER_FILM_SOLVE", "0").strip().lower() in ("1", "true", "yes", "on")
-TUNER_FILM = ROOT / "scripts" / "mouth-drill-optimize-film.py"
+# THE TUNER'S TREE (the User 2026-11-12: "can't open file '<the kit tree>/scripts/mouth-drill-optimize.py'"): a bench run from a KIT
+# (the Composer opener's kit_root) has no tuner - the kit is the Wall's tree and never shipped it - so the opener names the Composer package's own root in
+# HOUSE_TUNER_ROOT and the tuner is spawned from there; a missing tuner is a loud 409 on /v1/autotune, never a run that dies and "did not report".
+TUNER_ROOT = Path(os.environ.get("HOUSE_TUNER_ROOT") or ROOT)
+TUNER_FILM = TUNER_ROOT / "scripts" / "mouth-drill-optimize-film.py"
 BOOT_T = time.time()          # the page reads a change as "the bench restarted"
 TUNER_WHO = "drill-optimizer"  # the one caller that may move a dial mid-run (Bench.set)
 # THE DIALS A RUN TURNS. Snapshotted when /v1/autotune starts and put back by the bench
@@ -3027,7 +3989,7 @@ def tuner_alive() -> bool:
 def tuner_script() -> Path:
     if TUNER_FILM_SOLVE and TUNER_FILM.is_file():
         return TUNER_FILM
-    return ROOT / "scripts" / "mouth-drill-optimize.py"
+    return TUNER_ROOT / "scripts" / "mouth-drill-optimize.py"
 
 
 def tuner_owns_dials(body: dict | None, who: str) -> bool:
@@ -3047,7 +4009,7 @@ def transport_release(why: str, who: str = "transport") -> None:
     """SCRUB and the pass's park go together, always (faults 4, 5, 13, 14: five callers
     cleared one, some the other, none both, and a hold outlived its clip)."""
     had = SCRUB.get("frame") is not None or bool(DRILL.get("hold_frame"))
-    SCRUB.update({"key": None, "frame": None})
+    SCRUB.update({"key": None, "frame": None, "semi": None})
     DRILL["hold_frame"] = False
     DRILL["hold_key"] = None
     if had:
@@ -3068,6 +4030,34 @@ def _transport_mode(tuner_on: bool, drill_on: bool, scrub, hold: bool) -> str:
     return "playing"
 
 
+# THE BOOT WARM POOL WAITS WHILE SHE SPEAKS (crissa-77 for crissa-38, 2026-11-14 05:0x; py-spy on a fresh bench's first line: the
+# warm-pool thread decoded + JPEG-encoded the pool's films for the whole line, and inside the bench's CPU quota the cgroup is throttled for the
+# rest of a 100 ms period once the pool spends it - paint passes of 80-100 ms, 20-28 % of the first line skipped with every key a hit; nice 19
+# and the duty cycle do not help under a quota). Now the pool's decode and encode wait, a frame at a time, while she is speaking. Only the
+# warm-pool thread waits: the playhead's own decode never does. Kill HOUSE_WARM_YIELD=0.
+WARM_YIELD = os.environ.get("HOUSE_WARM_YIELD", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def _pool_yield() -> None:
+    if not WARM_YIELD or threading.current_thread().name != "warm-pool":
+        return
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < 120.0:
+        m = STATE.get("mouth")
+        if m is None or not getattr(m, "speaking", False):
+            return
+        time.sleep(0.05)
+
+
+_WARM: dict = {"key": None, "ready": True, "keys": 0}
+WARM_FRAMES = max(0, int(os.environ.get("HOUSE_MOUTH_WARM_FRAMES", "48") or 0))
+
+
+def _warm_state(key) -> bool:
+    """True while the clip on the playhead is still being warmed (its index not loaded / its first frames not queued)."""
+    return bool(WARM_FRAMES and _WARM.get("key") == key and not _WARM.get("ready"))
+
+
 def transport_state() -> dict | None:
     """The one block the page renders from."""
     ph = STATE.get("playhead")
@@ -3085,14 +4075,22 @@ def transport_state() -> dict | None:
     fclass = getattr(m, "force_class", None)
     frame = int(ph.i)
     return {
+        "warming": _warm_state(key),
         "boot": BOOT_T, "clip": key, "frame": frame, "of": of, "at_end": bool(of and frame >= of - 1),
         "rate": PLAY_RATE, "rate_locked": tuner_on,
         "mode": _transport_mode(tuner_on, drill_on, scrub, hold),
-        "hold_frame": hold, "scrub": scrub,
+        "hold_frame": hold, "scrub": scrub, "semi": (SCRUB.get("semi") if scrub is not None else None),
         # "a held class is not a line", and neither is a held film: decided here, once, not on the page
         "on_air": bool(getattr(m, "speaking", False)) and force is None and fclass is None and scrub is None and not hold,
         "speaker": str(getattr(m, "speaker", "") or "") or None,
         "hold_class": fclass,
+        # BENCH_PLAYS_CASUAL: this bench is showing a casual take without Secure (inspection only; the Wall never does)
+        "casual": bool(BENCH_PLAYS_CASUAL and key and ph.seq.graph.casual(key) and not ph.seq.private),
+        "bake": bake_progress() if REBAKE_ON_DIAL else None,     # the build child's "baking n of m" (REBAKE_ON_DIAL)
+        "worn": worn_state(ph) if COMPOSER_WORN else None,         # what THIS frame wears (crissa-75 11-13)
+        "dial_set": dial_set_state() if COMPOSER_DIAL_SET else None,   # which set the dials are, and what is unsaved (T8b)
+        "loaded": getattr(ph, "_loaded", None) if LOAD_RECORD else None,   # who seated this clip, when, from what (crissa-75 11-13)
+        "loads": list(LOADS) if LOAD_RECORD else None,
         "drill": {"on": drill_on, "clip": DRILL.get("key"), "loop": bool(DRILL.get("loop")),
                   "passes": int(DRILL.get("passes") or 0), "pacer": bool(DRILL.get("pacer_on")),
                   "mute": bool(DRILL.get("mute"))},
@@ -3146,6 +4144,16 @@ def autotune_restore_if_unreported(who: str = "autotune") -> bool:
     return True
 
 
+def _poster(body: dict, headers) -> str:
+    """Who asked, for the History: `who`, else the X-House-Who header, else `by` (Setup, the Register coach and the
+    phone send only `by`, and read as "composer" before: the 2026-11-09 stuck Lila film could not be traced), else the
+    old default. Kill HOUSE_POSTER_BY=0 (who or header or composer, as before)."""
+    who = str(body.get("who") or headers.get("X-House-Who") or "")
+    if not who and os.environ.get("HOUSE_POSTER_BY", "1").strip().lower() not in ("0", "off", "false", "no"):
+        who = str(body.get("by") or "")
+    return who or "composer"
+
+
 def autotune_stop(who: str = "composer") -> None:
     """Stop the AutoTuner WHOLE and wait for it (fault 7: the stop answered 'still
     running' because the process had not been reaped, and the page re-armed itself)."""
@@ -3174,7 +4182,7 @@ def autotune_stop(who: str = "composer") -> None:
     action("autotune", "stopped whole", who)
 
 
-def transport_apply(ph, act: str, arg, who: str) -> None:
+def transport_apply(ph, act: str, arg, who: str):
     """One action of a transport plan, against the globals."""
     global PLAY_RATE
     if act == "stop_tuner":
@@ -3187,7 +4195,7 @@ def transport_apply(ph, act: str, arg, who: str) -> None:
     elif act == "release":
         transport_release(str(arg or "transport"), who)
     elif act == "hold":
-        SCRUB.update({"key": ph.key, "frame": int(arg)})
+        SCRUB.update({"key": ph.key, "frame": int(arg), "semi": None})
         DRILL["hold_frame"] = False
         DRILL["hold_key"] = None
         # AT ONCE, not on the next tick (e158960d: a read straight after the seek answered
@@ -3209,6 +4217,99 @@ def transport_apply(ph, act: str, arg, who: str) -> None:
             action("autotune", "rate back to %g" % PLAY_RATE, who)
     elif act == "hand_back":
         AUTOTUNE["hand_back"] = False
+    elif act == "play":
+        # THE LOAD VERB'S LAST STEP (plan 2(b) fix 1): what POST /v1/play {force, stay} does, deliberate, so a clip change
+        # ends her line. The key resolves through the graph as /v1/play does; camp so the bench holds the clip.
+        key = ph.seq.graph.resolve(str((arg or {}).get("key") or ""))
+        adopt_new_clip(ph, key)
+        INIT_HOLD["key"] = None
+        ph.seq.camp = key
+        ok = bool(ph.play(key, force=True, audio=True, deliberate=bool((arg or {}).get("deliberate", True))))
+        if not ok:
+            ph.seq.camp = None
+        return ok
+
+def adopt_new_clip(ph, key: str) -> bool:
+    """A BENCH LEARNS A TAKE ADDED AFTER IT STARTED (the User 11-09: "the clip title says down, it is playing up"): the clip table
+    is read once at start, so a harvest take intaken later was unknown to a running bench and every play of it was REFUSED with no
+    word said (talk-up5-down x5, talk-fvth-b: /v1/clip-frame 404 on his bench). On a bench only, an unknown key is looked up in
+    the library's inventory.json and its row added to the library and the graph; the film decodes on first read as any other.
+    Kill HOUSE_BENCH_ADOPT_CLIPS=0 (the old refusal)."""
+    if not IS_BENCH or not key or os.environ.get("HOUSE_BENCH_ADOPT_CLIPS", "1").strip().lower() in ("0", "off", "false", "no"):
+        return False
+    try:
+        if key in ph.lib.rows:
+            return False
+        row = (json.loads((POSE_DIR / "inventory.json").read_text(encoding="utf-8")).get("clips") or {}).get(key)
+        if not isinstance(row, dict) or not row.get("file") or film_path(row, key) is None:
+            return False
+        with ph.lib._lock:
+            ph.lib.rows[key] = row
+        ph.seq.graph.clips.setdefault(key, row)
+        action("play", "%s was added after this bench started: its row is read from inventory.json now" % key, "bench")
+        return True
+    except Exception as e:
+        print("adopt_new_clip %s: %s" % (key, e), flush=True)
+        return False
+
+
+def play_refusal(ph, key) -> str:
+    """WHY a play was refused, in words the page can show (it said nothing and showed the wrong clip, the User 11-09)."""
+    key = str(key or "")
+    if key not in ph.lib.rows:
+        return "%s is not in this bench's library (the bench started before it was added): restart the bench" % key
+    if ph.lib.frames(key) is None:
+        return "%s: its film would not open on the bench" % key
+    return "%s does not attach to %s" % (key, STATE["seq"].here)
+
+
+# WHO MOVED THE PLAYHEAD (crissa-75 2026-11-13, for crissa-38: in 77's loaded full drive the bench seated adopt-ok, then within 3 s was back
+# on crissa-phone-talk-up3-w2, the take whose film adopt-ok shares, and nothing could name the mover). Every clip change records its sequence number,
+# the time, the previous key, WHO asked (the transport route's who and verb; otherwise the thread and the calling functions) and the last 16 changes.
+# /v1/state transport.loaded + transport.loads; the WORN line shows the last one. Kill HOUSE_TRANSPORT_LOAD_RECORD=0.
+LOAD_RECORD = os.environ.get("HOUSE_TRANSPORT_LOAD_RECORD", "1") != "0"
+# ONE SEAT AT A TIME (crissa-75 2026-11-13, the cause the record named): two loads on two request threads interleaved their camp and their
+# play - the strip page's late load of up3-w2 (its page already closed) set camp=up3-w2 after adopt's load set camp=adopt-ok, then each played
+# its own key: the bench wore adopt-ok camped on up3-w2 and the clip's end walked it back. A load's camp + play (transport verbs, /v1/play) now
+# hold SEAT_LOCK; the render thread's end-of-clip re-seat only TRIES it (a seat in progress decides). And a page load carries the time it was
+# ISSUED: one issued before the load the bench already seated is refused as stale (409 {stale}), so a slow request can never undo a newer one.
+# Kill HOUSE_TRANSPORT_SEAT_LOCK=0 (no lock), HOUSE_TRANSPORT_STALE_DROP=0 (no refusal).
+SEAT_LOCK_ON = os.environ.get("HOUSE_TRANSPORT_SEAT_LOCK", "1") != "0"
+STALE_DROP = os.environ.get("HOUSE_TRANSPORT_STALE_DROP", "1") != "0"
+SEAT_LOCK = threading.RLock()
+LAST_LOAD_ISSUED = [0.0]
+
+
+class _NoLock:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def seat_lock():
+    return SEAT_LOCK if SEAT_LOCK_ON else _NoLock()
+LOAD_BY = threading.local()
+LOADS: "collections.deque" = collections.deque(maxlen=16)
+_LOAD_SEQ = [0]
+
+
+def load_note(ph, key: str, prev: str | None) -> None:
+    """Record one clip change (called where play() seats the new key). Never raises."""
+    if not LOAD_RECORD:
+        return
+    try:
+        import traceback
+        st = [f"{fr.name}:{fr.lineno}" for fr in traceback.extract_stack(limit=8)[:-2]][-5:]
+        _LOAD_SEQ[0] += 1
+        rec = {"seq": _LOAD_SEQ[0], "key": key, "prev": prev or None, "since": round(time.time(), 3),
+               "by": getattr(LOAD_BY, "who", None) or ("internal: " + threading.current_thread().name),
+               "thread": threading.current_thread().name, "stack": st}
+        LOADS.append(rec)
+        ph._loaded = rec
+    except Exception:  # noqa: BLE001 - a record never costs a load
+        pass
 
 
 def transport_verb(ph, body: dict, who: str) -> tuple[int, dict]:
@@ -3226,13 +4327,36 @@ def transport_verb(ph, body: dict, who: str) -> tuple[int, dict]:
         out["transport"] = snap
         action("transport", "%s refused %d — %s" % (body.get("verb"), code, seen), who)
         return code, out
-    for act, arg in acts:
-        transport_apply(ph, act, arg, who)
+    played = None
+    LOAD_BY.who = "transport %s (%s)" % (body.get("verb"), who)
+    try:
+        with seat_lock():
+            issued = body.get("issued")
+            if STALE_DROP and str(body.get("verb")) == "load" and isinstance(issued, (int, float)) and float(issued) < LAST_LOAD_ISSUED[0]:
+                out = {"ok": False, "stale": True, "verb": "load", "key": body.get("key"),
+                       "error": "stale: a load issued later is already seated (this one was issued %.0f ms before it)" % (LAST_LOAD_ISSUED[0] - float(issued)),
+                       "transport": transport_state()}
+                action("transport", "load %s refused as stale (issued %.0f ms before the seated load)" % (body.get("key"), LAST_LOAD_ISSUED[0] - float(issued)), who)
+                return 409, out
+            for act, arg in acts:
+                r = transport_apply(ph, act, arg, who)
+                if act == "play":
+                    played = r
+            if played and str(body.get("verb")) == "load" and isinstance(issued, (int, float)):
+                LAST_LOAD_ISSUED[0] = max(LAST_LOAD_ISSUED[0], float(issued))
+    finally:
+        LOAD_BY.who = None
+    if played is not None:
+        out["ok"] = bool(played)
+        out["now"] = ph.key
+        out["dials"] = live_dials()           # the boxes paint from the answer, not the 5 s poll (plan 2(c))
+        if not played:
+            out["error"] = play_refusal(ph, out.get("key"))
     action("transport", "%s → %s — %s" % (out.get("verb"), ", ".join(a for a, _ in acts) or "nothing", seen), who)
     out["transport"] = transport_state()
     if out.get("scrub") is not None and ph.key:
         out["class"] = plan_class_at(ph.key, int(out["scrub"]))
-    return 200, out
+    return (200 if out.get("ok", True) else 409), out
 
 
 def autotune_state() -> dict:
@@ -3315,6 +4439,13 @@ def autotune_state() -> dict:
 REPIN_CPU_QUOTA = (os.environ.get("HOUSE_REPIN_CPU_QUOTA") or "600%").strip()
 REPIN: dict = {"proc": None, "log": None, "started": None, "key": None, "stem": None,
                "note": None, "checkpoint": None, "before": None, "stopped": False}
+
+
+def repin_checkpoint_dir() -> Path:
+    """Where /v1/repin checkpoints the old head track before it re-tracks (display/museum/repin-<date>/). A NAMED importer of pose_intake: the repin route is an
+    authoring verb (AUTHORING_POST), so a pack with CRISSA_AUTHORING off never reaches this import (tests/test_crissa_packages.py walks it)."""
+    from pose_intake import museum_dir
+    return museum_dir(POSE_DIR) / ("repin-" + time.strftime("%Y%m%d"))
 
 
 def _repin_progress(lines: list) -> tuple[int, int] | None:
@@ -3597,7 +4728,7 @@ def drill_spawn() -> bool:
     # so between two passes the playhead snapped to that frame for a tick. A scrub during a pass
     # already stops the pass (the /v1/scrub route); the converse was missing.
     if SCRUB.get("frame") is not None:
-        SCRUB.update({"key": None, "frame": None})
+        SCRUB.update({"key": None, "frame": None, "semi": None})
         action("scrub", "released — a pass takes the film", "drill")
     cmd = [sys.executable, str(ROOT / "scripts" / "house-speak.py"), "--voice", str(DRILL.get("who") or "crissa"),
            "--text", text[:DRILL_TEXT_CAP]]
@@ -3898,12 +5029,16 @@ def _drill_read_words(key: str, by: str = "composer") -> None:
 
 def drill_begin(ph, key: str, row: dict, path: Path, *, who: str, loop: bool, override: str = "",
                 graded: bool = True, by: str = "composer", voiced: bool = True,
-                pacer: bool = False, mute: bool = False) -> tuple[int, dict]:
+                pacer: bool = False, mute: bool = False, issued=None) -> tuple[int, dict]:
     """The one sequence behind /v1/drill and /v1/say {src:clip} (they were
     duplicates): stop a running drill, arm DRILL, play the film camped, then
     the words — the body's `text` (override) → the take's timeline → else a
     drill-words thread reads the film and spawns when the line lands (the
     Composer shell proxies with a 6 s timeout; a first read is 3–15 s)."""
+    if (STALE_DROP and isinstance(issued, (int, float)) and float(issued) < LAST_LOAD_ISSUED[0] and key != getattr(ph, "key", None)):
+        # A SAY ISSUED BEFORE THE SEATED LOAD (crissa-75 2026-11-13, 38's check): it would seat the OLD film over the newer load - refused, as a
+        # stale load is; a Say on the clip already on the bench is never stale
+        return 409, {"ok": False, "stale": True, "key": key, "error": "stale: a load issued later is already seated", "transport": transport_state()}
     if DRILL.get("on"):
         drill_stop("restart")
     # ONE VOICE (the User 2026-09-17: "they both play"). play() below cuts a
@@ -3927,8 +5062,11 @@ def drill_begin(ph, key: str, row: dict, path: Path, *, who: str, loop: bool, ov
             _m.force_class = None
             _m.force = None
             action("drill", "released the held class — a pass needs a free mouth", by)
-    ph.play(key, force=True, audio=False)
-    ph.seq.camp = key
+    with seat_lock():                    # ONE SEAT AT A TIME (crissa-75 11-13): a Say / a pass seats its film as a load does
+        ph.play(key, force=True, audio=False)
+        ph.seq.camp = key
+        if isinstance(issued, (int, float)):
+            LAST_LOAD_ISSUED[0] = max(LAST_LOAD_ISSUED[0], float(issued))
     out: dict = {"ok": True, "key": key, "frames": DRILL["n"], "film": str(path), "graded": bool(graded)}
     if pacer:
         # THE CALIBRATION SIGNAL, not a line. No voice, no words, no aligner —
@@ -4579,11 +5717,14 @@ DIAL_ENV = {"buffer": "HOUSE_SPEAK_BUFFER", "paint_all": "HOUSE_MOUTH_PAINT_ALL"
             "hole": "HOUSE_MOUTH_HOLE", "anchor": "HOUSE_MOUTH_ANCHOR", "scale": "HOUSE_MOUTH_SCALE",
             "nose_u": "HOUSE_MOUTH_NOSE_U", "nose_v": "HOUSE_MOUTH_NOSE_V", "nose_ema": "HOUSE_MOUTH_NOSE_EMA",
             "turn_u": "HOUSE_MOUTH_TURN_U", "turn_v": "HOUSE_MOUTH_TURN_V",
-            "neck_cut": "HOUSE_MOUTH_NECK_CUT", "idle_rest": "HOUSE_MOUTH_IDLE_REST", "alpha": "HOUSE_MOUTH_ALPHA"}
+            "neck_cut": "HOUSE_MOUTH_NECK_CUT", "idle_rest": "HOUSE_MOUTH_IDLE_REST", "alpha": "HOUSE_MOUTH_ALPHA",
+            "class_scale": "HOUSE_MOUTH_CLASS_SCALE_SET",   # JSON {class: k}; read only while HOUSE_MOUTH_CLASS_SCALE=1
+            "size": "HOUSE_MOUTH_SIZE", "size_level": "HOUSE_MOUTH_SIZE_LEVEL"}
 DIAL_CHOICES = {"warp": ("auto", "affine", "triad", "cheeks", "cheeks-tri", "dental", "plane", "diamond"),
                 "fit": ("none", "width", "take", "take-uni"),
                 "pin": ("nose", "lip", "nose+lip", "nose-pixel", "nose+chin-pixel"),   # nose+chin-pixel = a real choice (the User 2026-10-27)
-                "hole": ("ellipse", "arch"), "anchor": ("haar", "head"), "alpha": ("square", "jaw", "auto")}
+                "hole": ("ellipse", "arch"), "anchor": ("haar", "head"), "alpha": ("square", "jaw", "auto"),
+                "size": ("head", "segments")}
 
 
 _EDGE_LOCK = {"mtime": None, "edge": None}
@@ -4591,7 +5732,8 @@ _EDGE_LOCK = {"mtime": None, "edge": None}
 # THE FINISHED PATCH (lib/mouth_patch; the User 2026-10-13, and 2026-10-24: "every painted patch for each loop frame
 # and tile could be built ahead"): a head paint whose inputs this process (or the install's build, lib/mouth_patch_disk)
 # has painted before is copied back. HOUSE_MOUTH_PATCH_CACHE=1|0; HOUSE_MOUTH_PATCH_VERIFY=1 paints every hit as well
-# and counts byte mismatches. Only with no dissolve (xfade_ms 0): a dissolve mixes the picture before, which no key holds.
+# and counts byte mismatches. A dissolve is blended from TWO kept frames (_paste_head_kept, 2026-10-25: the outgoing tile and the incoming one, each painted on THIS frame), so the standard
+# xfade_ms 20.833 keeps its patches too; the build paints steady frames only.
 _MOUTH_PATCH_ON = mouth_patch.enabled()
 _MOUTH_PATCH_VERIFY = mouth_patch.verify_on()
 _PATCH_DIAL_NAMES: list = []
@@ -4601,7 +5743,334 @@ _PATCH_DIAL_NAMES: list = []
 # after that, left them out, the build child's (taken before) carried them as None, and every key the build wrote
 # missed on the glass (disk read 0 of 1175 on the 10-27 Kipling take; the prebake had never served a frame). Named here
 # so both processes key on the same names whatever is installed when the list is first taken (2026-10-27).
-_PATCH_NOT_DIALS = ("BOOT_T", "MOUTH_XFADE_MS", "MOUTH_FAST_TRACK", "XFADE_FOLLOW", "LILA_PAINTS", "MOUTH_HUSH")
+# build / collector switches change WHEN a picture is made, never which (measured 2026-11-08: GC_TUNE=1 on the glass read 0 of 375 patches the build had made, every
+# uppercase plain global being a dial; so flipping PREBAKE_ALL or GC_TUNE in an install would have orphaned its whole prebake)
+# KEYED BY CONTENT (crissa-75 2026-11-13 night): the timing dials say WHEN a class shows, never what a frame of it looks like (read only by
+# the schedule: effective_sheet_lead_ms, speak_timing_env, lead_base_ms ...), so a timing step never re-keys a baked mouth. Kill
+# HOUSE_MOUTH_PATCH_CONTENT_KEY=0 (files by name + mtime + size, every dial in the key, as before).
+PATCH_CONTENT_KEY = os.environ.get("HOUSE_MOUTH_PATCH_CONTENT_KEY", "1").strip().lower() not in ("0", "false", "off", "no")
+_PATCH_TIMING_DIALS = ("MOUTH_SHEET_LEAD_MS", "MOUTH_TIMING_LEAD_MS", "MOUTH_MIN_HOLD", "MOUTH_CONS_HOLD", "MOUTH_SENT_PAD", "MOUTH_WORD_PAD",
+                       "MOUTH_PAUSE_WORDS", "MOUTH_BLIP_WORDS", "MOUTH_TAIL_WORDS", "MOUTH_BUFFER", "MOUTH_TEMPO", "SYNC_ZERO_MS",
+                       "W2L_MS", "W2L_MISSES", "W2L_GENS", "W2L_HOLDS")      # and the live engine's running counters: metrics, never a pixel
+_LOCK_NOT_PAINT = ("locked", "by", "at", "history", "note", "sheet_lead_ms", "sheet_lead_semis", "semi_ms", "timing_lead_ms", "min_hold", "cons_hold",
+                   "sent_pad", "word_pad", "pause_words", "blip_words", "tail_words", "buffer", "tempo", "sync_zero_ms")
+_FILE_DIGESTS: dict = {}
+
+
+def _patch_address(name: str, value) -> bool:
+    """WHERE A BENCH LISTENS IS NOT WHAT IT PAINTS (crissa-75 2026-11-13 night, measured with crissa-77's keydump: two benches of one kit
+    on one library differed in the key's dials part ONLY by PORT and MOUTH_URL - 'http://127.0.0.1:8174/v1/mouth' vs ':8175' - so a bake made by
+    one bench or its build child under another port was never served): the bench's port and every URL setting leave the key."""
+    return name in ("PORT", "WALL_PORT") or (isinstance(value, str) and value.startswith(("http://", "https://", "ws://", "unix:")))
+
+
+def render3d_key_part():
+    """The render set a paint may read, for the bake key: None unless HOUSE_MOUTH_MESH_RENDER3D is on and the library has a render3d-index.json
+    (then default keys are byte for byte today's). The set enters by its index's REAL path (the set's folder) and its content."""
+    if not MESH_RENDER3D:
+        return None
+    p = POSE_DIR / "render3d-index.json"
+    if not p.exists():
+        return None
+    part = ("render3d", os.path.realpath(str(p)), _file_digest(p), bool(_RENDER3D_ALWAYS))
+    if _MESH_R3D_PROFILE:            # the render's own profile (2026-11-18): only when on, so every other key stays as it was
+        import mesh_arm as _MAk
+        part = part + (("profile", float(_MESH_R3D_PROFILE_REACH), _MAk.PROFILE_TOP, _src_digest(_MAk._profile_step),
+                        _MESH_R3D_PROFILE_YAW),)
+    if _FILM_LIGHT or _render3d_lightfree(p):     # the film's own light made ahead (2026-11-19): only when on or the set is light-free
+        import film_light as _FLk
+        part = part + (("film-light", bool(_FILM_LIGHT), _FLk.VERSION, _src_digest(_FLk.gain)),)
+    if globals().get("_MESH_R3D_JAW"):         # the jaw fit + chin keep on a 3-D head (2026-11-21): only when on
+        import jaw_fill as _JFk
+        part = part + (("r3d-jaw", _src_digest(_JFk.drop_frac), _src_digest(_JFk.closed_ruler), _src_digest(_JFk.nose_chin), float(CHIN_KEEP_DROP[0]), float(CHIN_KEEP_DROP[1])),)
+    if globals().get("_MESH_LOWER_HALF"):      # the lower half of the head (2026-11-21): only when on, so every other key stays as it was
+                                               # (read by name: the record tests exec this function with their own globals)
+        import mesh_arm as _MAl
+        part = part + (("lower-half", _src_digest(_MAl.render)),)
+    if _MESH_R3D_TONE:               # the render's tone read ahead (2026-11-18): only when on
+        import mesh_arm as _MAt
+        _tp = POSE_DIR / "render3d-tone.json"
+        part = part + (("tone", _file_digest(_tp) if _tp.exists() else None, _src_digest(_MAt.tone_field),
+                        _MESH_R3D_TONE_YAW),)
+    return part
+
+
+_LIGHTFREE: dict = {}
+
+
+def _render3d_lightfree(p) -> bool:
+    """a render set made light-free by scripts/render3d-delight-set.py (its index carries "film_light"); read once per index mtime (a key is
+    built for every patch)"""
+    try:
+        k = (os.path.realpath(str(p)), Path(p).stat().st_mtime_ns)
+    except OSError:
+        return False
+    if k not in _LIGHTFREE:
+        try:
+            _LIGHTFREE[k] = bool(json.loads(Path(p).read_text(encoding="utf-8")).get("film_light"))
+        except (OSError, ValueError):
+            _LIGHTFREE[k] = False
+    return _LIGHTFREE[k]
+
+
+_SRC_DIGEST: dict = {}
+
+
+def _src_digest(fn) -> bytes:
+    """A function's source digest, read ONCE per process (crissa-b6 2026-11-19, the User: "do full analysis of past solutions caching params
+    for calculations"): render3d_key_part ran inspect.getsource on _profile_step and tone_field for EVERY patch key (measured 1.76 + 0.28 ms a key on
+    a quiet core, two keys under a dissolve), so a 3D-head store HIT cost 7-8 ms where a tile hit costs 1.4-1.8. The value is the same bytes as
+    before, so no bake is re-keyed. Kill HOUSE_MOUTH_SRC_DIGEST_ONCE=0 (read it every key, as before)."""
+    k = id(fn)
+    got = _SRC_DIGEST.get(k)
+    if got is None or os.environ.get("HOUSE_MOUTH_SRC_DIGEST_ONCE", "1").strip().lower() in ("0", "false", "off", "no"):
+        got = mouth_patch.digest(__import__("inspect").getsource(fn))
+        _SRC_DIGEST[k] = got
+    return got
+
+
+def mask_live_key_part(stem: str | None = None):
+    """THE LIVE MASK ARM, for the bake key: None unless HOUSE_MOUTH_MASK_LIVE is on (default keys byte for byte today's). The service enters by its
+    address, mode and what it says it serves (its skin and lip level; "down" when it does not answer: a declined frame is never served once it is
+    up), the draw size, the dots stub folder by content, the client's, the arm's and the light's code."""
+    if not globals().get("_MASK_LIVE"):            # read by name: the record tests exec key parts with their own globals
+        return None
+    try:
+        import mask_live as _MLk  # a pack carries no 3-D arm (config/crissa-packages.json reaches_private, K1 2026-11-25)
+    except ImportError:
+        return None
+    import mesh_arm as _MAk
+    import film_light as _FLk
+    hl = _MLk.health(_MASK_LIVE_URL)
+    served = ("down",) if hl is None else (_MLk.geometry_id(hl), repr(hl.get("skin_lt0_median_bgr")), repr(sorted((hl.get("borrow_map") or {}).items())),
+                                           repr((hl.get("flat_sig_mw"), hl.get("flat_lip_mw"))))
+    stub = ()
+    if _MASK_LIVE_DOTS_STUB and Path(_MASK_LIVE_DOTS_STUB).is_dir():
+        stub = tuple((f.name, _file_digest(f)) for f in sorted(Path(_MASK_LIVE_DOTS_STUB).glob("*.json")))
+    solve = None
+    if _MASK_LIVE_SOLVE and _MASK_LIVE_TABLE:     # the line solved ahead: the table by content (a digest, never its data), the take's sheet, the cap
+        _sp = POSE_DIR / "visemes" / ("%s.sched.json" % stem) if stem else None
+        solve = (_file_digest(Path(_MASK_LIVE_TABLE)), (_file_digest(_sp) if _sp is not None and _sp.exists() else None), float(_MASK_LIVE_CAP))
+    lean = None
+    if _MASK_LIVE_LEAN:                            # the lean paste (2026-11-21): only when on, so the arm's other keys stay as they were
+        try:
+            import mask_paste as _MPk  # a pack carries no 3-D arm (config/crissa-packages.json reaches_private, K1 2026-11-25)
+            import mask_rest as _MRk
+        except ImportError:
+            return None
+        _rf = POSE_DIR / "mask-rest-fit.json"
+        _ff = _MRk.film_path(POSE_DIR, stem) if stem else None      # the film's own rest fit (beside its light): a new measure re-keys that film
+        lean = ("lean", _src_digest(_MPk), _file_digest(_rf) if _rf.exists() else None, bool(_MASK_LIVE_LOWERFACE)) + (
+            ((_file_digest(_ff),) if _ff is not None and _ff.exists() else ())) + (("lip-shift",) if globals().get("_MASK_LIVE_LIP_SHIFT") else ())
+    if globals().get("_MASK_LIVE_TURN"):        # the turn rules on the live arm (2026-11-23): only when on
+        _mtp = POSE_DIR / "mouth-turn.json"
+        lean = (lean or ()) + (("turn", _file_digest(_mtp) if _mtp.exists() else None, bool(globals().get("_MESH_R3D_PROFILE")),
+                                float(globals().get("_MESH_R3D_PROFILE_REACH") or 0.0), tuple(globals().get("_MESH_R3D_PROFILE_YAW") or ())),)
+    if globals().get("_MASK_LIVE_TILE_FALLBACK"):  # his tile where the arm has nothing (2026-11-23): only when on
+        lean = (lean or ()) + (("tile-fallback",),)
+    if globals().get("_MASK_LIVE_AS_TILE"):     # the head landed as his tile (2026-11-24): only when on; the takes' stored light by content
+        _lf = tuple((f.name, _file_digest(f)) for f in sorted(POSE_DIR.glob("clip-*.light.npz")))
+        lean = (lean or ()) + (("as-tile", _src_digest(_MLk.as_tile), _lf),)
+    if globals().get("_MASK_LIVE_MOUTH_ONLY"):  # the mouth-only paste on the live arm (2026-11-23): only when on
+        lean = (lean or ()) + (("mouth-only", _src_digest(_MLk), float(globals().get("_MASK_LIVE_MOUTH_ONLY_GROW") or 0.15),
+                                float(globals().get("_MASK_LIVE_MOUTH_ONLY_FEATHER") or 12.0)),)
+    if globals().get("_MASK_LIVE_JAW"):         # the chin pin on the live arm (2026-11-23): only when on, so the arm's other keys stay as they were
+        import jaw_fill as _JFk
+        lean = (lean or ()) + (("jaw", _src_digest(_JFk), bool(globals().get("MESH_CHIN_KEEP")), tuple(globals().get("CHIN_KEEP_DROP") or ()),
+                                int(globals().get("CHIN_HOLD") or 0), bool(globals().get("UP_CHIN_CUT"))),)
+    _tlp = POSE_DIR / "mask-turn-limit.json"
+    if _tlp.exists():                              # the measured paintable turn: a new measure re-keys (a frame past it is her film)
+        lean = (lean or ()) + (("turn-limit", _file_digest(_tlp)),)
+    return ("mask-live", _MASK_LIVE_URL, _MASK_LIVE_MODE, int(_MASK_LIVE_PX), served, stub, _src_digest(_MLk), _src_digest(_MAk.render),
+            _FLk.VERSION, _src_digest(_FLk.gain), solve) + ((lean,) if lean else ()) + (globals()["_mask_live_view_key"]() if "_mask_live_view_key" in globals() else ())
+
+
+
+_ML_LINE: dict = {"id": None, "cls": [], "done": None, "busy": False}
+_ML_LINE_LOCK = threading.Lock()
+
+
+def _ml_line_classes(rows):
+    return _row_classes(rows)
+
+
+def mask_live_line_mix(rows, t, cls, sync: bool = False):
+    """THE PLAYED LINE SOLVED AHEAD for the live arm (2026-11-21): the mix the line's sheet asks at time t for the painted class `cls`, or None (the
+    solver off, no table, the service down, the row not solved yet, or the sheet's class near that row is not the painted shape). ONE function for
+    the glass and for the build's job rows. The sheet arrives in pieces while she speaks: the GLASS never solves in its paint (a solve is ~0.3 s
+    for a 5 s line): each new arrival starts one solve in a thread, and the paint uses the newest finished solve for the rows it covers (the
+    painted shape alone past them). `sync` (the build's job rows, at the line's end) solves the whole line at once."""
+    if not (globals().get("_MASK_LIVE") and _MASK_LIVE_SOLVE and _MASK_LIVE_TABLE) or not rows:
+        return None
+    try:
+        import mask_live as _MLx  # a pack carries no 3-D arm (config/crissa-packages.json reaches_private, K1 2026-11-25)
+    except ImportError:
+        return None
+    hl = _MLx.health(_MASK_LIVE_URL)
+    if hl is None:
+        return None
+    rows = list(rows)
+    ident = (len(rows), float(rows[0][0]), float(rows[-1][0]))
+    if sync:
+        if _ML_LINE.get("sync_id") != ident:          # the build's rows ask once per row: the classes, the mixes and the table's cells once per line
+            cls0 = _ml_line_classes(rows)
+            mx0 = _MLx.line_mixes(rows, cls0, _MASK_LIVE_TABLE, hl, _MASK_LIVE_CAP)
+            tab0 = _MLx.load_table(_MASK_LIVE_TABLE) or {}
+            _ML_LINE.update(sync_id=ident, sync_cls=cls0, sync_mixes=mx0, sync_ts=[float(r[0]) for r in rows],
+                            sync_tc=[_MLx.table_cell(c_, tab0, hl) for c_ in cls0])
+        cls_ = _ML_LINE["sync_cls"]
+        mixes = _ML_LINE["sync_mixes"]
+        done = (ident, cls_, mixes)
+        with _ML_LINE_LOCK:                   # the bake's solve is the glass's too (one mix per row for both), when it covers more of the line
+            cur = _ML_LINE.get("done")
+            if cur is None or float(cur[0][1]) != float(ident[1]) or int(cur[0][0]) <= int(ident[0]):
+                _ML_LINE["done"] = done
+    else:
+        if PAINT_AHEAD and _AHEAD.get("helper"):
+            # the paint ahead's writer solves each arrival (in the helper) and freezes its rows: the glass draws those, so it starts no solve of
+            # its own (a second solve per arrival queued the writer behind it); a row not yet frozen draws its painted shape alone
+            fz = _AHEAD.get("frozen") or {}
+            fm = fz.get(round(float(rows[_MLx.row_at(rows, t)][0]), 4))
+            return dict(fm) if fm else None
+        with _ML_LINE_LOCK:
+            start = _ML_LINE["id"] != ident and not _ML_LINE["busy"]
+            if start:
+                _ML_LINE.update(id=ident, busy=True)
+            done = _ML_LINE["done"]
+        if start:
+            def _solve(rows_=rows, ident_=ident):
+                try:
+                    cls_ = _ml_line_classes(rows_)
+                    mx = _MLx.line_mixes(rows_, cls_, _MASK_LIVE_TABLE, hl, _MASK_LIVE_CAP)
+                    with _ML_LINE_LOCK:
+                        _ML_LINE["done"] = (ident_, cls_, mx)
+                finally:
+                    with _ML_LINE_LOCK:
+                        _ML_LINE["busy"] = False
+            threading.Thread(target=_solve, daemon=True, name="mask-live-line-solve").start()
+        if done is None or float(done[0][1]) != float(rows[0][0]):
+            return None                   # nothing solved for this line yet: the painted shape alone
+    _id, cls_, mixes = done
+    if not mixes:
+        return None
+    tab = _MLx.load_table(_MASK_LIVE_TABLE) or {}
+    if sync:
+        import bisect as _bs
+        k = max(0, _bs.bisect_right(_ML_LINE["sync_ts"], float(t)) - 1)
+        tcs = _ML_LINE["sync_tc"]
+    else:
+        k = _MLx.row_at(rows, t)
+        tcs = None
+    want = _MLx.table_cell(_MLx.served_cell(str(cls), hl) or cls, tab, hl)
+    if want is None:
+        return None
+    # the nearest row (within 3 rows of t, the painter's own clock and lead can sit a row or two off the sheet's) whose class is the painted shape;
+    # the build's rows match at d = 0, so a played line's bake and its play draw one mix (once the glass has the whole line solved)
+    fz = _AHEAD.get("frozen") if (PAINT_AHEAD and not sync) else None
+    for d in (0, -1, 1, -2, 2, -3, 3):
+        j = k + d
+        if 0 <= j < len(mixes) and mixes[j] and (tcs[j] if tcs is not None else _MLx.table_cell(cls_[j], tab, hl)) == want:
+            if fz:
+                fm = fz.get(round(float(rows[j][0]), 4))
+                if fm:
+                    return dict(fm)            # PAINT_AHEAD: the mix its job was written with (the bake's key)
+            return dict(mixes[j])
+    return None
+
+
+def puppet_key_part():
+    """THE PUPPET ARM's kit, for the bake key: None unless HOUSE_MOUTH_PUPPET is on and the library has puppet-kit/kit.json (default keys byte for
+    byte today's). The kit enters by its real folder, every file in it by content, the arm's code and its turn limit."""
+    if not _MESH_PUPPET:
+        return None
+    d = POSE_DIR / "puppet-kit"
+    if not (d / "kit.json").exists():
+        return None
+    try:
+        import mouth_puppet as _MPk  # a pack carries no puppet arm (reaches_private, K1 2026-11-25)
+    except ImportError:
+        return None
+    files = tuple((f.name, _file_digest(f)) for f in sorted(d.iterdir()) if f.is_file())
+    return ("puppet", os.path.realpath(str(d)), files, _src_digest(_MPk), float(_PUPPET_MAX_YAW))
+
+
+def _file_digest(f) -> str:
+    """A file's content digest (sha1, 16 hex), recomputed only when its stat moves; a film over 8 MB by its first and last 4 MB and its size."""
+    try:
+        st = f.stat()
+    except OSError:
+        return "-"
+    sig = (int(st.st_mtime_ns), int(st.st_size))
+    got = _FILE_DIGESTS.get(str(f))
+    if got is not None and got[0] == sig:
+        return got[1]
+    import hashlib
+    h = hashlib.sha1()
+    try:
+        with open(f, "rb") as fh:
+            if st.st_size > 8 << 20:
+                h.update(fh.read(4 << 20)); fh.seek(-(4 << 20), 2); h.update(fh.read(4 << 20)); h.update(str(st.st_size).encode())
+            else:
+                h.update(fh.read())
+    except OSError:
+        return "-"
+    d = h.hexdigest()[:16]
+    _FILE_DIGESTS[str(f)] = (sig, d)
+    return d
+
+
+def _lock_paint_digest(f) -> str:
+    """The library lock by the dial VALUES a paint reads: its time, its author, its history and the timing dials left out."""
+    try:
+        st = f.stat()
+    except OSError:
+        return "-"
+    sig = (int(st.st_mtime_ns), int(st.st_size))
+    got = _FILE_DIGESTS.get("lock:" + str(f))
+    if got is not None and got[0] == sig:
+        return got[1]
+    try:
+        d = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        d = {}
+    keep = {k: v for k, v in (d.items() if isinstance(d, dict) else []) if k not in _LOCK_NOT_PAINT}
+    import hashlib
+    dig = hashlib.sha1(json.dumps(keep, sort_keys=True, default=str).encode()).hexdigest()[:16]
+    _FILE_DIGESTS["lock:" + str(f)] = (sig, dig)
+    return dig
+
+
+_PATCH_NOT_DIALS = ("BOOT_T", "MOUTH_XFADE_MS", "MOUTH_FAST_TRACK", "XFADE_FOLLOW", "LILA_PAINTS", "MOUTH_HUSH",
+                    "PREBAKE_ALL", "PREBAKE_INHERIT", "PREBAKE_LINES", "PAINT_AHEAD",
+                    # crissa-ed 2026-11-21: the paint ahead's tunables decide WHEN and WHICH rows are baked, never which pixels (a row's mix is its
+                    # own key part); in the key they re-keyed every store whatever the switch said
+                    "AHEAD_POLL_S", "AHEAD_SLICE", "AHEAD_LOG_EVERY", "AHEAD_GC_IDLE", "AHEAD_NEAR_S", "AHEAD_WARMUP", "AHEAD_DROP_S", "AHEAD_BOUNDARY",
+                    "AHEAD_ONE_THREAD", "AHEAD_DEFER_MAX", "AHEAD_PRIME", "NARROW_LIVE", "STAGE5", "STAGE5_FRAC", "PAINTED_ON", "GC_TUNE", "GC_THRESHOLD0", "PATCH_PREFETCH_FRAMES",
+                    # crissa-75 2026-11-13: WHETHER a bench may play a casual clip, and WHEN the build re-bakes after a dial step - never which pixels
+                    "BENCH_PLAYS_CASUAL", "REBAKE_ON_DIAL", "REBAKE_HELD_FIRST_S",
+                    # crissa-77 2026-11-14: WHEN and BY WHOM the build bakes - his line first, the sweep yield, its workers, its done list - never which pixels
+                    "LINE_FIRST", "SWEEP_YIELD_S", "SWEEP_OFF", "LAST_AIR_FLAG", "SWEEP_OFF_FLAG", "PREBAKE_WORKERS", "PREBAKE_WORKER_QUOTA",
+                    "PREBAKE_WORKER_MIN_GB", "PREBAKE_REOPEN", "PREBAKE_REOPEN_S", "PREBAKE_RESPAWN", "PREBAKE_VARIANTS",
+                    "PAINT_NEVER_WAITS", "PAINT_DEFER_RUN", "WARM_FRAMES", "WARM_YIELD",
+                    # crissa-27 2026-11-19: the ROLE a played line's job is baked in is the front's own - which jobs paint, never which pixels
+                    "LINE_ROLE")
+_SKIP_LOG = os.environ.get("HOUSE_MOUTH_SKIPLOG", "").strip()
+if _SKIP_LOG:                 # a python GC pause over 3 ms goes in the same file (is a 17-25 ms pass the collector?)
+    import gc as _gc
+    _gc_t0 = [0.0]
+
+    def _gc_cb(phase, info):
+        if phase == "start":
+            _gc_t0[0] = time.perf_counter()
+        else:
+            ms = (time.perf_counter() - _gc_t0[0]) * 1000.0
+            if ms >= 3.0:
+                try:
+                    with open(_SKIP_LOG, "a", encoding="utf-8") as _gf:
+                        _gf.write(json.dumps({"t": round(time.time(), 4), "gc": info.get("generation"), "ms": round(ms, 1)}) + "\n")
+                except OSError:
+                    pass
+    _gc.callbacks.append(_gc_cb)
 _PATCH_TRACE = os.environ.get("HOUSE_MOUTH_PATCH_TRACE", "").strip()   # a file: one line per store take (diagnostic)   # the dissolve is blended from kept frames
 # what a paint leaves on the playhead for the rest of the frame and /v1/state; a hit puts them back
 _PATCH_SIDE = ("skip", "_pin_dbg", "_place_dbg", "_lip_dbg", "_lip_turned", "_tri_mode")
@@ -4632,7 +6101,7 @@ def _patch_dial_names() -> list:
             return isinstance(v, tuple) and all(isinstance(x, (bool, int, float, str)) or x is None for x in v)
 
         _PATCH_DIAL_NAMES.extend(sorted(k for k, v in g.items() if k.isupper() and not k.startswith("_") and plain(v)
-                                        and k not in _PATCH_NOT_DIALS))
+                                        and k not in _PATCH_NOT_DIALS and not (PATCH_CONTENT_KEY and (k in _PATCH_TIMING_DIALS or _patch_address(k, v)))))
     return _PATCH_DIAL_NAMES
 
 
@@ -4663,9 +6132,9 @@ def library_dials(path=None) -> dict:
 def apply_dials(d: dict, env: dict | None = None, honour_env: bool = True) -> dict:
     """Set the mouth globals from a dial dict. With honour_env, a key whose
     env var is set is left alone (boot); the tune handler passes False."""
-    global MOUTH_WARP, MOUTH_FIT, MOUTH_PIN, MOUTH_HOLE, MOUTH_ANCHOR, MOUTH_SCALE, MOUTH_ALPHA, MOUTH_TURN_TRI
+    global MOUTH_WARP, MOUTH_FIT, MOUTH_PIN, MOUTH_HOLE, MOUTH_ANCHOR, MOUTH_SCALE, MOUTH_ALPHA, MOUTH_TURN_TRI, MOUTH_CLASS_SCALE
     global MOUTH_NOSE_U, MOUTH_NOSE_V, MOUTH_NOSE_EMA, MOUTH_NECK_CUT, MOUTH_IDLE_REST, MOUTH_FIT_UNDER_PIXEL, MOUTH_PIN_HOLD
-    global MOUTH_CHIN_PIN
+    global MOUTH_CHIN_PIN, MOUTH_SIZE, MOUTH_SIZE_LEVEL
     global MOUTH_TURN_U, MOUTH_TURN_V
     global MOUTH_XFADE_MS, MOUTH_EDGE_S, MOUTH_SAG_K, MOUTH_SHEET_LEAD_MS, MOUTH_TIMING_LEAD_MS, MOUTH_MIN_HOLD, MOUTH_CONS_HOLD, MOUTH_TEMPO, MOUTH_BUFFER, MOUTH_PAINT_ALL, SYNC_ZERO_MS, MOUTH_SENT_PAD, MOUTH_WORD_PAD, MOUTH_PAUSE_WORDS, MOUTH_BLIP_WORDS, MOUTH_TAIL_WORDS
     env = os.environ if env is None else env
@@ -4680,7 +6149,12 @@ def apply_dials(d: dict, env: dict | None = None, honour_env: bool = True) -> di
             if v not in DIAL_CHOICES[k]:
                 continue
         try:
-            if k == "scale": MOUTH_SCALE = max(0.5, min(2.0, float(v)))
+            if k == "class_scale":
+                if CLASS_SCALE_ON:
+                    MOUTH_CLASS_SCALE = parse_class_scale(v)
+                else:
+                    continue                          # off: never read, never reported (byte-for-byte)
+            elif k == "scale": MOUTH_SCALE = max(0.5, min(2.0, float(v)))
             elif k == "nose_u": MOUTH_NOSE_U = max(-40.0, min(40.0, float(v)))
             elif k == "nose_v": MOUTH_NOSE_V = max(-40.0, min(40.0, float(v)))
             elif k == "turn_u": MOUTH_TURN_U = max(-40.0, min(40.0, float(v)))
@@ -4700,6 +6174,8 @@ def apply_dials(d: dict, env: dict | None = None, honour_env: bool = True) -> di
                 MOUTH_TURN_TRI = v == "cheeks-tri"
                 MOUTH_WARP = "cheeks" if MOUTH_TURN_TRI else v
             elif k == "fit": MOUTH_FIT = v
+            elif k == "size": MOUTH_SIZE = v
+            elif k == "size_level": MOUTH_SIZE_LEVEL = max(-0.5, min(1.0, float(v)))
             elif k == "hole": MOUTH_HOLE = v
             elif k == "alpha": MOUTH_ALPHA = v
             elif k == "anchor": MOUTH_ANCHOR = v
@@ -4764,13 +6240,27 @@ def tune_reading(body: dict) -> None:
         pass
 
 
+def maps_after(maps, C):
+    """A dest-sized remap pair moved by the 2x3 C (dest pixel x reads the old map at C^-1 x); nearest-neighbour like
+    shift_maps / stretch_maps_axis, so the -1 sentinel never blends."""
+    if maps is None or C is None:
+        return maps
+    mx, my = maps[0], maps[1]
+    H, W = mx.shape[:2]
+    inv = cv2.invertAffineTransform(np.asarray(C, dtype=np.float64))
+    fl = cv2.INTER_NEAREST | cv2.WARP_INVERSE_MAP
+    mx2 = cv2.warpAffine(mx, inv.astype(np.float32), (W, H), flags=fl, borderMode=cv2.BORDER_CONSTANT, borderValue=-1)
+    my2 = cv2.warpAffine(my, inv.astype(np.float32), (W, H), flags=fl, borderMode=cv2.BORDER_CONSTANT, borderValue=-1)
+    return (mx2, my2) + tuple(maps[2:])
+
+
 def warp_dial() -> str:
     """The warp as the dial names it: cheeks + triangle is one choice."""
     return "cheeks-tri" if MOUTH_TURN_TRI else MOUTH_WARP
 
 
 def live_dials() -> dict:
-    return {"warp": warp_dial(), "fit": MOUTH_FIT, "pin": pin_dial(), "hole": MOUTH_HOLE, "alpha": MOUTH_ALPHA, "anchor": MOUTH_ANCHOR,
+    d = {"warp": warp_dial(), "fit": MOUTH_FIT, "pin": pin_dial(), "hole": MOUTH_HOLE, "alpha": MOUTH_ALPHA, "anchor": MOUTH_ANCHOR,
             "scale": MOUTH_SCALE, "nose_u": MOUTH_NOSE_U, "nose_v": MOUTH_NOSE_V, "nose_ema": MOUTH_NOSE_EMA,
             "turn_u": MOUTH_TURN_U, "turn_v": MOUTH_TURN_V,
             "neck_cut": MOUTH_NECK_CUT, "idle_rest": MOUTH_IDLE_REST, "fit_under_pixel": MOUTH_FIT_UNDER_PIXEL, "pin_hold": MOUTH_PIN_HOLD, "chin_pin": MOUTH_CHIN_PIN,
@@ -4779,7 +6269,10 @@ def live_dials() -> dict:
             "min_hold": MOUTH_MIN_HOLD, "cons_hold": MOUTH_CONS_HOLD,
             "sent_pad": MOUTH_SENT_PAD, "word_pad": MOUTH_WORD_PAD,
             "pause_words": MOUTH_PAUSE_WORDS, "blip_words": MOUTH_BLIP_WORDS, "tail_words": MOUTH_TAIL_WORDS,
-            "buffer": MOUTH_BUFFER, "paint_all": MOUTH_PAINT_ALL}
+            "buffer": MOUTH_BUFFER, "paint_all": MOUTH_PAINT_ALL, "size": MOUTH_SIZE, "size_level": MOUTH_SIZE_LEVEL}
+    if CLASS_SCALE_ON:
+        d["class_scale"] = dict(MOUTH_CLASS_SCALE)      # SIZE BY CLASS: reported and locked only while armed
+    return d
 
 
 HISTORY_FILE = POSE_DIR / "mouth-dials.history.jsonl"
@@ -4881,6 +6374,9 @@ def save_presets(rows: list) -> None:
 # fact about the library, and the conductor is the thing that plays it.
 # inventory.json is not touched: a combo is not a clip.
 COMBOS_FILE = POSE_DIR / "combos.json"
+# COMBOS ARE DARK (composer-page-20261103, plan 3.1 row 2): the page lost its Combo box; the routes answer 404 unless this is 1.
+# combos.json files stay on disk; nothing is deleted. Kill = leave it unset.
+COMPOSER_COMBOS = os.environ.get("HOUSE_COMPOSER_COMBOS", "0").strip().lower() in ("1", "true", "yes", "on")
 _combos_lock = threading.Lock()
 
 
@@ -4949,6 +6445,38 @@ def load_clip_dials() -> dict:
         return {str(k): v for k, v in (c or {}).items() if isinstance(v, dict) and v.get("dials")}
     except (OSError, ValueError):
         return {}
+
+
+def dial_set_state() -> dict:
+    """WHICH SET THE DIALS ARE (crissa-75 2026-11-13, truth audit T8b: the Tune head never named the set; "set 11-12 14:57" was the library
+    file's time even while a clip set outranked it, and a live step showed nothing). The set this clip wears - the library lock, or a clip set
+    (the hub loop's when the clip has none) laid over it - with its time, and the dials whose LIVE value differs from it (unsaved).
+    Kill HOUSE_COMPOSER_DIAL_SET=0 (no block; the page shows no line)."""
+    lib = library_dials()
+    on = CLIP_DIALS.get("on")
+    row = (load_clip_dials().get(str(on)) or {}) if on else {}
+    ref = {k: v for k, v in lib.items() if k in DIAL_ENV or k in ("velLo", "velHi")}
+    ref.update({k: v for k, v in (row.get("dials") or {}).items() if k in DIAL_ENV or k in ("velLo", "velHi")})
+    live = preset_dials()
+
+    def _same(a, b):
+        try:
+            return abs(float(a) - float(b)) < 1e-6
+        except (TypeError, ValueError):
+            return a == b
+    differ = sorted(k for k in ref if k in live and not _same(live[k], ref[k]))
+    # a dial the bench's ENVIRONMENT sets is not "unsaved": it wins at every boot over any set (the drive bench's HOUSE_MOUTH_XFADE_MS=20.833 over
+    # a library 0) - named apart, so a save that cannot move it is never offered as the fix
+    env_pinned = [k for k in differ if DIAL_ENV.get(k) and os.environ.get(DIAL_ENV[k], "") != ""]
+    unsaved = [k for k in differ if k not in env_pinned]
+    return {"wearing": ("clip set %s" % on) if on else "library set", "clip_set": on,
+            "env_pinned": {k: [live.get(k), ref.get(k), DIAL_ENV[k]] for k in env_pinned},
+            "clip_keys": sorted((row.get("dials") or {}).keys()) if on else [],
+            "clip_at": row.get("at") if on else None, "library_at": lib.get("locked"),
+            "unsaved": unsaved, "unsaved_vals": {k: [live.get(k), ref.get(k)] for k in unsaved[:12]}}
+
+
+COMPOSER_DIAL_SET = os.environ.get("HOUSE_COMPOSER_DIAL_SET", "1") != "0"
 
 
 def save_clip_dials(clips: dict) -> None:
@@ -5364,6 +6892,14 @@ def _pip_live():
     global _PIP_LIVE
     if PIP_W2L in ("", "off"):
         return None
+    if PIP_W2L == "flashhead":
+        # refused in plain words, once (2026-11-24): FlashHead's pictures are drawn for the wall's line only; this
+        # window keeps her film. HOUSE_W2L=flashhead is the switch for the drawn head.
+        if _PIP_LIVE is None:
+            print("[pip] HOUSE_PIP_W2L=flashhead is not supported: the drawn head paints the wall only "
+                  "(HOUSE_W2L=flashhead); this window shows her film", flush=True)
+            _PIP_LIVE = False
+        return None
     with _PIP_LOCK:
         if _PIP_LIVE is None:
             try:
@@ -5379,6 +6915,302 @@ def _pip_live():
     return _PIP_LIVE or None
 
 
+def _flashhead_feed(rows: list, sr: int) -> None:
+    """HER SOUND TO THE DRAWN HEAD THE MOMENT IT ARRIVES (2026-11-24, the third painter-pair proof): the slot was fed only from
+    the paint loop, which starts at her first painted frame, so the drawing service had her sound only as it was heard, however
+    far ahead house-speak had posted it. Called from the mouth poller with every non-empty read of the sheet's sound rows;
+    the slot's feed() only queues new rows for its own helper thread (never blocks, never raises). The paint path still feeds
+    too (the same rows are taken once). FlashHead only; Wav2Lip's path is unchanged."""
+    try:
+        live = _w2l_live() if _w2l_device() == "flashhead" else None
+        if live is not None and getattr(live, "is_flashhead", False):
+            live.feed(rows, sr)
+    except Exception:  # noqa: BLE001 - the poller must never stop over the drawn head
+        pass
+
+
+def _flashhead_cut(cut_at) -> None:
+    """HER LINE CUT ON THE AIR (G2, 2026-11-25: 0.2 s of drawn frames after "Crissa, stop", and the service drew the next
+    clause nobody heard): the slot stops the drawn head at the cut and the service drops the line. FlashHead only; never
+    raises (the poller must never stop over the drawn head)."""
+    try:
+        live = _w2l_live() if _w2l_device() == "flashhead" else None
+        if live is not None and getattr(live, "is_flashhead", False) and hasattr(live, "cut"):
+            live.cut(float(cut_at))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _flashhead_field() -> dict:
+    """The read-only `flashhead` block of the /v1/mouth-tune answer (2026-11-24): house-speak reads it once a line to
+    decide whether to hold her sound back for the drawn head. Only when the switch names FlashHead (off = the answer
+    is exactly as before); never waits: `answering` is the slot's last word from its service, not a fresh call."""
+    if W2L_MODE != "flashhead":
+        return {}
+    live = _w2l_live() if _w2l_device() == "flashhead" else None
+    ready = getattr(live, "lead_ready", None)
+    try:
+        answering = bool(ready()) if callable(ready) else False
+    except Exception:  # noqa: BLE001
+        answering = False
+    return {"flashhead": {"on": live is not None, "answering": answering,
+                          **({"service": live.url} if getattr(live, "url", None) else {}),   # house-speak's prepared lines
+                          **_flashhead_loop_clock()}}
+
+
+def _prefill_no_slot() -> bool:
+    """HOUSE_FLASHHEAD_PREFILL_NO_SLOT=1 and this process is the tile prebake child (--mouth-patch-prefill), not the player."""
+    return (os.environ.get("HOUSE_FLASHHEAD_PREFILL_NO_SLOT", "0") == "1"
+            and len(sys.argv) >= 2 and sys.argv[1] == "--mouth-patch-prefill")
+
+
+_ANNOUNCE_ROUTE = "/v1/flashhead/announce"
+
+
+def _flashhead_announce(body) -> tuple:
+    """(e4 2026-11-28, contract row 6) POST /v1/flashhead/announce {"line": NAME, "t0": <the t0 house-speak posts in
+    /line/schedule>, "end": <t0 + her sound's length, once made>, "state": "scheduled" | "cancelled"}: the drawn head's slot opens the line from its announcement (rows 7-9,
+    lib/flashhead_live.Live.announce). 404 unless HOUSE_FLASHHEAD_ANNOUNCE=1 and the mouth is FlashHead (off = as any unknown
+    page). Not an authoring route: his Wall runs with authoring off and must take it. (code, json)."""
+    if os.environ.get("HOUSE_FLASHHEAD_ANNOUNCE", "0") != "1" or W2L_MODE != "flashhead":
+        return 404, {"ok": False, "error": "not found"}
+    live = _w2l_live() if _w2l_device() == "flashhead" else None
+    if live is None or not hasattr(live, "announce"):
+        return 409, {"ok": False, "error": "no drawn head here now"}
+    b = body if isinstance(body, dict) else {}
+    out = live.announce(b.get("line"), b.get("t0"), b.get("state") or "scheduled", end=b.get("end"))
+    return (200 if out.get("ok") else 409), out
+
+
+def _flashhead_slot_at_boot(delay_s: float = 2.0, spawn=None) -> bool:
+    """THE DRAWN HEAD'S SLOT IS MADE AT BOOT (e4 2026-11-28, his traced run 10:48: the first line after a player restart was
+    left to the tiles at +0.30 s with no picture). The slot is made on first need (_w2l_live): her first line's sound rows,
+    its first painted frame, or house-speak's read of _flashhead_field at the line's start. A slot made by that read has had
+    no answer from its service yet (lead_ready: _up None, _heard_at None), so `answering` is False, house-speak does not hold
+    her sound for the first picture and the line is not prepared: on a cold slot the first line is always left to the tiles.
+    On: the slot is made a moment after boot on a thread of its own (it is an HTTP client, no torch: a wall without the
+    service still comes up, and the slot's own ping says why it is down), so its ping has answered before her first line.
+    Dark: HOUSE_FLASHHEAD_SLOT_AT_BOOT=1. Returns True when it was asked to start."""
+    if os.environ.get("HOUSE_FLASHHEAD_SLOT_AT_BOOT", "0") != "1" or W2L_MODE != "flashhead":
+        return False
+
+    def _make() -> None:
+        time.sleep(max(0.0, float(delay_s)))
+        try:
+            _w2l_live() if _w2l_device() == "flashhead" else None
+        except Exception:  # noqa: BLE001 - never stops the player
+            pass
+    if spawn is None:
+        import threading as _th
+        _th.Thread(target=_make, name="flashhead-slot-boot", daemon=True).start()
+    else:
+        spawn(_make)
+    return True
+
+
+def _flashhead_loop_clock() -> dict:
+    """(B1-B3, 2026-11-25, HOUSE_FLASHHEAD_LOOP_ANCHORS=1) the loop on the glass as a clock for the drawing service: its key,
+    the frame shown and when it began, the film's rate and its length, so a line can start on the loop frame on the glass at
+    its first sound and end on the one there at its last picture. {} when off or no loop is playing."""
+    if os.environ.get("HOUSE_FLASHHEAD_LOOP_ANCHORS", "0") != "1":
+        return {}
+    if os.environ.get("HOUSE_TOOL_WORK_DOWN", "0").strip().lower() in ("1", "true", "yes", "on"):
+        # (2026-11-29) down at her work or coming up: the clock names where she lands (the plate, frame 0, at the landing),
+        # never the working film on the glass; read while she is down, a line's clock brings her up (lib/tool_work_down)
+        try:
+            ph = STATE.get("playhead")
+            land = tool_work_down.STATE.clock_for(ph, ph.lib.frames, _tool_work_anchors()) if ph is not None else None
+            if land:
+                return {"loop": land}
+        except Exception:  # noqa: BLE001 - a hint: the glass's own clock below
+            pass
+    if os.environ.get("HOUSE_STALL_PLAY", "0").strip().lower() in ("1", "true", "yes", "on"):
+        # (2026-11-29) a stall in flight: the clock names where she lands (the plate, frame 0, at its end), so her next line
+        # starts on the plate's start still; reading it does not end the stall (lib/tool_work_down.Stall)
+        try:
+            ph = STATE.get("playhead")
+            land = tool_work_down.STALL.clock_for(ph, ph.lib.frames) if ph is not None else None
+            if land:
+                return {"loop": land}
+        except Exception:  # noqa: BLE001 - a hint: the glass's own clock below
+            pass
+    if os.environ.get("HOUSE_STALL_SPOKEN", "0").strip().lower() in ("1", "true", "yes", "on"):
+        # (2026-11-29) a spoken sequence in flight: the plate, frame 0, at its landing
+        try:
+            ph = STATE.get("playhead")
+            land = tool_work_down.SPOKEN.clock_for(ph, ph.lib.frames) if ph is not None else None
+            if land:
+                return {"loop": land}
+        except Exception:  # noqa: BLE001 - a hint: the glass's own clock below
+            pass
+    try:
+        ph = STATE.get("playhead")
+        arr = ph.lib.frames(ph.key) if ph is not None else None
+        if arr is None:
+            return {}
+        return {"loop": {"key": ph.key, "frame": int(ph.i), "at": round(float(ph.i_at), 4), "fps": 24.0, "frames": len(arr)}}
+    except Exception:  # noqa: BLE001 - the clock is a hint; a line without it starts as today
+        return {}
+
+
+_TOOL_WORK_ANCHORS: dict = {"mtime": None, "loops": ()}
+
+
+def _tool_work_anchors() -> tuple:
+    """The loops the drawn head has start stills for: this library's flashhead.json `loops` (re-read when it changes)."""
+    p = POSE_DIR / "flashhead.json"
+    try:
+        mt = p.stat().st_mtime
+    except OSError:
+        return ()
+    if _TOOL_WORK_ANCHORS["mtime"] != mt:
+        try:
+            loops = json.loads(p.read_text(encoding="utf-8")).get("loops") or []
+        except (OSError, ValueError, AttributeError):
+            loops = []
+        _TOOL_WORK_ANCHORS.update(mtime=mt, loops=tuple(str(x) for x in loops if x))
+    return _TOOL_WORK_ANCHORS["loops"]
+
+
+def _tool_work_warm(ph) -> None:
+    """Decode her working films off the render thread, so the fade down never waits on a film being read."""
+    try:
+        g = ph.seq.graph
+        for k in tool_work_down.films(g, g.start(ph.key)):
+            ph.lib.frames(k)
+        for k in (tool_work_down.role_clips(g, tool_work_down.ROLE_BACK_TO_WORK, g.start(ph.key)) +
+                  tool_work_down.role_clips(g, tool_work_down.ROLE_LOOK_UP, g.start(ph.key))
+                  if tool_work_down.roles_on() else []):
+            ph.lib.frames(k)                   # (2026-11-29, HOUSE_TOOL_WORK_ROLES) her scripted ways down and up
+    except Exception as e:  # noqa: BLE001 - the tick waits for a warm film; none = she stays
+        action("tool-work", "warm failed: %s" % e, "tool-work")
+
+
+def _tool_work_up(why: str) -> dict | None:
+    """She comes up from her work now (a wake, an announced line). None when the switch is off or there is no player."""
+    if not TOOL_WORK_DOWN:
+        return None
+    ph = STATE.get("playhead")
+    if ph is None:
+        return None
+    try:
+        return tool_work_down.STATE.ask_up(ph, why, _tool_work_anchors())
+    except Exception as e:  # noqa: BLE001 - never stops a wake or a line
+        action("tool-work", "up (%s) failed: %s" % (why, e), "tool-work")
+        return None
+
+
+def _stall_end(why: str) -> dict | None:
+    """(2026-11-29) a stall in flight ends now: she is back on the plate within the 0.5 s fade. None when off / no player."""
+    if not STALL_PLAY:
+        return None
+    ph = STATE.get("playhead")
+    if ph is None:
+        return None
+    try:
+        return tool_work_down.STALL.end(ph, why)
+    except Exception as e:  # noqa: BLE001 - never stops a wake or a line
+        action("stall", "end (%s) failed: %s" % (why, e), "stall")
+        return None
+
+
+def _spoken_end(why: str) -> dict | None:
+    """(2026-11-29) a spoken sequence in flight ends now (a wake). None when off / no player."""
+    if not STALL_SPOKEN:
+        return None
+    ph = STATE.get("playhead")
+    if ph is None:
+        return None
+    try:
+        return tool_work_down.SPOKEN.end(ph, why)
+    except Exception as e:  # noqa: BLE001 - never stops a wake or a line
+        action("stall", "spoken end (%s) failed: %s" % (why, e), "stall")
+        return None
+
+
+def _stall_warm(ph) -> None:
+    """Decode her stall films off the render thread, so the route's fade never waits on a film being read."""
+    try:
+        g = ph.seq.graph
+        for k in tool_work_down.role_clips(g, tool_work_down.ROLE_STALL, g.start(ph.key)):
+            ph.lib.frames(k)
+        for r in (tool_work_down.SPOKEN_ROLES if STALL_SPOKEN else ()):
+            for k in tool_work_down.role_clips(g, r, g.start(ph.key)):
+                ph.lib.frames(k)               # (2026-11-29) the spoken films too
+    except Exception as e:  # noqa: BLE001 - an unwarmed stall is decoded by the route itself
+        action("stall", "warm failed: %s" % e, "stall")
+
+
+_STALL_WARMING: set = set()
+
+
+def _stall_ready(key) -> bool:
+    """(2026-11-29) is this film decoded already (the player's own film cache)."""
+    ph = STATE.get("playhead")
+    return bool(ph is not None and key in getattr(ph.lib, "_frames", {}))
+
+
+def _stall_warm_keys(keys) -> None:
+    """(2026-11-29) decode these films on a thread of their own: never the HTTP thread, never the stall's lock."""
+    ks = [k for k in (keys or []) if k and k not in _STALL_WARMING and not _stall_ready(k)]
+    if not ks:
+        return
+    _STALL_WARMING.update(ks)
+
+    def _go() -> None:
+        try:
+            ph = STATE.get("playhead")
+            for k in ks:
+                try:
+                    if ph is not None:
+                        ph.lib.frames(k)
+                except Exception as e:  # noqa: BLE001 - a film that cannot be read is simply never picked
+                    action("stall", "warm %s failed: %s" % (k, e), "stall")
+        finally:
+            _STALL_WARMING.difference_update(ks)
+    threading.Thread(target=_go, name="stall-warm-keys", daemon=True).start()
+
+
+def _stall_hooks_attach() -> None:
+    """(2026-11-29) a stall picks warm films only and asks this warm thread for a cold one (lib/tool_work_down.attach)."""
+    tool_work_down.attach(ready=_stall_ready, warm=_stall_warm_keys)
+
+
+def _stall_warm_at_start() -> None:
+    """(2026-11-29) the stall films (and the spoken ones when on) decoded at the player's start, said in the log."""
+    t_end = time.time() + 120.0
+    while STATE.get("playhead") is None and time.time() < t_end:
+        time.sleep(0.5)
+    ph = STATE.get("playhead")
+    if ph is None:
+        print("[conductor] stall films warm: no player in 120 s", flush=True)
+        return
+    try:
+        g = ph.seq.graph
+        hub = g.start(getattr(g, "listen_loop", None) or "") or g.start(ph.key or "") or "down"
+        roles = [tool_work_down.ROLE_STALL] + (list(tool_work_down.SPOKEN_ROLES[1:]) if STALL_SPOKEN else [])
+        keys: list = []
+        for r in roles:
+            for k in tool_work_down.role_clips(g, r, hub):
+                if k not in keys:
+                    keys.append(k)
+    except Exception as e:  # noqa: BLE001 - a report, never costs the player
+        print("[conductor] stall films warm: unreadable (%s)" % e, flush=True)
+        return
+    t0, ok, bad = time.time(), 0, []
+    for k in keys:
+        try:
+            arr = ph.lib.frames(k)
+            if arr is None or not len(arr):
+                bad.append("%s (no frames)" % k)
+            else:
+                ok += 1
+        except Exception as e:  # noqa: BLE001
+            bad.append("%s (%s)" % (k, type(e).__name__))
+    print("[conductor] stall films warm: %d of %d in %.2f s%s" % (ok, len(keys), time.time() - t0,
+                                                                  ("; failed: " + ", ".join(bad)) if bad else ""), flush=True)
+
+
 def _w2l_device() -> str:
     """Render/Beast limp on CPU even if the unit drop-in says gpu.
 
@@ -5387,7 +7219,8 @@ def _w2l_device() -> str:
     if W2L_MODE == "off":
         return "off"
     if _occupancy_mode() in ("render", "beast"):
-        return "cpu"
+        # FlashHead has no CPU limp: a render holds the card, so his tiles paint (2026-11-24)
+        return "off" if W2L_MODE == "flashhead" else "cpu"
     return W2L_MODE
 
 
@@ -5399,9 +7232,20 @@ def _w2l_live():
     want = _w2l_device()
     if want == "off":
         return None
+    _no_slot = globals().get("_prefill_no_slot")
+    if want == "flashhead" and _no_slot is not None and _no_slot():
+        # (e4 11-28, ae's finding) THE TILE PREBAKE CHILD NEVER MAKES A DRAWN-HEAD SLOT: it read the mailbox, posted her rows and
+        # 'line ended' to the drawing service and fetched every picture beside the player's own slot (two birth lines a start,
+        # every slot trace line twice). Dark: HOUSE_FLASHHEAD_PREFILL_NO_SLOT=1.
+        return None
     if _W2L_LIVE is not None:
         have = getattr(_W2L_LIVE, "provider", "") or ""
-        if want == "cpu" and "CUDA" in have:
+        if (want == "flashhead") != bool(getattr(_W2L_LIVE, "is_flashhead", False)):
+            # the switch moved between Wav2Lip and FlashHead live: the held session is the other kind (2026-11-24)
+            print("[w2l] drop %s session for %s" % (have or "held", want), flush=True)
+            getattr(_W2L_LIVE, "close", lambda: None)()
+            _W2L_LIVE, _W2L_TRIED = None, 0.0
+        elif want == "cpu" and "CUDA" in have:
             print("[w2l] drop CUDA for occupancy cpu limp", flush=True)
             _W2L_LIVE = None
         else:
@@ -5416,8 +7260,15 @@ def _w2l_live():
         return None
     _W2L_TRIED = now + W2L_RETRY_S
     try:
-        import w2l
-        live = w2l.Live(device=want, fps=W2L_FPS)
+        if want == "flashhead":
+            # FlashHead's pictures from its own drawing service (lib/flashhead_live; no torch in this process). Box from
+            # this library's flashhead.json; a miss paints the tiles. Checkpoint flashhead-wall-mode-20261124.
+            import flashhead_live
+            live = flashhead_live.Live(device=want, fps=W2L_FPS, library=POSE_DIR)
+            live.loop_clock_fn = lambda: _flashhead_loop_clock().get("loop")     # (C) every line carries the loop clock
+        else:
+            import w2l
+            live = w2l.Live(device=want, fps=W2L_FPS)
         print("[w2l] %s provider=%s fps=%s load=%.2fs%s" % (
             want, live.provider, live.fps, live.sess.load_s,
             (" err=" + live.err) if live.err else ""), flush=True)
@@ -5713,6 +7564,7 @@ class Reel:
     def __init__(self, frames: list) -> None:
         self._enc = []
         for fr in frames:
+            _pool_yield()
             ok, buf = cv2.imencode(".jpg", fr, [cv2.IMWRITE_JPEG_QUALITY, 92])
             if ok:
                 self._enc.append(buf)
@@ -5774,6 +7626,7 @@ class Library:
         cap = cv2.VideoCapture(str(path))
         out = []
         while True:
+            _pool_yield()
             ok, fr = cap.read()
             if not ok:
                 break
@@ -5989,6 +7842,26 @@ class Library:
             P[[0, 1]] = P[[1, 0]]
         return P
 
+    def tile_face_hull(self, rel: str) -> "np.ndarray | None":
+        """The face hull (lipmarks `hull`) of the tile's own film frame in TILE pixels, mirrored like tile_anchors (the
+        size: segments width; tile_hull below is the tile picture's own outline for the masks)."""
+        base_rel, mirrored = _unmirror(rel)
+        rec = self.tile_head(base_rel) or {}
+        try:
+            pre, rest = Path(base_rel).name.split("_f", 1)
+            n = int(rest.split("_", 1)[0])
+        except (ValueError, IndexError):
+            return None
+        lm = self.lipmarks("clip-" + pre)
+        cxy = rec.get("crop_xy")
+        fr = (lm or {}).get("frames") or []
+        if cxy is None or n >= len(fr) or not (fr[n] or {}).get("hull"):
+            return None
+        P = np.asarray(fr[n]["hull"], dtype=np.float64).reshape(-1, 2) - np.asarray(cxy, dtype=np.float64)[:2]
+        if mirrored:
+            P[:, 0] = float((rec.get("src_wh") or [0])[0]) - P[:, 0]
+        return P
+
     def tile_mark(self, rel: str, name: str) -> "np.ndarray | None":
         """One named lip-mark point of the tile ("top" / "bot": the outer lip's upper and lower mid points) in TILE
         pixels, mirrored like tile_lips."""
@@ -6081,25 +7954,87 @@ class Library:
             polys = [np.column_stack([W - q[:, 0], q[:, 1]]) for q in polys]
         return polys or None
 
-    def turn_source(self, band: str | None, vis, face_key: str | None = None) -> tuple:
+    def turn_source(self, band: str | None, vis, face_key: str | None = None, following=None, preceding=None, down: bool = False) -> tuple:
         """(tile hit, library name, mirrored) for a turn band. The other side ("45m") takes its own take's
-        library first (TURN_LIBRARIES_OTHER) when it holds this class, else the mirror of this side's."""
+        library first (TURN_LIBRARIES_OTHER) when it holds this class, else the mirror of this side's.
+        `following` / `preceding`: the sheet's classes around the note (the fold, 2026-11-05) - an inheriting class wears
+        the coming vowel's opener off the turn library too; None = its own chain."""
         b = str(band or "")
+        # A TURNED TAKE PAINTS ITS OWN FRAMES FROM ITS OWN BINS (MOUTH-JAW-PINS §3 item 13, "a turned take is its OWN library"; crissa-75
+        # 2026-11-13): on her right the fill took HOUSE_TURN_LIB_45 (Crissa Mobile: talk-45L-true, ~52 deg) even on talk-45-r's own 25-deg
+        # frames, so the 25 row installed on talk-45-r never painted past the 22.5 hand-off (the per-bin sheet). When the clip on screen is a
+        # turned take (playlist pose "profile") and its own profile bin holds the class, that tile wins. Dark: HOUSE_TURN_OWN_TAKE_FIRST=1.
+        if TURN_OWN_TAKE_FIRST and not down and face_key:
+            _opl = self.playlist(face_key) or {}
+            if str(_opl.get("pose") or "") == "profile":
+                _hit = turn_lookup(_opl, vis, following, preceding)
+                if _hit:
+                    return _hit, face_key, False
+        if down:        # the LOWER-turned row (HOUSE_MOUTH_DOWNTURN): the bowed-and-turned take's tiles, else the plain turn library below
+            _mir = b.endswith(MIRROR_SUFFIX)
+            _base = b.removesuffix(MIRROR_SUFFIX)
+            _own = (TURN_LIBRARIES_DOWN_OTHER if _mir else TURN_LIBRARIES_DOWN).get(_base)
+            _flip = False
+            if not _own and _mir:
+                _own, _flip = TURN_LIBRARIES_DOWN.get(_base), True      # no take for this side: the mirror of the other
+            if _own:
+                _k = self._turn_row(_own, face_key)
+                _hit = turn_lookup(self.playlist(_k), vis, following, preceding, station="downturn") if _k else None
+                if not _hit and _k and downturn_own_take(self.rows.get(face_key)):
+                    _hit = own_bank_fallback(self.playlist(_k), vis, station="downturn")      # the class is absent from the take's own bank: a neighbour of the SAME bank, never the 45L profile tile
+                if _hit:
+                    if _flip:
+                        _t = [x + MIRROR_TAG for x in as_tiles(_hit)]
+                        _hit = _t if len(_t) > 1 else _t[0]
+                    return _hit, _own, _flip
         if b.endswith(MIRROR_SUFFIX):
             base = b.removesuffix(MIRROR_SUFFIX)
             other = TURN_LIBRARIES_OTHER.get(base)
             if other:
                 k = self._turn_row(other, face_key)
                 if k:
-                    hit = turn_lookup(self.playlist(k), vis)
+                    hit = turn_lookup(self.playlist(k), vis, following, preceding)
                     if hit:
-                        return hit, other, False
-            hit = turn_lookup(self.turn_playlist(base, face_key), vis)
+                        hit, _fl = self._tile_side_fix(hit, b)
+                        return hit, other, _fl
+            hit = turn_lookup(self.turn_playlist(base, face_key), vis, following, preceding)
             if hit:
                 t = [x + MIRROR_TAG for x in as_tiles(hit)]
                 hit = t if len(t) > 1 else t[0]
             return hit, TURN_LIBRARIES.get(base, base), True
-        return turn_lookup(self.turn_playlist(b, face_key), vis), TURN_LIBRARIES.get(b, b), False
+        _hit = turn_lookup(self.turn_playlist(b, face_key), vis, following, preceding)
+        if _hit:
+            _hit, _fl = self._tile_side_fix(_hit, b)
+            return _hit, TURN_LIBRARIES.get(b, b), _fl
+        return _hit, TURN_LIBRARIES.get(b, b), False
+
+    def _tile_signed_yaw(self, rel) -> "float | None":
+        """The head track's own signed turn of the frame a tile was cut from (its take's `head`), None when it has none."""
+        try:
+            pre, rest = Path(str(rel)).name.split("_f", 1)
+            rec = self.head(pre, int(rest.split("_", 1)[0])) or {}
+            return float(rec["pose"][1])
+        except (IndexError, KeyError, TypeError, ValueError, AttributeError):
+            return None
+
+    def _tile_side_fix(self, hit, band: str) -> tuple:
+        """(hit, flipped): a tile whose head track says it faces the side the band is NOT (the band "45" is the side of
+        HOUSE_TURN_FILL_SIDE, "45m" the other) is drawn mirrored, the way a band with no take of its own is. A tile with no head
+        reading is left as the library says. Off with HOUSE_MOUTH_TILE_SIDE_FIX=0."""
+        if not TILE_SIDE_FIX or not hit:
+            return hit, False
+        want = TURN_FILL_SIDE if not str(band or "").endswith(MIRROR_SUFFIX) else -TURN_FILL_SIDE
+        out, flipped = [], False
+        for x in as_tiles(hit):
+            ys = None if str(x).endswith(MIRROR_TAG) else self._tile_signed_yaw(x)
+            if ys is not None and abs(float(ys)) >= 5.0 and (float(ys) > 0) != (want > 0):
+                out.append(x + MIRROR_TAG)
+                flipped = True
+            else:
+                out.append(x)
+        if not flipped:
+            return hit, False
+        return (out if len(out) > 1 else out[0]), True
 
     def turn_playlist(self, band: str | None, face_key: str | None = None) -> dict | None:
         """The playlist of the take whose `library` is this turn band's (TURN_LIBRARIES), on the SAME face as
@@ -6255,6 +8190,22 @@ class Library:
             self._health[ck] = (stamp, out)
         return out
 
+    def station_geo(self) -> "dict | None":
+        """<library>/station-geometry.json (lib/station_geometry), re-read when its mtime changes; None when the library has none."""
+        path = POSE_DIR / "station-geometry.json"
+        try:
+            mt = path.stat().st_mtime_ns
+        except OSError:
+            return None
+        with self._lock:
+            got = self._tracks.get("station-geometry")
+        if got is not None and got[0] == mt:
+            return got[1]
+        d = STATION_GEO.load(POSE_DIR) if STATION_GEO is not None else None
+        with self._lock:
+            self._tracks["station-geometry"] = (mt, d)
+        return d
+
     def tilt(self, key: str) -> list:
         """The clip's raw per-frame pitch (<stem>.tilt.json, never smoothed; round 29), [] when it has none. Re-read when
         the file's mtime changes, like the playlists."""
@@ -6279,6 +8230,24 @@ class Library:
         with self._lock:
             self._tracks[ck] = (mt, vals)
         return vals
+
+    def pose_yaw(self, key: str) -> list:
+        """The clip's per-frame yaw from `<stem>.pose.json` (gate scale), [] when it has none."""
+        row = self.rows.get(key) or {}
+        try:
+            import pose_frames as _PF
+            return _PF.load_yaw(POSE_DIR, Path(str(row.get("file") or key)).stem)
+        except Exception:  # noqa: BLE001
+            return []
+
+    def pose_pitch(self, key: str) -> list:
+        """The clip's per-frame pitch from `<stem>.pose.json` (lib/pose_frames; HOUSE_POSE_PER_FRAME), [] when it has none. Re-read on mtime."""
+        row = self.rows.get(key) or {}
+        try:
+            import pose_frames as _PF
+            return _PF.load(POSE_DIR, Path(str(row.get("file") or key)).stem)
+        except Exception:  # noqa: BLE001 - no pose file, today's source
+            return []
 
     def mp_pitch(self, key: str) -> list:
         """The clip's head pitch per frame from MediaPipe (<stem>.pitch.json, round 29 .101), [] when it has none.
@@ -6579,10 +8548,21 @@ class Library:
         return sum(1 for f in tr if f) / len(tr)
 
     def warm(self, keys: list[str]) -> None:
+        """The boot warm pool. It must NEVER starve the playhead (1c + the User 2026-11-08: on a fresh bench the pool's decode + JPEG encode took 8.8 CPU-s while the playhead got 3, and the first held paint
+        waited 4.5 s at a 100 % quota): the thread runs at nice 19 (per-thread, Linux) and, after each clip, sleeps three times what the clip cost (a 25 % duty cycle), so a clip the playhead asks for
+        is decoded by the playhead's own call at once. The clip on air is decoded before this runs (boot: `lib.frames(rest)`; play: `Library.frames`). Kill HOUSE_WARM_LOW=0 (the old tight loop)."""
         def run():
+            if WARM_LOW:
+                try:
+                    os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 19)
+                except (OSError, AttributeError):
+                    pass
             for k in keys:
+                t0 = time.monotonic()
                 self.frames(k)
-        threading.Thread(target=run, daemon=True).start()
+                if WARM_LOW:
+                    time.sleep(min(2.0, max(0.02, 3.0 * (time.monotonic() - t0))))
+        threading.Thread(target=run, name="warm-pool", daemon=True).start()
 
 
 def survey(clips: dict, lib) -> tuple[dict, dict]:
@@ -6721,6 +8701,13 @@ LILA_PAINTS = None        # a pack's player: crissa_init.lila_lips_now (Lila on 
 # per line, rows painted, rows SKIPPED (never painted) and rows doubled. /v1/state "semis"; one log line a reply.
 # Measure only. Kill HOUSE_SEMI_COUNT=0.
 SEMI_COUNT_ON = os.environ.get("HOUSE_SEMI_COUNT", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def _deferred_now(what: str = "deferred") -> int:
+    """mouth_patch's count of misses the paint deferred (PAINT_NEVER_WAITS), or of cold paints the run cap forced ("forced_cold"); 0 where the
+    store is not loaded."""
+    st = getattr(__import__("sys").modules.get("mouth_patch"), "stats", None) or {}
+    return int(st.get(what, 0))
 
 
 def hop_pts_at(frames: list, now: float, stale_s: float = 0.5) -> float | None:
@@ -6884,7 +8871,8 @@ class SemiCount:
             xs = sorted(xs)
             if xs:
                 out[k] = {"p50": round(xs[len(xs) // 2], 1), "p90": round(xs[int(0.9 * (len(xs) - 1))], 1),
-                          "n": len(xs)}
+                          "p95": round(xs[int(0.95 * (len(xs) - 1))], 1), "p99": round(xs[int(0.99 * (len(xs) - 1))], 1),
+                          "max": round(xs[-1], 1), "n": len(xs)}      # p95 / p99 / max (engine at 48, step 1): p90 hides a turn's 10 %
         return out
 
     def _close(self) -> None:
@@ -6897,6 +8885,11 @@ class SemiCount:
             c.pop("_p_last", None)
             byp = (" by paint: skipped %d doubled %d" % (c.get("p_skipped", 0), c.get("p_doubled", 0))
                    if c.get("p_painted") else "")
+            _rx = self.rows_exact(c)
+            if _rx is not None:
+                c["rows_exact"] = _rx
+                print("[conductor] rows exact: %s" % json.dumps(_rx), flush=True)
+            c.pop("_rows", None)
             print("[conductor] semis: rows %d painted %d skipped %d doubled %d%s (semi %.2f ms) ms p50/p90: %s"
                   % (c["rows"], c["painted"], c["skipped"], c["doubled"], byp, c["semi_ms"], cost), flush=True)
             self._say_clock(c)
@@ -6919,6 +8912,37 @@ class SemiCount:
             c["clock"] = clk
             print("[conductor] lip clock: " + clk, flush=True)
 
+    # MOUTHS A SECOND, LIVE (the User 2026-11-02: "make us 48 mouths per sec as designed with semiframes ... we only see
+    # 24 frames per sec in composer"): the sheet is 48 rows a second and the paint on the semiframe grid paints one
+    # pass a row, but nothing on the Composer said so - its "1 change per" line divided by the FILM's 24. Each paint's
+    # row is kept for a second; /v1/state "semis.per_s" is the distinct rows painted in the last second (48 when every
+    # semiframe gets its mouth), "sheet_per_s" the sheet's own rate (1 / semi), "painted_per_s" every pass. Measure only.
+    WINDOW_S = 1.0
+
+    def _window(self, now: float, pts: float | None, how: str | None = None) -> None:
+        w = self.__dict__.setdefault("_win", [])
+        if pts is not None:
+            w.append((now, pts, how))
+        cut = now - self.WINDOW_S
+        while w and w[0][0] < cut:
+            w.pop(0)
+
+    def rate(self, now: float | None = None) -> dict:
+        """{"per_s": distinct sheet rows painted in the last second, "painted_per_s": paints in it,
+        "sheet_per_s": the sheet's rows a second (1 / semi), "speaking": bool}."""
+        now = time.time() if now is None else now
+        self._window(now, None)
+        w = self.__dict__.get("_win") or []
+        semi = getattr(self, "_semi", None) or (1.0 / 48.0)
+        sheet = round(1.0 / max(1e-6, semi), 1)
+        per = len({round(x[1] / semi) for x in w})
+        # PAINTED, SKIPPED, CACHED, COLD A SECOND (crissa-75 2026-11-13, truth audit T6: the readout led with the SHEET's 48 and said "48/s when
+        # she speaks" while the bench painted 36 %): the rows a second she was owed and did not get, and how the painted ones were made
+        return {"per_s": per, "painted_per_s": len(w), "sheet_per_s": sheet, "speaking": self.cur is not None,
+                "skipped_per_s": max(0, int(round(sheet)) - per) if self.cur is not None else 0,
+                "cached_per_s": sum(1 for x in w if len(x) > 2 and x[2] == "cached"),
+                "cold_per_s": sum(1 for x in w if len(x) > 2 and x[2] and x[2] != "cached")}
+
     def tick_paint(self, mouth, vis_t: float | None) -> None:
         """The same count by the row the painter LOOKED UP (Mouth.vis_t), not the pass's end (2026-10-12): a pass of
         17-20 ms ends in the next slot and tick() counts it there, so near the budget tick() reads doubles and skips
@@ -6929,9 +8953,14 @@ class SemiCount:
         pts = hop_pts_at(list(getattr(mouth, "frames", None) or []), float(vis_t))
         if pts is None:
             return
+        _src = getattr(STATE.get("playhead"), "_paint_src", None) or {}
+        _how = _src.get("how") if (time.time() - float(_src.get("at") or 0)) < 0.1 else None     # this pass's paint: cached / painted (cold)
+        self._window(time.time(), pts, _how)
         last = c.get("_p_last")
         c.setdefault("p_painted", 0)
         c["p_painted"] += 1
+        if _how:
+            c["p_cached" if _how == "cached" else "p_cold"] = c.get("p_cached" if _how == "cached" else "p_cold", 0) + 1
         if last is not None:
             if pts == last:
                 c["p_doubled"] = c.get("p_doubled", 0) + 1
@@ -6942,6 +8971,57 @@ class SemiCount:
                 if missed:
                     c["p_skipped"] = c.get("p_skipped", 0) + missed
         c["_p_last"] = pts
+        if PAINT_AHEAD:
+            # THE ONE EXACT COUNT, PER SHEET ROW (crissa-ed 2026-11-21, the foreman's ask: "painted" counted a kept picture and a repeated
+            # row as mouths): each row the line reaches gets ONE outcome from its first pass - "new" (a store hit or a fresh paint) on time or
+            # late (shown more than a semiframe after the row's own time), "kept" (the previous picture, a deferred miss) - and the rows jumped
+            # between passes are "skipped"; a repeat pass of a row already recorded is "doubled", never an outcome.
+            rr = c.setdefault("_rows", {})
+            semi = float(getattr(self, "_semi", None) or (1.0 / 48.0))
+            if pts in rr:
+                c["x_doubled"] = c.get("x_doubled", 0) + 1
+            else:
+                done = time.time()
+                if _how == "deferred":
+                    rr[pts] = "kept"
+                elif _how:
+                    rr[pts] = "new on time" if done <= float(pts) + 2.0 * semi else "new late"
+                else:
+                    rr[pts] = "other"
+                    # which sheet class the no-paint row carries (is it rest / no paste by rule?), by name
+                    try:
+                        _fr = list(getattr(mouth, "frames", None) or [])
+                        _row = next((r for r in _fr if float(r[0]) == float(pts)), None)
+                        _cn = str(_row[2]) if _row is not None and len(_row) > 2 else "?"
+                    except Exception:
+                        _cn = "?"
+                    oc = c.setdefault("x_other_cls", {})
+                    oc[_cn] = oc.get(_cn, 0) + 1
+                    try:      # and the painter's branch for it (why no paste)
+                        _br = str((getattr(STATE.get("playhead"), "_branch_dbg", None) or {}).get("branch") or "?")[:60]
+                    except Exception:
+                        _br = "?"
+                    ob = c.setdefault("x_other_branch", {})
+                    ob[_cn + " | " + _br] = ob.get(_cn + " | " + _br, 0) + 1
+                    if _cn in ("0", "rest"):
+                        rr[pts] = "no mouth by rule"     # closed rest: her own filmed mouth by law; out of the share's denominator
+                if last is not None and pts > last:
+                    fr = list(getattr(mouth, "frames", None) or [])
+                    for r in fr:
+                        t_ = float(r[0])
+                        if last < t_ < pts and t_ not in rr:
+                            rr[t_] = "skipped"
+
+    def rows_exact(self, c: dict | None) -> dict | None:
+        """PAINT_AHEAD: the per-row outcome counts of a line (see tick_paint), with the share that showed a new mouth on time"""
+        rr = (c or {}).get("_rows")
+        if not rr:
+            return None
+        import collections as _co
+        k = _co.Counter(rr.values())
+        n = sum(k.values())
+        return {"rows": n, **dict(k), "doubled_passes": int((c or {}).get("x_doubled", 0)), "other_by_class": dict((c or {}).get("x_other_cls") or {}), "other_by_branch": dict((c or {}).get("x_other_branch") or {}),
+                "new_on_time_share": round(k.get("new on time", 0) / max(1, n - k.get("no mouth by rule", 0)), 4)}
 
     def tick(self, mouth, now: float) -> None:
         if not getattr(mouth, "speaking", False):
@@ -6963,9 +9043,12 @@ class SemiCount:
                           if float(b[0]) > float(a[0]))
             self._semi = gaps[len(gaps) // 2] if gaps else 1.0 / 48.0
             self.cur = {"air_at": air, "rows": 1, "painted": 0, "skipped": 0, "doubled": 0,
-                        "semi_ms": round(self._semi * 1000.0, 3), "started": now}
+                        "semi_ms": round(self._semi * 1000.0, 3), "started": now, "deferred": 0,
+                        "_d0": _deferred_now(), "forced_cold": 0, "_f0": _deferred_now("forced_cold")}
         c = self.cur
         c["painted"] += 1
+        c["deferred"] = _deferred_now() - int(c.get("_d0", 0))     # PAINT_NEVER_WAITS: misses handed to the build
+        c["forced_cold"] = _deferred_now("forced_cold") - int(c.get("_f0", 0))     # ... and cold paints the run cap forced
         if self._last is not None:
             if pts == self._last:
                 c["doubled"] += 1
@@ -6974,6 +9057,15 @@ class SemiCount:
                 c["rows"] += max(1, step)
                 if step > 1:
                     c["skipped"] += step - 1
+                    if _SKIP_LOG:     # HOUSE_MOUTH_SKIPLOG=<file> (engine at 48 step 2): which pass cost the row, by stage (diagnostic, never on by default)
+                        try:
+                            with open(_SKIP_LOG, "a", encoding="utf-8") as _sf:
+                                _sf.write(json.dumps({"t": round(now, 4), "step": step, "key": getattr(STATE.get("playhead"), "key", None),
+                                                      "i": getattr(STATE.get("playhead"), "i", None),
+                                                      "last_pass_ms": {k: round(v[-1], 1) for k, v in self._cost.items() if v},
+                                                      "patch": {k: mouth_patch.stats.get(k) for k in ("hit", "miss", "put", "disk_hit")}}) + "\n")
+                        except OSError:
+                            pass
         self._last = pts
 
     def state(self) -> dict:
@@ -6981,7 +9073,7 @@ class SemiCount:
         tot = {k: sum(int(x[k]) for x in done) for k in ("rows", "painted", "skipped", "doubled")}
         now_ = dict(self.cur, cost_ms=self._cost_summary()) if self.cur else None
         return {"on": SEMI_COUNT_ON, "now": now_, "last": done[-1] if done else None,
-                "lines": len(done), "total": tot}
+                "lines": len(done), "total": tot, "rate": self.rate()}
 
 
 SEMIS = SemiCount()
@@ -7050,6 +9142,10 @@ class Mouth:
                 # PIP_W2L unset; decoding 10 Hz of b64 for nothing.
                 need_pcm = (W2L_MODE != "off") or (PIP_W2L not in ("", "off"))
                 self.pcm_rows = (d.get("pcm") or []) if need_pcm else []
+                if W2L_MODE == "flashhead" and self.pcm_rows:
+                    _flashhead_feed(self.pcm_rows, self.sr)     # her sound to the drawing service as it arrives (2026-11-24)
+                if W2L_MODE == "flashhead" and d.get("cut_at") is not None:
+                    _flashhead_cut(d.get("cut_at"))             # her line cut on the air: no drawn frame after it (G2, 11-25)
                 self.air_at = d.get("air_at")
                 self.air_until = d.get("air_until")
                 self.speaker = str(d.get("speaker") or "")
@@ -7159,6 +9255,21 @@ class Mouth:
         return self.smoothed
 
 
+# THE PAINT EPOCH (crissa-77, 2026-11-13; lib/mouth_patch.code_print): the baked-mouth print no longer hashes this file, so a change HERE
+# that moves a painted pixel must bump this integer in the same commit (the one honest cold start). The cut proves the rest:
+# scripts/paint-print-gate.py paints a probe with the candidate kit and the previous one; probe changed and the epoch not bumped = the cut fails.
+PAINT_EPOCH = 4      # 4 (75, 2026-11-13): the pixel pin's cache keyed by its picture - patches baked from a pin measured on another picture are never served again
+# 3 (77, 2026-11-13): 75's a4140c9fd - a turned frame with no face mesh keeps her film (pixels move on those frames; the cut's probe does not reach them)
+# 2 (77, 2026-11-13): landings keyed by their picture; patches baked from wrong-picture landings are never served again
+# THE PICTURE GUARD (2026-11-13, above in _cheeks_maps): kill HOUSE_MOUTH_MAPS_PICTURE_GUARD=0 (the stamp check); the key's signature has its own
+# kill in lib/poly_cache.picture_sig (HOUSE_MOUTH_MAPS_PICTURE_KEY=0).
+MAPS_PICTURE_GUARD = os.environ.get("HOUSE_MOUTH_MAPS_PICTURE_GUARD", "1").strip().lower() not in ("0", "false", "no", "off")
+_MAPS_PIC_REFUSED = [0]
+# THE PIN'S PICTURE KEY (crissa-75, 2026-11-13; see _pin_shift): kill HOUSE_MOUTH_PIN_PICTURE_KEY=0. With it on, the cheeks maps key
+# carries ("pin-pic",) too, so a landing kept on disk from a pin measured on another picture is never served again.
+PIN_PICTURE_KEY = os.environ.get("HOUSE_MOUTH_PIN_PICTURE_KEY", "1").strip().lower() not in ("0", "false", "no", "off")
+_PIN_PIC_REFUSED = [0]
+
 class Playhead:
     """One clock, and it is ours. A wrap is `i == 0`; an end is `i == n-1`.
     No heuristics, because there is nothing to be uncertain about."""
@@ -7178,6 +9289,8 @@ class Playhead:
         self.frame_t = 0.0                # when this frame's mouth was picked (the glass canary)
         self.frame_mouth = None           # this frame's film mouth box (X-Mouth-Box), None = no header
         self.frame_clip = None            # this frame's (key, frame, frames, role) (X-Clip), None = no header
+        self.frame_head = None            # this frame's drawn square (x, y, w, h) (X-Head-Box), None = no drawn head
+        self._head_box = None             # the square _flashhead_paint pasted on the frame being painted
         self.started = time.time()
         self.last_box = None
         self._alpha_at: tuple | None = None
@@ -7262,12 +9375,13 @@ class Playhead:
         """
         casual = self.seq.graph.casual(key)
         if casual:
-            if not self.seq.private:
+            if not self.seq.private and not BENCH_PLAYS_CASUAL:
                 return False
         elif not force and not self.seq.graph.may_follow(key, self.seq.here):
             return False
         if self.lib.frames(key) is None:
             return False
+        prebake_want(key)
         if casual:
             if not self._return_key:
                 here = self.seq.here
@@ -7328,7 +9442,11 @@ class Playhead:
             dropped = drop_loop(self.key)
             if dropped:
                 action("mouth-cache", "%s left — %d cached entries dropped" % (self.key, dropped), "playhead")
+        if key != prev:
+            load_note(self, key, prev)
         self.key, self.i, self.wraps = key, 0, 0
+        self.edge_prefetch(key)
+        self.tile_prefetch(key)
         clip_dials_enter(key)   # a clip with its own dial set wears it (2026-09-14)
         self._clip_accum = 0.0
         self._dst_nose_ema = None
@@ -7388,6 +9506,11 @@ class Playhead:
             clip_audio.start(key, row, clip)
         else:
             clip_audio.stop()
+        try:
+            if mouth_patch.disk is not None and not mouth_patch.disk_writes:
+                self._warm_clip()                       # WARM AT A CLIP LOAD: off the paint, before the first line
+        except Exception:  # noqa: BLE001
+            pass
         return True
 
     def apply_privacy(self, private: bool, color: str = "amber") -> None:
@@ -7504,6 +9627,8 @@ class Playhead:
             to = cam["to"]
             self._cam = None
             self.play(to, force=True)
+            if cam.get("frame") is not None:     # (2026-11-29, HOUSE_STALL_LAND) the film goes to the pictures: frame N
+                self.i, self.i_at = int(cam["frame"]), time.time()
             return None
         src = cam.get("src")
         if src is None:
@@ -7512,6 +9637,8 @@ class Playhead:
         if src is None:
             self._cam = None
             self.play(cam["to"], force=True)
+            if cam.get("frame") is not None:     # (2026-11-29, HOUSE_STALL_LAND) the same: start at frame N
+                self.i, self.i_at = int(cam["frame"]), time.time()
             return None
         if cam["kind"] == "fade":
             dest = cam.get("dest")
@@ -7627,14 +9754,23 @@ class Playhead:
             if role == "loop":
                 self.wraps += 1
                 self.seq.wrapped()
-            cued = self.seq.take_cue(now)
-            if cued:
-                self.seq.camp = None
-                if self.play(cued, force=True):
-                    return
-            hold = self.seq.camp or self.key
-            if hold != self.key:
-                self.play(hold, force=True)
+            # a seat in progress on a request thread decides (ONE SEAT AT A TIME): the render thread only TRIES the lock, and on a miss
+            # loops this clip once more and asks again at its next end
+            _got = SEAT_LOCK.acquire(blocking=False) if SEAT_LOCK_ON else True
+            if not _got:
+                return
+            try:
+                cued = self.seq.take_cue(now)
+                if cued:
+                    self.seq.camp = None
+                    if self.play(cued, force=True):
+                        return
+                hold = self.seq.camp or self.key
+                if hold != self.key:
+                    self.play(hold, force=True)
+            finally:
+                if SEAT_LOCK_ON:
+                    SEAT_LOCK.release()
             return
         # Tune stay on a harvest oneshot (speak-phoneme): replay, do not
         # home to work then Lila (the User 2026-09-14 Composer Say/tiles).
@@ -7668,6 +9804,8 @@ class Playhead:
                     return
                 if self.play(cued):
                     return
+            if TOOL_WORK_DOWN and tool_work_down.STATE.holds(self):
+                return                     # at her work for a tool round: the working film loops (no core turn, no deal)
             try:
                 self.seq.flourish_pct = int(
                     load_wall_prefs().get("flourish_pct", 35))
@@ -7904,6 +10042,19 @@ class Playhead:
             _M, (dx, dy), ncc = pin_nose_pixel(M, tile, src, dst, base)
             return (float(dx), float(dy), float(ncc))
 
+        # THE PIN BELONGS TO THE PICTURE (crissa-75, 2026-11-13; his Mobile bench on 1.0.19, glance-2 f157 MBP held after the clip's
+        # turned frames: the tile 32 px left of her lips, a pale square over her nose, two captures alike, a fresh bench clean): this cache
+        # was keyed by frame NUMBER only, so a match made on another frame's picture (a seek or load mid-paint; _cheeks_maps' picture guard
+        # refused the maps cache for that paint but its build still asked here) was kept under frame i and served to the next, honest build
+        # of frame i, which wrote the wrong landing to the maps disk under the right picture's signature - served across restarts.
+        # Now the answer is keyed by the picture it measured, and a stale-picture paint neither reads nor keeps it. Kill
+        # HOUSE_MOUTH_PIN_PICTURE_KEY=0 (exactly as before).
+        if PIN_PICTURE_KEY:
+            _bk = getattr(self, "_base_ki", None)
+            if _bk is not None and _bk != (self.key, int(self.i)):
+                _PIN_PIC_REFUSED[0] += 1
+                return compute()
+            return pin_shift_cached(self.key, int(self.i), self._loop_ver(), rel, M, nudge, compute, pic=picture_sig(base))
         return pin_shift_cached(self.key, int(self.i), self._loop_ver(), rel, M, nudge, compute)
 
     def _pixel_pin(self, M, tile, src, dst, base, rel=None):
@@ -7946,7 +10097,12 @@ class Playhead:
             M = (T @ np.vstack([M, [0.0, 0.0, 1.0]]))[:2]
             dst = dict(dst)
             dst["nose"] = np.asarray(dst["nose"], dtype=np.float64).ravel()[:2] + np.array([sx, sy])
-        if MOUTH_CHIN_PIN and tile is not None and base is not None:
+        if MOUTH_SIZE == "segments" and tile is not None:
+            _C, _sd = self._segments(rel, lambda p: MP.apply(M, p)[0])
+            if _C is not None:
+                M = (np.vstack([_C, [0.0, 0.0, 1.0]]) @ np.vstack([M, [0.0, 0.0, 1.0]]))[:2]
+            self._pin_dbg["size"] = _sd
+        elif MOUTH_CHIN_PIN and tile is not None and base is not None:
             H, W = base.shape[:2]
             warped = cv2.warpAffine(tile, M.astype(np.float32), (W, H), flags=cv2.INTER_LINEAR,
                                     borderMode=cv2.BORDER_CONSTANT, borderValue=0)
@@ -7967,6 +10123,64 @@ class Playhead:
             return None
         k = paint_wh()[0] / float((lm.get("wh") or [paint_wh()[0]])[0])
         return MP.anchor_points(fr[i], scale=k)
+
+    def _her_hull(self, i: "int | None" = None) -> "np.ndarray | None":
+        """Her face hull on a film frame (lipmarks `hull`), paint px."""
+        i = int(self.i) if i is None else int(i)
+        row = self.lib.rows.get(self.key) or {}
+        lm = self.lib.lipmarks(str(row.get("file") or self.key))
+        fr = (lm or {}).get("frames") or []
+        if not lm or not (0 <= i < len(fr)) or not (fr[i] or {}).get("hull"):
+            return None
+        k = paint_wh()[0] / float((lm.get("wh") or [paint_wh()[0]])[0])
+        return np.asarray(fr[i]["hull"], dtype=np.float64).reshape(-1, 2) * k
+
+    def _segments(self, rel, land) -> "tuple[np.ndarray, dict] | tuple[None, dict]":
+        """The `size: segments` correction (MOUTH_SIZE) for this frame under one landing (`land`: tile px -> frame px):
+        (2x3 about her lip line, record) or (None, why). See MP.segments_2x3."""
+        ta = self.lib.tile_anchors(rel) if rel else None
+        da = self._her_anchors()
+        if ta is None or da is None or len(ta) < 5 or len(da) < 5:
+            return None, {"how": "no anchors"}
+        tl = [land(p) for p in ta]
+        if any(q is None for q in tl):
+            return None, {"how": "the tile's anchors do not land"}
+        tl = np.vstack([np.asarray(q, dtype=np.float64).ravel()[:2] for q in tl])
+        L = float(MOUTH_SIZE_LEVEL)
+        hc = MP.chord(self._her_hull(), da[2] + L * (da[4] - da[2]), da[4] - da[3])
+        th = self.lib.tile_face_hull(rel)
+        tc = MP.chord(th, ta[2] + L * (ta[4] - ta[2]), ta[4] - ta[3]) if th is not None else None
+        tcl = (land(tc[0]), land(tc[1])) if tc is not None else None
+        how_w = "landed" if tc is not None else ("no hull on the tile's frame" if th is None else "the tile's chord missed")
+        if tc is not None and (tcl[0] is None or tcl[1] is None):
+            # THE FACE'S EDGE IS OFF THE TILE (the tile is a crop of her lower face, so its outline mostly lies past the
+            # picture and does not land through the maps): the width is measured on the tile's own film frame and
+            # carried by the landing's own scale square to her axis, read on a short span about the tile's lip line.
+            tv = np.asarray(ta[4], dtype=np.float64) - np.asarray(ta[3], dtype=np.float64)
+            tv = tv / max(1e-6, float(np.linalg.norm(tv)))
+            tu = np.array([-tv[1], tv[0]])
+            r = 0.15 * float(np.linalg.norm(np.asarray(ta[4], dtype=np.float64) - np.asarray(ta[3], dtype=np.float64)))
+            a, b = land(np.asarray(ta[2], dtype=np.float64) - r * tu), land(np.asarray(ta[2], dtype=np.float64) + r * tu)
+            tcl, how_w = None, "off the tile, no scale"
+            if a is not None and b is not None:
+                hv = np.asarray(da[4], dtype=np.float64) - np.asarray(da[3], dtype=np.float64)
+                hv = hv / max(1e-6, float(np.linalg.norm(hv)))
+                hu = np.array([-hv[1], hv[0]])
+                su = abs(float(np.dot(np.asarray(b, dtype=np.float64) - np.asarray(a, dtype=np.float64), hu))) / (2.0 * r)
+                w = abs(float(np.dot(np.asarray(tc[1], dtype=np.float64) - np.asarray(tc[0], dtype=np.float64), tu))) * su
+                c0 = np.asarray(da[2], dtype=np.float64)
+                tcl, how_w = (c0 - 0.5 * w * hu, c0 + 0.5 * w * hu), "tile frame x landing scale"
+        got = MP.segments_2x3(da, tl, hc, tcl, MOUTH_SIZE_LO, MOUTH_SIZE_HI)
+        if got is None:
+            return None, {"how": "her anchors cannot say"}
+        C, kv, kh = got
+        _hv = np.asarray(da[4], dtype=np.float64) - np.asarray(da[3], dtype=np.float64)
+        _hu = np.array([-_hv[1], _hv[0]]) / max(1e-6, float(np.linalg.norm(_hv)))
+        _w = lambda pr: None if pr is None else round(abs(float(np.dot(np.asarray(pr[1], dtype=np.float64)
+                                                                        - np.asarray(pr[0], dtype=np.float64), _hu))), 1)
+        return C, {"k_v": round(kv, 4), "k_h": round(kh, 4), "w_her": _w(hc), "w_tile": _w(tcl),
+                   "width": hc is not None and tcl is not None,
+                   "width_how": how_w if hc is not None else "no hull of hers", "level": L}
 
     @staticmethod
     def _chin_gap(ta, da, land, warped, base, s, box=None):
@@ -8219,7 +10433,18 @@ class Playhead:
             maps = shift_maps(maps, sx, sy)
             dst = dict(dst)
             dst["nose"] = np.asarray(dst["nose"], dtype=np.float64).ravel()[:2] + np.array([sx, sy])
-        if MOUTH_CHIN_PIN and MOUTH_PIN == "nose-pixel" and MOUTH_CHEEKS_PIN and maps is not None:
+        if MOUTH_SIZE == "segments" and maps is not None:
+            _C, _sd = self._segments(rel, lambda p: self._landed(maps, None, p))
+            if _C is not None:
+                maps = maps_after(maps, _C)
+            self._pin_dbg["size"] = _sd
+        elif MOUTH_CHIN_PIN and MOUTH_PIN == "nose-pixel" and MOUTH_CHEEKS_PIN and maps is not None and JAW_FILL and \
+                (_jf := self._jaw_fill(maps, rel))[0] is not None:
+            maps = _jf[0]
+            self._pin_dbg["jaw_fill"] = _jf[1]
+        elif MOUTH_CHIN_PIN and MOUTH_PIN == "nose-pixel" and MOUTH_CHEEKS_PIN and maps is not None:
+            if JAW_FILL:
+                self._pin_dbg["jaw_fill"] = _jf[1]
             warped, box = self._remap_in_box(tile, maps)
             st, cdbg = (self._chin_stretch(rel, src, dst, base, warped, lambda p: self._landed(maps, None, p),
                                            tile=tile, cheeks=True, box=box)
@@ -8239,14 +10464,31 @@ class Playhead:
         ver = self._loop_ver()
         pin_key = (MOUTH_PIN if MOUTH_CHEEKS_PIN else "off",
                    round(float(MOUTH_NOSE_U), 3), round(float(MOUTH_NOSE_V), 3))
-        if MOUTH_CHIN_PIN:
+        if MOUTH_SIZE == "segments":
+            pin_key = pin_key + ("segments", MOUTH_SIZE_LEVEL, MOUTH_SIZE_LO, MOUTH_SIZE_HI)
+        elif MOUTH_CHIN_PIN:
             pin_key = pin_key + ("chin-rest5", MOUTH_CHIN_PIN_LO, MOUTH_CHIN_PIN_HI) + (
                 ("still-only", MOUTH_CHIN_TALK_OPEN) if MOUTH_CHIN_STILL_ONLY else ())
+            if JAW_FILL:
+                pin_key = pin_key + ("jaw-fill", JAW_FILL_MAX)
         nose0 = np.asarray(dst["nose"], dtype=np.float64).ravel()[:2].copy()
+        # A LANDING BELONGS TO THE PICTURE IT MEASURED (crissa-77, 2026-11-13; his Mobile bench painted 17 forward cells from landings
+        # measured on other frames' pictures all morning): the key carries the picture's signature (belt), and a paint whose picture is no
+        # longer the playhead's frame (a seek or load landed mid-paint: the render loop stamps _base_ki) builds WITHOUT the cache (cause).
+        pin_key = pin_key + ("pic", picture_sig(base)) + (("pin-pic",) if PIN_PICTURE_KEY else ())
+        _bk = getattr(self, "_base_ki", None)
+        _stale_pic = MAPS_PICTURE_GUARD and _bk is not None and _bk != (self.key, int(self.i))
+
+        sc_ = class_scale_of(getattr(self, "_pl_class", None))      # SIZE BY CLASS (MOUTH_SCALE when off)
+
+        _pt = self._pitch_term_pair(rel) if PITCH_TERM else None
+        if _pt is not None:
+            pin_key = pin_key + ("pitch-term", round(_pt[0], 2), round(_pt[1], 2), PITCH_TERM_K, PITCH_TERM_KC, PITCH_TERM_TC)
 
         def build():
-            sol = cheeks_solve_cached(self.key, int(self.i), ver, dst, paint_wh(), MOUTH_SCALE)
-            maps = cheeks_maps_from_solve(sol, src, dst) if sol is not None else None
+            sol = cheeks_solve_cached(self.key, int(self.i), ver, dst, paint_wh(), sc_)
+            maps = cheeks_maps_from_solve(sol, src, dst, pitch=(_pt + (PITCH_TERM_K, PITCH_TERM_KC, PITCH_TERM_TC)) if _pt else None) \
+                if sol is not None else None
             if maps is None:
                 return None, None
             maps, dst2, place = self._cheeks_pin(maps, tile, src, dst, base, rel)
@@ -8255,10 +10497,14 @@ class Playhead:
                           "pin": dict(self._pin_dbg or {}), "place": place}
 
         self._ahead_plan()
-        maps, extra = cheeks_maps_cached(
-            loop_id=self.key, frame_i=int(self.i), version=ver, rel=rel, dst=dst,
-            wh=paint_wh(), scale=MOUTH_SCALE, pin_key=pin_key,
-            tile_hw=tile.shape[:2], build=build, tag=getattr(self, "_pl_class", None))
+        if _stale_pic:
+            _MAPS_PIC_REFUSED[0] += 1
+            maps, extra = build()                # measured, painted, never kept: the picture is not frame i's
+        else:
+            maps, extra = cheeks_maps_cached(
+                loop_id=self.key, frame_i=int(self.i), version=ver, rel=rel, dst=dst,
+                wh=paint_wh(), scale=sc_, pin_key=pin_key,
+                tile_hw=tile.shape[:2], build=build, tag=getattr(self, "_pl_class", None))
         if maps is None:
             return None, dst
         if extra:
@@ -8300,6 +10546,198 @@ class Playhead:
             stage.plan(self.key, out)
         except Exception:  # noqa: BLE001 - the ahead stage never breaks a paint
             pass
+
+    def _warm_clip(self) -> None:
+        """WARM AT A CLIP LOAD (crissa-38 11-14: the first line of a session is his first attempt): once per clip, off the paint, wait for
+        the index (index_warm), then queue every baked mouth of the clip's first WARM_FRAMES frames for the prefetch read. /v1/state's transport
+        says "warming" until it is queued. Kill HOUSE_MOUTH_WARM_FRAMES=0."""
+        key = self.key
+        if not key or _WARM.get("key") == key or WARM_FRAMES <= 0:
+            return
+        _WARM.update({"key": key, "ready": False, "keys": 0, "at": time.time()})
+
+        def run(k=key):
+            try:
+                d = mouth_patch.disk
+                t0 = time.time()
+                while d is not None and not d.index_ready() and time.time() - t0 < 30.0:
+                    time.sleep(0.2)
+                keys = d.index_frames(k, range(0, WARM_FRAMES)) if d is not None else []
+                # READY MEANS LOADED, NOT QUEUED (measured 11-14: queued keys decoded on the prefetch thread DURING the first line, beside the
+                # paint, and it skipped 24-28 %): feed the prefetch a chunk at a time and wait for each to drain before saying ready
+                for j in range(0, len(keys), 256):
+                    if _WARM.get("key") != k:
+                        return
+                    mouth_patch.prefetch(keys[j:j + 256])
+                    t1 = time.time()
+                    while (getattr(mouth_patch, "_pf_inflight", None) or not getattr(mouth_patch, "_pf_q").empty()) and time.time() - t1 < 20.0:
+                        time.sleep(0.02)
+                if _WARM.get("key") == k:
+                    _WARM.update({"ready": True, "keys": len(keys), "s": round(time.time() - t0, 2)})
+            except Exception:  # noqa: BLE001 - warming is a hint; the paint never waits on it
+                if _WARM.get("key") == k:
+                    _WARM["ready"] = True
+        threading.Thread(target=run, name="clip-warm", daemon=True).start()
+
+    def _prefetch_ahead(self) -> None:
+        """THE PATCHES RUN AHEAD (engine at 48 step 3): once a film frame, hand lib/mouth_patch the keys the build noted for the next frames and the class the sheet holds at
+        their semiframes (the maps-ahead rule), so their disk read + decode happen on the prefetch thread, never in a pass. Reads only. Kill HOUSE_MOUTH_PATCH_PREFETCH=0."""
+        try:
+            d = mouth_patch.disk
+            if d is None or mouth_patch.disk_writes or not PATCH_PREFETCH_FRAMES:
+                return
+            if _WARM.get("key") != self.key:
+                self._warm_clip()
+            mark = (self.key, int(self.i))
+            if getattr(self, "_pf_mark", None) == mark:
+                return
+            self._pf_mark = mark
+            n = int(self.lib.head_track_len(self.key) or 0)
+            if n <= 0:
+                return
+            now = time.time()
+            fs = 1.0 / float(CLIP_FPS)
+            keys, seen = [], set()
+            for j in range(0, PATCH_PREFETCH_FRAMES + 1):
+                f = (int(self.i) + j) % n
+                for t in (now + j * fs, now + (j + 0.5) * fs):
+                    tag = self._class_at(t)
+                    if tag is not None and (f, tag) not in seen:
+                        seen.add((f, tag))
+                        keys += d.index_get(self.key, f, tag)
+            if keys:
+                mouth_patch.prefetch(keys)
+        except Exception:  # noqa: BLE001 - the prefetch never breaks a paint
+            pass
+
+    def _sheet_smile(self, pl):
+        """THE NON-VERBAL SMILE (the User 2026-11-15: "smile should trigger a *series of tiles* rendered anchored to her face"; dark, the library's
+        HOUSE_MOUTH_SHEET_TAGS): while now is inside the line's smile span (the sheet's clock note, lib/sheet_tags) a REST note wears the library's
+        smile series, tile by tile over the span, through the same placement as any tile. A library with no `smile` cell, no smile on the line,
+        no mailbox, or anything wrong = None = today's rest. Never breaks a paint."""
+        try:
+            import sheet_tags
+            from mouth_playlist import cell_series
+            if MAILBOX is None:
+                self._smile_why = "no mailbox"
+                return None
+            d = MAILBOX.d
+            got = sheet_tags.emote_at(d.get("clock"), d.get("air_at"), time.time())
+            if not got:
+                self._smile_why = "no emote now (clock %s)" % str(d.get("clock"))[:80]
+                return None
+            name, frac = got                    # smile / smirk / frown ...: the emote's name is the library's cell key
+            tile = sheet_tags.series_tile(cell_series(pl, self.i, name), frac)
+            self._smile_why = ("%s %.2f -> %s" % (name, frac, str(tile)[-40:])) if tile else ("%s: the playlist has no %s cell here" % (name, name))
+            return tile
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _loud_cell(self, pl, klass, rel):
+        """the class's own 3rd rank for this frame, <C>@loud, or None when the playlist has none or it is the tile already worn"""
+        try:
+            from mouth_playlist import cell_lookup
+            srel = cell_lookup(pl, self.i, str(klass) + "@loud")
+            return srel if (srel and srel != rel) else None
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _sheet_loud(self, pl, klass, rel):
+        """LOUD GOES FOR THE WIDEST, ON A SPOKEN LINE (the User 2026-11-14 via crissa-3d; crissa-a2f-a9; dark, HOUSE_MOUTH_SHEET_TAGS): her line's
+        [loudly] / [excitedly] / "!" words ride the sheet's `clock` note as seconds after air_at (lib/sheet_tags). While now is inside one, a note
+        wears its own class's 3rd rank, <C>@loud, where the playlist has it; a class with no @loud cell, a line with no loud word, no mailbox, or
+        anything wrong = None = today's tile. Needs no weights. Never breaks a paint."""
+        try:
+            import sheet_tags
+            from mouth_playlist import cell_lookup
+            if MAILBOX is None:
+                return None
+            d = MAILBOX.d
+            if not sheet_tags.loud_at(d.get("clock"), d.get("air_at"), time.time()):
+                return None
+            srel = cell_lookup(pl, self.i, str(klass) + "@loud")
+            return srel if (srel and srel != rel) else None
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _a2f_size(self, pl, klass, rel):
+        """HOW OPEN, FROM THE WEIGHTS (crissa-a2f-a9 + crissa-3d 2026-11-14; dark, HOUSE_MOUTH_A2F_SIZE + HOUSE_MOUTH_A2F_SIZE_FILE): the
+        a2f-size/1 file names, per 48 Hz slot, a cell of THIS note's own class (<C>@setup / <C>@loud) or nothing. The slot is the film frame's
+        (2 per frame: a scratch bench painting a talking take on its own audio, the side-by-side for his eye). Another class's cell, a cell the
+        playlist lacks, or anything wrong = None = today's tile. Never breaks a paint."""
+        try:
+            import a2f_sheet
+            from mouth_playlist import cell_lookup
+            cell = a2f_sheet.size_cell_at(int(self.i) * 2, clip=getattr(self, "key", None))      # the file answers only for its own take's clip
+            if not cell or str(cell).split("@", 1)[0] != str(klass):
+                return None
+            srel = cell_lookup(pl, self.i, str(cell))
+            return srel if (srel and srel != rel) else None
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _stage5(self, pl, klass, rel):
+        """STAGE5: the vowel note's setup / ending tile when its time has come, else `rel`. Never breaks a paint."""
+        try:
+            from mouth_playlist import cell_lookup, semi_s
+            srel = cell_lookup(pl, self.i, str(klass) + "@setup")
+            if not srel or srel == rel:
+                return rel
+            ov = getattr(self, "_stage_override", None)
+            if ov is not None:
+                return srel if ov == "setup" else rel
+            if self._pl_loop or self.mouth.force_class is not None or self.mouth.force is not None:
+                return rel                     # a hold has no note to divide
+            part = stage5_part(klass, self._pl_t0, self._pl_t1, time.time(), semi_s(), STAGE5_FRAC)
+            return srel if part == "setup" else rel
+        except Exception:  # noqa: BLE001
+            return rel
+
+    def _look_ctx(self, vis, held: bool) -> dict:
+        """NARROW_LIVE: {"look": "narrow"} for a hit before a narrow vowel on the sheet under now (the build: its line job's look), else {}.
+        Never breaks a paint."""
+        try:
+            if not NARROW_LIVE:
+                return {}
+            ov = getattr(self, "_look_override", None)
+            if ov is not None:
+                return {"look": ov} if ov else {}
+            if held:
+                return {}
+            m = self.mouth
+            if m.force_class is not None or m.force is not None or not m.frames or not m.painting():
+                return {}
+            ctx = coming_classes(m.frames, time.time(), m.STALE_S)
+            if ctx is None:
+                return {}
+            lk = narrow_look(viseme_of(vis), ctx[0])
+            return {"look": lk} if lk else {}
+        except Exception:  # noqa: BLE001
+            return {}
+
+    def _inherit_ctx(self, vis, held: bool) -> dict:
+        """THE CLASS FOLD (2026-11-05): {following, preceding} - the run classes around the hop under now, from the sheet, for
+        an inheriting class's key (mouth_viseme.inherit_key via mouth_playlist._tries). {} (= the class's own chain, no
+        inherit key) when the fold is off, the class is not an inheriting one, the sheet is not what paints (a hold, a
+        harvest class, a Composer force), or the sheet was not read (stale, or before its prep window). WHENEVER THE SHEET
+        WAS READ the two lists are handed over, empty or not (review 2026-11-05: an empty dict here made an unknown
+        neighbourhood of a known one, and inherit_key's rest-open for "nothing either side" painted the rest-open tile for
+        the line's whole first run - the prep window before the first row is where that run is looked up and cached)."""
+        try:
+            _ov = getattr(self, "_inherit_override", None)
+            if _ov is not None and MOUTH_CLASSES_V3 and mouth_is_inheriting(viseme_of(vis)):
+                return dict(_ov)      # the install's build (engine at 48 step 2): the context a LINE would hand, one per coming class
+            if not MOUTH_CLASSES_V3 or held or not mouth_is_inheriting(viseme_of(vis)):
+                return {}
+            m = self.mouth
+            if m.force_class is not None or m.force is not None or not m.frames or not m.painting():
+                return {}
+            ctx = coming_classes(m.frames, time.time(), m.STALE_S)
+            if ctx is None:
+                return {}
+            return {"following": ctx[0], "preceding": ctx[1]}
+        except Exception:  # noqa: BLE001 - the context never breaks a paint; the class's own chain then
+            return {}
 
     def _class_at(self, t: float) -> str | None:
         """The class the paint will look up at wall time t (Mouth.viseme's rule, read ahead): a held class, else the
@@ -8388,6 +10826,19 @@ class Playhead:
             t_chin = float(np.dot(lc - nose, vh))
         else:
             t_chin = float(np.dot(np.asarray(dst["chin"], dtype=np.float64).ravel()[:2] - nose, vh))
+        # THE TURNED JAW LINE, READ (crissa-75 2026-11-13): on the turned path this cut sits at the TILE's chin as landed. Cutting it at HER
+        # chin instead was built and MEASURED to change 0 px on glance-2 -23..-43 (AH and MBP): her outline's cover already stops the tile there.
+        # Only the debug read stays (lip_place.jaw_cut).
+        if path == "tri" and dst.get("chin") is not None:
+            t_her = float(np.dot(np.asarray(dst["chin"], dtype=np.float64).ravel()[:2] - nose, vh))
+            try:
+                _ld = getattr(self, "_lip_dbg", None)
+                if isinstance(_ld, dict):
+                    _ld["jaw_cut"] = {"tile_chin_s": round(t_chin / max(1e-6, s_), 4), "her_chin_s": round(t_her / max(1e-6, s_), 4),
+                                      "margin_s": MOUTH_NECK_MARGIN, "neck_cut": True}
+            except Exception:  # noqa: BLE001
+                pass
+
         feather = max(2.0, 0.06 * s_)
         jaw = np.clip(1.0 - (t_v - t_chin - MOUTH_NECK_MARGIN * s_) / feather, 0.0, 1.0)
         side = np.clip(1.0 - (np.abs(t_u) - MOUTH_FACE_HALF * s_) / feather, 0.0, 1.0)
@@ -8458,6 +10909,59 @@ class Playhead:
                 out_w, out_a = xfade_mix(self._xf_from[0], self._xf_from[1], warped, a, xfade_ease(t))
         self._xf_now = {"rel": rel, "warped": out_w, "a": out_a, "t": now, "pts": pts}
         return out_w, out_a
+
+    def _flashhead_through(self, base: np.ndarray, dt: float, where: str, usable: bool = True):
+        """THE DRAWN HEAD PAINTS THROUGH HER PAUSES (the owner 2026-11-24: "It paints rest of course or she will disappear when
+        she pauses"): on a frame where the playlist path hands back to her filmed mouth INSIDE a line (`where` names which), the
+        drawn head paints when the slot says a line is in hand for this moment (Live.in_line: its own line, never the clock
+        alone). Between lines and before her first sound: None, so her film or tiles show as today. `usable=False` (the face
+        track lost her on this frame) and a frame with no mouth box are counted misses. A miss = None: today's paint."""
+        if W2L_MODE != "flashhead":
+            return None
+        live = _w2l_live()
+        if live is None or not getattr(live, "is_flashhead", False) or not live.in_line(time.time()):
+            return None
+        box = self.lib.box(self.key, self.i)
+        if not usable:
+            return self._flashhead_paint(base, box, dt, fail="the face track lost her on this frame (%s)" % where)
+        if box is None:
+            return self._flashhead_paint(base, None, dt, fail="no mouth box on this frame (%s)" % where)
+        return self._flashhead_paint(base, box, dt)
+
+    def _film_or_head(self, base: np.ndarray, dt: float, where: str, usable: bool = True) -> np.ndarray:
+        """A playlist-path return that keeps her filmed mouth today: the drawn head inside a line (_flashhead_through),
+        else exactly today's fade to her film. Off (not FlashHead) = _fade_out(base), byte for byte."""
+        _fh = self._flashhead_through(base, dt, where, usable) if W2L_MODE == "flashhead" else None
+        return _fh if _fh is not None else self._fade_out(base)
+
+    def _flashhead_paint(self, base: np.ndarray, box, dt: float, fail: str | None = None):
+        """THE DRAWN HEAD ON A FRAME THE TILES WOULD PAINT (2026-11-24, HOUSE_W2L=flashhead): called from the playlist path at the
+        exact point it has decided to paint this frame (a tile pair and a mouth box: `if pair and box:`, before both the playlist
+        paste and the head-kept paste), so the drawn head is eligible exactly where his tiles paint today and nowhere else. The
+        drawn picture (returned) replaces the tiles on this frame; None = a miss, and the playlist path paints as it does today.
+        The head-motion guard that follows it there is the same one here; since the owner's NEVER A FLASH rule (2026-11-24) it is
+        handed to the slot as `fail`, which holds the last picture up to its cap and then lets the line go once."""
+        global W2L_MS, W2L_MISSES, W2L_GENS, W2L_HOLDS
+        live = _w2l_live()
+        if live is None or not getattr(live, "is_flashhead", False):
+            return None
+        if fail is None and box is not None and not self.lib.lips_own(self.key, int(self.i)) \
+                and self.head_alpha(box, dt) <= 0.02:
+            fail = "head moving (%.1f w/s)" % self.vel
+        live.feed(self.mouth.pcm_rows, self.mouth.sr)
+        # a frame that cannot take a fresh picture (`fail`) is held like a late one: the slot never swaps back and forth
+        out, why = live.paint(base, box, time.time(), fail=fail)
+        W2L_MS, W2L_MISSES = round(live.ms, 2), live.misses
+        W2L_GENS, W2L_HOLDS = live.gens, live.holds
+        if why:
+            self.skip = "flashhead: %s -> tiles" % why
+            bucket = why.split("(")[0].strip()
+            W2L_WHY[bucket] = W2L_WHY.get(bucket, 0) + 1
+            return None
+        self.painted += 1
+        self.skip = ""
+        self._head_box = getattr(live, "pasted_box", None)     # X-Head-Box (2026-11-30, wall_frame.head_region_on)
+        return out
 
     def _bow_frame(self) -> bool:
         """this frame is named by the clip's bow map (a bow band or "filmed")"""
@@ -8605,7 +11109,13 @@ class Playhead:
                 S = MP.similarity(np.vstack([ta[:3], ta]), np.vstack([da[:3], da]), scale=_ks)
                 if S is not None:
                     S = MP.pin_to(S, ta[2], da[2])     # the lip line lands on hers; nose + chin only turn it
-                if S is not None and MOUTH_LIPS_JAW:
+                if S is not None and MOUTH_SIZE == "segments":
+                    _S0 = S
+                    _C, _sd = self._segments(rel, lambda p: MP.apply(_S0, p)[0])
+                    if _C is not None:
+                        S = (np.vstack([_C, [0.0, 0.0, 1.0]]) @ np.vstack([S, [0.0, 0.0, 1.0]]))[:2]
+                    dbg["size"] = _sd
+                elif S is not None and MOUTH_LIPS_JAW:
                     S = MP.jaw_stretch(S, ta, da)
                     dbg["jaw"] = True
             else:
@@ -8634,7 +11144,7 @@ class Playhead:
                     # ... and the FACE mask on every lips frame (the User 2026-09-30, lila-fl-chin turning under
                     # 12 deg: the square's corner carried the tile's wall past her cheek). Facing us: face mask only,
                     # the square look kept inside her face; turned: + the mouth region and her skin.
-                    _turned = yaw is not None and abs(yaw) >= TURN_FRONT_MAX
+                    _turned = yaw is not None and abs(yaw) >= MOUTH_TURN_MASK_FROM    # the mask dial, not the hand-off (2026-11-05)
                     self._lip_turned = _turned
                     if MOUTH_LIPS_MASK:
                         th = self.lib.tile_hull(rel)
@@ -8726,23 +11236,6 @@ class Playhead:
                         pass
             cache[(face, side)] = float(np.median(ys)) if ys else None
         return cache[(face, side)]
-
-    def _tile_yaw(self, rel: str) -> float | None:
-        """|yaw| of the row the tile's PNG was cut from (its film's playlist by stem, the frame in its name), cached
-        per tile; None when the stem is not a clip with rows."""
-        cache = self.__dict__.setdefault("_tile_yaw_c", {})
-        if rel not in cache:
-            got = None
-            try:
-                m = re.search(r"^(.*)_f(\d+)_", Path(str(rel)).name)
-                if m:
-                    rows = (self.lib.playlist(m.group(1)) or {}).get("frames") or []
-                    y = rows[int(m.group(2))].get("yaw") if int(m.group(2)) < len(rows) and isinstance(rows[int(m.group(2))], dict) else None
-                    got = abs(float(y)) if y is not None else None
-            except (AttributeError, TypeError, ValueError, IndexError):
-                got = None
-            cache[rel] = got
-        return cache[rel]
 
     def _tri_from(self) -> float:
         try:
@@ -8852,27 +11345,35 @@ class Playhead:
         pl = self.lib.playlist(key) or {}
         rows = pl.get("frames") or []
         tri = bool(MOUTH_TURN_TRI and TURN_TRI_ON)
-        keep_key, keep_yaw = self.key, getattr(self, "_pl_yaw", None)
+        # A READ NEVER WRITES THE PAINTER (the User 2026-11-08, "the fade neck cut is chopping lips still"; the Composer's strip polls
+        # this route from an HTTP thread while the render thread paints): it used to set self.key and self._pl_yaw on the SHARED
+        # painter for every row and put them back in `finally`, so a paint that read them in between cut with another clip's key
+        # and another frame's yaw. It now asks a private copy of the painter state (its own __dict__; the library, the caches'
+        # contents and every other reference are shared read-only). Kill HOUSE_MOUTH_TURN_MAP_ISOLATE=0 (the old in-place swap).
+        isolate = TURN_MAP_ISOLATE
+        me = copy.copy(self) if isolate else self
+        keep_key, keep_yaw = me.key, getattr(me, "_pl_yaw", None)
         out, froms = [], {}
         try:
-            self.key = key
+            me.key = key
             for fr in rows:
                 yaw = fr.get("yaw") if isinstance(fr, dict) else None
                 if yaw is None:
                     out.append(None); continue
-                self._pl_yaw = float(yaw)
+                me._pl_yaw = float(yaw)
                 side = "left" if float(yaw) > 0 else "right"
                 if tri:
-                    f0 = self._tri_from()
+                    f0 = me._tri_from()
                     froms[side] = round(f0, 1)
-                    b = self._tri_band(float(yaw))
+                    b = me._tri_band(float(yaw))
                 else:
                     f0 = float(TURN_FRONT_MAX); froms[side] = f0
                     b = turn_band(float(yaw), front=f0)
                 out.append(b or "front")
         finally:
-            self.key, self._pl_yaw = keep_key, keep_yaw
-        p90 = self._tri_p90() if tri else None
+            if not isolate:
+                me.key, me._pl_yaw = keep_key, keep_yaw
+        p90 = me._tri_p90() if tri else None
         return {"ok": True, "key": key, "n": len(out), "bands": out, "from": froms, "p90": (round(p90, 1) if p90 else None),
                 "warp": ("cheeks-tri" if tri else MOUTH_WARP), "own_left": bool(TURN_LIBRARIES_OTHER.get("45"))}
 
@@ -8897,18 +11398,156 @@ class Playhead:
         a single frame's reading jumps by several pixels (measured), the median over a take does not. `samples`
         yields (picture, nose, chin, outline, head size in that picture's pixels, upper-lip point or None)."""
         cache = self.__dict__.setdefault("_tri_edge_c", {})
-        if key not in cache:
-            acc = ([], [], [])
-            for img, nose, chin, outline, s_px, top in samples():
-                uf = MP.front_dir(nose, chin, outline)
-                if uf is None or not s_px:
-                    continue
-                tol = MOUTH_LIPS_GROW_S * s_px
-                for n, p in enumerate((nose, chin, top)):
-                    if p is not None and MP.front_weight(p, uf, outline, tol) >= 0.5:
-                        acc[n].append(MP.edge_ahead(img, p, uf, s_px) / s_px)
-            cache[key] = tuple(float(np.median(a)) if len(a) >= 3 else 0.0 for a in acc)
+        if key in cache:
+            return cache[key]
+        # ONE COMPUTE PER KEY, WHOEVER ASKS FIRST (1c + the User 2026-11-08, "on time, cold AND warm"): the first held paint of a cold clip spent 0.8 s here (the whole film decoded and its skin edge read frame by
+        # frame, measured by a wall-clock sampler); the clip-entry prefetch (edge_prefetch) now does it off the paint path and the paint thread WAITS for that same compute instead of repeating it.
+        # Kill HOUSE_EDGE_PREFETCH=0 (no lock, no prefetch: the old inline compute).
+        locks = self.__dict__.setdefault("_tri_edge_l", {})
+        lk = locks.setdefault(key, threading.Lock()) if EDGE_PREFETCH else None
+        if lk is not None:
+            lk.acquire()
+        try:
+            if key not in cache and EDGE_DISK:
+                got = self._edge_disk_get(key)
+                if got is not None:
+                    cache[key] = got
+            if key not in cache:
+                acc = ([], [], [])
+                for img, nose, chin, outline, s_px, top in samples():
+                    uf = MP.front_dir(nose, chin, outline)
+                    if uf is None or not s_px:
+                        continue
+                    tol = MOUTH_LIPS_GROW_S * s_px
+                    for n, p in enumerate((nose, chin, top)):
+                        if p is not None and MP.front_weight(p, uf, outline, tol) >= 0.5:
+                            acc[n].append(MP.edge_ahead(img, p, uf, s_px) / s_px)
+                cache[key] = tuple(float(np.median(a)) if len(a) >= 3 else 0.0 for a in acc)
+                if EDGE_DISK:
+                    self._edge_disk_put(key, cache[key])
+        finally:
+            if lk is not None:
+                lk.release()
         return cache[key]
+
+    def _edge_sig(self, key) -> "str | None":
+        """THE PREBAKE-KEY RULE for the edge stat: what the number was computed from, so a changed film, lip-mark file, head track or tile set recomputes. film: the film's, its lipmarks' and its head track's
+        (mtime_ns, size) + the paint size; take: every tile the turn libraries index from that source take (mtime_ns, size) + the tile map's. None = unkeyable (never cached on disk)."""
+        def st(p):
+            try:
+                x = Path(p).stat()
+                return "%d:%d" % (x.st_mtime_ns, x.st_size)
+            except OSError:
+                return "-"
+        try:
+            kind, name = key
+            if kind == "film":
+                row = self.lib.rows.get(name) or {}
+                fp = film_path(row, name)
+                stem = Path(str(row.get("file") or name)).stem
+                lm = bank_dir(stem.removeprefix("clip-")) / (stem + ".lipmarks.json")
+                if not lm.is_file():
+                    lm = POSE_DIR / (stem + ".lipmarks.json")
+                parts = [st(fp) if fp else "-", st(lm), st(POSE_DIR / (stem + ".head.json"))]
+            else:
+                seen = set()
+                for lib in list(TURN_LIBRARIES.values()) + list(TURN_LIBRARIES_OTHER.values()):
+                    k = self.lib._turn_row(lib, self.key) if lib else None
+                    pl = self.lib.playlist(k) if k else None
+                    for hit in ((pl or {}).get("index") or {}).values():
+                        for relp in as_tiles(hit):
+                            if Path(str(relp)).name.startswith(name + "_f"):
+                                seen.add(str(relp))
+                parts = [st(POSE_DIR / r) + "@" + r for r in sorted(seen)] + [st(POSE_DIR / "visemes" / "phoneme-map" / "map.json")]
+            return "v%d|%s|%s|%s" % (EDGE_STAT_V, tuple(paint_wh()), MOUTH_LIPS_GROW_S, "|".join(parts))
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _edge_disk_get(self, key) -> "tuple | None":
+        sig = self._edge_sig(key)
+        if sig is None:
+            return None
+        try:
+            ent = json.loads((POSE_DIR / "edge-stats.json").read_text()).get("stats", {}).get("%s:%s" % key)
+            if ent and ent.get("sig") == sig and len(ent.get("stat") or ()) == 3:
+                return tuple(float(x) for x in ent["stat"])
+        except (OSError, ValueError, AttributeError):
+            pass
+        return None
+
+    def _edge_disk_put(self, key, stat) -> None:
+        sig = self._edge_sig(key)
+        if sig is None:
+            return
+        p = POSE_DIR / "edge-stats.json"
+        with _EDGE_DISK_LOCK:
+            try:
+                try:
+                    d = json.loads(p.read_text())
+                except (OSError, ValueError):
+                    d = {}
+                d.setdefault("stats", {})["%s:%s" % key] = {"sig": sig, "stat": [float(x) for x in stat]}
+                d["note"] = "the Playhead's steady skin-edge stat per film / tile take (HOUSE_EDGE_DISK=0 kills it); keyed on the mtimes in `sig`; safe to delete"
+                tmp = p.with_suffix(".json.tmp")
+                tmp.write_text(json.dumps(d))
+                tmp.replace(p)
+            except OSError:
+                pass
+
+    def tile_prefetch(self, key: str) -> None:
+        """AT CLIP ENTRY, after the edge stat (1c + the User 2026-11-08, the last of the first-paint cost: a cold held paint spent ~0.1 s reading the tile PNG, its anchors and hull, and ~0.1 s in the landing build):
+        a background thread (nice 10) reads every tile the clip's playlist indexes into the Library's caches, in index order, capped at TILE_PREFETCH_MAX. These are the pure, state-free reads the paint path makes first;
+        the landing itself depends on the live frame / band / nose state and is not prefetched. Silent on any failure. Kill HOUSE_TILE_PREFETCH=0."""
+        if not TILE_PREFETCH:
+            return
+
+        def run():
+            try:
+                try:
+                    os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 10)
+                except (OSError, AttributeError):
+                    pass
+                pl = self.lib.playlist(key) or {}
+                seen = []
+                for hit in (pl.get("index") or {}).values():
+                    for relp in as_tiles(hit):
+                        if relp not in seen:
+                            seen.append(relp)
+                for relp in seen[:TILE_PREFETCH_MAX]:
+                    if self.key != key:
+                        return                                         # the clip was left: stop reading for it
+                    self.lib.playlist_tile(relp)
+                    self.lib.tile_anchors(relp)
+                    self.lib.tile_hull(relp)
+                    self.lib.tile_take_scale(relp)
+            except Exception:  # noqa: BLE001
+                pass
+        threading.Thread(target=run, name="tile-prefetch", daemon=True).start()
+
+    def edge_prefetch(self, key: str) -> None:
+        """AT CLIP ENTRY (Playhead.play): compute this film's steady skin-edge stat in a background thread, so the first held / first painted frame of a cold clip does not pay for it. Only for a clip
+        the turn landing reads (TURN_EDGE_ON); a failure is silent (the paint path computes it itself, as before). HOUSE_EDGE_PREFETCH=0 kills it."""
+        if not (EDGE_PREFETCH and TURN_EDGE_ON) or ("film", key) in self.__dict__.get("_tri_edge_c", {}):
+            return
+
+        def run():
+            try:
+                if self._turn_cfg().get("front_edge") is not False:
+                    self._edge_stat(("film", key), lambda: self._film_edge_samples(key))
+                    pres = []                                             # and every tile source take the turn libraries index for this clip
+                    for lib in list(TURN_LIBRARIES.values()) + list(TURN_LIBRARIES_OTHER.values()):
+                        k = self.lib._turn_row(lib, key) if lib else None
+                        pl = self.lib.playlist(k) if k else None
+                        for hit in ((pl or {}).get("index") or {}).values():
+                            for relp in as_tiles(hit):
+                                pre = Path(_unmirror(relp)[0]).name.split("_f", 1)[0]
+                                if pre not in pres:
+                                    pres.append(pre)
+                    for pre in pres:
+                        self._edge_stat(("take", pre), lambda pre=pre: self._take_edge_samples(pre))
+            except Exception:  # noqa: BLE001
+                pass
+        threading.Thread(target=run, name="edge-prefetch", daemon=True).start()
 
     def _film_edge_samples(self, key: str):
         row = self.lib.rows.get(key) or {}
@@ -9101,6 +11740,26 @@ class Playhead:
             return kk, float(np.clip(np.median(a[:, 1]), 0.5, 2.0))
         return kk, kk
 
+    def _tile_widen_k(self, band) -> float:
+        """The factor that draws the tile's mouth as WIDE as hers (HOUSE_MOUTH_WIDEN_TILE_MOUTH): her mouth's width over the rest tile's as
+        landed, median over this frame and two neighbours either side, clamped 1..1.6 (never narrower), and only while her head is
+        turned LESS than the tile was filmed (the foreshortened mouth is the tile's). 1 when off, unread or not that case."""
+        if not WIDEN_TILE_MOUTH or not band:
+            return 1.0
+        try:
+            hit, _lib, _mir = self.lib.turn_source(band, "rest", self.key)
+            tiles = as_tiles(hit)
+            yh = getattr(self, "_pl_yaw", None)
+            yt = self._tile_yaw(tiles[0]) if tiles else None
+            if not tiles or yh is None or yt is None or abs(float(yh)) >= float(yt):
+                return 1.0
+            got = [r for r in (self._lip_ratio(int(self.i) + d, tiles[0]) for d in (-2, -1, 0, 1, 2)) if r is not None]
+            if not got:
+                return 1.0
+            return float(np.clip(np.median(np.asarray(got, dtype=np.float64)[:, 1]), 1.0, 1.6))
+        except (AttributeError, KeyError, IndexError, TypeError, ValueError):
+            return 1.0
+
     def _bend_on(self) -> bool:
         """mouth-turn.json "bend": true / false, or a LIST of the tile sets it applies to - library names, "front"
         for a loop's own tile (the User 2026-10-03: a 90 tile opened out to 60 deg read doubled; the 45s read right)."""
@@ -9141,6 +11800,15 @@ class Playhead:
                 n = int(Path(base_rel).name.split("_f", 1)[1].split("_", 1)[0])
             except (IndexError, ValueError):
                 n = None
+            if TILE_SIDE_FIX and n is not None:                  # the take the tile was CUT from answers its own angle
+                try:
+                    _own = (self.lib.playlist(Path(base_rel).name.split("_f", 1)[0]) or {}).get("frames") or []
+                    out = abs(float(_own[n]["yaw"]))
+                except (IndexError, KeyError, TypeError, ValueError):
+                    out = None
+                if out is not None:
+                    cache[base_rel] = out
+                    return out
             for lib in list(TURN_LIBRARIES.values()) + list(TURN_LIBRARIES_OTHER.values()):
                 k = self.lib._turn_row(lib, self.key) if lib else None
                 pl = self.lib.playlist(k) if k else None
@@ -9214,16 +11882,7 @@ class Playhead:
         FRONT tile of the same class would be at head size `s` (the forward mouth at the same distance). The front
         tile's mouth is read from its own take's marks over the take's head size; the turn tile's from its marks
         through the landing `M` and the lip-size factors. None when either side lacks its marks."""
-        cls = str(getattr(self, "_pl_class", None) or "rest")
-        pl = self.lib.playlist(self.key) or {}
-        front = None
-        for want in (cls, "rest"):
-            for k, hit in (pl.get("index") or {}).items():
-                if str(k).split("/")[-1] == want and as_tiles(hit):
-                    front = as_tiles(hit)[0]
-                    break
-            if front:
-                break
+        front = self._front_tile_of(getattr(self, "_pl_class", None))
         if not front or _unmirror(front)[0] == _unmirror(rel)[0]:
             return None
         fa, fts = self.lib.tile_anchors(front), self.lib.tile_take_scale_any(front)
@@ -9314,26 +11973,56 @@ class Playhead:
         live mouth dial, the head geometry, the paint size, the frame's yaw / cell / band. A dial move is a new key,
         so nothing needs flushing; a timing dial in here only costs a miss."""
         g = globals()
-        dials = tuple(sorted((k, g[k]) for k in g if k.startswith(("MOUTH_", "TURN_", "PLAYLIST_TONE", "XFADE"))
+        dials = tuple(sorted((k, g[k]) for k in g if k.startswith(("MOUTH_", "TURN_", "PLAYLIST_TONE", "XFADE", "FOLD_SKIN"))
                              and isinstance(g[k], (int, float, str, bool))))
-        return (json.dumps(self._turn_cfg(), sort_keys=True, default=str), dials, repr(HEAD_GEOM), tuple(paint_wh()),
-                float(_edge_ratio()), getattr(self, "_pl_yaw", None), getattr(self, "_pl_cell", None),
-                repr(getattr(self, "_pl_band", None)))
+        sig = (json.dumps(self._turn_cfg(), sort_keys=True, default=str), dials, repr(HEAD_GEOM), tuple(paint_wh()),
+               float(_edge_ratio()), getattr(self, "_pl_yaw", None), getattr(self, "_pl_cell", None),
+               repr(getattr(self, "_pl_band", None)))
+        # THE CELL'S PIN ROWS ARE IN THE KEY (crissa-75 2026-11-13, the drive's pin case on talk-45-l): the landing applies the cell's pin,
+        # but its cache never saw the rows, so the FIRST pin state painted stuck for good - the pin bar's clicks saved rows and the held
+        # frame kept the old landing. Only with the pin fix on (TURN_PIN_AXES) and only for a cell that HAS rows, so every other key - and
+        # every landing already built ahead - stays byte for byte.
+        if TURN_PIN_AXES and MOUTH_PIN_CELLS and getattr(self, "_pl_cell", None):
+            try:
+                _rows = ((self.lib.pins().get("cells") or {}).get(self._pl_cell) or {}).get("rows")
+            except Exception:  # noqa: BLE001
+                _rows = None
+            if _rows:
+                sig = sig + (json.dumps(_rows, sort_keys=True),)
+        return sig
 
     def _tri_key(self, kind: str, rel: str, band) -> "tuple | None":
         """The (frame, tile) key of a turn landing, or None where it must not be cached: with a nose EMA the landing
         follows the frame before it (a held frame and a played one differ), and with no frame there is no key."""
-        if float(MOUTH_NOSE_EMA) > 0.0 or getattr(self, "i", None) is None:
+        if turn_ema_k() > 0.0 or getattr(self, "i", None) is None:
             return None
         row = self.lib.rows.get(self.key) or {}
         stem = Path(str(row.get("file") or self.key)).stem
+        _at = self.__dict__.get("_as_tile_tag")         # the head landed as his tile (_MASK_LIVE_AS_TILE): its picture is not his tile's
         return (str(self.key), int(self.i), kind, self._loop_ver(), loop_version(POSE_DIR / (stem + ".lipmarks.json")),
-                str(rel), repr(band), self._tri_sig())
+                str(rel), repr(band), self._tri_sig()) + ((("as-tile", _at),) if _at is not None else ())
+
+    def _side_fixed_tile(self, tile, rel):
+        """(tile, rel), mirrored when the tile's own head track says it faces the other way than her head now (both read
+        past 12 deg), as a band with no take of its own is (HOUSE_MOUTH_TILE_SIDE_FIX=0 leaves the library's word)."""
+        try:
+            if not TILE_SIDE_FIX or tile is None or not rel or str(rel).endswith(MIRROR_TAG):
+                return tile, rel
+            yh, ys = getattr(self, "_pl_yaw", None), self.lib._tile_signed_yaw(rel)
+            if yh is None or ys is None or abs(float(yh)) < 12.0 or abs(float(ys)) < 12.0 or (float(yh) > 0) == (float(ys) > 0):
+                return tile, rel
+            pair = self.lib.playlist_tile(str(rel) + MIRROR_TAG)
+            if pair and pair[0] is not None:
+                return pair[0], str(rel) + MIRROR_TAG
+        except (AttributeError, KeyError, IndexError, TypeError, ValueError):
+            pass
+        return tile, rel
 
     def _tri_landing(self, tile, rel: str, raw: dict | None, base=None, band=None) -> dict | None:
         """_tri_landing_build, cached by (frame, tile) (poly_cache.tri_cached; the User 2026-10-18, the phone turn at
         under 4 fps). A hit restores the nose state the build leaves, so the next frame lands as it would have."""
-        self._patch_unsafe = True        # a turn carries a nose state from the frame before: never a kept patch
+        if turn_ema_k() > 0.0:
+            self._patch_unsafe = True    # a live trailing EMA carries a nose state from the frame before: never a kept patch (HOUSE_MOUTH_TURN_PURE=0)
         key = self._tri_key("land", rel, band) if raw is not None else None
         if key is None:
             return self._tri_landing_build(tile, rel, raw, base, band)
@@ -9354,6 +12043,7 @@ class Playhead:
         then paints as it did before). Nose tip, chin and the near-cheek point come from the lip-mark files, the
         tile's from its own source frame; her head for the hole and the soft edge is THIS frame's, unsmoothed,
         so the erase and the tile ride one track."""
+        self._step("tri_in")                  # (profiling marks, crissa-75 11-13: the turned paint's stages)
         if raw is None:
             return None
         t = self._tri_M(int(self.i), rel)
@@ -9391,10 +12081,18 @@ class Playhead:
                 d_real = d_top + w * t["edge"][0][2] * t["s"] * uf
                 t_real = t_top + (w * t["edge"][1][2] * t["ts"] * tuf if tuf is not None else 0.0)
                 move = float((d_real - MP.apply(M, t_real)[0]) @ uf) * w
-                M = np.asarray(M, dtype=np.float64).copy()
-                M[:, 2] += move * uf
-                anchor = d_real
-                t_anchor = t_real
+                if self._turn_cfg().get("lip_seat", True) is False:
+                    # NO PIN TO HER STILL LIP (the User 2026-11-13: "Flush to the nose chin line is precisely pinning to still lip"; "top of
+                    # lip was what I have been calling out since I first saw it"): mouth-turn.json {"lip_seat": false} leaves the tile where
+                    # the triangle put it - no forward move onto her upper lip, and the bend turns about the TILE's own lip as landed, never
+                    # hers. The lips stand where the tile's own face puts them. Absent / true = as before.
+                    anchor = MP.apply(M, t_real)[0]
+                    t_anchor = t_real
+                else:
+                    M = np.asarray(M, dtype=np.float64).copy()
+                    M[:, 2] += move * uf
+                    anchor = d_real
+                    t_anchor = t_real
         k_al, k_ac = self._lip_size(band)
         # THE TUNE PANEL'S NUDGES ACT HERE TOO (the User 2026-10-02: "in Composer I have nudge controls"): `scale`
         # multiplies the mouth's size, turn u / v slide the landing (forward out of her face / down to her chin -
@@ -9404,6 +12102,7 @@ class Playhead:
         k_al, k_ac = k_al * MOUTH_SCALE, k_ac * MOUTH_SCALE
         _sh = np.zeros(2)
         _sgw = None
+        self._turn_pin_px = None
         try:
             if MOUTH_TURN_U or MOUTH_TURN_V:
                 _sh = _sh + MP.nudge_px(MOUTH_TURN_U, MOUTH_TURN_V, (uf if uf is not None else raw["u"]), vv, t["s"])
@@ -9432,13 +12131,33 @@ class Playhead:
                     _lib_n = (_lib_n[0] * _sgw, _lib_n[1] * _sgw)
             if _lib_n is not None:
                 _sh = _sh + MP.nudge_px(_lib_n[0], _lib_n[1], (uf if uf is not None else raw["u"]), vv, t["s"])
-            if MOUTH_PIN_CELLS and getattr(self, "_pl_cell", None):
-                _rows = ((self.lib.pins().get("cells") or {}).get(self._pl_cell) or {}).get("rows")
-                _uv = MP.pin_at(_rows, getattr(self, "_pl_yaw", None))
-                if _uv is not None:
-                    _sh = _sh + MP.nudge_px(_uv[0], _uv[1], raw["u"], raw["v"], t["s"])
         except (KeyError, TypeError, ValueError):
             _sh = np.zeros(2)
+        # THE GRID CELL'S PIN ON A TURNED LANDING (crissa-75 2026-11-13; the User on talk-45-l: "I tried the pin mover and i
+        # do not think it works to move the tile"): the pin rode raw["u"] / raw["v"], which this landing's record does not carry,
+        # so a saved pin raised KeyError and the shared except ZEROED every nudge - his u40 / v40 clicks moved 0 pixels and
+        # cancelled turn u / v and the library seating with them (measured on a scratch copy). It now rides the same head axes as
+        # turn u / v (uf, vv), in its own try, so a bad pin row never costs the other nudges. Kill HOUSE_MOUTH_TURN_PIN_AXES=0
+        # (the old expression, the old silent zero).
+        if MOUTH_PIN_CELLS and getattr(self, "_pl_cell", None):
+            if TURN_PIN_AXES:
+                try:
+                    _rows = ((self.lib.pins().get("cells") or {}).get(self._pl_cell) or {}).get("rows")
+                    _uv = MP.pin_at(_rows, getattr(self, "_pl_yaw", None))
+                    if _uv is not None:
+                        _pin = MP.nudge_px(_uv[0], _uv[1], (uf if uf is not None else raw.get("u")), vv, t["s"])
+                        _sh = _sh + _pin
+                        self._turn_pin_px = [round(float(_pin[0]), 1), round(float(_pin[1]), 1)]
+                except (KeyError, TypeError, ValueError, AttributeError):
+                    pass
+            else:
+                try:
+                    _rows = ((self.lib.pins().get("cells") or {}).get(self._pl_cell) or {}).get("rows")
+                    _uv = MP.pin_at(_rows, getattr(self, "_pl_yaw", None))
+                    if _uv is not None:
+                        _sh = _sh + MP.nudge_px(_uv[0], _uv[1], raw["u"], raw["v"], t["s"])
+                except (KeyError, TypeError, ValueError):
+                    _sh = np.zeros(2)
         if float(np.abs(_sh).max()) > 0:
             M = np.asarray(M, dtype=np.float64).copy()
             M[:, 2] += _sh
@@ -9458,7 +12177,7 @@ class Playhead:
             # (the User 2026-10-03, frame-by-frame: "the forward button up high and tile never budged").
             _sm = np.asarray(_ea[1], dtype=np.float64) - np.asarray(_ea[2], dtype=np.float64) + _sh
         elif _ei is not None and _ea is not None and abs(int(self.i) - int(_ei)) == 1:
-            _sm = ema_nose(_ea[1], anchor, MOUTH_NOSE_EMA)
+            _sm = ema_nose(_ea[1], anchor, turn_ema_k())
         if _sm is not None:
             _d = np.asarray(_sm, dtype=np.float64) - np.asarray(anchor, dtype=np.float64)
             if float(np.abs(_d).max()) > 0:
@@ -9549,6 +12268,9 @@ class Playhead:
                 k_al, k_ac = k_al * _k, k_ac * _k
         except (AttributeError, TypeError, ValueError):
             pass
+        _wk = self._tile_widen_k(band)
+        if _wk != 1.0:
+            k_ac = k_ac * _wk                                # her mouth's width (HOUSE_MOUTH_WIDEN_TILE_MOUTH)
         # THE NOSE ATTACHES TOO (the User 2026-10-03, "nose pixel i keep saying. Neither attaches to her nose"): every turn
         # landing above is anchored at the LIP line with the nose only setting the angle, so the tile's nose lands where
         # the head-size ratio puts it - beside hers. With mouth-turn.json {"attach": "nose+lip"} the landed tile is
@@ -9573,6 +12295,25 @@ class Playhead:
                                "nose_was_off_px": [round(float(v), 1) for v in (_tn - _dn)]}
             except (IndexError, TypeError, ValueError):
                 _attach = None
+        # THE NEAR NOSTRIL ATTACHES (the User 2026-11-13 on the ghost strip: "See her nose curl offset? ... needs the nudge ... to align that
+        # nostril. Maybe that is the anchor"; on the NOS sheet: "nailed it with the nostril"; and "the mask col 2 would be best if we aligned
+        # nostrils. Why not there?"): with mouth-turn.json {"attach": "nostril"} today's landing and masks stay exactly as they are and the
+        # landed tile is only SHIFTED so its near nostril (MediaPipe ala, from the take's `<clip>.mesh478.json`) sits on hers - the lips are
+        # left free to stand where the tile's own face puts them. Either sidecar missing = no shift, said in lip_place.attach.
+        # {"attach": "nose"} = the same shift onto her NOSE TIP (mesh 1) - the surrogate he asked about ("why is nose not good as this surrogate?").
+        # (the shift itself is applied AFTER the picture is warped, below "THE NEAR NOSTRIL, MEASURED ON THE WARPED PICTURE": measured 11-13,
+        # shifting M or the bend anchor here moved the picture 14 px for a computed 39 - the bend re-projects across the arch, so M is not
+        # where the tile's pixels land)
+        # RULED 2026-11-13 (the User: "so no profile pins to render's lip"; "yes to align nostril code. yes on mesh"): a turned / profile paste
+        # aligns the tile's NEAR NOSTRIL onto hers by DEFAULT wherever the film and the tile's source take both carry `<clip>.mesh478.json`
+        # (a library without them paints exactly as before). mouth-turn.json {"attach": "nose"} = the nose tip instead; HOUSE_MOUTH_TURN_NOSTRIL=0
+        # is the kill switch (only an explicit {"attach": "nostril"} then aligns).
+        _nos_want = self._turn_cfg().get("attach") in ("nostril", "nose") or TURN_NOSTRIL
+        # THE DOUBLE NOSTRIL, MEASURED ON EVERY TURNED PAINT (the User 2026-11-13: "the gap is quite easy to spot it is a double right nostril"):
+        # HOUSE_MOUTH_NOSTRIL_REPORT=1 records lip_place.nostril_miss_px (her near nostril minus where this paint put the tile's, from the warp
+        # itself; MediaPipe on the painted picture cannot see it - measured 11-13: it reported 4-10 px where the warp says 20-40). Report only:
+        # with {"attach": "nostril"} the same number is the shift applied.
+        _nos_report = os.environ.get("HOUSE_MOUTH_NOSTRIL_REPORT", "1").strip().lower() in ("1", "true", "yes", "on")
         _cap = None
         if self._turn_cfg().get("cap") == "front":
             _cap = self._front_cap(rel, M, k_al, k_ac, float(t["s"]))
@@ -9585,7 +12326,11 @@ class Playhead:
         # her own lip-to-chin, as the lips landing does (MP.jaw_stretch, clamped 0.85-1.2), whichever landing above
         # drew it; the cover follows. Off unless the face says so.
         _jawS = None
-        if self._turn_cfg().get("jaw") is True:
+        if MOUTH_SIZE == "segments":
+            _M0 = np.asarray(M, dtype=np.float64)
+            _jawS, _segd = self._segments(rel, lambda p: MP.apply(_M0, p)[0])
+            self._seg_dbg = _segd
+        elif self._turn_cfg().get("jaw") is True:
             try:
                 _M3 = np.vstack([np.asarray(M, dtype=np.float64), [0.0, 0.0, 1.0]])
                 _Mj = np.vstack([MP.jaw_stretch(M, ta, da), [0.0, 0.0, 1.0]])
@@ -9617,13 +12362,39 @@ class Playhead:
         dbg = {"frame": int(self.i), "cell": getattr(self, "_pl_cell", None), "placed": ("bend" if rp is not None else "head" if _head is not None else "tri"), "attach": _attach,
                "yaw": None if getattr(self, "_pl_yaw", None) is None else round(float(self._pl_yaw), 2),
                "scale": [round(float(sv.max()), 4), round(float(sv.min()), 4)],
+               "tile_yaw": (lambda _v: None if _v is None else round(float(_v), 1))(self._tile_yaw(rel)),
+               "widen_k": round(float(_wk), 3), "pin_px": getattr(self, "_turn_pin_px", None),
+               "tile": Path(str(rel)).name, "tile_mirrored": bool(_unmirror(rel)[1]),
+               "tile_yaw_signed": (lambda _v: None if _v is None else round(float(_v), 1))(self._tile_yaw_signed(rel)),
                "lip_size": [round(k_al, 3), round(k_ac, 3)], "nudge_px": [round(float(_sh[0]), 1), round(float(_sh[1]), 1)],
                "seat_gap": None if _sgw is None else round(float(_sgw), 3)}
+        # THE SEAT RESIDUAL (crissa-75 2026-11-13, for C - the measured seating - and 45-l f160 landing a nostril low): where the tile's
+        # own top-of-lip, lip-line centre, nose and chin land under the FINAL transform, against hers on this frame, in px and in head
+        # sizes. A debug record only: nothing it computes reaches the paint.
+        try:
+            _seat = {}
+            for _nm, _tp, _dp in (("top", t_anchor, anchor), ("lipc", ta[2], da[2]), ("nose", ta[3], da[3]), ("chin", ta[4], da[4])):
+                if _tp is None or _dp is None:
+                    continue
+                _l = MP.apply(np.asarray(M, dtype=np.float64), np.asarray(_tp, dtype=np.float64).reshape(1, 2))[0]
+                _off = _l - np.asarray(_dp, dtype=np.float64).ravel()[:2]
+                _seat[_nm] = {"px": [round(float(_off[0]), 1), round(float(_off[1]), 1)],
+                              "along": round(float(_off @ vv) / max(1e-6, float(t["s"])), 4)}
+            _tw = float(np.linalg.norm(MP.apply(np.asarray(M, dtype=np.float64), np.vstack([ta[0], ta[1]]))[1] - MP.apply(np.asarray(M, dtype=np.float64), np.vstack([ta[0], ta[1]]))[0]))
+            _hw = float(np.linalg.norm(np.asarray(da[1], dtype=np.float64) - np.asarray(da[0], dtype=np.float64)))
+            if _hw > 1e-6:
+                _seat["w_ratio"] = round(_tw / _hw, 3)
+            _seat["s"] = round(float(t["s"]), 1)
+        except Exception:  # noqa: BLE001 - a debug read never costs a landing
+            _seat = None
+        dbg["seat"] = _seat
         if rp is not None:
             dbg["bend"] = {"deg": rp["deg"], "err_px": round(rp["err"] * t["s"], 2), "c1": round(float(rp["c"][0]), 3),
                            "tile_yaw": round(float(yt), 1)}
         if _cap is not None:
             dbg["cap"] = [round(_cap[0], 3), round(_cap[1], 3)]
+        if MOUTH_SIZE == "segments":
+            dbg["size"] = getattr(self, "_seg_dbg", None)
         if ts:
             ks = s / float(ts)
             if not (0.5 * ks <= float(sv.min()) and float(sv.max()) <= 2.0 * ks):
@@ -9633,10 +12404,46 @@ class Playhead:
         g = (float(_lm) if isinstance(_lm, (int, float)) else MOUTH_LIPS_GROW_S) * s
         _lipreg = (MP.mouth_region(paint_wh()[::-1], [np.asarray(f["lips_outer"], dtype=np.float64) * k], g)
                    if f.get("lips_outer") else None)
+        _mask_early = None
         if rp is not None:
-            mx, my = MP.bend_maps(paint_wh()[::-1], rp, anchor, vv, _bf, t["s"], t_anchor, vt, _btf, _bts,
-                                  k_al, k_ac, _lipreg, float(np.linalg.norm(da[4] - da[2])))
-            warped = cv2.remap(tile, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+            _roi = None
+            if BEND_ROI and MOUTH_SIZE != "segments":
+                try:
+                    _A = np.eye(3)
+                    _M2 = M
+                    for _aff in (_jawS, _rotS):             # the later warps of this landing, in order (jaw, then rot): composed exactly as the code below composes M
+                        if _aff is not None:
+                            _A = np.vstack([np.asarray(_aff, dtype=np.float64), [0.0, 0.0, 1.0]]) @ _A
+                            _M2 = (np.vstack([_aff, [0.0, 0.0, 1.0]]) @ np.vstack([np.asarray(_M2, dtype=np.float64), [0.0, 0.0, 1.0]]))[:2]
+                    _fe0 = MOUTH_LIPS_FEATHER_S * s * _edge_ratio()
+                    _m0 = MP.cover_mask(paint_wh()[::-1], [MP.apply(_M2, q) for q in th], dh, g, _fe0)
+                    _mask_early = (np.asarray(_M2, dtype=np.float64).copy(), _fe0, _m0)      # reused below when M comes out the same
+                    if _m0 is not None:
+                        _ys, _xs = np.nonzero(np.asarray(_m0) > 0)
+                        if len(_ys):
+                            _pw, _ph = paint_wh()
+                            _mg = int(np.ceil(6.0 * max(0.5, _fe0))) + 12
+                            _c = np.array([[_xs.min() - _mg, _ys.min() - _mg, 1.0], [_xs.max() + 1 + _mg, _ys.min() - _mg, 1.0],
+                                           [_xs.min() - _mg, _ys.max() + 1 + _mg, 1.0], [_xs.max() + 1 + _mg, _ys.max() + 1 + _mg, 1.0]]).T
+                            _pre = (np.linalg.inv(_A) @ _c)[:2]           # where those corners were before the jaw / rot warps
+                            _roi = (max(0, int(np.floor(_pre[1].min())) - 4), min(_ph, int(np.ceil(_pre[1].max())) + 4),
+                                    max(0, int(np.floor(_pre[0].min())) - 4), min(_pw, int(np.ceil(_pre[0].max())) + 4))
+                            if _roi[1] <= _roi[0] or _roi[3] <= _roi[2]:
+                                _roi = None
+                except (np.linalg.LinAlgError, IndexError, TypeError, ValueError, AttributeError):
+                    _roi = None
+            if _roi is None:
+                mx, my = MP.bend_maps(paint_wh()[::-1], rp, anchor, vv, _bf, t["s"], t_anchor, vt, _btf, _bts,
+                                      k_al, k_ac, _lipreg, float(np.linalg.norm(da[4] - da[2])))
+                warped = cv2.remap(tile, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+            else:
+                mx, my = MP.bend_maps(paint_wh()[::-1], rp, anchor, vv, _bf, t["s"], t_anchor, vt, _btf, _bts,
+                                      k_al, k_ac, _lipreg, float(np.linalg.norm(da[4] - da[2])), roi=_roi)
+                if os.environ.get('HOUSE_BEND_ROI_DEBUG'):
+                    print('[bend-roi] box', _roi, 'of', paint_wh()[::-1], 'frac %.2f' % (((_roi[1]-_roi[0])*(_roi[3]-_roi[2]))/float(paint_wh()[0]*paint_wh()[1])), flush=True)
+                _sub = cv2.remap(tile, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+                warped = np.zeros(paint_wh()[::-1] + tuple(_sub.shape[2:]), dtype=_sub.dtype)
+                warped[_roi[0]:_roi[1], _roi[2]:_roi[3]] = _sub
         elif (k_al, k_ac) != (1.0, 1.0) and _lipreg is not None:
             mx, my = MP.lip_size_maps(paint_wh()[::-1], M, anchor, vv, k_al, k_ac, _lipreg,
                                       float(np.linalg.norm(da[4] - da[2])))
@@ -9644,24 +12451,185 @@ class Playhead:
         else:
             warped = cv2.warpAffine(tile, M, paint_wh(), flags=cv2.INTER_LINEAR,
                                     borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+        self._step("tri_warp")                # the bend / lip-size maps and the remap
+        _valid = None
+        if _jawS is not None and MOUTH_SIZE == "segments":
+            # WHERE THE PICTURE IS (1e 2026-11-01, 6a on sheet-v2: a thin dark straight line across her cheek under
+            # segments only): the segments scale shrinks the tile, and her lip region the cover is grown from no longer
+            # sits inside it, so the cover showed the black outside the tile's own rectangle. The tile's footprint goes
+            # through the same warps as its picture and the cover stays inside it (2 px in, so no edge blend shows).
+            _one = np.full(tile.shape[:2], 255, dtype=np.uint8)
+            if rp is not None or ((k_al, k_ac) != (1.0, 1.0) and _lipreg is not None):
+                _valid = cv2.remap(_one, mx, my, cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+            else:
+                _valid = cv2.warpAffine(_one, M, paint_wh(), flags=cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT,
+                                        borderValue=0)
+            _valid = cv2.warpAffine(_valid, _jawS, paint_wh(), flags=cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT,
+                                    borderValue=0)
+            _valid = cv2.erode(_valid, np.ones((3, 3), np.uint8), iterations=2)
+        _post = np.eye(3)                     # ONE_RESAMPLE: the affines after the first warp, composed (jaw, rot, T)
         if _jawS is not None:
-            warped = cv2.warpAffine(warped, _jawS, paint_wh(), flags=cv2.INTER_LINEAR,
-                                    borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+            if ONE_RESAMPLE:
+                _post = np.vstack([np.asarray(_jawS, dtype=np.float64), [0.0, 0.0, 1.0]]) @ _post
+            else:
+                warped = cv2.warpAffine(warped, _jawS, paint_wh(), flags=cv2.INTER_LINEAR,
+                                        borderMode=cv2.BORDER_CONSTANT, borderValue=0)
             M = (np.vstack([_jawS, [0.0, 0.0, 1.0]]) @ np.vstack([np.asarray(M, dtype=np.float64), [0.0, 0.0, 1.0]]))[:2]
             _jsv = np.linalg.svd(_jawS[:, :2], compute_uv=False)
             dbg["jaw"] = round(float(_jsv.max() if _jsv.max() > 1.0 + 1e-6 else _jsv.min()), 3)    # the stretch, either way
         if _rotS is not None:
-            warped = cv2.warpAffine(warped, _rotS, paint_wh(), flags=cv2.INTER_LINEAR,
-                                    borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+            if ONE_RESAMPLE:
+                _post = np.vstack([np.asarray(_rotS, dtype=np.float64), [0.0, 0.0, 1.0]]) @ _post
+            else:
+                warped = cv2.warpAffine(warped, _rotS, paint_wh(), flags=cv2.INTER_LINEAR,
+                                        borderMode=cv2.BORDER_CONSTANT, borderValue=0)
             M = (np.vstack([_rotS, [0.0, 0.0, 1.0]]) @ np.vstack([np.asarray(M, dtype=np.float64), [0.0, 0.0, 1.0]]))[:2]
             dbg["rot"] = round(float(np.degrees(np.arctan2(_rotS[1, 0], _rotS[0, 0]))), 2)
+            if _valid is not None:
+                _valid = cv2.warpAffine(_valid, _rotS, paint_wh(), flags=cv2.INTER_NEAREST,
+                                        borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+        # THE NEAR NOSTRIL, MEASURED ON THE WARPED PICTURE (the User 2026-11-13: "so no profile pins to render's lip"; "Simple to fix those if you
+        # just shift ... to align nostril"): with mouth-turn.json {"attach": "nostril"} ({"nose"}: the nose tip) the tile's own near nostril is
+        # found where the warp actually put it (the inverse of the bend / lip-size maps, then the jaw and rot affines; the affine M otherwise)
+        # and the whole landed picture, its footprint and M are translated so it sits on hers. The masks are then built on the moved M.
+        _tile_lips_landed = None
+        if _nos_want or _nos_report:
+            _keep_attach = _attach
+            _attach = self._nostril_points(rel, tip=(self._turn_cfg().get("attach") == "nose"))
+            try:
+                if _attach.get("tile") is not None:
+                    _tp = np.asarray(_attach["tile"], dtype=np.float64)
+                    _mapped = (rp is not None or ((k_al, k_ac) != (1.0, 1.0) and _lipreg is not None)) and "mx" in locals()
+                    _r0 = locals().get("_roi") if rp is not None else None
+                    _mxf = np.asarray(mx, dtype=np.float32) if _mapped else None
+                    _myf = np.asarray(my, dtype=np.float32) if _mapped else None
+
+                    # THE SEARCH LOOKS WHERE THE POINT MUST BE (crissa-75 2026-11-13, 38's frame-rate order: a cold turned paint spent ~49 ms
+                    # here, 21 argmins over the whole frame's maps): the affine landing, taken back through the jaw / rot affines, says where in the
+                    # maps the point sits within the bend's reach; the argmin runs in a window round it, and the whole maps only when the window
+                    # holds no source within 2 px. Kill HOUSE_MOUTH_NOSTRIL_WINDOW=0 (the whole maps every time, as before).
+                    _win = (int(os.environ.get("HOUSE_MOUTH_NOSTRIL_WINDOW_PX", "96"))
+                            if os.environ.get("HOUSE_MOUTH_NOSTRIL_WINDOW", "1").strip().lower() not in ("0", "false", "off", "no") else 0)
+                    _Ainv = None
+                    if _mapped and _win > 0:
+                        _A = np.eye(3)
+                        for _aff in (_jawS, _rotS):
+                            if _aff is not None:
+                                _A = np.vstack([np.asarray(_aff, dtype=np.float64), [0.0, 0.0, 1.0]]) @ _A
+                        try:
+                            _Ainv = np.linalg.inv(_A) @ np.vstack([np.asarray(M, dtype=np.float64), [0.0, 0.0, 1.0]])
+                        except np.linalg.LinAlgError:
+                            _Ainv = None
+
+                    def _land(q):
+                        """where the warp put tile point q (paint px), or None: the inverse of the maps, then the jaw / rot affines"""
+                        if _mapped:
+                            _hit = None
+                            if _Ainv is not None:
+                                _gx, _gy = (_Ainv @ np.array([float(q[0]), float(q[1]), 1.0]))[:2]
+                                _gx -= (_r0[2] if _r0 else 0); _gy -= (_r0[0] if _r0 else 0)
+                                _x0, _x1 = max(0, int(_gx) - _win), min(_mxf.shape[1], int(_gx) + _win + 1)
+                                _y0, _y1 = max(0, int(_gy) - _win), min(_mxf.shape[0], int(_gy) + _win + 1)
+                                if _x1 > _x0 and _y1 > _y0:
+                                    _w2 = (_mxf[_y0:_y1, _x0:_x1] - q[0]) ** 2 + (_myf[_y0:_y1, _x0:_x1] - q[1]) ** 2
+                                    _jj = int(np.argmin(_w2))
+                                    if float(_w2.flat[_jj]) <= 4.0:
+                                        _wy, _wx = np.unravel_index(_jj, _w2.shape)
+                                        _hit = (_wy + _y0, _wx + _x0)
+                            if _hit is None:
+                                _d2 = (_mxf - q[0]) ** 2 + (_myf - q[1]) ** 2
+                                _yy, _xx = np.unravel_index(int(np.argmin(_d2)), _d2.shape)
+                                if float(_d2[_yy, _xx]) > 4.0:
+                                    return None
+                            else:
+                                _yy, _xx = _hit
+                            r_ = np.array([float(_xx) + (_r0[2] if _r0 else 0), float(_yy) + (_r0[0] if _r0 else 0)])
+                            for _aff in (_jawS, _rotS):
+                                if _aff is not None:
+                                    r_ = MP.apply(np.asarray(_aff, dtype=np.float64), r_.reshape(1, 2))[0]
+                            return r_
+                        if rp is None:
+                            return MP.apply(np.asarray(M, dtype=np.float64), np.asarray(q, dtype=np.float64).reshape(1, 2))[0]
+                        return None
+                    _lp = _land(_tp)
+                    _lipl = [_land(q) for q in (_attach.get("tile_lips") if _attach.get("tile_lips") is not None else [])]
+                    _tile_lip_poly = np.vstack(_lipl) if _lipl and all(q is not None for q in _lipl) else None
+                    if _lp is None:
+                        _attach["why"] = "the tile's nostril is outside the landed picture"
+                    else:
+                        _d = np.asarray(_attach["her"], dtype=np.float64) - _lp
+                        dbg["nostril_miss_px"] = [round(float(_d[0]), 1), round(float(_d[1]), 1), round(float(np.hypot(*_d)), 1)]
+                    if _lp is not None and _nos_want:
+                        # HIS HAND RIDES ON TOP (the Composer's turn u / v, the library's turn nudge and a Grid cell's pin, all in `_sh`): the
+                        # nostril sets where the tile sits, his nudge then moves it from there - never undone by the alignment
+                        _d = _d + np.asarray(_sh, dtype=np.float64)
+                        _T = np.array([[1.0, 0.0, _d[0]], [0.0, 1.0, _d[1]]], dtype=np.float64)
+                        if ONE_RESAMPLE:
+                            _post = np.vstack([_T, [0.0, 0.0, 1.0]]) @ _post
+                        else:
+                            warped = cv2.warpAffine(warped, _T, paint_wh(), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+                        if _valid is not None:
+                            _valid = cv2.warpAffine(_valid, _T, paint_wh(), flags=cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+                        M = np.asarray(M, dtype=np.float64).copy(); M[:, 2] += _d
+                        _attach["shift_px"] = [round(float(_d[0]), 2), round(float(_d[1]), 2)]
+                        if _tile_lip_poly is not None:
+                            _tile_lip_poly = _tile_lip_poly + _d
+                    _tile_lips_landed = _tile_lip_poly
+                _attach.pop("tile", None); _attach.pop("her", None); _attach.pop("tile_lips", None)
+            except (ValueError, TypeError, IndexError, KeyError) as _e:
+                _attach = {"why": repr(_e)[:120]}
+            if _nos_want and _attach.get("shift_px"):
+                dbg["attach"] = _attach
+            else:                                       # nothing moved: the record keeps what the landing did, and says why not
+                dbg["attach"] = _keep_attach
+                dbg["nostril"] = _attach
+        self._step("tri_nostril")             # the nostril solve + shift (+ the report)
+        if ONE_RESAMPLE:
+            try:
+                _mapped1 = (rp is not None or ((k_al, k_ac) != (1.0, 1.0) and _lipreg is not None)) and "mx" in locals()
+                warped = MP.one_resample(tile, warped, M, _post, (mx, my) if _mapped1 else None,
+                                         (locals().get("_roi") if rp is not None else None), paint_wh(), RESAMPLE_KERNEL)
+                dbg["resample"] = "one"
+            except (cv2.error, ValueError, np.linalg.LinAlgError) as _e:
+                dbg["resample"] = "chain-fallback: " + repr(_e)[:80]
+                for _aff in (_post[:2],):        # the chain's own result, from the first warp: one affine for the rest
+                    warped = cv2.warpAffine(warped, _aff, paint_wh(), flags=cv2.INTER_LINEAR,
+                                            borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+            self._step("tri_resample")
         # THE EDGE DIAL WORKS HERE TOO: the cover's soft edge follows `edge` RELATIVE to the library lock, so the
         # locked value paints exactly what it did and the dial fades the patch from there.
         _fe = MOUTH_LIPS_FEATHER_S * s * _edge_ratio()
-        mask = MP.cover_mask(paint_wh()[::-1], [MP.apply(M, q) for q in th], dh, g, _fe)
+        if (_mask_early is not None and _mask_early[2] is not None and _mask_early[1] == _fe
+                and np.array_equal(_mask_early[0], np.asarray(M, dtype=np.float64))):
+            mask = _mask_early[2]                       # the same cover, already built for the bend box (pure in these arguments)
+        else:
+            mask = MP.cover_mask(paint_wh()[::-1], [MP.apply(M, q) for q in th], dh, g, _fe)
         hole = MP.fill(paint_wh()[::-1], dh)
         if mask is None or hole is None:
             return None
+        if _valid is not None:
+            mask = (np.asarray(mask, dtype=np.float32) * (_valid.astype(np.float32) / 255.0)).astype(np.float32)
+        # THE TILE'S OWN WALL STAYS OUT (the User 2026-11-08, "a pale see-through band in front of the lips" on a three-quarter
+        # frame): cover_mask grows BOTH face outlines by the lip margin, so on a frame she is turned less than the tile the ring
+        # of grown tile outline is the tile's own WALL, blended over her cheek in front of the lips and down the chin. The cover
+        # now also stays inside the tile's UNgrown outline (eroded by one feather, so the ramp ends on skin), except over her
+        # lips, which stay whole. Kill HOUSE_MOUTH_TILE_EDGE_TIGHT=0 (the grown outline, as before).
+        if TILE_EDGE_TIGHT:
+            try:
+                _tp = MP.fill(paint_wh()[::-1], [MP.apply(M, q) for q in th])
+                if _tp is not None:
+                    _er = max(1, int(round(_fe)))
+                    _tp = cv2.erode(np.asarray(_tp, dtype=np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * _er + 1, 2 * _er + 1)))
+                    _tg = cv2.GaussianBlur(_tp.astype(np.float32) / 255.0, (0, 0), max(0.5, _fe))
+                    if _lipreg is not None:
+                        _tg = np.maximum(_tg, cv2.GaussianBlur(np.asarray(_lipreg, dtype=np.float32) / 255.0, (0, 0), max(0.5, _fe)))
+                    mask = (np.asarray(mask, dtype=np.float32) * _tg).astype(np.float32)
+                    # erased where the tile covers it and nowhere else: the erase follows the same tight cover, or the strip
+                    # the tile no longer reaches would show the inpaint as a flat pale smear
+                    hole = cv2.bitwise_and(np.asarray(hole, dtype=np.uint8), (_tg > 0.2).astype(np.uint8) * 255)
+                    dbg["tile_edge_tight"] = True
+            except (IndexError, KeyError, TypeError, ValueError, cv2.error):
+                pass
         # NOTHING IN FRONT OF HER PROFILE (the User 2026-10-18, a front tile at 43 deg: a pale glow in front of her lips
         # and chin): measured, her face outline reaches 23 px past her nose tip into the wall on a profile frame, so the
         # cover let the tile's cheek through there. With mouth-turn.json {"profile_cut": true} the cover and the erase
@@ -9672,19 +12640,63 @@ class Playhead:
                 _pts = [np.asarray(f[q], dtype=np.float64).ravel()[:2] * k for q in ("nose", "top", "bot", "chin")
                         if f.get(q) is not None]
                 if len(_pts) == 4:
-                    _far = 4.0 * float(max(paint_wh()))
-                    _poly = np.array(_pts + [_pts[3] - _far * uf, _pts[0] - _far * uf], dtype=np.float32)
-                    _keep = np.zeros(paint_wh()[::-1], dtype=np.uint8)
-                    cv2.fillPoly(_keep, [np.round(_poly).astype(np.int32)], 255)
-                    if f.get("lips_outer"):                 # her lips themselves, never grown: the margin is the glow
-                        _lo = MP.fill(paint_wh()[::-1], np.asarray(f["lips_outer"], dtype=np.float64) * k)
-                        if _lo is not None:
-                            _keep = cv2.bitwise_or(_keep, np.asarray(_lo, dtype=np.uint8))
+                    _pad = profile_keep_pad_px(getattr(self, "_pl_yaw", None), s)
+                    if _pad > 0.0:
+                        dbg["profile_keep_pad_px"] = round(_pad, 2)
+                    _lo = (MP.fill(paint_wh()[::-1], np.asarray(f["lips_outer"], dtype=np.float64) * k)
+                           if f.get("lips_outer") else None)       # her lips themselves, never grown: the margin is the glow
+                    _keep = profile_keep_mask(paint_wh()[::-1], _pts, uf, _pad, _lo)
                     hole = cv2.bitwise_and(hole, _keep)
                     _kf = cv2.GaussianBlur(_keep.astype(np.float32) / 255.0, (0, 0), max(0.5, _fe))
                     mask = (np.asarray(mask, dtype=np.float32) * _kf).astype(np.float32)
                     dbg["profile_cut"] = True
             except (IndexError, KeyError, TypeError, ValueError, cv2.error):
+                pass
+        if TURN_REACH > 0.0 and f.get("lips_outer") is not None:
+            try:
+                _lp = MP.fill(paint_wh()[::-1], np.asarray(f["lips_outer"], dtype=np.float64) * k)
+                if _lp is not None:
+                    _reach = float(TURN_REACH) * float(s)
+                    _dist = cv2.distanceTransform((np.asarray(_lp, dtype=np.uint8) == 0).astype(np.uint8), cv2.DIST_L2, 3)
+                    _win = np.clip((_reach - _dist) / max(1.0, 0.5 * _reach), 0.0, 1.0).astype(np.float32)     # 1 within half the reach of her lips, 0 at the reach
+                    mask = (np.asarray(mask, dtype=np.float32) * _win).astype(np.float32)
+                    hole = cv2.bitwise_and(np.asarray(hole, dtype=np.uint8), (_win > 0.2).astype(np.uint8) * 255)
+                    dbg["turn_reach"] = round(float(TURN_REACH), 3)
+            except (IndexError, KeyError, TypeError, ValueError, cv2.error):
+                pass
+        self._step("tri_cover")               # the cover mask
+        # THE TILE'S OWN LIPS ARE KEPT WHOLE (the User 2026-11-13 on the aligned 45L-true frame: "here the right lip gets clipped. Left lowered
+        # survives"): once the tile stands where its nostril puts it, its lips may reach past HER closed-mouth profile, and a cover built from
+        # her outline cut them. The cover is her outline UNION the tile's own outer lip loop as landed (grown by the lip margin, feathered by the
+        # same edge; only where the tile has picture, so its backdrop never comes in). lip_place.lip_clip_px = what her outline alone would have
+        # cut (report). Kill HOUSE_MOUTH_TILE_LIPS_KEEP=0.
+        if _tile_lips_landed is not None and mask is not None:
+            try:
+                # IN THE LIP LOOP'S OWN BOX (crissa-75 2026-11-13, 38's frame-rate order: this ran on whole-frame arrays, ~48 ms a cold turned
+                # paint): the loop's bounding box grown by the grow + 4 x the feather, the same arithmetic inside it, nothing outside it changes.
+                # Kill HOUSE_MOUTH_LIPS_KEEP_BOX=0 (the whole frame, as before).
+                _H, _W = paint_wh()[1], paint_wh()[0]
+                _gg = max(1, int(round(g)))
+                if os.environ.get("HOUSE_MOUTH_LIPS_KEEP_BOX", "1").strip().lower() not in ("0", "false", "off", "no"):
+                    _pad = _gg + int(np.ceil(4.0 * max(0.5, _fe))) + 4
+                    _bx0 = max(0, int(np.floor(_tile_lips_landed[:, 0].min())) - _pad); _bx1 = min(_W, int(np.ceil(_tile_lips_landed[:, 0].max())) + _pad + 1)
+                    _by0 = max(0, int(np.floor(_tile_lips_landed[:, 1].min())) - _pad); _by1 = min(_H, int(np.ceil(_tile_lips_landed[:, 1].max())) + _pad + 1)
+                else:
+                    _bx0, _bx1, _by0, _by1 = 0, _W, 0, _H
+                if _bx1 > _bx0 and _by1 > _by0:
+                    _tlm = MP.fill((_by1 - _by0, _bx1 - _bx0), _tile_lips_landed - np.array([_bx0, _by0], dtype=np.float64))
+                    if _tlm is not None:
+                        _have = (np.asarray(warped)[_by0:_by1, _bx0:_bx1, :3].astype(np.float32).sum(axis=2) > 12.0)
+                        _lm = (np.asarray(_tlm) > 0) & _have
+                        _mk = np.asarray(mask, dtype=np.float32)
+                        dbg["lip_clip_px"] = int(((_mk[_by0:_by1, _bx0:_bx1] < 0.5) & _lm).sum())
+                        if os.environ.get("HOUSE_MOUTH_TILE_LIPS_KEEP", "1").strip().lower() not in ("0", "false", "off", "no") and _nos_want:
+                            _lg = cv2.dilate(_lm.astype(np.uint8) * 255, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * _gg + 1, 2 * _gg + 1)))
+                            _lf = cv2.GaussianBlur(_lg.astype(np.float32) / 255.0, (0, 0), max(0.5, _fe)) * _have.astype(np.float32)
+                            mask = _mk.copy() if _mk is mask else _mk
+                            mask[_by0:_by1, _bx0:_bx1] = np.maximum(mask[_by0:_by1, _bx0:_bx1], _lf)
+                            mask = mask.astype(np.float32)
+            except (ValueError, TypeError, cv2.error):
                 pass
         gi = int(round(g))
         if gi:
@@ -9701,8 +12713,82 @@ class Playhead:
                 have = (warped.astype(np.float32).sum(axis=2) > 12.0).astype(np.float32)
                 core = cv2.GaussianBlur(core.astype(np.float32) / 255.0 * have, (0, 0),
                                         max(0.5, _fe)) * mask
+        self._step("tri_lipkeep")             # the tile's own lips kept (the landed lip loop + the union)
         return {"warped": warped, "M": M, "dst": raw, "mask": mask, "hole": hole, "lips": lips, "dbg": dbg, "rel": rel,
                 "core": core}
+
+    def _chin_side(self, path: str, raw: float) -> float:
+        """THE CHIN'S SIDE HOLD (CHIN_HOLD frames): raw drop weight -> 1.0 kept / 0.0 the tile's, per path ("mesh" / "pin"), per clip"""
+        want = 1 if float(raw) >= 0.5 else 0
+        st = self.__dict__.setdefault("_chin_hold", {})
+        i = int(self.i)
+        h = st.get(path)
+        if not h or h["key"] != self.key or i not in (h["frame"], h["frame"] + 1):
+            h = {"key": self.key, "frame": i, "side": want, "run": 0, "fresh": True}         # a seek / a wrap / a new clip: from this frame
+        elif i == h["frame"] + 1:
+            # ONE-SIDED (crissa-78 2026-11-16, f111-113 of the A/B: holding HER chin while her filmed jaw opened drew a bright dropped chin under a
+            # closed mouth): to the tile's chin at once, whenever this frame's rule says tile; only the return to HER chin waits N frames in a row
+            if want == 0:
+                h["side"], h["run"] = 0, 0
+            elif h["side"] == 0:
+                h["run"] += 1
+                if h["run"] >= CHIN_HOLD:
+                    h["side"], h["run"] = 1, 0
+            h["frame"], h["fresh"] = i, False
+        elif want == 0:
+            h["side"], h["run"] = 0, 0                    # a repaint of this frame that says tile: the tile's chin at once too
+        st[path] = h
+        return float(h["side"])
+
+    def _up_cut_w(self, rel: str) -> float:
+        """UP_CHIN_CUT's weight: the tilt pin's ramp on the head-back part of THE PEG's difference (frame pitch above the tile's); 0 = no peg"""
+        try:
+            ho = self._handover_now(rel)
+            if not ho:
+                return 0.0
+            import jaw_fill as _JF
+            return _JF.pitch_weight(max(0.0, float(ho["diff"]["pitch"])))
+        except Exception:  # noqa: BLE001 - no weight = today's rule
+            return 0.0
+
+    def _chin_hers_mask(self, rel: str, rb=None):
+        """(mask over the paint or the rb box | None, info): HER CHIN IS HERS on the flat pin (PIN_CHIN_KEEP; lib/mesh_arm's law and rulers)"""
+        got = self.__dict__.get("_chin_hers_now")
+        if not PIN_CHIN_KEEP or not got or got[0] != int(self.i) or got[1] != rel or not got[2]:
+            return None, None
+        import mesh_arm as _MA
+        ch = got[2]
+        D = np.zeros((468, 2)); Q = np.zeros((468, 2))
+        for k_, v_ in ch["her"].items():
+            D[int(k_)] = v_
+        Q[17] = ch["tile_lip17"]
+        mw = float(np.linalg.norm(D[61] - D[291]))
+        kd = _MA.chin_keep_weight(ch["d_t"], ch["d_h"], CHIN_KEEP_DROP[0], CHIN_KEEP_DROP[1])
+        if CHIN_HOLD > 0:
+            kd = self._chin_side("pin", kd)
+        wu = self._up_cut_w(rel) if UP_CHIN_CUT else 0.0
+        kd = max(kd, wu)
+        k = kd * _MA.chin_keep_room(D, Q, mw)
+        info = {"k": round(k, 3), "frame": int(self.i), **({"held": True} if CHIN_HOLD > 0 else {}), **({"up_w": round(wu, 3)} if UP_CHIN_CUT else {})}
+        if k <= 0.0:
+            return None, info
+        W_, H_ = paint_wh()
+        y0, y1, x0, x1 = rb if rb is not None else (0, H_, 0, W_)
+        Ds, Qs = D - np.array([x0, y0]), Q - np.array([x0, y0])
+        a, ci = _MA.chin_keep_alpha(Ds, Qs, (y1 - y0, x1 - x0), mw, PIN_CHIN_FADE)
+        info.update(ci)
+        return (1.0 - k * (1.0 - a)).astype(np.float32), info
+
+    def _chin_cuts(self, rel: str, dst: dict, rb=None):
+        """The paste's chin cut (_chin_keep below), times HER CHIN IS HERS on a closed class (PIN_CHIN_KEEP, dark) when that is on."""
+        taper = self._chin_keep(rel, dst, rb)
+        if not PIN_CHIN_KEEP:
+            return taper
+        hers, info = self._chin_hers_mask(rel, rb)
+        self.__dict__["_chin_hers_dbg"] = info
+        if hers is None:
+            return taper
+        return hers if taper is None else (taper * hers).astype(np.float32)
 
     def _chin_keep(self, rel: str, dst: dict, rb=None):
         """THE PATCH'S BOTTOM CORNERS COME OFF (the User 2026-10-18, "that little skirt" ... "maybe just narrow the neck
@@ -9715,6 +12801,20 @@ class Playhead:
         cc = self._turn_cfg().get("chin_cut")
         if not isinstance(cc, dict):
             return None
+        # A PROFILE SHOT WEARS NO FRONTAL CUT (the User 2026-11-06, a 90-deg frame on Crissa Mobile: "now we have lips at the
+        # very edge so neck cut even at .18 is interfering. Can we alter the cut for ALL profile shots? In all libraries forever"):
+        # the chin taper is frontal geometry - a trapezoid either side of her lip line - and on a turned head her lips sit at
+        # the face's edge, inside the taper's bite. From the library's own hand-off (`from`, else HOUSE_TURN_FRONT_MAX) the lips
+        # landing's profile_cut and her face outline are the only cut (they follow HER outline frame by frame). Every library,
+        # no dial. Kill HOUSE_MOUTH_PROFILE_CHIN_CUT=1 (the taper on profile frames, as before).
+        if PROFILE_NO_CHIN_CUT:
+            yw = getattr(self, "_pl_yaw", None)
+            try:
+                hand = float(self._turn_cfg().get("from") or TURN_FRONT_MAX)
+            except (TypeError, ValueError):
+                hand = float(TURN_FRONT_MAX)
+            if yw is not None and abs(float(yw)) >= hand:
+                return None
         try:
             t = self._tri_M(int(self.i), rel)
             if t is None:
@@ -9729,6 +12829,10 @@ class Playhead:
             tc = max(1.0, float(np.dot(chin - lip, vv)))
             wl = float(cc.get("lip_half", 0.50)) * s
             wc = float(cc.get("chin_half", 0.22)) * s
+            _jw = getattr(self, "_f3_jaw", None) if FRONT3D_JAW else None
+            if _jw and _jw.get("frame") == int(self.i):          # MF PASTE JAW: the taper ends at the lower of the two chins and is as wide as the tile's own jaw
+                tc = max(tc, float(np.dot(np.asarray(_jw["chin"], dtype=np.float64) - lip, vv)))
+                wc = max(wc, 0.5 * float(np.linalg.norm(np.asarray(_jw["jr"], dtype=np.float64) - np.asarray(_jw["jl"], dtype=np.float64))))
             sg = max(1.0, float(cc.get("fade", 0.06)) * s)             # a wide fade: the corners never read as a line
             y0, y1, x0, x1 = rb if rb is not None else (0, hw[0], 0, hw[1])
             yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
@@ -9803,6 +12907,20 @@ class Playhead:
         """A full side turn: the triangle's picture with everything a front shot gets after the landing - the square
         alpha's soft edge, the jaw and side cuts, her skin's shading, the cross-dissolve, the arch erased under it."""
         warped, Maff, dst = tri["warped"], tri["M"], tri["dst"]
+        if JAW_FILL and JAW_FILL_TURNED and Maff is not None:      # THE SHARED TILT PIN on the turned row's landing too (one step, every flat path)
+            try:
+                import jaw_fill as _JF
+                _A3 = np.array(Maff, dtype=np.float64)
+                _th, _tw = tile.shape[:2]
+                _cn = np.array([[0, 0], [_tw, 0], [0, _th], [_tw, _th]], dtype=np.float64) @ _A3[:, :2].T + _A3[:, 2]
+                _fld, _jd = self._jaw_fill_field(lambda q: _A3 @ np.array([float(q[0]), float(q[1]), 1.0]), rel,
+                                                 (_cn[:, 0].min(), _cn[:, 1].min(), _cn[:, 0].max(), _cn[:, 1].max()),
+                                                 mkey=("tri",) + tuple(np.round(_A3, 3).ravel().tolist()), turned=True)
+                self.__dict__["_jf_tri_dbg"] = {k: v for k, v in (_jd or {}).items() if k != "targets"}
+                if _fld is not None:
+                    warped = _JF.apply_affine(tile, _A3, _fld, warped, interp=_F3K.front_kernel())
+            except Exception:  # noqa: BLE001 - never costs the paint
+                pass
         self._pin_dbg = {"ncc": 0.0, "took": False, "pixel": [0.0, 0.0], "frame": int(getattr(self, "i", -1)),
                          "path": "tri", "how": "triangle (nose tip, chin, near cheek)"}
         self._place_dbg = None
@@ -9820,14 +12938,164 @@ class Playhead:
         warped, a_cut = self._xfade(rel, warped, a_cut)
         # erased where the tile covers it and nowhere else (an erased strip the tile's outline does not reach would
         # show the inpaint as a grey smear on her cheek), and never past her own face grown by the lip margin
-        return composite_stamp(
+        _ng = nose_keep_grow_px(getattr(self, "_pl_yaw", None), float(dst.get("s") or 100.0))
+        if _ng > 0.0:
+            dst = dict(dst, nose_grow_px=_ng)       # the erase keeps the grown nose too
+        _ex = None
+        if ERASE_FILMED_LIPS and tri.get("lips") is not None:        # her whole filmed lip loop (HOUSE_MOUTH_ERASE_FILMED_LIPS)
+            _ex = cv2.dilate(np.asarray(tri["lips"], dtype=np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
+        _hw = tri["hole"]
+        # (2026-11-13: erasing only under the solid tile, or not at all, was MEASURED to change 0-166 px on glance-2 and 0 px on talk-45-l -
+        # the grey block is tile picture, not the erase; no switch ships. The mask dump below stays as the diagnostic.)
+        if TURN_DUMP:
+            try:
+                _dn = "%s-f%d-%s" % (self.key, int(self.i), str(getattr(self, "_pl_class", "") or "x").replace("/", ""))
+                os.makedirs(TURN_DUMP, exist_ok=True)
+                cv2.imwrite(os.path.join(TURN_DUMP, _dn + "-alpha.png"), np.clip(np.asarray(a_cut, dtype=np.float32) * 255.0, 0, 255).astype(np.uint8))
+                cv2.imwrite(os.path.join(TURN_DUMP, _dn + "-hole.png"), np.asarray(_hw, dtype=np.uint8))
+                if _ex is not None:
+                    cv2.imwrite(os.path.join(TURN_DUMP, _dn + "-lips.png"), np.asarray(_ex, dtype=np.uint8))
+            except Exception:  # noqa: BLE001 - a dump never costs a paint
+                pass
+        # THE CARRIED FADE REACHES THE TURNED PASTE (crissa-opus 2026-11-16, found by a held-class test: HOUSE_MOUTH_CARRY_FADE computed its factor
+        # and keyed the patch by it, but this paste never read it, so held frames were byte-identical with the fade on or off). Only the carried
+        # frame's own factor is applied here (_carry_k, 1.0 on every frame the fade does not set), so a library without the fade - and the head-back
+        # fade, which is set on front frames and reaches _paste_head - stays byte-identical.
+        _ck = float(getattr(self, "_carry_k", 1.0))
+        if _ck < 1.0 and a_cut is not None:
+            a_cut = (np.asarray(a_cut, dtype=np.float32) * _ck).astype(np.float32)
+        self._dump_raw(warped, a_cut)          # HOUSE_MOUTH_TURN_DUMP: the landed tile RAW + its alpha (diagnosis only)
+        _out = composite_stamp(
             base, box, warped, dst, a=a_cut, hole=self._hole(), tone=PLAYLIST_TONE,
-            nose_keep=True, kw=kw, kh=kh, scale=MOUTH_SCALE, cover_alpha=True, hole_within=tri["hole"])
+            nose_keep=True, kw=kw, kh=kh, scale=MOUTH_SCALE, cover_alpha=True, hole_within=_hw, erase_extra=_ex, brighten=not getattr(self, "_tile_relit", False))
+        if LANDING_CHECK:
+            self._landing_check(base, _out, a_cut, rel)
+        return _out
+
+    def _dump_raw(self, warped, a) -> None:
+        """HOUSE_MOUTH_TURN_DUMP (diagnosis only, crissa-75 2026-11-13, the User: "just put raw on top of it you will see the problem"): the landed
+        tile picture BEFORE any mask (-raw.png, BGR(A) as warped) and the alpha it is pasted with (-a.png), every paste path. Never costs a paint."""
+        if not TURN_DUMP:
+            return
+        try:
+            _dn = "%s-f%d-%s" % (self.key, int(self.i), str(getattr(self, "_pl_class", "") or "x").replace("/", ""))
+            os.makedirs(TURN_DUMP, exist_ok=True)
+            cv2.imwrite(os.path.join(TURN_DUMP, _dn + "-raw.png"), np.asarray(warped))
+            if a is not None:
+                cv2.imwrite(os.path.join(TURN_DUMP, _dn + "-a.png"), np.clip(np.asarray(a, dtype=np.float32) * 255.0, 0, 255).astype(np.uint8))
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _pose3(self, bank: Path, stem: str, i: int):
+        """(source, (pitch, yaw, roll)) of one film frame: '<stem>.pose.json' when it has the frame, else the head track's pose; (None, None)."""
+        cache = self.__dict__.setdefault("_pose3_c", {})
+        out = []
+        for kind, suf in (("pose", ".pose.json"), ("head", ".head.json")):
+            path = Path(bank) / (stem + suf)
+            try:
+                mt = path.stat().st_mtime_ns
+            except OSError:
+                out.append((kind, None)); continue
+            ck = (str(path), mt)
+            if ck not in cache:
+                try:
+                    cache[ck] = (json.loads(path.read_text(encoding="utf-8")) or {}).get("frames") or []
+                except (OSError, ValueError):
+                    cache[ck] = []
+            frs = cache[ck]
+            fr = frs[i] if 0 <= i < len(frs) and isinstance(frs[i], dict) else None
+            v = None
+            if fr is not None and kind == "pose" and fr.get("ok") and fr.get("pitch") is not None:
+                v = (float(fr["pitch"]), float(fr.get("yaw") or 0.0), float(fr.get("roll") or 0.0))
+            elif fr is not None and kind == "head" and isinstance(fr.get("pose"), (list, tuple)) and len(fr["pose"]) >= 3:
+                v = tuple(float(x) for x in fr["pose"][:3])
+            out.append((kind, v))
+        return out
+
+    def _pitch_term_pair(self, rel):
+        """(tile pitch, frame pitch) for THE PITCH TERM, on one instrument for both (pose.json, else the head track), or None."""
+        try:
+            row = self.lib.rows.get(self.key) or {}
+            fp = self._pose3(POSE_DIR, Path(str(row.get("file") or self.key)).stem, int(self.i))
+            base_rel, _m = _unmirror(rel)
+            m = re.match(r"^(.*)_f(\d+)_", Path(str(base_rel)).name)
+            if not m:
+                return None
+            tstem = m.group(1) if m.group(1).startswith("clip-") else "clip-" + m.group(1)
+            tp = self._pose3(bank_dir(base_rel), tstem, int(m.group(2)))
+            for (_k, fv), (_k2, tv) in zip(fp, tp):
+                if fv is not None and tv is not None:
+                    self.__dict__["_pt_dbg"] = {"src": _k, "tile": round(tv[0], 2), "frame": round(fv[0], 2)}
+                    return (float(tv[0]), float(fv[0]))
+        except Exception:  # noqa: BLE001 - no pair, today's warp
+            pass
+        return None
+
+    def _landing_check(self, base, out, a, rel) -> None:
+        """HOUSE_LANDING_CHECK (report only): one JSONL row per landing, flagged past the pose bounds or the tone bound. Never costs a paint."""
+        if not LANDING_CHECK:
+            return
+        try:
+            fi = int(self.i)
+            row = self.lib.rows.get(self.key) or {}
+            fstem = Path(str(row.get("file") or self.key)).stem
+            base_rel, mirrored = _unmirror(rel)
+            name = Path(str(base_rel)).name
+            m = re.match(r"^(.*)_f(\d+)_", name)
+            rec = {"t": round(time.time(), 3), "clip": self.key, "frame": fi, "class": str(getattr(self, "_pl_class", "") or ""),
+                   "cell": str(getattr(self, "_pl_cell", "") or ""), "tile": name, "mirrored": mirrored, "flags": []}
+            fp = self._pose3(POSE_DIR, fstem, fi)
+            if m:
+                tstem, tfi = m.group(1), int(m.group(2))
+                tstem = tstem if tstem.startswith("clip-") else "clip-" + tstem
+                tp = self._pose3(bank_dir(base_rel), tstem, tfi)
+                pair = next(((k_, fv_, tv_) for (k_, fv_), (_k2, tv_) in zip(fp, tp) if fv_ is not None and tv_ is not None), None)
+                if pair:
+                    kind, fv, tv = pair
+                    tv = (tv[0], -tv[1], -tv[2]) if mirrored else tv
+                    d = {"pitch": fv[0] - tv[0], "yaw": fv[1] - tv[1], "roll": fv[2] - tv[2]}
+                    rec.update({"pose_src": kind, "frame_pose": [round(x, 2) for x in fv], "tile_pose": [round(x, 2) for x in tv],
+                                "d": {k: round(v, 2) for k, v in d.items()}})
+                    rec["flags"] += ["%s %+.1f" % (k, v) for k, v in d.items() if abs(v) > LANDING_BOUNDS[k]]
+                else:
+                    rec["pose_src"] = None
+            if a is not None and out is not None and np.shape(out)[:2] == np.shape(base)[:2]:
+                A = np.asarray(a, dtype=np.float32)
+                if A.ndim == 3:
+                    A = A[..., 0]
+                ring = A > 0.5
+                bx = self.lib.box(self.key, fi)
+                if bx is None:
+                    ring[:] = False
+                else:
+                    # SKIN THAT DOES NOT TALK: above her lips (philtrum, cheeks) and beside the corners; nothing below the lip line, where
+                    # her own jaw and lips move with the film's speech
+                    x, y, w, h = [float(v) for v in bx[:4]]
+                    yy_, xx_ = np.mgrid[0:A.shape[0], 0:A.shape[1]]
+                    above = yy_ < (y - 0.25 * h)
+                    beside = (yy_ >= (y - 0.25 * h)) & (yy_ <= (y + 0.5 * h)) & ((xx_ < x - 0.35 * w) | (xx_ > x + w + 0.35 * w))
+                    ring &= (above | beside)
+                if int(ring.sum()) >= 200:
+                    g_out = np.asarray(out, dtype=np.float32)[..., :3].mean(axis=2)[ring]
+                    g_her = np.asarray(base, dtype=np.float32)[..., :3].mean(axis=2)[ring]
+                    td = float(np.median(g_out) - np.median(g_her))
+                    rec.update({"tone_d": round(td, 2), "ring_px": int(ring.sum())})
+                    if abs(td) > LANDING_TONE:
+                        rec["flags"].append("tone %+.1f" % td)
+            line = json.dumps(rec) + "\n"
+            with _LANDING_LOCK:
+                with open(LANDING_CHECK, "a", encoding="utf-8") as fh:
+                    fh.write(line)
+        except Exception:  # noqa: BLE001 - a report never costs a paint
+            pass
 
     def _paste_tri_picture(self, base, warped, Maff, dst, rel: str, tri: dict, kw: float, kh: float):
         """The landed picture as it is pasted, before the dissolve: (warped toned to her skin, alpha). A function of the
         frame, the tile and the dials only, so _paste_tri caches it beside the landing."""
         rec = self.lib.tile_head(rel) or {}
+        _ng = nose_keep_grow_px(getattr(self, "_pl_yaw", None), float(dst.get("s") or 100.0))
+        if _ng > 0.0:
+            dst = dict(dst, nose_grow_px=_ng)       # the nose cap grows with the measured turn (square_alpha, composite_stamp)
         if MOUTH_NECK_CUT:
             a_cut = self._neck_cut_alpha(warped, dst, rec, Maff, "tri", kw, kh)
         else:
@@ -9855,6 +13123,1294 @@ class Playhead:
         k = float(hw[1]) / float((lm.get("wh") or [hw[1]])[0])
         return MP.fill(tuple(hw), np.asarray(lo, dtype=np.float64) * k)
 
+    def _turned_frame_has_no_mesh(self) -> bool:
+        """True when this clip carries a `<clip>.mesh478.json` and THIS frame has no face in it (the landmarker lost her, past ~50-60 deg).
+        A clip with no sidecar answers False (it paints as before)."""
+        try:
+            import front3d as _F3
+            row = self.lib.rows.get(self.key) or {}
+            stem = Path(str(row.get("file") or ("clip-" + str(self.key)))).stem
+            fr = _F3.mesh_frames(POSE_DIR, stem)
+            if not fr:
+                return False
+            i = int(self.i)
+            return not (0 <= i < len(fr)) or fr[i] is None
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _mesh_wh(self, stem: str):
+        """the film width the `<stem>.mesh478.json` sidecar was measured at (its `wh`), cached on mtime; None when absent"""
+        p = POSE_DIR / (stem + ".mesh478.json")
+        try:
+            mt = p.stat().st_mtime_ns
+        except OSError:
+            return None
+        c = self.__dict__.setdefault("_mesh_wh_c", {})
+        if c.get(stem, (None,))[0] != mt:
+            try:
+                wh = (json.loads(p.read_text(encoding="utf-8")).get("wh") or [None])[0]
+            except (OSError, ValueError):
+                wh = None
+            c[stem] = (mt, wh)
+        return c[stem][1]
+
+    def _pose_pitch(self, stem: str, i: int):
+        """the pitch of film frame i from <stem>.pose.json (the mesh's rigid fit, the fold's scale), cached; None without a face"""
+        c = self.__dict__.setdefault("_pose_pitch_c", {})
+        if stem not in c:
+            try:
+                c[stem] = json.loads((POSE_DIR / (stem + ".pose.json")).read_text(encoding="utf-8")).get("frames") or []
+            except (OSError, ValueError):
+                c[stem] = []
+        fr = c[stem]
+        if 0 <= i < len(fr) and isinstance(fr[i], dict) and fr[i].get("ok"):
+            return float(fr[i]["pitch"])
+        return None
+
+    def _nose_residual(self, A, rel: str) -> dict | None:
+        """where the tile's nostrils (98 / 327), nose base (2) and upper lip (0) land under the 2x3 landing A against hers on this frame: dx / dy
+        per point (paint px), the offset ALONG her nose->chin line and ACROSS it, and nose-base-to-upper-lip painted vs filmed"""
+        import front3d as _F3
+        row = self.lib.rows.get(self.key) or {}
+        stem = Path(str(row.get("file") or ("clip-" + str(self.key)))).stem
+        dfr = _F3.mesh_frames(POSE_DIR, stem)
+        D = dfr[int(self.i)] if 0 <= int(self.i) < len(dfr) else None
+        m = re.match(r"^(.*)_f(\d{4})_", Path(_unmirror(rel)[0]).name)
+        if D is None or m is None:
+            return None
+        pre, n = m.group(1), int(m.group(2))
+        sfr = _F3.mesh_frames(POSE_DIR, "clip-" + pre)
+        S = sfr[n] if 0 <= n < len(sfr) else None
+        th = unpack_head(self.lib.tile_head(rel)); fh = unpack_head(self.lib.head(pre, n))
+        if S is None or th is None or fh is None:
+            return None
+        off = np.asarray(th["nose"], dtype=np.float64).ravel()[:2] - np.asarray(fh["nose"], dtype=np.float64).ravel()[:2]
+        k = paint_wh()[0] / float(_w) if (_w := self._mesh_wh(stem)) else 1.0
+        T = lambda i: A @ np.array([float(S[i, 0] + off[0]), float(S[i, 1] + off[1]), 1.0])     # noqa: E731
+        H = lambda i: np.asarray(D[i, :2], dtype=np.float64) * k                                 # noqa: E731
+        ax = H(152) - H(1); ax = ax / max(1e-6, float(np.linalg.norm(ax))); pp = np.array([-ax[1], ax[0]])
+        out = {}
+        for nm, i in (("nos_l", 98), ("nos_r", 327), ("base", 2), ("lip", 0)):
+            d = T(i) - H(i)
+            out[nm] = [round(float(np.dot(d, ax)), 2), round(float(np.dot(d, pp)), 2)]          # [along (+ = lower), across]
+        out["base_to_lip_painted"] = round(float(np.linalg.norm(T(0) - T(2))), 2)
+        out["base_to_lip_film"] = round(float(np.linalg.norm(H(0) - H(2))), 2)
+        return out
+
+    def _jaw_fill(self, maps, rel: str):
+        """(maps', dbg) for the cheeks landing (the chin pin as today when maps' is None)"""
+        roi = _hf_mod.crop_maps((maps[0], maps[1]))
+        foot = None if roi is None else (roi[0], roi[1], roi[0] + roi[2].shape[1], roi[1] + roi[2].shape[0])
+        fld, dbg = self._jaw_fill_field(lambda p: self._landed(maps, None, p), rel, foot)
+        if fld is None:
+            return None, dbg
+        import jaw_fill as _JF
+        return _JF.warp_maps(maps, None, None, None, fld=fld), dbg
+
+    def _jaw_fill_field(self, land, rel: str, foot=None, mkey=None, turned: bool = False):
+        """the cached field for (clip, frame, tile, landing): a frame's two semiframes and every replay pay once (measured 2.4 ms a build)"""
+        ck = (self.key, int(self.i), rel, mkey, POSE_DIR, turned)
+        c = self.__dict__.setdefault("_jf_cache", {})
+        if mkey is not None and ck in c:
+            got = c[ck]
+            self.__dict__["_chin_hers_now"] = (int(self.i), rel, (got[1] or {}).get("chin_hers")) if (got and got[0] is not None and not turned) else None
+            return got
+        got = self._jaw_fill_field_build(land, rel, foot, turned=turned)
+        if mkey is not None:
+            if len(c) > 256:
+                c.clear()
+            c[ck] = got
+        self.__dict__["_chin_hers_now"] = (int(self.i), rel, (got[1] or {}).get("chin_hers")) if (got and got[0] is not None and not turned) else None
+        return got
+
+    def _jaw_fill_field_build(self, land, rel: str, foot=None, turned: bool = False):
+        """(field, dbg): the dest -> dest field (lib/jaw_fill) of THE SHARED TILT PIN, or (None, dbg) = paint as today. `land`: tile px -> paint
+        px under this frame's landing (None off the landing); `foot`: the landing's paint box. Reads her head and the tile's ONLY through
+        THE PEG (lib/pose_peg: one instrument, raw per frame). dbg["targets"] = where its chin / 148 / 377 go."""
+        try:
+            import jaw_fill as _JF
+            import pose_peg as _PG
+            row = self.lib.rows.get(self.key) or {}
+            stem = Path(str(row.get("file") or ("clip-" + str(self.key)))).stem
+            r0, mir = _unmirror(rel)
+            m = re.match(r"^(.*)_f(\d{4})_", Path(r0).name)
+            if m is None:
+                return None, {"how": "no tile frame"}
+            if mir:
+                return None, {"how": "mirrored tile"}
+            pre, n = m.group(1), int(m.group(2))
+            k = paint_wh()[0] / float(_w) if (_w := _PG.mesh_width(POSE_DIR, stem)) else 1.0
+            HP = _PG.peg(POSE_DIR, stem, int(self.i), scale=k)
+            if HP is None:
+                return None, {"how": "no peg for this frame (no mesh)"}
+            th = unpack_head(self.lib.tile_head(r0))
+            fh = unpack_head(self.lib.head(pre, n))
+            if th is None or fh is None:
+                return None, {"how": "no tile head"}
+            _hb = self.lib.tile_head(r0) or {}
+            _cxy = _hb.get("crop_xy")
+            if isinstance(_cxy, (list, tuple)) and len(_cxy) == 2 and _hb.get("origin") == "png":
+                off = -np.asarray(_cxy, dtype=np.float64)
+            else:
+                off = np.asarray(th["nose"], dtype=np.float64).ravel()[:2] - np.asarray(fh["nose"], dtype=np.float64).ravel()[:2]
+            TP = _PG.peg(POSE_DIR, "clip-" + pre, n, offset=off)
+            if TP is None:
+                return None, {"how": "no peg for the tile's source frame"}
+            S2, D2 = TP["pts"], HP["pts"]
+            S, D = S2, D2                                         # the drop rulers are ratios: tile px and paint px read the same
+            sfr, dfr = _PG.mesh(POSE_DIR, "clip-" + pre), _PG.mesh(POSE_DIR, stem)
+            # where the tile's points landed under THESE maps: the jaw line and a frame of fixed points by the maps themselves, the rest by
+            # the affine those fixed points fit (held points need no exact spot: they only say "nothing moves here")
+            fix = (1, 61, 291, 0, 17, 13, 14)
+            got = {i: land(S2[i]) for i in fix + _JF.JAW}
+            pairs = [(S2[i], v) for i, v in got.items() if v is not None]
+            if len(pairs) < 6:
+                return None, {"how": "the tile's points are off its landing (%d landed)" % len(pairs)}
+            A, _inl = cv2.estimateAffine2D(np.float32([p for p, _ in pairs]), np.float32([q for _, q in pairs]), method=cv2.LMEDS)
+            if A is None:
+                return None, {"how": "no affine from the landed points"}
+            aff = lambda P: np.asarray(P, dtype=np.float64) @ A[:, :2].T + A[:, 2]       # noqa: E731
+            src_jaw = np.array([got[i] if got[i] is not None else aff(S2[i:i + 1])[0] for i in _JF.JAW])
+            held = aff(S2[list(_JF.HELD)])
+            for j, i in enumerate(_JF.HELD):
+                if got.get(i) is not None:
+                    held[j] = got[i]
+            c = self.__dict__.setdefault("_jf_closed", {})
+            for st, fr_ in (("clip-" + pre, sfr), (stem, dfr)):
+                if st not in c:
+                    c[st] = _JF.closed_ruler(fr_)
+            d_t = _JF.drop_frac(S, c["clip-" + pre])
+            # both drops by the inner lip gap: a tilt lengthens her nose->chin in the picture (listen f163 at +9.9: 0.16 by that ruler), and
+            # that length is exactly what the tile must fill
+            d_h = _JF.drop_frac(D, c[stem])
+            her_jaw = D2[list(_JF.JAW)]
+            tgt = _JF.targets(her_jaw, D2[1], D2[_JF.CHIN], d_t, d_h)
+            held_dst = held.copy()
+            _npd: dict = {}
+            L = float(np.linalg.norm(D2[_JF.CHIN] - D2[1]))
+            ax = (D2[_JF.CHIN] - D2[1]) / max(1e-6, L)
+            pp = np.array([-ax[1], ax[0]])
+            _npd["top"] = {"base": D2[2].tolist(), "axis": ax.tolist(), "ramp_px": round(0.05 * L, 1),
+                           "half": round(0.5 * float(np.linalg.norm(D2[98] - D2[327])), 1)}
+            if turned:
+                # THE YAW TERM (the User 2026-11-16 on glance-2 f43: "same problem with the inset lip protrusion"; crissa-78's form): her lips
+                # stand forward of the nostril plane by a depth the mesh gives; when the tile and the frame differ in YAW by d the lip block shifts
+                # ACROSS her nose->chin axis by depth x sin(d), the far half foreshortened by cos(d). The nostrils stay where the turned row's
+                # attach put them; no jaw, no bend (on the turned row those tore the far lip corner). Depth and both yaws from THE PEG.
+                if HP["yaw"] is None or TP["yaw"] is None:
+                    return None, {"how": "no yaw in the peg"}
+                dy = float(HP["yaw"]) - float(TP["yaw"])
+                Sz = _PG.mesh(POSE_DIR, "clip-" + pre)[n]
+                lip_z = float(np.mean(Sz[[0, 17, 13, 14, 61, 291], 2])); plane_z = float(np.mean(Sz[[98, 327, 2], 2]))
+                sl = [_JF.HELD.index(i) for i in (98, 327)]
+                sc = float(np.linalg.norm(held[sl[0]] - held[sl[1]])) / max(1e-6, float(np.linalg.norm(S2[98] - S2[327])))
+                depth = (plane_z - lip_z) * sc                                 # paint px; MediaPipe z falls toward the camera
+                shift = YAW_SIGN * depth * math.sin(math.radians(dy))
+                li = [j for j, i in enumerate(_JF.HELD) if i in _JF.LIPS]
+                cen = held[li].mean(axis=0)
+                for j in li:
+                    u = float(np.dot(held[j] - cen, pp))
+                    far = (u * shift) < 0                                       # the half on the side away from the shift is the far one
+                    u2 = u * math.cos(math.radians(dy)) if far else u
+                    held_dst[j] = held[j] + (shift + (u2 - u)) * pp
+                her_c = float(np.dot(D2[[0, 17]].mean(axis=0) - cen, pp))
+                dbg = {"how": "yaw term", "yaw_d": round(dy, 1), "depth_px": round(depth, 1), "shift": round(shift, 1),
+                       "lip_across_before": round(her_c, 1), "lip_across_after": round(her_c - shift, 1)}
+                src = held.copy()
+                dst = held_dst
+                pts = np.vstack([src, dst])
+                bx = [pts[:, 0].min(), pts[:, 1].min(), pts[:, 0].max(), pts[:, 1].max()]
+                if foot is not None:
+                    bx = [min(bx[0], foot[0]), min(bx[1], foot[1]), max(bx[2], foot[2]), max(bx[3], foot[3])]
+                W_, H_ = paint_wh()
+                pad = 0.15 * L
+                box = (max(0, bx[0] - pad), max(0, bx[1] - pad), min(W_, bx[2] + pad), min(H_, bx[3] + pad))
+                return _JF.field(src, dst, box), dbg
+            if JAW_FILL_NOSE:
+                # THE SHARED TILT PIN (the User 2026-11-16: "tie to tilt axis is obvious and already agreed to earlier"; 09:50 "lost pin on
+                # up-tilt. double nose"). Along HER nose->chin axis only, weighted by the tile-vs-frame PITCH difference (0 within +-1.5 deg,
+                # full by 6, linear): the tile's nose and its lips (size kept) slide along her tilt axis onto her nose base / lip line. Roll,
+                # yaw and a tile's own flared nostrils never move a frame (his control listen f76: roll 18, the shouted Aa, "nose perfect").
+                fp_, tp_ = HP["pitch"], TP["pitch"]                        # THE PEG's angles (one instrument)
+                pw = _JF.pitch_weight(abs(fp_ - tp_)) if (fp_ is not None and tp_ is not None) else 0.0
+                nose_res = np.mean([D2[i] - held[_JF.HELD.index(i)] for i in _JF.NOSE], axis=0)
+                lip_res = D2[0] - held[_JF.HELD.index(0)]
+                n_al = float(np.dot(nose_res, ax)) * pw * ax
+                l_al = float(np.dot(lip_res, ax)) * pw * ax
+                for j, i in enumerate(_JF.HELD):
+                    if i in _JF.LIPS:
+                        held_dst[j] = held[j] + l_al
+                    elif i in _JF.CHEEKS and JAW_FILL_BEND:
+                        # THE BEND, as a residual on the flat landing (his "tie these warps to pixels and reshape them with bend"): her cheek
+                        # beside the mouth, ACROSS her axis, per frame; along the axis it rides the tilt pin like the nose
+                        held_dst[j] = held[j] + n_al + float(np.dot(D2[i] - held[j], pp)) * pp
+                    else:
+                        held_dst[j] = held[j] + n_al
+                _npd.update({"pitch_d": None if fp_ is None or tp_ is None else round(abs(fp_ - tp_), 1), "pitch_w": round(pw, 2),
+                             "nose_along": round(float(np.dot(nose_res, ax)), 1), "lip_along": round(float(np.dot(lip_res, ax)), 1),
+                             "nose_shift": [round(float(v), 1) for v in n_al], "lip_shift": [round(float(v), 1) for v in l_al]})
+            # THE CLOSED-CLASS CAP (in place of CHIN_STILL_ONLY, so talking films are included): a closed tile on a frame whose filmed jaw is
+            # open stretches its chin at most x HOUSE_MOUTH_JAW_FILL_CAP (1.2, the old pin's ceiling) of its own lip-to-chin length
+            if d_t < 0.05:
+                lip17 = held[_JF.HELD.index(17)]
+                lt = max(1.0, float(np.dot(src_jaw[6] - lip17, ax)))
+                m_al = float(np.dot(tgt[6] - src_jaw[6], ax))
+                if m_al > (JAW_FILL_CAP - 1.0) * lt:
+                    f_ = (JAW_FILL_CAP - 1.0) * lt / m_al
+                    for kk in range(len(tgt)):
+                        dv = tgt[kk] - src_jaw[kk]
+                        tgt[kk] = src_jaw[kk] + dv - (1.0 - f_) * float(np.dot(dv, ax)) * ax
+                    _npd["capped"] = round(f_, 2)
+            mv = np.linalg.norm(tgt - src_jaw, axis=1)
+            dbg = {"how": "jaw line onto hers", "chin_move": [round(float(v), 1) for v in (tgt[6] - src_jaw[6])],
+                   "corner_move": [round(float(mv[0]), 1), round(float(mv[-1]), 1)], "max_move_frac": round(float(mv.max()) / max(1.0, L), 3),
+                   "drop_tile": round(d_t, 3), "drop_her": round(d_h, 3), "landed": len(pairs)}
+            dbg.update(_npd)
+            if float(mv.max()) > JAW_FILL_MAX * L:
+                dbg["how"] = "refused: a jaw point would move %.0f px (> %.2f x her nose->chin)" % (float(mv.max()), JAW_FILL_MAX)
+                return None, dbg
+            src = np.vstack([held, src_jaw]); dst = np.vstack([held_dst, tgt])
+            pts = np.vstack([src, dst])
+            bx = [pts[:, 0].min(), pts[:, 1].min(), pts[:, 0].max(), pts[:, 1].max()]
+            if foot is not None:
+                bx = [min(bx[0], foot[0]), min(bx[1], foot[1]), max(bx[2], foot[2]), max(bx[3], foot[3])]
+            pad = 0.15 * L
+            W, H = paint_wh()
+            box = (max(0, bx[0] - pad), max(0, bx[1] - pad), min(W, bx[2] + pad), min(H, bx[3] + pad))
+            dbg["targets"] = {"chin": tgt[6].tolist(), "jl": tgt[5].tolist(), "jr": tgt[7].tolist()}
+            if PIN_CHIN_KEEP:
+                # her points (paint px, THE PEG) and the tile's LANDED lower lip after the tilt pin (held_dst: the lips move with it)
+                dbg["chin_hers"] = {"her": {str(i): [float(D2[i, 0]), float(D2[i, 1])] for i in (1, 17, 18, 61, 152, 291)},
+                                    "tile_lip17": [float(v) for v in held_dst[_JF.HELD.index(17)]], "d_t": float(d_t), "d_h": float(d_h)}
+            return _JF.field(src, dst, box), dbg
+        except Exception as e:  # noqa: BLE001 - never costs the paint: today's landing
+            return None, {"how": "error %r" % (repr(e)[:120],)}
+
+    def _nostril_points(self, rel: str, tip: bool = False) -> dict:
+        """{"shift_px": [dx, dy], "ala": i} moving the landed tile's near nostril onto hers, or {"why": ...}. Mesh sidecars via lib/front3d;
+        the tile's mesh is its source frame's, moved into tile px by the tile's own head (nose) as _front3d_paint does."""
+        try:
+            import front3d as _F3
+            row = self.lib.rows.get(self.key) or {}
+            stem = Path(str(row.get("file") or ("clip-" + str(self.key)))).stem
+            dfr = _F3.mesh_frames(POSE_DIR, stem)
+            D = dfr[int(self.i)] if 0 <= int(self.i) < len(dfr) else None
+            r0, mir = _unmirror(rel)
+            m = re.match(r"^(.*)_f(\d{4})_", Path(r0).name)
+            if D is None or m is None:
+                return {"why": "no mesh sidecar for this frame"}
+            pre, n = m.group(1), int(m.group(2))
+            sfr = _F3.mesh_frames(POSE_DIR, "clip-" + pre)
+            S = sfr[n] if 0 <= n < len(sfr) else None
+            th = unpack_head(self.lib.tile_head(r0))
+            fh = unpack_head(self.lib.head(pre, n))
+            if S is None or th is None or fh is None:
+                return {"why": "no source mesh / tile head"}
+            _hb = self.lib.tile_head(r0) or {}
+            _cxy = _hb.get("crop_xy")
+            if isinstance(_cxy, (list, tuple)) and len(_cxy) == 2 and _hb.get("origin") == "png":
+                off = -np.asarray(_cxy, dtype=np.float64)          # the tile is its film's pixels from crop_xy (pose_intake.tile_marks)
+            else:
+                off = np.asarray(th["nose"], dtype=np.float64).ravel()[:2] - np.asarray(fh["nose"], dtype=np.float64).ravel()[:2]
+            near = _F3.NOSE_TIP if tip else _F3.nos_anchors(D)[0]
+            tp = np.asarray(S[near, :2], dtype=np.float64) + off
+            if mir:
+                return {"why": "mirrored tile: no nostril shift"}
+            k = paint_wh()[0] / float(_F3_wh) if (_F3_wh := self._mesh_wh(stem)) else 1.0
+            _outer = [61, 185, 40, 39, 37, 0, 267, 269, 270, 409, 291, 375, 321, 405, 314, 17, 84, 181, 91, 146]
+            return {"tile": tp, "her": np.asarray(D[near, :2], dtype=np.float64) * k, "ala": int(near),
+                    "tile_lips": np.asarray(S[_outer, :2], dtype=np.float64) + off}
+        except Exception as e:  # noqa: BLE001 - never costs the paint
+            return {"why": repr(e)[:120]}
+
+    def _front3d_front(self) -> bool:
+        """A FRONT frame for MF: the painter's own hand-off says this frame is not a turn (no turn weight and |yaw| within _front_to). The turn
+        path asks the very same two things, so a frame goes to one landing or the other, never both."""
+        try:
+            tri_w = self._tri_weight() if (MOUTH_TURN_TRI and TURN_TRI_ON) else 0.0
+            if tri_w > 0.0:
+                return False
+            _yw = getattr(self, "_pl_yaw", None)
+            ft = self._front_to()
+            if FRONT3D_FRONT_TO > 0.0 and (self.__dict__.get("_f3_ext_c") or (None, False))[0] is not None \
+                    and self.__dict__["_f3_ext_c"][0][:2] == (self.key, int(self.i)) and self.__dict__["_f3_ext_c"][1]:
+                return True                                                   # this frame took the front landing under FRONT3D_FRONT_TO
+            return _yw is None or ft <= 0.0 or abs(float(_yw)) <= ft
+        except Exception:  # noqa: BLE001 - when in doubt the frame keeps today's landing
+            return False
+
+    def _front_ext_on(self, tile, rel: str) -> bool:
+        """FRONT3D_FRONT_TO: this frame (between front_to and the turn hand-over) takes the front landing because the paste can land it. Cached per frame; banded; a seek decides at the middle."""
+        try:
+            fi = int(self.i)
+            c = self.__dict__.get("_f3_ext_c")
+            if c and c[0] == (self.key, fi, rel):
+                return c[1]
+            yaw = None
+            if POSE_PER_FRAME:
+                _py = self.lib.pose_yaw(self.key)
+                if _py and 0 <= fi < len(_py) and _py[fi] is not None:
+                    yaw = abs(float(_py[fi])) * POSE_YAW_K
+            if yaw is None:
+                _yw = getattr(self, "_pl_yaw", None)
+                yaw = abs(float(_yw)) if _yw is not None else None
+            on = False
+            if yaw is not None:
+                last = self.__dict__.get("_f3_ext_last")                  # (key, frame, was)
+                was = bool(last[2]) if last and last[0] == self.key and last[1] in (fi, fi - 1) else None
+                if was is None:
+                    on = yaw <= FRONT3D_FRONT_TO + 0.5                   # a seek / first frame: no history, the middle of the band (in X, out X + 1)
+                else:
+                    on = yaw <= (FRONT3D_FRONT_TO + 1.0 if was else FRONT3D_FRONT_TO)
+                if on:
+                    on = self._front3d_pose_affine(tile, rel) is not None        # the paste must be able to land it, else today's landing
+            self.__dict__["_f3_ext_last"] = (self.key, fi, on)
+            self.__dict__["_f3_ext_c"] = ((self.key, fi, rel), on)
+            return on
+        except Exception:  # noqa: BLE001 - when in doubt the frame keeps today's landing
+            return False
+
+    def _front3d_pose_affine(self, tile, rel: str):
+        """MF PASTE: the fitted pose as today's landing transform (2x3, tile px -> paint px), or None (any gap = today's own landing; the same inputs as _front3d_paint)."""
+        try:
+            import front3d as _F3
+            row = self.lib.rows.get(self.key) or {}
+            stem = Path(str(row.get("file") or ("clip-" + str(self.key)))).stem
+            dfr = _F3.mesh_frames(POSE_DIR, stem)
+            D = dfr[int(self.i)] if 0 <= int(self.i) < len(dfr) else None
+            m = re.match(r"^(.*)_f(\d{4})_", Path(_unmirror(rel)[0]).name)
+            if D is None or m is None or "~m" in str(rel) or _unmirror(rel)[0] != rel:
+                return None
+            pre, n = m.group(1), int(m.group(2))
+            sfr = _F3.mesh_frames(POSE_DIR, "clip-" + pre)
+            S = sfr[n] if 0 <= n < len(sfr) else None
+            th = unpack_head(self.lib.tile_head(rel))
+            fh = unpack_head(self.lib.head(pre, n))
+            if S is None or th is None or fh is None:
+                return None
+            St = S.copy()
+            St[:, :2] += np.asarray(th["nose"], dtype=np.float64).ravel()[:2] - np.asarray(fh["nose"], dtype=np.float64).ravel()[:2]
+            _A = _F3.fit_affine(St, D, anchors=(FRONT3D_ANCHOR if FRONT3D_ANCHOR in ("nosroll", "cheekroll") else "nos" if FRONT3D_ANCHOR == "nos" else None))
+            if FRONT3D_JAW and _A is not None:
+                try:                                   # the tile's own jaw, landed by the pose: chin (152) and the two lower-jaw points beside it (148 / 377)
+                    _pp = lambda i: _A @ np.array([float(St[i, 0]), float(St[i, 1]), 1.0])
+                    self._f3_jaw = {"frame": int(self.i), "chin": _pp(152), "jl": _pp(148), "jr": _pp(377)}
+                except Exception:  # noqa: BLE001
+                    self._f3_jaw = None
+            return _A
+        except Exception:  # noqa: BLE001 - a tester never costs the paint
+            return None
+
+    def _front3d_paint(self, base, tile, rel: str):
+        """lib/front3d's landing for a front cell, or None (no sidecar, no face on either frame, no pose): the caller paints as before."""
+        try:
+            import front3d as _F3
+            row = self.lib.rows.get(self.key) or {}
+            stem = Path(str(row.get("file") or ("clip-" + str(self.key)))).stem
+            dfr = _F3.mesh_frames(POSE_DIR, stem)
+            D = dfr[int(self.i)] if 0 <= int(self.i) < len(dfr) else None
+            m = re.match(r"^(.*)_f(\d{4})_", Path(_unmirror(rel)[0]).name)
+            if D is None or m is None:
+                self._front3d_dbg = {"why": "no face mesh on this frame: seated the old way", "frame": int(self.i)}
+                return None
+            pre, n = m.group(1), int(m.group(2))
+            sfr = _F3.mesh_frames(POSE_DIR, "clip-" + pre)
+            S = sfr[n] if 0 <= n < len(sfr) else None
+            th = unpack_head(self.lib.tile_head(rel))
+            fh = unpack_head(self.lib.head(pre, n))
+            if S is None or th is None or fh is None:
+                self._front3d_dbg = {"why": ("no face mesh on the tile's source frame: seated the old way" if S is None else
+                                             "no head record for the tile: seated the old way"), "frame": int(self.i)}
+                return None
+            off = np.asarray(th["nose"], dtype=np.float64).ravel()[:2] - np.asarray(fh["nose"], dtype=np.float64).ravel()[:2]
+            St = S.copy()
+            St[:, :2] += off
+            if "~m" in str(rel) or _unmirror(rel)[0] != rel:
+                self._front3d_dbg = {"why": "mirrored tile: not posed (paints as before)", "frame": int(self.i)}
+                return None
+            _yw = getattr(self, "_pl_yaw", None)
+            _w = FRONT3D_TURN_W if (_yw is not None and abs(float(_yw)) >= FRONT3D_TURN_FROM) else FRONT3D_REGION_W
+            out, info = _F3.render(tile, St, base, D, _w, anchors=("nos" if FRONT3D_ANCHOR in ("nos", "nosroll", "cheekroll") else None),
+                                   edge=(float(MOUTH_EDGE_S) if FRONT3D_EDGE else 0.0))
+            info["width"] = _w
+            info["tile"] = Path(str(rel)).name
+            self._front3d_dbg = dict(info, frame=int(self.i))
+            if out is not None:
+                self.skip = ""
+            return out
+        except Exception as e:  # noqa: BLE001 - a tester never costs the paint
+            self._front3d_dbg = {"error": repr(e)[:200], "frame": int(getattr(self, "i", -1))}
+            return None
+
+    def _mesh_arm(self, base, rel, tile_override=None, render3d=False):
+        """(weight, painted frame) of THE MESH ARM for this paint, or None (no mesh, no forward tile, weight 0). tile_override: pose THAT tile in
+        place of the class's forward tile; render3d: it is a 3D-head render (MESH_RENDER3D): its own dropped chin, never fitted to her jaw."""
+        import mesh_arm as MA
+        fi = int(self.i)
+        row = self.lib.rows.get(self.key) or {}
+        fstem = Path(str(row.get("file") or self.key)).stem
+        Dm = _F3K.mesh_frames(POSE_DIR, fstem)
+        D = Dm[fi] if 0 <= fi < len(Dm) else None
+        if D is None or fi in self._mesh_carried(fstem):
+            if render3d:
+                self.__dict__["_r3d_none"] = {"frame": int(self.i), "at": 1, "tile": str(tile_override)}
+            return None                                   # a CARRIED mesh (optical flow past the tracker, 6b) is not a measured face: never posed on
+        klass = self._mesh_class(rel)
+        if not klass:
+            if render3d:
+                self.__dict__["_r3d_none"] = {"frame": int(self.i), "at": 2, "tile": str(tile_override)}
+            return None
+        ftile = tile_override or self._mesh_forward_tile(klass)
+        if not ftile:
+            if render3d:
+                self.__dict__["_r3d_none"] = {"frame": int(self.i), "at": 3, "tile": str(tile_override)}
+            return None
+        m = re.match(r"^(.*)_f(\d+)_", Path(str(ftile)).name)
+        if not m:
+            if render3d:
+                self.__dict__["_r3d_none"] = {"frame": int(self.i), "at": 4, "tile": str(tile_override)}
+            return None
+        tstem = m.group(1) if m.group(1).startswith("clip-") else "clip-" + m.group(1)
+        tfi = int(m.group(2))
+        bank = bank_dir(ftile)
+        Sm = _F3K.mesh_frames(bank, tstem)
+        S = Sm[tfi] if 0 <= tfi < len(Sm) else None
+        if S is None:
+            if render3d:
+                self.__dict__["_r3d_none"] = {"frame": int(self.i), "at": 5, "tile": str(tile_override)}
+            return None
+        pick = lambda xs: next((v for _k, v in xs if v is not None), None)
+        fp, tp = self._pose3(POSE_DIR, fstem, fi), self._pose3(bank, tstem, tfi)
+        pair = next(((fv, tv) for (_a, fv), (_b, tv) in zip(fp, tp) if fv is not None and tv is not None), None)
+        if render3d:
+            # a render has only its pose.json (true angles) and her turned frame only a head track: pair them through THE PEG, one source for both
+            import pose_peg as _PGr
+            _hf, _ht = _PGr.peg(POSE_DIR, fstem, fi), _PGr.peg(bank, tstem, tfi)
+            if _hf and _ht and _hf.get("yaw") is not None and _ht.get("yaw") is not None:
+                _v = lambda h: (float(h.get("pitch") or 0.0), float(h["yaw"]), float(h.get("roll") or 0.0))     # noqa: E731
+                pair = (_v(_hf), _v(_ht))
+        if pair is None:
+            if render3d:
+                self.__dict__["_r3d_none"] = {"frame": int(self.i), "at": 6, "tile": str(tile_override)}
+            return None
+        w = MA.weight(pair[1], pair[0], MESH_FROM, MESH_TO, MESH_BACK_FROM, MESH_BACK_TO)
+        _ho = None
+        if POSE_HANDOVER:
+            import pose_peg as _PG
+            _ho = _PG.handover(_PG.peg(bank, tstem, tfi), _PG.peg(POSE_DIR, fstem, fi))
+            if _ho is not None:
+                # the measured axes decide by the config; the REST of the difference (unmeasured axes) by the arm's own FROM/TO and its hand-back
+                _ra = float(_ho["rest_angle"])
+                _up = MA._ss((_ra - MESH_FROM) / max(1e-6, MESH_TO - MESH_FROM))
+                _back = 1.0 - MA._ss((_ra - MESH_BACK_FROM) / max(1e-6, MESH_BACK_TO - MESH_BACK_FROM)) if MESH_BACK_TO > MESH_BACK_FROM else 1.0
+                w = max(float(_ho["w_mesh"]), _up) * _back if _ho["ruled"] else w
+        if render3d and _RENDER3D_ALWAYS:
+            # A RENDER TILE IS ALREADY AT HER ANGLE (crissa-opus 2026-11-17, found by the e2e on crissa-mobile-render3d-test): the weight
+            # above measures how far a FORWARD tile must turn, so with HOUSE_POSE_HANDOVER on, a render picked at her own angle read ~0 and the
+            # arm handed the frame back to the forward tile's old path (c_al_*, no render). The render is the picture whatever the difference;
+            # kill HOUSE_MOUTH_MESH_RENDER3D_ALWAYS=0 (the weight decides, as before).
+            w = 1.0
+        if w <= 0.0:
+            if render3d:
+                self.__dict__["_r3d_none"] = {"frame": int(self.i), "at": 7, "tile": str(tile_override)}
+            return None
+        src = self._mesh_src_render(bank, tstem, tfi) if render3d else None
+        if src is None:
+            src = self._mesh_src_frame(bank, tstem, tfi)
+        if src is None or (src.shape[:2] != base.shape[:2] and not (MESH_ANY_SIZE or render3d)):
+            if render3d:
+                self.__dict__["_r3d_none"] = {"frame": int(self.i), "at": 8, "tile": str(tile_override)}
+            return None                                   # a library painted at another size than its films: not this arm unless MESH_ANY_SIZE
+        # the tile's own jaw only near the front (measured 11-16 on glance-2 f37-63 at 26-43 deg: on a turn the forward take's chin silhouette
+        # sits below hers and drew a second jaw line; on the front it is the open class's dropped chin, forward-1 f124 Aa)
+        _oj = MESH_OWN_JAW and abs(float(pair[0][1])) < MESH_OWN_JAW_MAX_YAW
+        _jaw = None
+        if MESH_JAW and not render3d:
+            import jaw_fill as _JF
+            _cr = self.__dict__.setdefault("_mesh_closed", {})
+            for _st, _fr in ((str(bank) + "/" + tstem, Sm), (str(POSE_DIR) + "/" + fstem, Dm)):
+                if _st not in _cr:
+                    _cr[_st] = _JF.closed_ruler([np.asarray(x, dtype=np.float64) if x is not None else None for x in _fr])
+            _jaw = (_JF.drop_frac(np.asarray(S, dtype=np.float64), _cr[str(bank) + "/" + tstem]),
+                    _JF.drop_frac(np.asarray(D, dtype=np.float64), _cr[str(POSE_DIR) + "/" + fstem]))
+        elif render3d and globals().get("_MESH_R3D_JAW"):
+            # THE 3-D HEAD CARRIES THE JAW FIT AND CHIN KEEP (crissa-ed 2026-11-21; a recorded fix the render path bypassed: the conductor
+            # passed no jaw for render3d). The head's drop is read against a CLOSED ruler from the SET's own MBP render (an open cell's render
+            # frames have no closed frame to measure) and by its real chin (nose -> chin), hers by her lip gap as on the flat path; then
+            # jaw_to_hers / chin keep act exactly as for a flat tile.
+            # The library line HOUSE_MOUTH_MESH_R3D_JAW, dark: off = byte for byte. (A bound draw would take the head's drop from the shape
+            # table's own chin shift instead of reading it off the picture.)
+            import jaw_fill as _JF
+            _cr = self.__dict__.setdefault("_mesh_closed", {})
+            # the closed ruler from the set's MBP render AT THIS BIN's angle (a median over every bin ran high: turned bins shrink the eye ruler)
+            _mbp = self.__dict__.setdefault("_r3d_mbp", {})
+            if str(bank) not in _mbp:
+                try:
+                    _pm = json.loads((Path(bank) / "clip-render3d-MBP.pose.json").read_text())["frames"]
+                except (OSError, ValueError, KeyError):
+                    _pm = []
+                _mbp[str(bank)] = (_pm, _F3K.mesh_frames(bank, "clip-render3d-MBP"))
+            _pm, _mm = _mbp[str(bank)]
+            try:
+                _ty = json.loads((Path(bank) / (tstem + ".pose.json")).read_text())["frames"][tfi]
+            except (OSError, ValueError, KeyError, IndexError):
+                _ty = None
+            _rk = None
+            if _ty is not None and _pm:
+                _j = min((k for k, f in enumerate(_pm) if f and f.get("ok", True) and k < len(_mm) and _mm[k] is not None),
+                         key=lambda k: abs(float(_pm[k].get("yaw", 0.0)) - float(_ty.get("yaw", 0.0))) + abs(float(_pm[k].get("pitch", 0.0)) - float(_ty.get("pitch", 0.0))), default=None)
+                if _j is not None:
+                    _rk = str(bank) + "/clip-render3d-MBP#%d" % _j
+                    if _rk not in _cr:
+                        _cr[_rk] = _JF.nose_chin(np.asarray(_mm[_j], dtype=np.float64))
+            _hk = str(POSE_DIR) + "/" + fstem
+            if _hk not in _cr:
+                _cr[_hk] = _JF.closed_ruler([np.asarray(x, dtype=np.float64) if x is not None else None for x in Dm])
+            if _rk is not None and _cr.get(_rk) is not None and _cr[_hk] is not None:
+                # the HEAD's drop is its real chin, not its lip gap: a 3-D head's jaw is geometry (its nose -> chin over the set's closed MBP one,
+                # in eye units; EE parts its lips wide on a jaw that barely moves, so the lip-gap proxy over-dropped it); HERS as on the flat path
+                _td = max(0.0, _JF.nose_chin(np.asarray(S, dtype=np.float64)) / max(1e-6, float(_cr[_rk])) - 1.0)
+                _jaw = (_td, _JF.drop_frac(np.asarray(D, dtype=np.float64), _cr[_hk]))
+                self.__dict__["_r3d_jaw"] = {"frame": int(self.i), "tile_drop": round(_jaw[0], 4), "her_drop": round(_jaw[1], 4),
+                                             "ruler_tile": round(float(_cr[_rk]), 4), "ruler_her": round(float(_cr[_hk]), 4)}
+        _MA_w = lambda j: MA.chin_keep_weight(float(j[0]), float(j[1]), CHIN_KEEP_DROP[0], CHIN_KEEP_DROP[1])     # noqa: E731
+        _tone = self._r3d_tone(fstem, tstem, tfi) if (render3d and _MESH_R3D_TONE) else None
+        _light = self._film_light(fstem, tstem, tfi, fi) if render3d else None
+        img, info = MA.render(src, S, base, D, MESH_REGION, MESH_SHADE, own_jaw=_oj, lips_full=MESH_LIPS_FULL, feather=MESH_FEATHER, fast=MESH_FAST, place=MESH_PLACE,
+                              jaw=_jaw, chin_keep=bool(MESH_CHIN_KEEP and _jaw is not None), chin_drop=CHIN_KEEP_DROP,
+                              chin_side=self._mesh_chin_side(rel, _jaw, _MA_w), soft_chin_px=MESH_SOFT_CHIN_PX, src_alpha=bool(render3d), **({"lower_half": True} if (render3d and _MESH_LOWER_HALF) else {}),
+                              profile_reach=(_r3d_profile_reach(self.__dict__.get("_r3d_yaw")) if (render3d and _MESH_R3D_PROFILE) else 0.0),
+                              **({"tone": _tone} if _tone is not None else {}), **({"light": _light} if _light is not None else {}))
+        if img is None:
+            if render3d:
+                self.__dict__["_r3d_none"] = {"frame": int(self.i), "at": 9, "tile": str(tile_override)}
+            return None
+        self.__dict__["_r3d_pz"] = info.pop("_pz", None) if render3d else None     # the profile reach's weights (frame px), for the two-bin mix
+        self.__dict__["_mesh_dbg"] = {"w": round(w, 3), "tile": Path(str(ftile)).name, "class": klass, "frame": fi, **info,
+                                      **({"r3d_none": self.__dict__.get("_r3d_none")} if (MESH_RENDER3D and not render3d and (self.__dict__.get("_r3d_none") or {}).get("frame") == fi) else {}),
+                                      **({"handover": _ho["method"]} if _ho else {}),
+                                      **({"r3d_jaw": self.__dict__.get("_r3d_jaw")} if (render3d and (self.__dict__.get("_r3d_jaw") or {}).get("frame") == int(self.i)) else {})}
+        if MESH_LOG:
+            try:
+                with _LANDING_LOCK:
+                    with open(MESH_LOG, "a", encoding="utf-8") as fh:
+                        fh.write(json.dumps({"t": round(time.time(), 3), "clip": self.key, "frame": fi, "class": klass, "today_tile": Path(str(rel)).name,
+                                             "mesh_tile": Path(str(ftile)).name, "w": round(w, 3), "region": MESH_REGION, "shade": bool(MESH_SHADE),
+                                             "frame_pose": [round(x, 2) for x in pair[0]], "tile_pose": [round(x, 2) for x in pair[1]]}) + "\n")
+            except OSError:
+                pass
+        return w, img
+
+    def _mask_live(self, base, rel):
+        """THE LIVE MASK ARM (crissa-ed 2026-11-21; lib/mask_live.py): the painted frame, or `base` unchanged (declined: her film), the reason in
+        /v1/state mesh.mask_live. One draw per semiframe from the service at her angles (the peg), its own 478 dots, the lower-half paste, ONE
+        multiply of her stored light (the flat draw's level = the service's lip level, or the clip's own level back when no light is stored)."""
+        try:
+            import mask_live as ML  # a pack carries no 3-D arm (config/crissa-packages.json reaches_private, K1 2026-11-25)
+        except ImportError:
+            return base
+        import mesh_arm as MA
+        import pose_peg as _PG
+        fi = int(self.i)
+        _t0 = time.perf_counter()
+        _n = self.__dict__["_ml_calls"] = int(self.__dict__.get("_ml_calls") or 0) + 1
+        dbg: dict = {"frame": fi, "call": _n}
+        self.__dict__["_mesh_dbg"] = {"mask_live": dbg}
+
+        def decline(why):
+            dbg["declined"] = why
+            return base
+        row = self.lib.rows.get(self.key) or {}
+        fstem = Path(str(row.get("file") or self.key)).stem
+        Dm = _F3K.mesh_frames(POSE_DIR, fstem)
+        D = Dm[fi] if 0 <= fi < len(Dm) else None
+        if D is None or fi in self._mesh_carried(fstem):
+            return decline("no measured face mesh on this frame")
+        klass = self._mesh_class(rel)
+        dbg["class"] = klass
+        hl = ML.health(_MASK_LIVE_URL)
+        if hl is None:
+            return decline("service down: " + _MASK_LIVE_URL)
+        cell = ML.served_cell(klass, hl)
+        if not cell:
+            return decline("the service draws no shape for %r" % klass)
+        if _mask_live_inherit_borrowed(klass, cell):
+            return decline("%s inherits (the class law): no head of its own cell, the service would borrow %s: his tile paints" % (klass, cell))
+        self.__dict__["_mask_live_semi"] = None
+        mix = self._mask_live_mix(fstem, fi, cell)
+        if self.__dict__.get("_mask_live_semi") is not None:
+            dbg["solved_semi"] = self.__dict__["_mask_live_semi"]
+        hp = _PG.peg(POSE_DIR, fstem, fi)
+        if not hp or hp.get("yaw") is None:
+            return decline("no angle from the peg")
+        yaw, pitch, lean = float(hp["yaw"]), float(hp.get("pitch") or 0.0), float(hp.get("roll") or 0.0)
+        # PAST THE PAINTABLE TURN, HER FILM (the User 2026-11-16: "a pause past 30d or wherever your test catches most of what we can manage";
+        # the foreman 11-21): the library's measured turn for this skin (mask-turn-limit.json, from the audit's rest rows, never typed)
+        _tl = mask_turn_limit(ML.geometry_id(hl))
+        if _tl is not None and abs(yaw) > _tl:
+            return decline("past the paintable turn: %.1f > %.1f deg (measured)" % (abs(yaw), _tl))
+        dbg.update(cell=cell, mix=ML.mix_param(mix), her=[round(yaw, 1), round(pitch, 1), round(lean, 1)])
+        _t1 = time.perf_counter()
+        _lf = bool(_MASK_LIVE_LEAN and _MASK_LIVE_LOWERFACE)
+        _px = int(_MASK_LIVE_PX) if _lf else _mask_live_draw_px(D, _MASK_LIVE_VIEW)
+        im, S, info = ML.draw(_MASK_LIVE_URL, mix, yaw, pitch, lean, _px, _px, mode=_MASK_LIVE_MODE, timeout=_MASK_LIVE_TIMEOUT,
+                              stub_dir=_MASK_LIVE_DOTS_STUB, lowerface=_lf, **({"view": _MASK_LIVE_VIEW} if _MASK_LIVE_VIEW != "head" else {}))
+        _t2 = time.perf_counter()
+        if _MASK_LIVE_MOUTH_X > 0 and not _lf:
+            _mask_live_learn_ratio(S, _px, _MASK_LIVE_VIEW)
+            _Dn = np.asarray(D, np.float64)
+            dbg.update(draw_px=_px, view=_MASK_LIVE_VIEW, mouth_her_px=round(float(np.linalg.norm(_Dn[61, :2] - _Dn[291, :2])), 1),
+                       mouth_drawn_px=(round(float(np.linalg.norm(np.asarray(S)[61, :2] - np.asarray(S)[291, :2])), 1) if S is not None else None))
+        dbg.update({k: v for k, v in info.items() if k != "why"})
+        if im is None:
+            return decline(info.get("why") or "no draw")
+        lt0 = hl.get("skin_lt0_median_bgr")
+        light = None
+        if lt0 and (hl.get("flat_sig_mw") is None or hl.get("flat_lip_mw") is None):
+            # A SOURCE MUST SAY HOW IT WAS FLATTENED (the foreman 11-21, after A1: no flat_lip_mw published, so the gain fell back to film_light's
+            # 0.24 lip zone - the pale wedge fb fixed on 11-20 - and its 3-D-light flat bypassed light-one-width): no default either way, the
+            # arm refuses the source and says why; the width check below then acts on what is published
+            _miss = [k_ for k_ in ("flat_sig_mw", "flat_lip_mw") if hl.get(k_) is None]
+            if not self.__dict__.get("_ml_refused_said"):
+                self.__dict__["_ml_refused_said"] = True
+                print("[conductor] mask live: REFUSED %s: it publishes no %s (how its draws were flattened)" % (_MASK_LIVE_URL, " / ".join(_miss)), flush=True)
+            return decline("the service publishes no %s: refused (light-one-width)" % " / ".join(_miss))
+        if lt0:
+            import film_light as _FL
+            _clip = fstem[len("clip-"):] if fstem.startswith("clip-") else fstem
+            st = _FL.light_at(POSE_DIR, _clip, fi)
+            # ONE WIDTH (light-one-width): the service's flat skin and her stored light at the same soft-light width, else no stored light
+            _fs, _ls = hl.get("flat_sig_mw"), _FL.light_sig(POSE_DIR, _clip)
+            if st is not None and _fs is not None and _ls is not None and abs(float(_fs) - float(_ls)) > 1e-6:
+                dbg["light_width_mismatch"] = {"service": _fs, "clip": _ls}
+                st = None
+            light = {"stored": st, "lt0": lt0, "own_outside": False, **({"lip_mw": float(hl["flat_lip_mw"])} if hl.get("flat_lip_mw") is not None else {})}
+            dbg["light"] = "stored x1" if st is not None else "no stored light: the draw's own level"
+        if _MASK_LIVE_LEAN:
+            try:
+                import mask_paste as _MPp  # a pack carries no 3-D arm (config/crissa-packages.json reaches_private, K1 2026-11-25)
+            except ImportError:
+                return base
+            self.__dict__["_mask_lip_px"] = 0.0
+            _add = self._mask_rest_add(fstem, Dm, D, yaw, hl)
+            _lip = float(self.__dict__.get("_mask_lip_px") or 0.0)
+            if _add:
+                dbg["rest_fit_px"] = round(_add, 1)
+            if _lip:
+                dbg["lip_shift_px"] = round(_lip, 1)
+            img, rinfo = _MPp.paste(im, S, base, D, yaw, light, feather=MESH_FEATHER, chin_add_px=_add, lip_add_px=_lip)
+            dbg["paste"] = "lean"
+        else:
+            _oj = MESH_OWN_JAW and abs(yaw) < MESH_OWN_JAW_MAX_YAW
+            # the chin pin only where the paste follows the head's own jaw (|yaw| < MESH_OWN_JAW_MAX_YAW): past it her own jaw outline rules, and
+            # at 52 deg the jaw fit tore the lower lip into shards (talk-45w f47-51, 2026-11-23)
+            _jaw = self._mask_live_jaw(fstem, Dm, D, S, yaw, pitch, lean, hl) if (_MASK_LIVE_JAW and _oj) else None
+            if _jaw is not None:
+                dbg["jaw"] = {"head_drop": round(_jaw[0], 4), "her_drop": round(_jaw[1], 4)}
+            _MA_wl = lambda j: MA.chin_keep_weight(float(j[0]), float(j[1]), CHIN_KEEP_DROP[0], CHIN_KEEP_DROP[1])     # noqa: E731
+            _att, _preach = (self._mask_live_turn(D, yaw) if _MASK_LIVE_TURN else (None, 0.0))
+            if _att is not None:
+                dbg["turn"] = {"ala": _att[0], "nostril_w": round(_att[1], 3), "profile_reach": round(_preach, 3)}
+            img, rinfo = MA.render(im, S, base, D, MESH_REGION, MESH_SHADE, own_jaw=_oj, lips_full=MESH_LIPS_FULL, feather=MESH_FEATHER, fast=MESH_FAST,
+                                   place=MESH_PLACE, jaw=_jaw, chin_keep=bool(MESH_CHIN_KEEP and _jaw is not None), chin_drop=CHIN_KEEP_DROP,
+                                   chin_side=(self._mesh_chin_side(rel, _jaw, _MA_wl) if _jaw is not None else None), soft_chin_px=MESH_SOFT_CHIN_PX,
+                                   **({"attach": _att, "profile_reach": _preach} if _att is not None else {}),
+                                   src_alpha=True, lower_half=True, **({"light": light} if light is not None else {}))
+        rinfo.pop("_pz", None)
+        _t3 = time.perf_counter()
+        if rinfo.get("ms"):
+            dbg["paste_ms"] = rinfo["ms"]
+        dbg["t_ms"] = {"before_draw": round(1000 * (_t1 - _t0), 1), "draw": round(1000 * (_t2 - _t1), 1), "light_paste": round(1000 * (_t3 - _t2), 1),
+                       "arm": round(1000 * (_t3 - _t0), 1)}           # where a fresh paint's time goes (the rate measure, 2026-11-21)
+        if img is None:
+            return decline("the paste refused: %s" % rinfo.get("why", rinfo.get("mode")))
+        if _MASK_LIVE_MOUTH_ONLY:
+            img = ML.mouth_only(img, base, D, _MASK_LIVE_MOUTH_ONLY_GROW, _MASK_LIVE_MOUTH_ONLY_FEATHER)
+            dbg["mouth_only"] = [_MASK_LIVE_MOUTH_ONLY_GROW, _MASK_LIVE_MOUTH_ONLY_FEATHER]
+        dbg["painted"] = True
+        return img
+
+    def _tile_film_light(self, tile, rel):
+        """HIS TILE BLEACHED AHEAD, HER LIGHT AT THE PASTE (_TILE_FILM_LIGHT, 2026-11-24): the tile's light-free picture (tile-light/, written ahead
+        from the tile and the stored light of its own source frame) times THIS frame's stored light in the tile's pixels (_tile_relight). Any miss
+        (not listed, a mirrored tile, another light width, no light or dots at this frame, a picture of another size) = his tile untouched, with
+        the reason in /v1/state tile_light."""
+        import film_light as _FL
+        dbg: dict = {"frame": int(self.i), "tile": Path(str(rel)).name}
+        self.__dict__["_tile_light_dbg"] = dbg
+        if _unmirror(rel)[1]:
+            dbg["why"] = "a mirrored tile"
+            return tile
+        T = _tile_light_index()
+        e = ((T or {}).get("ix") or {}).get("tiles", {}).get(str(rel)) if T else None
+        if e is None:
+            dbg["why"] = "no tile-light index" if T is None else "not listed"
+            return tile
+        ix = T["ix"]
+        row = self.lib.rows.get(self.key) or {}
+        fstem = Path(str(row.get("file") or self.key)).stem
+        key = fstem[len("clip-"):] if fstem.startswith("clip-") else fstem
+        ls = _FL.light_sig(POSE_DIR, key)
+        if ls is None or abs(float(ls) - float(ix.get("sig_mw", 0.08))) > 1e-6:
+            dbg["why"] = "this clip's light width %s against the index's %s: refused (one width)" % (ls, ix.get("sig_mw"))
+            return tile
+        fi = int(self.i)
+        st = _FL.light_at(POSE_DIR, key, fi)
+        Dm = _F3K.mesh_frames(POSE_DIR, fstem)
+        D = Dm[fi] if 0 <= fi < len(Dm) else None
+        src_key, sf = e["src"]
+        Sm = _F3K.mesh_frames(POSE_DIR, "clip-" + str(src_key))
+        S = Sm[int(sf)] if 0 <= int(sf) < len(Sm) else None
+        if st is None or D is None or S is None:
+            dbg["why"] = "no stored light" if st is None else ("no dots at this frame" if D is None else "no dots at the tile's source frame")
+            return tile
+        flat = T["pics"].get(str(rel))
+        if flat is None:
+            flat = cv2.imread(str(POSE_DIR / "tile-light" / e["flat"]), cv2.IMREAD_UNCHANGED)
+            T["pics"][str(rel)] = flat
+        if flat is None or flat.shape != tile.shape:
+            dbg["why"] = "the light-free picture is missing or not the tile's size"
+            return tile
+        Tt = np.asarray(S, np.float64)[:, :2] - np.asarray(e["crop_xy"], np.float64).reshape(1, 2)
+        out = _tile_relight(flat, e["lt0"], Tt, np.asarray(D, np.float64)[:, :2], st, float(ix.get("lip_mw", 0.06)))
+        if out is None:
+            dbg["why"] = "the rigid-dot fit failed"
+            return tile
+        dbg["light"] = "stored x1"
+        return out
+
+    def _mask_live_as_tile(self, tile, rel):
+        """THE HEAD LANDED AS HIS TILE (2026-11-24, _MASK_LIVE_AS_TILE): his tile's pixels with the head's picture in their place
+        (lib/mask_live.as_tile), or None = declined (the reason in /v1/state mesh.mask_live). The head is drawn at the view of his tile's own source
+        frame (its take and frame from the tile's name, the peg's angles there) and lit by that frame's stored light, i.e. as the tile was filmed;
+        her own angle only decides the paintable turn, as the arm. Everything after (the landing) is his tile's."""
+        try:
+            import mask_live as ML  # a pack carries no 3-D arm (config/crissa-packages.json reaches_private, K1 2026-11-25)
+        except ImportError:
+            return None
+        import pose_peg as _PG
+        import film_light as _FL
+        fi = int(self.i)
+        _n = self.__dict__["_ml_calls"] = int(self.__dict__.get("_ml_calls") or 0) + 1
+        dbg: dict = {"frame": fi, "call": _n, "as_tile": True}
+        self.__dict__["_mesh_dbg"] = {"mask_live": dbg}
+
+        def decline(why):
+            dbg["declined"] = why
+            return None
+        if tile is None or not rel:
+            return decline("no tile")
+        if _unmirror(rel)[1]:
+            return decline("a mirrored tile")
+        srcf = ML.tile_source(rel)
+        if srcf is None:
+            return decline("the tile's name gives no take frame")
+        th = self.lib.tile_head(rel) or {}
+        crop = th.get("crop_xy")
+        if not crop or len(crop) != 2:
+            return decline("no crop_xy in the tile's head block")
+        sw = th.get("src_wh")
+        if sw and (int(sw[0]), int(sw[1])) != (int(tile.shape[1]), int(tile.shape[0])):
+            return decline("the tile is not at its cut size")
+        row = self.lib.rows.get(self.key) or {}
+        fstem = Path(str(row.get("file") or self.key)).stem
+        klass = self._mesh_class(rel)
+        dbg["class"] = klass
+        hl = ML.health(_MASK_LIVE_URL)
+        if hl is None:
+            return decline("service down: " + _MASK_LIVE_URL)
+        cell = ML.served_cell(klass, hl)
+        if not cell:
+            return decline("the service draws no shape for %r" % klass)
+        if _mask_live_inherit_borrowed(klass, cell):
+            return decline("%s inherits (the class law): no head of its own cell, the service would borrow %s: his tile paints" % (klass, cell))
+        self.__dict__["_mask_live_semi"] = None
+        mix = self._mask_live_mix(fstem, fi, cell)
+        hp = _PG.peg(POSE_DIR, fstem, fi)
+        if not hp or hp.get("yaw") is None:
+            return decline("no angle from the peg")
+        _tl = mask_turn_limit(ML.geometry_id(hl))
+        if _tl is not None and abs(float(hp["yaw"])) > _tl:
+            return decline("past the paintable turn: %.1f > %.1f deg (measured)" % (abs(float(hp["yaw"])), _tl))
+        tkey, tfi = srcf
+        tstem = "clip-" + tkey
+        tp = _PG.peg(POSE_DIR, tstem, tfi)
+        if not tp or tp.get("yaw") is None:
+            return decline("no angle at the tile's source frame %s f%d" % (tkey, tfi))
+        Tm = _F3K.mesh_frames(POSE_DIR, tstem)
+        T = Tm[tfi] if 0 <= tfi < len(Tm) else None
+        if T is None:
+            return decline("no mesh at the tile's source frame %s f%d" % (tkey, tfi))
+        ty, tpi, tle = float(tp["yaw"]), float(tp.get("pitch") or 0.0), float(tp.get("roll") or 0.0)
+        dbg.update(cell=cell, mix=ML.mix_param(mix), her=[round(float(hp["yaw"]), 1), round(float(hp.get("pitch") or 0.0), 1)],
+                   view=[round(ty, 1), round(tpi, 1), round(tle, 1)], tile=Path(str(rel)).name)
+        lt0 = hl.get("skin_lt0_median_bgr")
+        if lt0 is None or hl.get("flat_sig_mw") is None or hl.get("flat_lip_mw") is None:
+            return decline("the service publishes no flat level / widths: refused (light-one-width)")
+        st = _FL.light_at(POSE_DIR, tkey, tfi)
+        ls = _FL.light_sig(POSE_DIR, tkey)
+        if st is None or ls is None:
+            return decline("no stored light for the tile's take %s f%d: refused (a flat head never paints)" % (tkey, tfi))
+        if abs(float(ls) - float(hl["flat_sig_mw"])) > 1e-6:
+            return decline("light width %s against the service's %s: refused (light-one-width)" % (ls, hl["flat_sig_mw"]))
+        im, S, info = ML.draw(_MASK_LIVE_URL, mix, ty, tpi, tle, _MASK_LIVE_PX, _MASK_LIVE_PX, mode=_MASK_LIVE_MODE, timeout=_MASK_LIVE_TIMEOUT,
+                              stub_dir=_MASK_LIVE_DOTS_STUB, **({"view": _MASK_LIVE_VIEW} if _MASK_LIVE_VIEW != "head" else {}))
+        dbg.update({k: v for k, v in info.items() if k != "why"})
+        if im is None:
+            return decline(info.get("why") or "no draw")
+        Tt = np.asarray(T, np.float64)[:, :2] - np.asarray(crop, np.float64).reshape(1, 2)
+        mw = float(np.linalg.norm(Tt[291] - Tt[61]))
+
+        def _gain(Q):
+            return _FL.gain(st, (int(crop[0]), int(crop[1])), tile.shape, lt0, Q, Tt, mw, own_outside=False, lip_mw=float(hl["flat_lip_mw"]))
+        out, ainfo = ML.as_tile(im, S, tile, T, crop, gain=_gain)
+        if out is None:
+            return decline(ainfo.get("why") or "as_tile refused")
+        dbg.update(fit_px=ainfo["fit_px"], scale=ainfo["scale"], cover=ainfo["cover"], light="the tile frame's stored x1")
+        if ainfo["fit_px"] > 8.0:
+            return decline("the draw's rigid dots miss the tile's by %.1f px (a wrong view)" % ainfo["fit_px"])
+        dbg["painted"] = True
+        self.__dict__["_as_tile_tag"] = (ML.mix_param(mix), round(ty, 1), round(tpi, 1), round(tle, 1))
+        return out
+
+    def _mask_live_turn(self, D, yaw: float):
+        """THE TURN RULES ON THE LIVE ARM (2026-11-23, _MASK_LIVE_TURN): ((her near ala dot, nostril weight), profile reach). The weight follows the
+        library's mouth-turn.json: "attach" nostril (or nose: the tip) from its "from" turn, a smoothstep over +-5 deg round it; no attach in the
+        file = (None, 0.0), the arm as before. The reach as the render3d path's (_r3d_profile_reach, the library's HOUSE_MOUTH_MESH_R3D_PROFILE)."""
+        import front3d as _F3t
+        cfg = self._turn_cfg() or {}
+        if cfg.get("attach") not in ("nostril", "nose"):
+            return None, 0.0
+        fr = float(cfg.get("from") or 22.5)
+        u = min(1.0, max(0.0, (abs(float(yaw)) - (fr - 5.0)) / 10.0))
+        w = u * u * (3.0 - 2.0 * u)
+        ala = _F3t.NOSE_TIP if cfg.get("attach") == "nose" else int(_F3t.nos_anchors(np.asarray(D, dtype=np.float64))[0])
+        reach = _r3d_profile_reach(yaw) if _MESH_R3D_PROFILE else 0.0
+        return (int(ala), float(w)), float(reach)
+
+    def _mask_live_jaw(self, fstem: str, Dm, D, S, yaw: float, pitch: float, lean: float, hl):
+        """THE CHIN PIN ON THE LIVE ARM (2026-11-23, _MASK_LIVE_JAW): (the drawn head's jaw drop, hers), lib/jaw_fill rulers, as the render3d path
+        computes them: the head's drop = its nose->chin over the service's closed MBP draw at the same angle (whole degrees, cached; a 3-D head's
+        jaw is geometry), hers = drop_frac on her clip's closed ruler. None when either ruler is missing (the paste then keeps its own jaw)."""
+        import jaw_fill as _JFl
+        try:
+            import mask_live as _MLj  # a pack carries no 3-D arm (config/crissa-packages.json reaches_private, K1 2026-11-25)
+        except ImportError:
+            return None
+        cr = self.__dict__.setdefault("_ml_jaw_rulers", {})
+        hk = str(POSE_DIR) + "/" + fstem
+        if hk not in cr:
+            cr[hk] = _JFl.closed_ruler([np.asarray(x, dtype=np.float64) if x is not None else None for x in Dm])
+        mbp = _MLj.served_cell("MBP", hl)
+        if not mbp:
+            return None
+        rk = (_MASK_LIVE_URL, _MLj.geometry_id(hl), mbp, int(round(yaw)), int(round(pitch)), int(round(lean)))
+        if rk not in cr:
+            _im, Sm, _inf = _MLj.draw(_MASK_LIVE_URL, {mbp: 1.0}, float(round(yaw)), float(round(pitch)), float(round(lean)), _MASK_LIVE_PX, _MASK_LIVE_PX,
+                                      mode=_MASK_LIVE_MODE, timeout=_MASK_LIVE_TIMEOUT, stub_dir=_MASK_LIVE_DOTS_STUB)
+            cr[rk] = _JFl.nose_chin(np.asarray(Sm, dtype=np.float64)) if Sm is not None else None
+        if cr.get(rk) is None or cr.get(hk) is None:
+            return None
+        td = max(0.0, _JFl.nose_chin(np.asarray(S, dtype=np.float64)) / max(1e-6, float(cr[rk])) - 1.0)
+        return (td, _JFl.drop_frac(np.asarray(D, dtype=np.float64), cr[hk]))
+
+    def _mask_rest_add(self, fstem: str, Dm, D, yaw: float, hl) -> float:
+        """THE MASK'S REST ON HER REST CHIN (2026-11-21, ff's ruling): px to add below the lips, (1 - the library's stored ratio at this turn) x her
+        rest nose BASE -> chin on this frame (her clip's closed-lip frames, x this frame's eye ruler); a fit in the older tip terms is not used. 0 when the library
+        has no mask-rest-fit.json or it was measured on another skin than the service serves (dark until measured for a library)."""
+        import jaw_fill as _JFr
+        try:
+            import mask_paste as _MPr  # a pack carries no 3-D arm (config/crissa-packages.json reaches_private, K1 2026-11-25)
+            import mask_live as _MLr
+        except ImportError:
+            return 0.0
+        _MPr_geometry = _MLr.geometry_id
+        p = POSE_DIR / "mask-rest-fit.json"
+        c = self.__dict__.setdefault("_mask_rest_c", {})
+        try:
+            mt = p.stat().st_mtime_ns
+        except OSError:
+            return 0.0
+        if c.get("mt") != mt:
+            try:
+                c.clear()
+                c.update(mt=mt, fit=json.loads(p.read_text(encoding="utf-8")))
+            except (OSError, ValueError):
+                c.update(mt=mt, fit=None)
+        fit = c.get("fit")
+        # THE FILM'S OWN REST FIT FIRST (crissa-ed 11-21, audit A: one fit per library left forward-2 f85's lips 4.7 px high): beside the film's
+        # light, measured on this skin; a film without one is measured once in the background (lib/mask_rest), the library's fit meanwhile
+        _skin = _MPr_geometry(hl)
+        _ff = self._mask_rest_film(fstem, _skin)
+        if _ff is not None:
+            fit = _ff
+        if not fit or str(fit.get("skin")) != _skin:
+            return 0.0
+        if fit.get("schema") != "mask-rest-fit/2":
+            return 0.0                    # a fit in the older terms (nose tip -> chin): measure again
+        rk = ("ruler2", fstem)
+        if rk not in c:
+            # her REST nose base -> chin over her eye ruler: the median over her clip's closed-lip frames (measured once per clip)
+            v = []
+            for x in Dm:
+                if x is None or not _JFr.lips_closed(x):
+                    continue
+                P = np.asarray(x, np.float64)
+                e_ = float(np.linalg.norm(P[_JFr.EYES[0], :2] - P[_JFr.EYES[1], :2]))
+                v.append(float(np.linalg.norm(P[_JFr.CHIN, :2] - P[2, :2])) / max(1.0, e_))
+            c[rk] = float(np.median(v)) if len(v) >= 3 else None
+        if not c[rk]:
+            return 0.0
+        e = float(np.linalg.norm(np.asarray(D, np.float64)[_JFr.EYES[0], :2] - np.asarray(D, np.float64)[_JFr.EYES[1], :2]))
+        # THE FILM'S SHUT LIP LINE ON HERS (a shift, its own fit only; the foreman 11-21: position, never size): read by _mask_live after this call
+        # DARK (_MASK_LIVE_LIP_SHIFT): the lip offset read off the service's own dots is -0.07 on EVERY film (forward-1 too, whose pixels sit on
+        # hers): the dots are not the instrument for it; on only once it is measured on painted pixels
+        # ON ONLY FROM THE PIXEL MEASURE (lib/mask_rest.lip_pixels: the rest shape painted on the film's shut frames, read by MediaPipe); kill =0
+        self.__dict__["_mask_lip_px"] = (float(_ff["lip"]) * float(c[rk]) * e) if (_MASK_LIVE_LIP_SHIFT and _ff is not None and _ff.get("lip") is not None
+                                                                                  and _ff.get("lip_from") == "pixels") else 0.0
+        return float((1.0 - _MPr.rest_ratio_at(fit, yaw)) * float(c[rk]) * e)
+
+    def _mask_live_key_mix(self, rel):
+        """the mix this paint would draw, for the patch key (sorted pairs); None when the service is down or the class is not drawn"""
+        try:
+            import mask_live as ML
+            hl = ML.health(_MASK_LIVE_URL)
+            cell = ML.served_cell(self._mesh_class(rel), hl) if hl is not None else None
+            if not cell:
+                return None
+            row = self.lib.rows.get(self.key) or {}
+            return tuple(sorted(self._mask_live_mix(Path(str(row.get("file") or self.key)).stem, int(self.i), cell).items()))
+        except Exception:  # noqa: BLE001 - a key never fails a paint
+            return ("err",)
+
+    def _mask_live_mix(self, fstem: str, fi: int, cell: str) -> dict:
+        """the shape mix this semiframe draws: the take's line SOLVED AHEAD (mask_live.take_mixes) at this semiframe when the solver is on, a table
+        path is given and the take's own sheet names the same shape the painter is painting here (a line spoken over a loop is not the take's own
+        sheet); else the painted cell alone. The semiframe: the player's held semi, else whichever of the frame's two slots names this shape."""
+        _ov = self.__dict__.get("_mask_mix_override")
+        if _ov is not None:
+            return dict(_ov) if _ov else {cell: 1.0}       # the build bakes a played line's job with the mix its row asked ({} = the shape alone)
+        if PAINT_AHEAD and _AHEAD.get("frozen_fc"):
+            _fm = _AHEAD["frozen_fc"].get((str(self.key), int(fi), str(getattr(self, "_pl_class", None))))
+            if _fm is not None:
+                return dict(_fm) if _fm else {cell: 1.0}  # the mix the build baked for THIS frame and class (one per pair)
+        if not (_MASK_LIVE_SOLVE and _MASK_LIVE_TABLE):
+            return {cell: 1.0}
+        try:
+            import mask_live as ML  # a pack carries no 3-D arm (config/crissa-packages.json reaches_private, K1 2026-11-25)
+        except ImportError:
+            return {cell: 1.0}
+        _m = getattr(self, "mouth", None)
+        _held = SCRUB.get("key") == self.key and SCRUB.get("frame") is not None
+        if (_m is not None and not _held and getattr(_m, "force_class", None) is None and getattr(_m, "force", None) is None
+                and getattr(_m, "frames", None) and _m.painting()):
+            _lm = mask_live_line_mix(_m.frames, float(getattr(_m, "vis_t", None) or time.time()), cell)
+            if _lm:
+                self.__dict__["_mask_live_semi"] = "line"
+                return _lm
+            return {cell: 1.0}                # a played line: never the take's own sheet under it
+        hl = ML.health(_MASK_LIVE_URL)
+        mixes = ML.take_mixes(str(POSE_DIR / "visemes" / ("%s.sched.json" % fstem)), _MASK_LIVE_TABLE, hl, _MASK_LIVE_CAP)
+        if not mixes:
+            return {cell: 1.0}
+        tab = ML.load_table(_MASK_LIVE_TABLE) or {}
+        want = ML.table_cell(cell, tab, hl)
+        slots = [int(SCRUB["semi"])] if (SCRUB.get("key") == self.key and SCRUB.get("frame") == fi and SCRUB.get("semi") in (0, 1)) else [0, 1]
+        for sl in slots:
+            s = 2 * int(fi) + sl
+            k = sched_class_at(fstem, int(fi), sl)
+            if s < len(mixes) and mixes[s] and want is not None and ML.table_cell(k, tab, hl) == want:
+                self.__dict__["_mask_live_semi"] = s
+                return dict(mixes[s])
+        return {cell: 1.0}
+
+    def _mesh_puppet(self, base, rel):
+        """THE PUPPET ARM's painted frame, or None (no kit / class / measured mesh / angle, her turn past _PUPPET_MAX_YAW, closed rest): one picture
+        of her moved by its mesh to the class's recorded shape, pegged on all three axes by the frame's own dots (lib/mouth_puppet.py)."""
+        try:
+            import mouth_puppet as _MP  # a pack carries no puppet arm (reaches_private, K1 2026-11-25)
+        except ImportError:
+            return None
+        import pose_peg as _PG
+        kit = _MP.load_kit(str(POSE_DIR / "puppet-kit"))
+        if kit is None:
+            return None
+        klass = self._mesh_class(rel)
+        if not klass:
+            return None
+        fi = int(self.i)
+        row = self.lib.rows.get(self.key) or {}
+        fstem = Path(str(row.get("file") or self.key)).stem
+        Dm = _F3K.mesh_frames(POSE_DIR, fstem)
+        D = Dm[fi] if 0 <= fi < len(Dm) else None
+        if D is None or fi in self._mesh_carried(fstem):
+            return None                                   # a carried mesh is not a measured face: never posed on
+        hp = _PG.peg(POSE_DIR, fstem, fi)
+        yf = None if hp is None else hp.get("yaw")
+        if yf is None or abs(float(yf)) > _PUPPET_MAX_YAW:
+            return None                                   # past the front: the arms below (heads, film)
+        rc = self.__dict__.setdefault("_puppet_rest", {})
+        if rc.get(fstem, (None,))[0] is not Dm:
+            rc[fstem] = (Dm, Dm[_MP.rest_index(Dm)])
+        out, info = _MP.paint_cell(base, D, rc[fstem][1], klass, kit)
+        if out is None or out.shape != base.shape:
+            return None
+        self.__dict__["_mesh_dbg"] = {"puppet": info.get("src"), "class": klass, "frame": fi, "yaw": round(float(yf), 1), "sx": info.get("sx")}
+        return out
+
+    def _mask_rest_film(self, fstem: str, skin: str):
+        """the film's own rest fit for this skin (cached on the file's mtime), else None and ONE background measure of the film per (film, skin)"""
+        try:
+            import mask_rest as _MRr  # a pack carries no 3-D arm (config/crissa-packages.json reaches_private, K1 2026-11-25)
+        except ImportError:
+            return None
+        p = _MRr.film_path(POSE_DIR, fstem)
+        c = self.__dict__.setdefault("_mask_rest_films", {})
+        try:
+            mt = p.stat().st_mtime_ns
+        except OSError:
+            mt = None
+        k = (fstem, skin)
+        if mt is not None and c.get(k, (None,))[0] == mt:
+            return c[k][1]
+        fit = _MRr.load_film(POSE_DIR, fstem, skin) if mt is not None else None
+        c[k] = (mt, fit)
+        if fit is None and k not in _REST_MEASURING:
+            _REST_MEASURING.add(k)
+
+            def _go(st=fstem):
+                try:
+                    got = _MRr.measure_film(POSE_DIR, _MASK_LIVE_URL, st)
+                    print("[conductor] mask rest: measured %s on its own shut frames: %s" % (
+                        st, "ratio %.4f (%d rows)" % (got["ratio"], got["n"]) if got else "no rows"), flush=True)
+                except Exception as e:  # noqa: BLE001 - a measure never stops a paint
+                    print("[conductor] mask rest: %s: %r" % (st, e), flush=True)
+            threading.Thread(target=_go, daemon=True, name="mask-rest-film").start()
+        return fit
+
+    def _mesh_carried(self, stem: str) -> set:
+        """frame indices whose <stem>.mesh478.json row is CARRIED (profile-carry --fill-into), cached on mtime"""
+        p = POSE_DIR / (stem + ".mesh478.json")
+        try:
+            mt = p.stat().st_mtime_ns
+        except OSError:
+            return set()
+        c = self.__dict__.setdefault("_mesh_car", {})
+        if c.get(stem, (None,))[0] != mt:
+            try:
+                fr = json.loads(p.read_text(encoding="utf-8")).get("frames") or []
+                c[stem] = (mt, {int(x.get("i", k)) for k, x in enumerate(fr) if isinstance(x, dict) and x.get("carried") is not None})
+            except (OSError, ValueError):
+                c[stem] = (mt, set())
+        return c[stem][1]
+
+    def _mesh_class(self, rel) -> str:
+        """the class this tile was worn for: the current cell when it holds this tile, else the library's index read backwards"""
+        cell = str(getattr(self, "_pl_cell", "") or "")
+        name = Path(str(_unmirror(rel)[0])).name
+        parts = cell.split("/", 2)
+        if len(parts) == 3:
+            pl = self.lib.playlist(parts[0]) or {}
+            v = (pl.get("index") or {}).get(parts[1] + "/0/" + parts[2]) or (pl.get("index") or {}).get(parts[1] + "/" + parts[2])
+            if v is None or Path(str(v)).name == name:
+                return parts[2]
+        rev = self.__dict__.setdefault("_mesh_rev", {})
+        if not rev:
+            for k in list(self.lib.rows):
+                for kk, vv in ((self.lib.playlist(k) or {}).get("index") or {}).items():
+                    rev.setdefault(Path(str(vv)).name, str(kk).split("/", 2)[-1])
+        return rev.get(name, str(getattr(self, "_pl_class", "") or ""))
+
+    def _render3d_index(self):
+        """MESH_RENDER3D: the library's render3d-index.json ({"schema": "render3d/1", "bins": {class: [{"frame", "yaw", "pitch"}]}}), by mtime."""
+        p = POSE_DIR / "render3d-index.json"
+        c = self.__dict__.setdefault("_r3d_idx", {})
+        try:
+            mt = p.stat().st_mtime_ns
+        except OSError:
+            return {}
+        if c.get("mt") != mt:
+            try:
+                c.update(mt=mt, d=json.loads(p.read_text(encoding="utf-8")) or {})
+            except (OSError, ValueError):
+                c.update(mt=mt, d={})
+        return c.get("d") or {}
+
+    def _r3d_tone(self, fstem: str, tstem: str, tfi: int):
+        """HOUSE_MOUTH_MESH_R3D_TONE: (skin gains 468x3, lip gain 3) for this clip's film and this render bin from the library's render3d-tone.json,
+        at her turn's share (0 near face-on -> None, the paint as before); None when the file, the film or the bin is not there. Read, never measured."""
+        u = _r3d_tone_share(self.__dict__.get("_r3d_yaw"))
+        if u <= 0.0:
+            return None
+        p = POSE_DIR / "render3d-tone.json"
+        c = self.__dict__.setdefault("_r3d_tone_c", {})
+        try:
+            mt = p.stat().st_mtime_ns
+        except OSError:
+            return None
+        if c.get("mt") != mt:
+            try:
+                c.clear()
+                c.update(mt=mt, d=json.loads(p.read_text(encoding="utf-8")) or {})
+            except (OSError, ValueError):
+                c.update(mt=mt, d={})
+        ent = (((c.get("d") or {}).get("films") or {}).get(fstem) or {}).get("bins") or {}
+        name = tstem[len("clip-render3d-"):] if tstem.startswith("clip-render3d-") else tstem
+        b = ent.get("%s#%d" % (name, int(tfi)))
+        if not b or not b.get("skin"):
+            return None
+        sk = np.asarray(b["skin"], np.float32)
+        lp = np.asarray(b.get("lip") or (1.0, 1.0, 1.0), np.float32)
+        return (sk ** u, lp ** u) if u < 1.0 else (sk, lp)
+
+    def _film_light(self, fstem: str, tstem: str, tfi: int, fi: int):
+        """lib/film_light (2026-11-19): {"stored": this clip frame's stored light or None, "lt0": the tile's one level, "own_outside": False} when
+        the library's render set is LIGHT-FREE (its bin carries lt0); None for an ordinary set (the paint as before). With HOUSE_MOUTH_FILM_LIGHT
+        off, or no .light.npz for the clip, "stored" is None: the painter gives the flat tile its own level back (then the live match if on)."""
+        name = tstem[len("clip-render3d-"):] if tstem.startswith("clip-render3d-") else tstem
+        c = self.__dict__.setdefault("_film_light_lt0", {})
+        ix = self._render3d_index()
+        if c.get("ix") is not ix:
+            c.clear()
+            c["ix"] = ix
+            for nm, bins in (ix.get("bins") or {}).items():
+                for b in bins or []:
+                    if b.get("lt0"):
+                        c[(nm, int(b.get("frame", -1)))] = b["lt0"]
+        lt0 = c.get((name, int(tfi)))
+        if lt0 is None:
+            return None
+        _lm = (ix.get("film_light") or {}).get("lip_mw")     # a set delighted with a tight lip zone (2026-11-20): gain() uses the same one
+        st = None
+        if _FILM_LIGHT:
+            import film_light as _FL
+            st = _FL.light_at(POSE_DIR, fstem[len("clip-"):] if fstem.startswith("clip-") else fstem, int(fi))
+            if st is not None and _MESH_LOWER_HALF:
+                # ONE BLUR for the set's de-light and her stored light (2026-11-21): a pair built at different SIG_MW would overshoot her bright
+                # side (the pale cheek patch); then no stored light, the paint as without a light file
+                _ss = float((ix.get("film_light") or {}).get("sig_mw", 0.35))
+                _ls = _FL.light_sig(POSE_DIR, fstem[len("clip-"):] if fstem.startswith("clip-") else fstem)
+                if _ls is not None and abs(_ls - _ss) > 1e-6:
+                    self.__dict__["_film_light_sig_mismatch"] = {"clip": fstem, "set": _ss, "light": _ls}
+                    st = None
+        return {"stored": st, "lt0": lt0, "own_outside": False, **({"lip_mw": float(_lm)} if _lm is not None else {})}
+
+    def _mesh_render3d(self, base, rel):
+        """THE 3D-HEAD RENDER TILES (crissa-opus 2026-11-17 for 78; the User on the turn-take head: "looks amazing ... More of this" / "why dont
+        i get these"): the class's NEAREST render by (yaw, pitch) from the library's render3d-index.json, posed by the mesh arm from that render's own
+        mesh (only the few degrees left); the two nearest crossfade only within MESH_RENDER3D_BAND deg of their midpoint. None = no index / no class
+        / no angle: today's arm paints."""
+        import pose_peg as _PG
+        klass = self._mesh_class(rel)
+        if not klass:
+            return None
+        _ix = self._render3d_index()
+        _bx = _ix.get("bins") or {}
+        _keys = _ix.get("keys") or {}
+        _base = klass.split("@", 1)[0]
+
+        def _name(c):
+            """the set's file name for a painter key: its `keys` map (v2: "EH@setup" -> "EH-setup", "SH/CH" -> "SHCH"), else the key without "/" """
+            c = str(c)
+            for cand in (_keys.get(c), c, c.replace("/", "")):
+                if cand and _bx.get(cand):
+                    return cand
+            return None
+        name = _name(klass) or (None if "@" in klass and _keys else _name(_base))
+        alias = None
+        if not name:
+            # a class the set does not render (the inheriting KG H Y L, S/Z ...): the set's own alias for it, else its paint chain, else rest-open -
+            # never the forward tile in the middle of a render line (a base-family jump)
+            _al = (_ix.get("alias") or {}).get(_base)
+            import mouth_viseme as _MV
+            for _c in ([_al] if _al else []) + list(_MV.paint_chain(klass)) + list(_MV.paint_chain(_base)) + ["rest-open"]:
+                if _c and _name(_c):
+                    alias, name = str(_c), _name(_c)
+                    break
+        if not name:
+            return None
+        bins = _bx.get(name) or []
+        if not bins:
+            return None
+        row = self.lib.rows.get(self.key) or {}
+        fstem = Path(str(row.get("file") or self.key)).stem
+        hp = _PG.peg(POSE_DIR, fstem, int(self.i))
+        yf = None if hp is None else hp.get("yaw")
+        pf = None if hp is None else hp.get("pitch")
+        if yf is None:
+            yf = next((v[1] for _k, v in self._pose3(POSE_DIR, fstem, int(self.i)) if v is not None), None)
+        if yf is None:
+            return None
+        pf = 0.0 if pf is None else float(pf)
+        ds = sorted(((float(b.get("yaw", 0.0)) - float(yf)) ** 2 + (float(b.get("pitch", 0.0)) - pf) ** 2) ** 0.5 for b in bins)
+        order = sorted(bins, key=lambda b: ((float(b.get("yaw", 0.0)) - float(yf)) ** 2 + (float(b.get("pitch", 0.0)) - pf) ** 2) ** 0.5)
+        stem = "render3d-" + name
+        tile = lambda b: "render3d/%s_f%04d_render_0_fc1.png" % (stem, int(b["frame"]))     # noqa: E731 - the arm reads <take>_f<frame>_ only
+        self.__dict__["_r3d_yaw"] = float(yf)          # her absolute turn, for the profile reach (0 near face-on)
+        ga = self._mesh_arm(base, rel, tile_override=tile(order[0]), render3d=True)
+        self.__dict__["_r3d_pz_a"] = self.__dict__.get("_r3d_pz") if ga is not None else None
+        if ga is None:
+            self.__dict__["_mesh_dbg"] = {"render3d_none": self.__dict__.get("_r3d_none"), "frame": int(self.i), "her": [round(float(yf), 1), round(pf, 1)]}
+            return None
+        w2 = 0.0
+        if len(order) > 1 and (ds[1] - ds[0]) < MESH_RENDER3D_BAND:
+            x = 1.0 - (ds[1] - ds[0]) / max(1e-6, MESH_RENDER3D_BAND)
+            w2 = 0.5 * x * x * (3.0 - 2.0 * x)
+        dbg = {"render3d": Path(tile(order[0])).name, "bin": [order[0].get("yaw"), order[0].get("pitch")], "her": [round(float(yf), 1), round(pf, 1)],
+               **({"alias": alias} if alias else {})}
+        if w2 > 0.02:
+            gb = self._mesh_arm(base, rel, tile_override=tile(order[1]), render3d=True)
+            if gb is not None and gb[1].shape == ga[1].shape:
+                _pza = self.__dict__.get("_r3d_pz_a")
+                mix = np.clip(ga[1].astype(np.float32) * (1.0 - w2) + gb[1].astype(np.float32) * w2, 0, 255).astype(ga[1].dtype)
+                if _pza is not None:
+                    # PAST THE MESH THE NEARER RENDER ALONE (the profile reach, 2026-11-18): two renders' silhouettes mixed there read as a ghost
+                    # second lip edge; inside the mesh both are opaque and the mix stays as before
+                    _y, _x, _zw = _pza
+                    _sl = (slice(_y, _y + _zw.shape[0]), slice(_x, _x + _zw.shape[1]))
+                    _m = mix[_sl].astype(np.float32)
+                    mix[_sl] = np.clip(_m * (1.0 - _zw[..., None]) + ga[1][_sl].astype(np.float32) * _zw[..., None], 0, 255).astype(mix.dtype)
+                ga = (ga[0] * (1.0 - w2) + gb[0] * w2, mix)
+                dbg.update(second=Path(tile(order[1])).name, w2=round(w2, 3))
+        self.__dict__["_mesh_dbg"] = dict(self.__dict__.get("_mesh_dbg") or {}, **dbg)
+        return ga
+
+    def _mesh_forward_tile(self, klass: str):
+        """the class's forward tile: this clip's own forward cell, else the face's forward loop's (the lift's source)"""
+        for key in (self.key, self.lib.pitch_fold_source(self.key, PITCH_FOLD_FROM)):
+            idx = ((self.lib.playlist(key) or {}).get("index") or {}) if key else {}
+            for c in (klass, klass.split("@", 1)[0]):
+                v = idx.get("forward/0/" + c)
+                if v:
+                    return v
+        return None
+
+    def _mesh_src_render(self, bank, stem: str, i: int):
+        """A 3D-head render's frame as BGRA: the loss-free `<stem>.frames/fNNN.png` + its `<stem>.alpha/fNNN.png` (the head's own outline); None when
+        the set has no frame folder (then the mp4, opaque)."""
+        cache = self.__dict__.setdefault("_mesh_src_r", {})
+        k = (str(bank), stem, int(i), os.path.realpath(str(Path(bank) / (stem + ".frames"))))    # the SET by its real folder: a re-point is a new key
+        if k not in cache:
+            if len(cache) > 96:
+                cache.clear()
+            c = cv2.imread(str(Path(bank) / (stem + ".frames") / ("f%03d.png" % int(i))), cv2.IMREAD_COLOR)
+            a = cv2.imread(str(Path(bank) / (stem + ".alpha") / ("f%03d.png" % int(i))), cv2.IMREAD_GRAYSCALE)
+            cache[k] = (np.dstack([c, a]) if (c is not None and a is not None and a.shape[:2] == c.shape[:2]) else c)
+        return cache[k]
+
+    def _mesh_src_frame(self, bank, stem: str, i: int):
+        cache = self.__dict__.setdefault("_mesh_src", {})
+        k = (str(bank), stem, int(i))
+        if k not in cache:
+            if len(cache) > 96:
+                cache.clear()
+            cap = cv2.VideoCapture(str(Path(bank) / (stem + ".mp4")))
+            cap.set(cv2.CAP_PROP_POS_FRAMES, int(i))
+            ok, f = cap.read()
+            cap.release()
+            cache[k] = f if ok else None
+        return cache[k]
+
     def _paste_head(self, base: np.ndarray, box, tile, lip, rel: str
                     ) -> np.ndarray | None:
         """Frame-to-frame warp. Path from clip-open prechoice; maps per frame."""
@@ -9869,6 +14425,15 @@ class Playhead:
             # nose-pixel. The fallback still runs, but the state names it.
             self.skip = ("no tile head (%s) — box paste" % Path(str(rel)).name) if src is None else "no dest head — box paste"
             return None
+        # ONE FRONT TILE POSED IN 3D (lib/front3d; crissa-75 2026-11-13, LATERAL tester; MOUTH-JAW-PINS 13; the User: "if we could spin
+        # one forward face tile like this our lives could be extremely simple"): a FRONT cell's source-frame mesh posed onto her mesh by the
+        # lower face IS the landing - no pins, cheeks solve or tone after it. Only with HOUSE_MOUTH_FRONT3D=1 AND both `<clip>.mesh478.json`
+        # sidecars present; anything missing paints as before. Scratch benches only (run them with HOUSE_MOUTH_PATCH_CACHE=0).
+        if FRONT3D and not (FRONT3D_PASTE and self._front3d_front()) and (FRONT3D_SCOPE == "all" or (FRONT3D_SCOPE == "front" and self._front3d_front()) or
+                        (FRONT3D_SCOPE == "forward" and "_forward_" in Path(str(rel)).name)):
+            _f3 = self._front3d_paint(base, tile, rel)
+            if _f3 is not None:
+                return _f3
         cap = float(HEAD_GEOM.get("warp_cap_deg") or 0)
         if cap > 0 and ray_deg(dst["R"], src["R"]) > cap:
             self.skip = "warp cap %.0f° — box paste" % cap
@@ -9877,9 +14442,11 @@ class Playhead:
         tri, tri_w = None, 0.0
         self._tri_mode = bool(MOUTH_TURN_TRI and TURN_TRI_ON)
         if self._tri_mode:
+            tile, rel = self._side_fixed_tile(tile, rel)             # a tile that faces the other way is drawn mirrored
             tri_w = self._tri_weight()
             _yw = getattr(self, "_pl_yaw", None)
-            if tri_w <= 0.0 and _yw is not None and abs(float(_yw)) > self._front_to() > 0.0:
+            if tri_w <= 0.0 and _yw is not None and abs(float(_yw)) > self._front_to() > 0.0 \
+                    and not (FRONT3D_FRONT_TO > 0.0 and FRONT3D_PASTE and self._front_ext_on(tile, rel)):
                 # BETWEEN THE TWO LANDINGS (the User 2026-10-02: "simply go no frame ... where the duck lips flash"):
                 # turned further than any front loop goes and not yet at the hand-over, the Bezier landing puts a
                 # front tile on a turning face. mouth-turn.json "gap": "filmed" (default) shows her filmed mouth
@@ -9902,6 +14469,16 @@ class Playhead:
                     self._lip_dbg = {"frame": int(self.i), "placed": "filmed", "yaw": round(float(_yw), 2),
                                      "cell": getattr(self, "_pl_cell", None)}
                     return self._fade_out(base)
+            if tri_w > 0.0 and TURN_NOSTRIL and NOSTRIL_NO_MESH_FILM and self._turned_frame_has_no_mesh():
+                # NO MESH ON A TURNED FRAME = HER FILM (crissa-38's ruling 2026-11-13, under the User's "so no profile pins to render's
+                # lip" and "photons do not smooth"): a take that carries mesh sidecars but has no face found on THIS frame (past ~50-60 deg)
+                # never falls back to the old lip-pinned landing (a visible jump against its aligned neighbours) and never borrows another
+                # frame's point; it keeps her filmed mouth, with the normal in-frame dissolve at the edge. Kill HOUSE_MOUTH_NOSTRIL_NO_MESH_FILM=0.
+                self.skip = "turned frame with no face mesh - her filmed mouth"
+                self._lip_dbg = {"frame": int(self.i), "placed": "filmed", "why": "no mesh on this turned frame",
+                                 "yaw": None if getattr(self, "_pl_yaw", None) is None else round(float(self._pl_yaw), 2),
+                                 "cell": getattr(self, "_pl_cell", None)}
+                return self._fade_out(base)
             if tri_w > 0.0:
                 if getattr(self, "_pl_band", None):
                     tri = self._tri_landing(tile, rel, raw, base, self._pl_band)    # the playhead's tile IS the turn tile
@@ -9942,9 +14519,9 @@ class Playhead:
                 # pixel match places — no dest-track scale, no width fit
                 dst_t = dict(dst)
                 dst_t["u"], dst_t["v"], dst_t["s"] = src["u"], src["v"], src["s"]
-                Maff = warp_affine_2x3(src, dst_t, scale=MOUTH_SCALE)
+                Maff = warp_affine_2x3(src, dst_t, scale=class_scale_of(getattr(self, "_pl_class", None)))
             else:
-                Maff = warp_affine_2x3(src, dst, scale=MOUTH_SCALE)
+                Maff = warp_affine_2x3(src, dst, scale=class_scale_of(getattr(self, "_pl_class", None)))
             rec = self.lib.tile_head(rel) or {}
             tbox = rec.get("mouth_in_tile")
             if MOUTH_PIN == "nose-pixel" and not MOUTH_FIT_UNDER_PIXEL:
@@ -10009,16 +14586,88 @@ class Playhead:
                     build=_build_diamond)
         self._step("maps")                    # cheeks / dental / diamond warp maps (solve or cache)
         maps, Maff, dst, path, _pin_shift = self._lips_and_pins(maps, Maff, src, dst, path, rel)
+        self._jf_fld = None
+        self._jf_top = None
+        if FRONT3D_PASTE and tri is None and self._front3d_front():
+            _Mp = self._front3d_pose_affine(tile, rel)
+            if _Mp is not None:              # MF's fitted pose is the landing; the alpha, chin cut and jaw handling below are today's, unchanged
+                import front3d as _F3
+                _dbg = {"paste": True, "frame": int(self.i), "tile": Path(str(rel)).name, "shear": round(_F3.shear_of(_Mp), 4)}
+                try:
+                    _tp = self.lib.tile_lips(rel)
+                    if _tp is not None:
+                        _t0 = self._landed(maps, Maff, _tp[2])          # where today's landing puts the tile's lip-line centre
+                        _t1 = _Mp @ np.array([float(_tp[2][0]), float(_tp[2][1]), 1.0])
+                        if _t0 is not None:
+                            _dbg["lip_shift_px"] = [round(float(_t1[0] - _t0[0]), 2), round(float(_t1[1] - _t0[1]), 2)]
+                            _dbg["lip_shift_dist"] = round(float(np.hypot(_t1[0] - _t0[0], _t1[1] - _t0[1])), 2)
+                except Exception:  # noqa: BLE001
+                    pass
+                # HIS HAND STILL MOVES THE TILE (the User 2026-11-15, on his own Mobile library: "my v axis does nothing to the tile"; "okay please
+                # fix looks terrible"). The mesh's fitted pose replaced today's landing WHOLE, so the two things his hand sets were computed and then
+                # thrown away on every front frame: the nose_u / nose_v dial (_nudge_px) and the cell's saved pin (the shift _lips_and_pins returns).
+                # Both are offsets in paint pixels along her own axes; they now ride ON TOP of the mesh's landing. The mesh says where; his hand
+                # corrects it. Kill HOUSE_MOUTH_FRONT3D_PASTE_HAND=0 (the mesh's landing alone, as before).
+                if FRONT3D_PASTE_HAND and abs(float(MOUTH_SCALE) - 1.0) > 1e-6:
+                    # THE SCALE DIAL TOO (the User 2026-11-15: "scale slide did nothing as well"): the mesh's fit sets the tile's size from her upper face
+                    # and never read the dial. The dial now multiplies that size about the point where the tile's own lip line lands, so 1.00 is the
+                    # mesh's size exactly and the mouth stays where it is while it grows or shrinks.
+                    try:
+                        _tpc = self.lib.tile_lips(rel)
+                        _c = (_tpc[2] if _tpc is not None else (tile.shape[1] / 2.0, tile.shape[0] / 2.0))
+                        _Mp = paste_hand_scale(_Mp, float(MOUTH_SCALE), _c)
+                        _dbg["hand_scale"] = round(float(MOUTH_SCALE), 3)
+                    except Exception:  # noqa: BLE001
+                        pass
+                if FRONT3D_PASTE_HAND:
+                    _hx, _hy = paste_hand_px(self._nudge_px(dst) if (dst.get("u") is not None and dst.get("v") is not None) else None, _pin_shift)
+                    if _hx or _hy:
+                        _Mp = np.array(_Mp, dtype=np.float64).copy()
+                        _Mp[:, 2] += (_hx, _hy)
+                        _dbg["hand_px"] = [round(_hx, 2), round(_hy, 2)]
+                maps, Maff, path = None, _Mp, "affine"
+                if NOSE_RES_DBG:                 # the landing's residual at her nose (debug record, HOUSE_MOUTH_NOSE_RES=1): tile vs her, paint px
+                    try:
+                        _nr = self._nose_residual(np.array(_Mp, dtype=np.float64), rel)
+                        if _nr is not None:
+                            try:                 # what the PIXEL nose pin would add on top of the mesh landing (NCC match of the tile's nose)
+                                _px, _py, _nc = self._pin_shift(np.array(_Mp, dtype=np.float64), tile, src, dst, base, rel)
+                                _nr["pixel_pin"] = [round(float(_px), 2), round(float(_py), 2), round(float(_nc), 3)]
+                            except Exception:  # noqa: BLE001
+                                pass
+                        if _nr:
+                            _dbg["nose_res"] = _nr
+                    except Exception:  # noqa: BLE001
+                        pass
+                if JAW_FILL:                     # THE SHARED TILT PIN + JAW FILL on the mesh's landing (lib/jaw_fill): picture and outline re-read below
+                    if True:
+                        _A3 = np.array(_Mp, dtype=np.float64)
+                        _th, _tw = tile.shape[:2]
+                        _cn = np.array([[0, 0], [_tw, 0], [0, _th], [_tw, _th]], dtype=np.float64) @ _A3[:, :2].T + _A3[:, 2]
+                        _fld, _jd = self._jaw_fill_field(lambda p: _A3 @ np.array([float(p[0]), float(p[1]), 1.0]), rel,
+                                                         (_cn[:, 0].min(), _cn[:, 1].min(), _cn[:, 0].max(), _cn[:, 1].max()),
+                                                         mkey=tuple(np.round(_A3, 3).ravel().tolist()))
+                        _dbg["jaw_fill"] = {k: v for k, v in _jd.items() if k != "targets"}
+                        if _fld is not None:
+                            self._jf_fld = _fld
+                            _tg = _jd.get("targets") or {}
+                            self._jf_top = _jd.get("top")
+                            if FRONT3D_JAW and getattr(self, "_f3_jaw", None) and _tg:     # the chin cut's taper reads where the tile's chin now is
+                                self._f3_jaw = {"frame": int(self.i), "chin": np.asarray(_tg["chin"]), "jl": np.asarray(_tg["jl"]), "jr": np.asarray(_tg["jr"])}
+                self._front3d_dbg = _dbg
         self._step("pins")
         if maps is not None:
             mx, my = maps[0], maps[1]
-            warped = cv2.remap(tile, mx, my, cv2.INTER_LINEAR,
+            warped = cv2.remap(tile, mx, my, _F3K.front_kernel(),
                                borderMode=cv2.BORDER_CONSTANT, borderValue=0)
             if path == "diamond" and len(maps) > 2:
                 diamond_a = maps[2]
         elif Maff is not None:
-            warped = cv2.warpAffine(tile, Maff, paint_wh(), flags=cv2.INTER_LINEAR,
+            warped = cv2.warpAffine(tile, Maff, paint_wh(), flags=_F3K.front_kernel(),
                                     borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+            if self._jf_fld is not None:
+                import jaw_fill as _JF
+                warped = _JF.apply_affine(tile, Maff, self._jf_fld, warped, interp=_F3K.front_kernel())
         else:
             # THE TRIAD PATH HAS NO ATTACHMENTS, MEASURED AND LEFT THAT WAY
             # (2026-09-15). choose_path sends every mode except cheeks here at
@@ -10045,14 +14694,14 @@ class Playhead:
             H = warp_triad_3x3(src, dst, scale=MOUTH_SCALE)
             if _pin_shift is not None:
                 H = np.array([[1, 0, _pin_shift[0]], [0, 1, _pin_shift[1]], [0, 0, 1]], dtype=np.float64) @ H
-            warped = cv2.warpPerspective(tile, H, paint_wh(), flags=cv2.INTER_LINEAR,
+            warped = cv2.warpPerspective(tile, H, paint_wh(), flags=_F3K.front_kernel(),
                                          borderMode=cv2.BORDER_CONSTANT, borderValue=0)
         kw = float(HEAD_GEOM.get("kw") or 0.28)
         kh = float(HEAD_GEOM.get("kh") or 0.18)
         if diamond_a is not None:
             return composite_stamp(
                 base, box, warped, dst, a=diamond_a, hole="strip",
-                tone=PLAYLIST_TONE, kw=kw, kh=kh, scale=MOUTH_SCALE)
+                tone=PLAYLIST_TONE, kw=kw, kh=kh, scale=MOUTH_SCALE, brighten=not getattr(self, "_tile_relit", False))
         hole = self._hole()
         self._step("remap")
         a_cut = None
@@ -10075,6 +14724,20 @@ class Playhead:
         if jaw_on:
             a_cut = jaw_alpha(a_cut, dst, self.lib.tile_head(rel) or {}, Maff, MOUTH_SCALE,
                               maps=(maps if path in ("cheeks", "dental", "plane") else None))
+        self._step("al_jaw")                  # the alpha stage, split (engine at 48, step 1, measure only): jaw_alpha
+        _jt = getattr(self, "_jf_top", None)
+        if _jt and a_cut is not None and getattr(a_cut, "shape", (0, 0))[:2] == tuple(paint_wh()[::-1]):
+            # THE TILE'S OWN NOSE NEVER PAINTS (the jaw fill's nose pin): above her nose base the patch is her film, a short ramp below it
+            _yy, _xx = np.mgrid[0:a_cut.shape[0], 0:a_cut.shape[1]].astype(np.float32)
+            _tt = (_xx - float(_jt["base"][0])) * float(_jt["axis"][0]) + (_yy - float(_jt["base"][1])) * float(_jt["axis"][1])
+            _rp = np.clip(_tt / max(1.0, float(_jt["ramp_px"])), 0.0, 1.0).astype(np.float32)
+            # ONLY THE NOSE (measured 11-16 on scroll f101 / forward-2 f34: a full-width fade drew a seam across both cheeks at the nostril
+            # line): the hide covers her nose's width (1.3 x the nostril span), easing out over half a span; the cheeks beside it stay the tile's
+            _hf = max(4.0, float(_jt.get("half") or 12.0))
+            _uu = np.abs(-(_xx - float(_jt["base"][0])) * float(_jt["axis"][1]) + (_yy - float(_jt["base"][1])) * float(_jt["axis"][0]))
+            _zone = np.clip(1.0 - (_uu - 1.3 * _hf) / (0.5 * _hf), 0.0, 1.0).astype(np.float32)
+            _rp = 1.0 - _zone * (1.0 - _rp)
+            a_cut = (a_cut * (_rp if a_cut.ndim == 2 else _rp[..., None])).astype(a_cut.dtype)
         _fk = self._front_keep(rel) if (a_cut is not None and tri is None and path != "lips") else None
         _fk_hole = None
         _cc_on = a_cut is not None and tri is None and path != "lips" and (_fk is None or _fk[2].get("jaw"))
@@ -10089,13 +14752,14 @@ class Playhead:
         _ox, _oy = (_rb[2], _rb[0]) if _rb is not None else (0, 0)
         # under the jaw cut the chin cut's taper still narrows the patch toward her chin (the tile's own cheek, lit by
         # another take, stays off hers); past front_cut's angle the profile cut replaces it as before
-        _cc = self._chin_keep(rel, dst, _rb) if _cc_on else None
+        _cc = self._chin_cuts(rel, dst, _rb) if _cc_on else None
         if _cc is not None:
             if _rb is not None:
                 a_cut = np.array(a_cut, dtype=np.float32)
                 a_cut[_R] *= _cc
             else:
                 a_cut = (np.asarray(a_cut, dtype=np.float32) * _cc).astype(np.float32)
+        self._step("al_keeps")                # front_keep + chin_keep + the live bbox
         if _fk is not None:
             _afull = np.array(a_cut, dtype=np.float32)
             _a0 = _afull[_R].copy()
@@ -10123,6 +14787,9 @@ class Playhead:
                         else:
                             _tl = cv2.warpAffine(_tm, Maff, paint_wh(), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
                         _tl = np.asarray(_tl, dtype=np.float32)
+                        if maps is None and getattr(self, "_jf_fld", None) is not None:      # the jaw fill moved the picture: its outline too
+                            import jaw_fill as _JF
+                            _tl = _JF.apply_affine(_tm, Maff, self._jf_fld, _tl, *((_ox, _oy) if _rb is not None else (0, 0)))
                         # AN OPEN MOUTH DRAWS ITS WHOLE CHIN (the User 2026-10-18: "can we get that bottom left drawn?" - her
                         # profile line is her filmed, closed chin, and it cut an open jaw off in a hard corner). Below her upper
                         # lip the patch may reach a little past her profile (front_cut "reach", x head size) and a jaw-drop
@@ -10163,6 +14830,7 @@ class Playhead:
                         _fk_hole[_R] = cv2.bitwise_or(_fk_hole[_R], cv2.bitwise_and(_am, ((_tl > 0.5) * 255).astype(np.uint8)))
             except (AttributeError, IndexError, TypeError, ValueError, cv2.error):
                 pass
+        self._step("al_hull")                 # the tile's own outline cut (fill / erode / blur / remap / cuts)
         if tri is not None and a_cut is not None:
             # the short blend into the turn: the front landing and the triangle's, pictures and alphas mixed by the angle
             rec_t = self.lib.tile_head(tri["rel"]) or {}
@@ -10188,23 +14856,29 @@ class Playhead:
             if MOUTH_LIPS_SKIN:
                 warped = (MP.match_skin_roi if MOUTH_SKIN_ROI else MP.match_skin)(warped, base, a_cut, tri["lips"],
                                        sigma_px=max(3.0, 0.08 * float(dst.get("s") or 100.0)))
+            self._step("al_skin")
             warped, a_cut = self._xfade(rel, warped, a_cut)
+            self._step("al_xfade")
             _hb = float(getattr(self, "_headback_k", 1.0))
             if _hb < 1.0 and a_cut is not None:     # the head-back fade: see-through, the hole only where it paints
                 a_cut = (np.asarray(a_cut, dtype=np.float32) * _hb).astype(np.float32)
             self._step("alpha_blend")
+            warped = skin_tone(warped, base, a_cut, rel)
+            self._dump_raw(warped, a_cut)          # HOUSE_MOUTH_TURN_DUMP: the landed tile RAW + its alpha (diagnosis only)
             _out = composite_stamp(
                 base, box, warped, dst, a=a_cut, hole=hole, tone=PLAYLIST_TONE,
                 nose_keep=(path != "affine"), kw=kw, kh=kh, scale=MOUTH_SCALE,
-                cover_alpha=(jaw_on or _late or _hb < 1.0), hole_within=(tri["hole"] if _late else None))
+                cover_alpha=(jaw_on or _late or _hb < 1.0), hole_within=(tri["hole"] if _late else None), brighten=not getattr(self, "_tile_relit", False))
             self._step("stamp")
+            if LANDING_CHECK:
+                self._landing_check(base, _out, a_cut, rel)
             return _out
         _mask = getattr(self, "_lip_mask", None) if path == "lips" else None
         _turn_skin = _mask is not None and MOUTH_LIPS_SKIN and getattr(self, "_lip_turned", False)
         if _turn_skin:
             warped = (MP.match_skin_roi if MOUTH_SKIN_ROI else MP.match_skin)(warped, base, _mask, getattr(self, "_lip_lips", None),
                                    sigma_px=max(3.0, 0.08 * float(dst.get("s") or 100.0)))
-        elif self._turn_cfg().get("front_skin") is True and a_cut is not None and tri is None:
+        elif FRONT_SKIN and self._turn_cfg().get("front_skin") is True and a_cut is not None and tri is None:
             # THE FRONT PATCH TAKES HER LIGHT (the User 2026-10-18, a front tile from another take on a flourish: lighter
             # and softer than her skin, so wherever its edge fell - the neck cut, a clipped corner - it showed as a band,
             # and its jaw shading read as a fuller jaw). mouth-turn.json {"front_skin": true}: the pitch fold's match,
@@ -10227,26 +14901,165 @@ class Playhead:
             # no match (a lip loop measured as skin would drain her lips). Kill HOUSE_PITCH_FOLD_SKIN=0.
             _fl = self._fold_lips(base.shape[:2])
             if _fl is not None:
-                warped = MP.match_skin_roi(warped, base, a_cut, _fl,
-                                           sigma_px=max(3.0, 0.08 * float(dst.get("s") or 100.0)))
+                # cached by (frame, tile, dials) through tri_cached like the front skin (engine at 48, 2026-11-08: 40 ms of a down paint);
+                # a function of exactly those. Kill HOUSE_FOLD_SKIN_CACHE=0.
+                _sig2 = max(3.0, 0.08 * float(dst.get("s") or 100.0))
+                _sk2 = self._tri_key("skinfold", rel, None) if FOLD_SKIN_CACHE else None
+                if _sk2 is not None:
+                    _w1, _a1 = warped, a_cut
+                    warped = tri_cached(_sk2, paint_wh()[::-1], lambda: {"w": MP.match_skin_roi(_w1, base, _a1, _fl, sigma_px=_sig2, lo=FOLD_SKIN_LO, hi=FOLD_SKIN_HI)})["w"]
+                else:
+                    warped = MP.match_skin_roi(warped, base, a_cut, _fl, sigma_px=_sig2, lo=FOLD_SKIN_LO, hi=FOLD_SKIN_HI)
         if _mask is not None and a_cut is not None:
             # the face mask: the tile paints inside both face outlines only, and the hole under it is
             # erased only where it paints (cover_alpha), so no inpaint shows on the wall past her edge
             a_cut = (np.asarray(a_cut, dtype=np.float32) * _mask).astype(np.float32)
+        self._step("al_skin")                 # lips skin match / turn skin / the lip mask
         warped, a_cut = self._xfade(rel, warped, a_cut)
+        self._step("al_xfade")                # the dissolve
         _hb = float(getattr(self, "_headback_k", 1.0))
         if _hb < 1.0 and a_cut is not None:     # the head-back fade: see-through, the hole only where it paints
             a_cut = (np.asarray(a_cut, dtype=np.float32) * _hb).astype(np.float32)
         self._step("alpha_blend")
+        warped = skin_tone(warped, base, a_cut, rel)
+        self._dump_raw(warped, a_cut)          # HOUSE_MOUTH_TURN_DUMP: the landed tile RAW + its alpha (diagnosis only)
         _out = composite_stamp(
             base, box, warped, dst, a=a_cut, hole=hole, tone=PLAYLIST_TONE,
             nose_keep=(path != "affine"), kw=kw, kh=kh, scale=MOUTH_SCALE,
             cover_alpha=(jaw_on or _mask is not None or _hb < 1.0 or _fk is not None or _cc is not None),
             hole_within=(getattr(self, "_lip_hole", None) if _mask is not None else
-                         (_fk_hole if _fk_hole is not None else (_fk[1] if _fk is not None else None))))
+                         (_fk_hole if _fk_hole is not None else (_fk[1] if _fk is not None else None))), brighten=not getattr(self, "_tile_relit", False))
         self._step("stamp")
+        if LANDING_CHECK:
+            self._landing_check(base, _out, a_cut, rel)
         return _out
 
+
+    def _handover_now(self, rel: str):
+        """lib/pose_peg.handover for today's tile on this frame (None = no peg / not a take tile), cached per (clip, frame, tile)"""
+        ck = (self.key, int(self.i), rel)
+        c = self.__dict__.setdefault("_ho_cache", {})
+        if ck in c:
+            return c[ck]
+        got = None
+        try:
+            import pose_peg as _PG
+            row = self.lib.rows.get(self.key) or {}
+            fstem = Path(str(row.get("file") or self.key)).stem
+            r0, _mir = _unmirror(rel)
+            m = re.match(r"^(.*)_f(\d+)_", Path(str(r0)).name)
+            if m:
+                tstem = m.group(1) if m.group(1).startswith("clip-") else "clip-" + m.group(1)
+                got = _PG.handover(_PG.peg(bank_dir(r0), tstem, int(m.group(2))), _PG.peg(POSE_DIR, fstem, int(self.i)))
+        except Exception:  # noqa: BLE001 - no hand-over = today's rule
+            got = None
+        if len(c) > 512:
+            c.clear()
+        c[ck] = got
+        return got
+
+    def _mesh_chin_side(self, rel: str, jaw, wfn):
+        """the mesh arm's chin side: None = render's own drop weight (byte for byte); the hold (CHIN_HOLD) and/or UP_CHIN_CUT's floor when on"""
+        if not MESH_CHIN_KEEP or jaw is None or not (CHIN_HOLD > 0 or UP_CHIN_CUT):
+            return None
+        kd = wfn(jaw)
+        if CHIN_HOLD > 0:
+            kd = self._chin_side("mesh", kd)
+        if UP_CHIN_CUT:
+            wu = self._up_cut_w(rel)
+            self.__dict__["_up_cut_dbg"] = {"frame": int(self.i), "up_w": round(wu, 3)}
+            kd = max(kd, wu)
+        return kd
+
+    def _paste_head_meshed(self, base: np.ndarray, box, tile, lip, rel: str, *a, **kw):
+        """THE HAND-OVER (POSE_HANDOVER, dark): past the measured mesh limit the paint is HELD (her filmed mouth), faded over the config's band;
+        inside it, the paint below. Off = the paint below, byte for byte.
+        HIS TILES BLEACHED AHEAD (_TILE_FILM_LIGHT, dark): a listed tile is swapped for its light-free picture times this frame's stored light
+        before every landing path below; off, unlisted or no light = his tile untouched."""
+        self.__dict__["_tile_relit"] = False
+        if globals().get("_TILE_FILM_LIGHT") and tile is not None and rel:
+            tile = self._tile_film_light(tile, rel)
+            # a relit tile skips the stamp's runtime brightness gain (b* tone kept): its light already is her film's (the foreman 11-24, ruling B)
+            self.__dict__["_tile_relit"] = (self.__dict__.get("_tile_light_dbg") or {}).get("light") == "stored x1"
+        if not POSE_HANDOVER:
+            return self._paste_head_meshed_arm(base, box, tile, lip, rel, *a, **kw)
+        ho = self._handover_now(rel)
+        keep = 1.0 if ho is None else float(ho["keep"])
+        self.__dict__["_handover_dbg"] = dict(ho, frame=int(self.i), tile=Path(str(rel)).name) if ho else {"frame": int(self.i), "why": "no peg"}
+        if keep <= 0.0:
+            return base.copy()                      # HOLD: nothing pasted, her filmed mouth
+        out = self._paste_head_meshed_arm(base, box, tile, lip, rel, *a, **kw)
+        if out is None or keep >= 1.0 or out.shape != base.shape:
+            return out
+        return np.clip(out.astype(np.float32) * keep + base.astype(np.float32) * (1.0 - keep), 0, 255).astype(out.dtype)
+
+    def _paste_head_meshed_arm(self, base: np.ndarray, box, tile, lip, rel: str, *a, **kw):
+        """Today's paint (_paste_head_today, the body below keeps its name), then THE MESH ARM blended over it by the three-axis pose difference (MESH_ARM, dark: off = today).
+        THE PUPPET ARM (_MESH_PUPPET, dark) goes first: a front frame it paints is the whole paint; any other frame falls through unchanged."""
+        if _MASK_LIVE and globals().get("_MASK_LIVE_AS_TILE"):   # read by name: the record tests exec this body with their own globals
+            # THE HEAD LANDED AS HIS TILE (2026-11-24, dark): the head's picture in his tile's place, then the tile's own landing below
+            self.__dict__["_as_tile_tag"] = None
+            try:
+                t2 = self._mask_live_as_tile(tile, rel)
+            except Exception:  # noqa: BLE001 - a fault declines the frame
+                self.__dict__["_mesh_dbg"] = {"mask_live": {"frame": int(self.i), "as_tile": True, "declined": "error: " + repr(sys.exc_info()[1])[:160]}}
+                t2 = None
+            if t2 is None:
+                if not _MASK_LIVE_TILE_FALLBACK:
+                    return base
+                ml_ = (self.__dict__.get("_mesh_dbg") or {}).get("mask_live")
+                if isinstance(ml_, dict):
+                    ml_["tile_fallback"] = True
+            else:
+                # the tile's OWN landing as his player paints it (look 1 has no mesh arm / render3d: those read their own pictures by class
+                # and would drop the head), with his tile's records and the head's picture
+                return self._paste_head_today(base, box, t2, lip, rel, *a, **kw)
+        elif _MASK_LIVE:
+            # THE LIVE MASK ARM (2026-11-21, dark) goes before all: its paint, or her film (a declined frame), never another arm; with
+            # _MASK_LIVE_TILE_FALLBACK a declined frame wears today's paint (his tile) instead of her film
+            try:
+                got = self._mask_live(base, rel)
+            except Exception:  # noqa: BLE001 - a fault declines the frame: her film
+                self.__dict__["_mesh_dbg"] = {"mask_live": {"frame": int(self.i), "declined": "error: " + repr(sys.exc_info()[1])[:160]}}
+                got = base
+            if not (_MASK_LIVE_TILE_FALLBACK and got is base):
+                return got
+            # a declined frame falls through to the paint below as if the live arm were off (the library's own arms: puppet, mesh arm,
+            # render3d, then today's paste), so it is his tile exactly as his player paints it (2026-11-23 fix: a direct _paste_head_today
+            # skipped the library's mesh arm and placed the tile differently)
+            ml_ = (self.__dict__.get("_mesh_dbg") or {}).get("mask_live")
+            if isinstance(ml_, dict):
+                ml_["tile_fallback"] = True
+        if _MESH_PUPPET:
+            try:
+                gp = self._mesh_puppet(base, rel)
+            except Exception:  # noqa: BLE001 - the arm never costs a paint
+                self.__dict__["_puppet_err"] = {"frame": int(self.i), "err": repr(sys.exc_info()[1])[:200]}
+                gp = None
+            if gp is not None:
+                return gp
+        if not MESH_ARM:
+            return self._paste_head_today(base, box, tile, lip, rel, *a, **kw)
+        try:
+            got = self._mesh_render3d(base, rel) if MESH_RENDER3D else None
+            if got is None:
+                got = self._mesh_arm(base, rel)
+        except Exception:  # noqa: BLE001 - the arm never costs a paint
+            got = None
+        if got is not None and got[0] >= 0.999:
+            return got[1]                       # the mesh replaces today's paint whole: today's paint is not computed at all (the rate)
+        out = self._paste_head_today(base, box, tile, lip, rel, *a, **kw)
+        if got is None:
+            return out
+        w, img = got
+        if out is None or w >= 0.999:
+            return img
+        mix = out.astype(np.float32) * (1.0 - w) + img.astype(np.float32) * w
+        return np.clip(mix, 0, 255).astype(out.dtype)
+
+    # THE MESH ARM wraps today's paint: the body above keeps its name (the record tests read it); off = the body itself
+    _paste_head_today = _paste_head
+    _paste_head = _paste_head_meshed
     def _patch_epoch(self, rel: str):
         """The library files a paint reads, as stats: the clip's own sidecars and the tile's, the face's mouth-turn.json
         and its lock. Re-listed only when the face's folder or its visemes folder changes (an atomic write renames)."""
@@ -10262,28 +15075,113 @@ class Playhead:
         row = self.lib.rows.get(self.key) or {}
         stem = Path(str(row.get("file") or self.key)).stem
         out = []
-        for f in sorted(bd.glob(stem + ".*")) + [bd / "mouth-turn.json", bd / "mouth-dials.json", bd / str(rel),
-                                                 POSE_DIR / str(rel)]:
-            try:
-                st = f.stat()
-                out.append((f.name, int(st.st_mtime_ns), int(st.st_size)))
-            except OSError:
-                out.append((f.name,))
+        # THE TILE'S SOURCE TAKE TOO (crissa-77, 2026-11-13, with 75's nostril anchor): a turned paste reads the source take's
+        # mesh478 sidecar and head track (_nostril_points), so a sidecar landed later must change the key, as the film's own do above.
+        _src = re.match(r"^(.*)_f(\d{4})_", Path(_unmirror(str(rel))[0]).name) if rel else None
+        _srcf = ([bd / ("clip-%s.mesh478.json" % _src.group(1)), bd / ("clip-%s.head.json" % _src.group(1))] if _src else [])
+        if PATCH_CONTENT_KEY:
+            # KEYED BY CONTENT, NEVER BY A FILE'S TIME (crissa-75 2026-11-13 night, for 38: one cuts save at 22:27 made every bake before it
+            # unservable): each file a paint reads enters by what is IN it (a digest, cached by its stat); mouth-turn.json not at all (its parsed
+            # content is already the key's turn_cfg part); mouth-dials.json by the dial VALUES a paint reads (never its time, who or history, never the
+            # timing dials: _PATCH_TIMING_DIALS). A save that changes nothing re-keys nothing.
+            for f in sorted(bd.glob(stem + ".*")) + [bd / str(rel), POSE_DIR / str(rel)] + _srcf:
+                out.append((f.name, _file_digest(f)))
+            out.append(("mouth-dials.json", _lock_paint_digest(bd / "mouth-dials.json")))
+        else:
+            for f in sorted(bd.glob(stem + ".*")) + [bd / "mouth-turn.json", bd / "mouth-dials.json", bd / str(rel),
+                                                     POSE_DIR / str(rel)] + _srcf:
+                try:
+                    st = f.stat()
+                    out.append((f.name, int(st.st_mtime_ns), int(st.st_size)))
+                except OSError:
+                    out.append((f.name,))
         self._patch_epoch_c = (ck, tuple(out))
         return self._patch_epoch_c[1]
+
+    def _front_tile_of(self, cls_):
+        """The loop's own FRONT tile of class `cls_` (else of rest): the yardstick of a turn tile's mouth size (_turn_mouth_cap)."""
+        cls = str(cls_ or "rest")
+        pl = self.lib.playlist(self.key) or {}
+        front = None
+        for want in (cls, "rest"):
+            for k, hit in (pl.get("index") or {}).items():
+                if str(k).split("/")[-1] == want and as_tiles(hit):
+                    front = as_tiles(hit)[0]
+                    break
+            if front:
+                break
+        return front
+
+    def _class_effects(self) -> tuple:
+        """EVERY WAY THE CLASS (AND ITS CELL) REACHES A PAINTED PIXEL, as VALUES (engine at 48 step 3, 1c 2026-11-08 "resolve every class-dependent input to its value first,
+        then key on the values"): the class's size (class_scale_of), the cell's library part (bend / level / nudge / scale tables are read by it), whether the cell is a
+        rest-open one (the turn's rest-open height), the cell's pin rows (MOUTH_PIN_CELLS), the loop's front tile of the class (a turn tile's size cap), the TURN TILE picked by class (lib.turn_source: not `rel`), and the class itself
+        only where the warp is diamond (which grows by viseme). poly_cache.choose_path ignores the class (read 2026-11-08), and the dental / cheeks map caches carry it as a
+        label only (their content is a function of frame, tile, pin and scale). tests/test_mouth_key_effects_20261108.py pins the list of functions that read _pl_class /
+        _pl_cell, so a new reader cannot slip past this tuple. Two classes with equal values paint the same pixels on one frame and one tile: one patch."""
+        cls = getattr(self, "_pl_class", None)
+        cell = str(getattr(self, "_pl_cell", None) or "")
+        rows = None
+        if MOUTH_PIN_CELLS and cell:
+            rows = ((self.lib.pins().get("cells") or {}).get(cell) or {}).get("rows")
+        band = getattr(self, "_pl_band", None)
+        front = self._front_tile_of(cls) if band else None
+        # the TURN TILE a banded frame wears is picked by class (_tri_tile: lib.turn_source(band, class, key)), and `rel` is not it: the audit's find
+        turn = repr(self.lib.turn_source(band, cls, self.key)) if band else None
+        return (round(float(class_scale_of(cls)), 6), cell.split("/", 1)[0], cell.endswith("/rest-open"), repr(rows), front, turn,
+                str(cls) if str(MOUTH_WARP).strip().lower() == "diamond" else None)
 
     def _patch_key(self, base, box, tile, lip, rel) -> bytes:
         """Everything a head paint reads, as one key: the film frame and its version, the tile, its record, the library
         files (_patch_epoch), the frame's playlist row (class, angle, cell, band, fold), the head-back fade, the turn
         config and every plain setting of this module (the MOUTH_* dials with the rest)."""
+        _K = [time.perf_counter()] if _STAGE_TIMES else None            # HOUSE_MOUTH_STAGE_TIMES: the key's parts, timed (a diagnostic)
         g = globals()
         dials = tuple((n, g.get(n)) for n in _patch_dial_names())
-        return mouth_patch.digest(
-            "v2", mouth_patch.code_print(), self.key, int(self.i), self._loop_ver(), str(rel), tuple(tile.shape),
-            tuple(base.shape), self.lib.tile_head(rel) or {}, self.lib.head(self.key, self.i) or {}, box, lip,
-            self._patch_epoch(rel), self._turn_cfg(), dials, PLAYLIST_TONE, HEAD_GEOM,
-            getattr(self, "_pl_class", None), getattr(self, "_pl_yaw", None), getattr(self, "_pl_cell", None),
-            getattr(self, "_pl_band", None), getattr(self, "_pl_fold", None), float(getattr(self, "_headback_k", 1.0)))
+        if _K: _K.append(time.perf_counter())                          # noqa: E701
+        # under PATCH_CONTENT_KEY the head track enters by its CONTENT in the epoch (<stem>.head.json is one of the clip's sidecars), not by its mtime
+        parts = ("v2", mouth_patch.code_print(), self.key, int(self.i), ("content" if PATCH_CONTENT_KEY else self._loop_ver()), str(rel), tuple(tile.shape),
+                 tuple(base.shape), self.lib.tile_head(rel) or {}, self.lib.head(self.key, self.i) or {}, box, lip,
+                 self._patch_epoch(rel), self._turn_cfg(), dials, PLAYLIST_TONE, HEAD_GEOM,
+                 (self._class_effects() if KEY_BY_EFFECT else getattr(self, "_pl_class", None)), getattr(self, "_pl_yaw", None),
+                 (None if KEY_BY_EFFECT else getattr(self, "_pl_cell", None)),
+                 getattr(self, "_pl_band", None), getattr(self, "_pl_fold", None), float(getattr(self, "_headback_k", 1.0)))
+        if _K: _K.append(time.perf_counter())                          # noqa: E701
+        _tl = tile_film_light_key_part(rel, Path(str((self.lib.rows.get(self.key) or {}).get("file") or self.key)).stem) if globals().get("_TILE_FILM_LIGHT") else None
+        if _tl:                      # HIS TILE BLEACHED AHEAD (2026-11-24): the light-free picture and this clip's light by content; off = keys unchanged
+            parts = parts + (_tl,)
+        _r3 = render3d_key_part()
+        if _K: _K.append(time.perf_counter())                          # noqa: E701
+        if _r3:                      # THE RENDER SET IN THE KEY (crissa-opus 2026-11-17): a re-pointed set never serves the old set's bakes; off = keys unchanged
+            parts = parts + (_r3,)
+        _ml = mask_live_key_part(Path(str((self.lib.rows.get(self.key) or {}).get("file") or self.key)).stem) if globals().get("_MASK_LIVE") else None
+        if _ml:                      # THE LIVE MASK IN THE KEY (crissa-ed 2026-11-21): what the service serves and the arm's code; off = keys unchanged
+            # and THE MIX this semiframe draws: two semis of one frame wear one class but may draw different solved mixes
+            parts = parts + (_ml, self._mask_live_key_mix(rel))
+        if _K: _K.append(time.perf_counter())                          # noqa: E701
+        _pk = puppet_key_part()
+        if _pk:                      # THE PUPPET KIT IN THE KEY (crissa-27 2026-11-19): a rebuilt kit never serves the old kit's bakes; off = keys unchanged
+            parts = parts + (_pk,)
+        _rk = resample_key_part()
+        if _rk:                      # the kernel switches change the PIXELS: a patch is keyed by them, but only when one is set (default keys unchanged)
+            parts = parts + (_rk,)
+        if _K: _K.append(time.perf_counter())                          # noqa: E701
+        key = mouth_patch.digest(*parts)
+        if _K:
+            _K.append(time.perf_counter())
+            self.__dict__["_key_split"] = dict(zip(("dials", "parts", "render3d", "mask_live+mix", "puppet+resample", "digest"),
+                                                   [round(1000.0 * (_K[k + 1] - _K[k]), 2) for k in range(len(_K) - 1)]))
+        _kd = os.environ.get("HOUSE_MOUTH_PATCH_KEYDUMP", "").strip()
+        if _kd:                    # DIAGNOSTIC (engine at 48, step 1): one JSON line per key with the digest of each part, to see which part differs between two paints of the same frame
+            try:
+                names = ("v", "code", "key", "i", "loop_ver", "rel", "tile_shape", "base_shape", "tile_head", "head", "box", "lip", "epoch", "turn_cfg", "dials", "tone", "geom",
+                         "pl_class", "pl_yaw", "pl_cell", "pl_band", "pl_fold", "headback")
+                with open(_kd, "a", encoding="utf-8") as _f:
+                    _f.write(json.dumps({"t": round(time.time(), 4), "k": key.hex()[:12], "take": self.key, "i": int(self.i), "cls": getattr(self, "_pl_class", None), "rel": str(rel),
+                                         "parts": {n: mouth_patch.digest(v).hex()[:6] for n, v in zip(names, parts)}, "lip": repr(lip)[:60], "box": repr(box)[:60]}) + "\n")
+            except Exception:  # noqa: BLE001
+                pass
+        return key
 
     def _paste_head_kept(self, base: np.ndarray, box, tile, lip, rel: str
                          ) -> np.ndarray | None:
@@ -10345,17 +15243,53 @@ class Playhead:
         finally:
             self._pl_class, self._pl_cell = _wc, _wcell
 
+    def _may_defer(self) -> bool:
+        """PAINT_NEVER_WAITS: may this miss be deferred? Only on a spoken line (not a hold, a held / scrubbed frame or the build), only while cold
+        paints cost more than a paint budget (unknown = they do), and never more than PAINT_DEFER_RUN rows in a row."""
+        if os.environ.get("HOUSE_MOUTH_PATCH_CHILD"):
+            return False
+        m = self.mouth
+        if m.force_class is not None or m.force is not None or not getattr(m, "speaking", False):
+            return False
+        if SCRUB.get("frame") is not None or DRILL.get("hold_frame"):
+            return False
+        if int(getattr(self, "_defer_run", 0)) >= PAINT_DEFER_RUN:
+            # >>> PAINT_AHEAD
+            if PAINT_AHEAD and int(getattr(self, "_defer_run", 0)) < AHEAD_DEFER_MAX and ahead_queued(self.key, self.i, getattr(self, "_pl_class", None)):
+                # A WORKER HAS THIS ROW QUEUED (crissa-ed 11-21): a forced cold paint on the glass cost ~100 ms (0.5 s the first on a loop) and
+                # skipped the rows behind it; the kept picture holds instead, at most AHEAD_DEFER_MAX passes in a row
+                mouth_patch.stats["ahead_held"] = int(mouth_patch.stats.get("ahead_held", 0)) + 1
+                return True
+            # <<< PAINT_AHEAD
+            mouth_patch.stats["forced_cold"] = int(mouth_patch.stats.get("forced_cold", 0)) + 1     # the cap forced a cold paint (readout)
+            return False
+        cold = getattr(self, "_cold_ms", None)
+        return cold is None or cold > 1000.0 / 48.0
+
     def _kept_frame(self, base: np.ndarray, box, tile, lip, rel: str
                          ) -> np.ndarray | None:
         """ONE STEADY PAINT through the finished-patch store (lib/mouth_patch): a key this process or the install's
         build painted before is copied back; anything else is painted (_paste_head, with the dissolve helper stepped
         aside) and kept, unless it went through a stateful branch (a turn, a seek mid-paint). Never reads or writes
         the dissolve state: _paste_head_kept does."""
+        _T = [time.perf_counter()] if _STAGE_TIMES else None          # HOUSE_MOUTH_STAGE_TIMES: where a paint's time goes (a diagnostic)
+        self._prefetch_ahead()
+        if _T: _T.append(time.perf_counter())                          # noqa: E701
         try:
             pk = self._patch_key(base, box, tile, lip, rel)
+            if _T: _T.append(time.perf_counter())                      # noqa: E701
             got = mouth_patch.take(pk, base)
         except Exception:  # noqa: BLE001 - the patch store never breaks a paint
             pk, got = None, None
+        if _T:
+            while len(_T) < 3:
+                _T.append(_T[-1])
+            _T.append(time.perf_counter())
+        if pk is not None and mouth_patch.disk_writes and mouth_patch.disk is not None:
+            try:      # the build notes what each key was for, hit or paint (the glass's prefetch reads this)
+                mouth_patch.disk.index_append(self.key, int(self.i), getattr(self, "_pl_class", None), pk.hex())
+            except Exception:  # noqa: BLE001
+                pass
         if _PATCH_TRACE and pk is not None:
             # one line per take (HOUSE_MOUTH_PATCH_TRACE=<file>, 2026-10-25): the glass's misses against the build's
             # enumeration, by (frame, class, tile); never on by default
@@ -10366,8 +15300,25 @@ class Playhead:
                         getattr(self, "_pl_class", None), rel, getattr(self, "_pl_yaw", None), getattr(self, "_pl_cell", None),
                         getattr(self, "_pl_band", None), getattr(self, "_pl_fold", None), self._loop_ver(),
                         float(getattr(self, "_headback_k", 1.0))))
+                    if PAINT_AHEAD:      # the key parts the line above does not show (paint ahead's (d): a row found under the key the glass asks with)
+                        _tf.write("  +ahead %s\n" % json.dumps({"t": round(time.time(), 4), "mix": (self._mask_live_key_mix(rel) if globals().get("_MASK_LIVE") else None),
+                                                                 "inherit": getattr(self, "_inherit_override", None),
+                                                                 "inherit_glass": (self._inherit_ctx_now() if hasattr(self, "_inherit_ctx_now") else None),
+                                                                 "look": getattr(self, "_look_override", None), "stage": getattr(self, "_stage_override", None),
+                                                                 "class_effects": repr(self._class_effects())}, default=str))
             except OSError:
                 pass
+        if _T: _T.append(time.perf_counter())                          # noqa: E701  (the index note)
+        if got is None and PAINT_NEVER_WAITS and self._may_defer():
+            last = getattr(self, "_kept_last", None)
+            if last is not None and last[0] == self.key and last[1].shape == base.shape:
+                mouth_patch.stats["deferred"] = int(mouth_patch.stats.get("deferred", 0)) + 1
+                self._defer_run = int(getattr(self, "_defer_run", 0)) + 1
+                self._paint_cache = ("deferred", self.key, int(self.i))     # WORN: missed, deferred to the build - the glass kept its picture
+                if _T:
+                    _stage_row(self, _T, "kept")
+                return last[1]
+        self._defer_run = 0
         if got is not None and not _MOUTH_PATCH_VERIFY:
             out, side = got
             for k, v in (side or {}).items():
@@ -10376,19 +15327,33 @@ class Playhead:
             self._lip_mask = self._lip_hole = self._lip_lips = None
             self._ahead_plan()
             self._step("patch")
+            self._paint_cache = ("cached", self.key, int(self.i))      # WORN (crissa-75 11-13): this frame came from the store
+            self._kept_last = (self.key, out)
+            if _T:
+                _stage_row(self, _T, "hit")
             return out
         self._patch_unsafe = False
+        self._paint_cache = ("painted", self.key, int(self.i))     # painted cold on this frame
         at = (self.key, int(self.i))
         self._xf_bypass = True
+        _t_cold = time.perf_counter()
         try:
             out = self._paste_head(base, box, tile, lip, rel)
         finally:
             self._xf_bypass = False
+        _ms = (time.perf_counter() - _t_cold) * 1000.0
+        if _T: _T.append(time.perf_counter())                          # noqa: E701  (the paint)
+        self._cold_ms = _ms if getattr(self, "_cold_ms", None) is None else 0.7 * self._cold_ms + 0.3 * _ms
+        if out is not None:
+            self._kept_last = (self.key, out)
         if pk is not None and out is not None:
             try:
                 # a play or seek from another thread moved the playhead mid-paint: that picture mixes two frames
                 if self._patch_unsafe or (self.key, int(self.i)) != at:
                     mouth_patch.stats["unsafe"] += 1
+                    # WHY (engine at 48, step 1, measured): a TURN paint carries a nose state from the frame before and is never kept; the playhead moving mid-paint is the other
+                    _why = "unsafe_turn" if self._patch_unsafe else "unsafe_moved"
+                    mouth_patch.stats[_why] = mouth_patch.stats.get(_why, 0) + 1
                 else:
                     if got is not None:
                         _same = np.array_equal(got[0], out)
@@ -10407,6 +15372,9 @@ class Playhead:
                     mouth_patch.put(pk, base, out, _sd)
             except Exception:  # noqa: BLE001
                 pass
+        if _T:
+            _T.append(time.perf_counter())                             # the store write (memory and / or disk)
+            _stage_row(self, _T, "painted")
         return out
 
     def _patch_side(self) -> dict:
@@ -10527,6 +15495,25 @@ class Playhead:
             return self._alpha
         x, y, w, h = box
         cx, cy = x + w / 2.0, y + h / 2.0
+        # A SEEK DECIDES FROM ITS OWN FRAME (crissa-75 2026-11-13, the rule PITCH_FOLD_SEEK_FRESH already gives the fold): the velocity
+        # was the jump from the LAST VISITED frame, so a seek / load / hold read as a head move and, on a held frame (cached per frame), never
+        # decayed - measured on a scratch bench: after visiting 7a f113 every later held frame read "head moving (64 w/s)" and served film until
+        # restart. When this frame is not the next one after the last visited, the velocity is rebuilt from the FILM's own neighbouring frames
+        # (the same EMA over i-3..i). Kill HOUSE_MOUTH_VEL_SEEK_FRESH=0.
+        _li = getattr(self, "_vel_i", None)
+        if VEL_SEEK_FRESH and (_li is None or int(self.i) - int(_li) not in (0, 1) or getattr(self, "_vel_key", None) != self.key):
+            self.vel, self.last_box = 0.0, None
+            for j in range(max(0, int(self.i) - 3), int(self.i)):
+                bj = self.lib.box(self.key, j)
+                if not bj:
+                    self.last_box = None
+                    continue
+                cj = (bj[0] + bj[2] / 2.0, bj[1] + bj[3] / 2.0)
+                if self.last_box is not None:
+                    dj = ((cj[0] - self.last_box[0]) ** 2 + (cj[1] - self.last_box[1]) ** 2) ** 0.5
+                    self.vel += ((dj / max(1.0, bj[2])) * CLIP_FPS - self.vel) * 0.35
+                self.last_box = cj
+        self._vel_i, self._vel_key = int(self.i), self.key
         if self.last_box is not None:
             d = ((cx - self.last_box[0]) ** 2 + (cy - self.last_box[1]) ** 2) ** 0.5
             # Per clip-frame, not per mouth JPEG. Holding a body frame at 48 Hz
@@ -10585,6 +15572,10 @@ class Playhead:
             role = "loop"           # its own sidecar says paint: a slide lands its hub's mouths
         elif MOUTH_PAINT_ALL and role and row.get("mouth") is not False:
             role = "loop"           # paint_all: every clip with a mouth box paints
+        _ro = getattr(self, "_role_override", None)
+        if _ro:
+            role = _ro              # LINE_ROLE: the build child paints a played line's job in the role the front painted it with
+        self._paint_role = role
         # PER-LOOP PLAYLIST FIRST. Filmed mouth at this yaw/twist × this
         # viseme class. W2L is the collapsed 96² interior; the playlist is
         # the talking-scene instrument. A clip with no playlist falls through.
@@ -10656,6 +15647,17 @@ class Playhead:
             # at f167). The plan paints the hold, the scrub and slow motion only.
             sheet_k = harvest_class_at(self.key, int(self.i),
                                        plan=not (DRILL.get("on") and self.key == DRILL.get("key")))
+            if sheet_k is not None and COMPOSER_WORN:
+                # THE LABEL SAYS WHY (crissa-75 2026-11-13, the WORN drive: a released hold on a harvest take kept painting the take's own
+                # AH at f50 while the branch still read "idle: filmed mouth", set before this decision)
+                _dbg["branch"] = ("drill: the film's own class %s" if DRILL.get("on") and self.key == DRILL.get("key")
+                                  else "held frame of a harvest take: its own class %s (plan / harvest sheet)" if held
+                                  else "harvest take off air: its own class %s (plan / harvest sheet)") % sheet_k
+                self._branch_dbg = _dbg
+        if held and PLAYER_SEMI and SCRUB.get("semi") in (0, 1):
+            _sk = sched_class_at(self.key, int(self.i), int(SCRUB["semi"]))        # the player's semiframe: that slot's class on the take's own sheet
+            if _sk is not None:
+                sheet_k = _sk
         if sheet_k is None and idle_rest_pick:
             # LAST, NEVER FIRST: a drill or a bench harvest rack reads the
             # film's own class at this frame, and idle rest must not take that
@@ -10693,21 +15695,32 @@ class Playhead:
                     # A PROFILE TAKE FACING FRONT KEEPS ITS FILMED MOUTH (the User 2026-09-29, bench
                     # screenshot: the 90's side-view tile on her frontal frame 0). Its index holds side
                     # views only; a frame under TURN_FRONT_MAX has no tile that fits.
+                    # ...WHEN THAT IS SO (the User 2026-11-05, "release the switch through to 25d": with the hand-off
+                    # dial at 45 as the test margin, every frame of Crissa Mobile's 45 takes - filmed at 25 deg - read
+                    # "facing front" and the take painted NOTHING, though its own index holds a tile for the frame's
+                    # bin). The fact is checked instead of assumed: the filmed mouth only where the index has no tile
+                    # for this frame's bin and class.
                     _fr = _frs[min(max(int(self.i), 0), len(_frs) - 1)]
                     _y = _fr.get("yaw") if isinstance(_fr, dict) else None
-                    if _y is not None and abs(float(_y)) < TURN_FRONT_MAX:
+                    # (no sheet context here on purpose: the question is whether the index holds THIS class for the bin,
+                    # so an inheriting class asks for its own chain, never the rest-open tile every bin has)
+                    if (_y is not None and abs(float(_y)) < TURN_FRONT_MAX
+                            and not playlist_lookup(pl, self.i, vis)):
                         self.skip = "profile take facing front"
                         self._pl_rel = None
                         self._pl_hit = None
                         _dbg["branch"] = "speech: filmed (profile take facing front)"
                         self._branch_dbg = _dbg
-                        return self._fade_out(base)
+                        return self._film_or_head(base, dt, "profile take facing front")
                 # HEAD BACK FADES THE TILE (the User 2026-10-15 on .101, stretch-shoulders: "when she goes head up and back
                 # we fade that tile to just small or see-through, as the shroud-shape tile flares out"): past
                 # HEADBACK_FROM degrees of head-back pitch the tile's alpha ramps down, and past HEADBACK_TO she keeps
                 # her filmed mouth; back up as she returns. Per frame, any clip. Kill HOUSE_MOUTH_HEADBACK_FADE=0.
                 self._headback_k = 1.0
-                if MOUTH_HEADBACK_FADE and _frs and klass is not None:
+                self._carry_k = 1.0                 # the carried frame's own fade (below); _paste_tri reads it (the turned paste)
+                # Under THE HAND-OVER (POSE_HANDOVER) with a MEASURED up row, its hold replaces this fade on the up axis (2026-11-16: the fade sent
+                # her filmed mouth past 20 deg of head-track pitch, so the mesh's measured range to 30 never painted); the fade stays everywhere else.
+                if MOUTH_HEADBACK_FADE and _frs and klass is not None and not _handover_owns_up():
                     _frh = _frs[min(max(int(self.i), 0), len(_frs) - 1)]
                     _ph = _frh.get("pitch") if isinstance(_frh, dict) else None
                     _yh = _frh.get("yaw") if isinstance(_frh, dict) else None
@@ -10718,9 +15731,26 @@ class Playhead:
                             self._pl_rel = None
                             _dbg["branch"] = "speech: filmed (head back)"
                             self._branch_dbg = _dbg
-                            return self._fade_out(base)
+                            return self._film_or_head(base, dt, "head back")
                         if self._headback_k < 1.0:
                             _dbg["headback_k"] = round(self._headback_k, 2)
+                # A CARRIED FRAME FADES BY ITS CONFIDENCE (item 6b, crissa-opus 2026-11-15; scripts/profile-carry.py --fill-into): a
+                # frame the face mesh lost, filled at intake from optical flow, carries "carried": conf in its playlist row; with
+                # HOUSE_MOUTH_CARRY_FADE=1 the tile's alpha is scaled by it (the head-back alpha path), and under
+                # HOUSE_MOUTH_CARRY_FLOOR she keeps her filmed mouth. Rows without the key (every library today) are untouched. DARK.
+                if MOUTH_CARRY_FADE and _frs and klass is not None:
+                    _frc = _frs[min(max(int(self.i), 0), len(_frs) - 1)]
+                    _cc = _frc.get("carried") if isinstance(_frc, dict) else None
+                    if isinstance(_cc, (int, float)) and float(_cc) < 1.0:
+                        if float(_cc) < MOUTH_CARRY_FLOOR:
+                            self.skip = "carried frame under the floor (%.2f)" % float(_cc)
+                            self._pl_rel = None
+                            _dbg["branch"] = "speech: filmed (carried, low confidence)"
+                            self._branch_dbg = _dbg
+                            return self._film_or_head(base, dt, "carried frame under the floor", usable=False)
+                        self._headback_k = float(getattr(self, "_headback_k", 1.0)) * float(_cc)
+                        self._carry_k = float(_cc)
+                        _dbg["carried_k"] = round(float(_cc), 2)
                 # ONE ANGLE (the User 2026-09-29): the playlist row's yaw is the turn angle for the tile choice
                 # AND the landing (_lips_and_pins); the head track read 14.99 where the row read 15.0 (chin f98)
                 self._pl_yaw = None
@@ -10751,13 +15781,42 @@ class Playhead:
                                 pass
                     else:
                         band = turn_band(_fr.get("yaw") if isinstance(_fr, dict) else None)
+                    # A LOOP KEEPS HER FILM PAST THE HAND-OFF ON A SIDE WITH NO SOURCE IN ITS LIGHT (crissa-75 for 38, 2026-11-13; Crissa
+                    # Mobile glance-2's right turn: the 52-deg tile = a grey wash, the bent front tile = a pink glare, talk-45-r's own 25-deg tile =
+                    # the right angle in a darker light, a dark patch; his film was the only clean column). mouth-turn.json {"loops_film": ["right"]}
+                    # with HOUSE_TURN_LOOPS_FILM=1: on that side a clip that is NOT a turned take (playlist pose != "profile") shows her filmed
+                    # mouth once the band hands over; a turned take still paints its own row. Off (default) = the band as before.
+                    if LOOPS_FILM and band and str(pl.get("pose") or "") != "profile":
+                        try:
+                            _lf = self._turn_cfg().get("loops_film") or []
+                            _ywl = _fr.get("yaw") if isinstance(_fr, dict) else None
+                            _side = "left" if (_ywl is not None and float(_ywl) > 0) else "right"
+                            if _side in _lf:
+                                self.skip = ""
+                                self._pl_rel = None
+                                _dbg["branch"] = "speech: filmed (loops_film %s: no source in this loop's light)" % _side
+                                self._branch_dbg = _dbg
+                                return self._film_or_head(base, dt, "loops_film")
+                        except (TypeError, ValueError):
+                            pass
                 # THE PITCH FOLD (the User 2026-10-16): a forward frame tilted past the fold wears the face's desk
                 # tiles. Rest follows it like a bin change; a sounding note keeps the tile it started with.
                 # .101 2026-10-17 THE LIFT (the User: "jaw still keeping the short down version for the entire move
                 # back up"): a DOWN clip (glance, nod, the bun wobble) is all desk tiles, yet she lifts to -10 in it
                 # (glance: 93 of 145 frames above -17). Its frame lifted above the fold wears the face's FORWARD tiles,
                 # the mirror of the fold, at the same one angle. Kill HOUSE_PITCH_LIFT=0.
+                # THE TWO-AXIS ROW (HOUSE_MOUTH_DOWNTURN, default off; the User 2026-11-06 "like teeth"): a TURNED frame (band) whose own raw
+                # pitch is past the fold wears the bowed-and-turned take's tiles (L-L / L-R); pitch alone stays the desk fold, yaw alone the turn.
+                _dt = False
+                if MOUTH_DOWNTURN and band and _frs:
+                    _pd = (_frs[min(max(int(self.i), 0), len(_frs) - 1)] or {}).get("pitch") if isinstance(_frs[min(max(int(self.i), 0), len(_frs) - 1)], dict) else None
+                    _tl2 = self.lib.tilt(self.key) if PITCH_FOLD_RAW else None
+                    if _tl2:
+                        _pd = _tl2[min(max(int(self.i), 0), len(_tl2) - 1)]
+                    _dt = downturn_row(True, _pd, bool(getattr(self, "_pl_dt", False))) or downturn_own_take(self.lib.rows.get(self.key))
+                    _dbg["downturn"] = bool(_dt)
                 fold_key, fold_to = None, None
+                _sg_filmed = False
                 _one_picker = MOUTH_BOW_ONE_PICKER and MOUTH_BOW and bool(self.lib.bow_map(self.key))
                 if _one_picker:
                     _dbg["pitch_fold"] = "off (the bow map picks)"
@@ -10780,18 +15839,28 @@ class Playhead:
                             _pp = _tl[min(max(int(self.i), 0), len(_tl) - 1)]
                     _mp = self.lib.mp_pitch(self.key) if PITCH_FOLD_MP else []
                     _mv = _mp[min(max(int(self.i), 0), len(_mp) - 1)] if _mp else None
+                    _pose_v = None
+                    if POSE_PER_FRAME:                       # the per-frame pose number (lib/pose_frames); a frame with no number keeps today's source
+                        _pz = self.lib.pose_pitch(self.key)
+                        _pose_v = _pz[min(max(int(self.i), 0), len(_pz) - 1)] if _pz else None
+                        if _pose_v is not None:
+                            _dbg["pose_pitch"] = _pose_v
                     # A SEEK HAS NO HISTORY (mouth_playlist PITCH_FOLD_SEEK_FRESH): a frame that is not this one or
                     # the next after the last painted one decides from its own pitch, so a scrub shows the same tile
                     # from either direction.
                     _fi, _lfi = int(self.i), getattr(self, "_pitch_fold_i", None)
                     self._pitch_fold_i = _fi
                     if PITCH_FOLD_SEEK_FRESH and _lfi is not None and _fi - int(_lfi) not in (0, 1):
-                        if _mv is not None:
+                        if _pose_v is not None:
+                            _was = pitch_fold_seek(_pose_v, POSE_FOLD_IN, POSE_FOLD_OUT, last=_was)
+                        elif _mv is not None:
                             _was = pitch_fold_seek(_mv, PITCH_FOLD_MP_AT, PITCH_FOLD_MP_AT, last=_was)
                         else:
                             _was = pitch_fold_seek(_pp, last=_was)
                         _dbg["pitch_fold_seek"] = True
-                    if _mv is not None:
+                    if _pose_v is not None:
+                        _now_f = pitch_fold(_was, _pose_v, POSE_FOLD_IN, POSE_FOLD_OUT)
+                    elif _mv is not None:
                         _now_f = pitch_fold(_was, _mv, PITCH_FOLD_MP_AT, PITCH_FOLD_MP_AT)
                     else:
                         _now_f = pitch_fold(_was, _pp)
@@ -10806,7 +15875,7 @@ class Playhead:
                     self._pitch_folded = _now_f
                     if self._pitch_folded and not _down_clip:
                         fold_key, fold_to = self.lib.pitch_fold_source(self.key), PITCH_FOLD_TO
-                    elif not self._pitch_folded and _down_clip:
+                    elif not self._pitch_folded and _down_clip and not down_own_take(self.lib.rows.get(self.key)):
                         fold_key, fold_to = self.lib.pitch_fold_source(self.key, PITCH_FOLD_FROM), PITCH_FOLD_FROM
                     # ITS OWN PICTURE ONLY (mouth_playlist PITCH_FOLD_OWN_SHAPE): tiles cut from a take of another shape
                     # (a PC take in a phone library) are refused and the frame keeps its own station's tiles.
@@ -10816,6 +15885,35 @@ class Playhead:
                     if fold_key:
                         bins = (fold_to, bins[1])
                     _dbg["pitch_fold"] = fold_key
+                    # THE STATION BY HER HEAD'S OWN GEOMETRY (lib/station_geometry, crissa-75 for crissa-38 2026-11-12; the User: "the look is
+                    # monstrous ... even one frame is too many"): the fold chose a row by an ANGLE; her head's own geometry says which row's tiles fit it
+                    # (F forward / D desk / B both / N neither, per frame, <library>/station-geometry.json). A desk tile is never pasted on an F frame,
+                    # a forward tile never on a D frame, an N frame keeps her filmed mouth; B and a library with no file = the fold as before.
+                    # Kill HOUSE_MOUTH_STATION_GEOMETRY=0.
+                    if STATION_GEO is not None and STATION_GEO.on():
+                        _lt = STATION_GEO.at(self.lib.station_geo(), self.key, self.i)
+                        _own = PITCH_FOLD_TO if _down_clip else PITCH_FOLD_FROM
+                        _act = STATION_GEO.resolve(_lt, fold_to if fold_key else _own)
+                        _dbg["station_letter"] = _lt
+                        if _act == "filmed":
+                            _sg_filmed = True
+                        elif _act != "keep":
+                            if fold_key:                     # the fold / the lift chose the row her head does not fit: undo it
+                                fold_key, fold_to = None, None
+                                bins = (_own, bins[1])
+                            else:                            # her own row is the wrong one: hand over as the fold / the lift would
+                                _src = self.lib.pitch_fold_source(self.key, _act)
+                                if _src:
+                                    fold_key, fold_to = _src, _act
+                                    bins = (_act, bins[1])
+                            _dbg["station_geometry"] = _act
+                            _dbg["pitch_fold"] = fold_key
+                if _sg_filmed:
+                    self.skip = ""
+                    self._pl_rel = None
+                    _dbg["branch"] = "speech: filmed (station geometry: no row's tiles fit her head)"
+                    self._branch_dbg = _dbg
+                    return self._film_or_head(base, dt, "station geometry")
                 # THE BOW MAP (MOUTH_BOW above): a bowed frame wears its bow band's tiles in place of the fold / turn
                 # band, and a frame no tile reaches keeps her filmed mouth (the head-back rule's fade).
                 if MOUTH_BOW_REST_FILMED and klass == "rest" and self._bow_frame():
@@ -10823,7 +15921,7 @@ class Playhead:
                     self._pl_rel = None
                     _dbg["branch"] = "speech: filmed rest (bowed frame)"
                     self._branch_dbg = _dbg
-                    return self._fade_out(base)
+                    return self._film_or_head(base, dt, "filmed rest, bowed frame")
                 _bow = None
                 if MOUTH_BOW:
                     _bm = self.lib.bow_map(self.key)
@@ -10835,7 +15933,7 @@ class Playhead:
                         self._pl_bow = _bow
                         _dbg["branch"] = "speech: filmed (bow map)"
                         self._branch_dbg = _dbg
-                        return self._fade_out(base)
+                        return self._film_or_head(base, dt, "bowed past every tile")
                     if _bow:
                         _bpl = self.lib.playlist(_bow) or {}
                         _bbin = ((_bpl.get("bins") or [""])[0] or "").split("/")[0]
@@ -10851,21 +15949,34 @@ class Playhead:
                 # .101 2026-10-17 (the User: the down jaw "hits too late and stays for her entire up move"): crossing
                 # the fold angle re-picks the tile at that frame, down or up, like a band move. Kill HOUSE_PITCH_FOLD_REPICK=0.
                 fold_moved = PITCH_FOLD and PITCH_FOLD_REPICK and bool(fold_key) != bool(getattr(self, "_pl_fold", False))
-                if klass != self._pl_class or self._pl_hit is None or rest_follow or band_moved or fold_moved or bow_moved:
+                _lk_now = self._look_ctx(vis, held)
+                if klass != self._pl_class or self._pl_hit is None or rest_follow or band_moved or fold_moved or bow_moved or (bool(_dt) != bool(getattr(self, "_pl_dt", False))) or (_lk_now.get("look") != getattr(self, "_pl_look", None)):
                     self._pl_bow = _bow
+                    self._pl_look = _lk_now.get("look")
                     self._pl_class = klass
                     self._pl_bin = bins
                     self._pl_band = band
+                    self._pl_dt = bool(_dt)
                     _turn_lib = None
+                    # THE CLASS FOLD (the User 2026-11-05, lib/mouth_viseme THE FINAL CLASS SET): an inheriting class (KG H Y
+                    # L) wears the coming vowel's opener, read off the sheet around this hop (lib/conductor.coming_classes);
+                    # {} = its own chain when the fold is off, the sheet is not what paints, or the sheet was not read.
+                    # The turn library's bin takes the same context (review 2026-11-05).
+                    _ctx = self._inherit_ctx(vis, held)
                     if band:
-                        self._pl_hit, _turn_lib, _ = self.lib.turn_source(band, vis, self.key)
+                        self._pl_hit, _turn_lib, _ = self.lib.turn_source(band, vis, self.key, down=_dt, **_ctx)
                     else:
                         self._pl_hit = None
                         if fold_key:
-                            self._pl_hit = station_lookup(self.lib.playlist(fold_key), fold_to or PITCH_FOLD_TO, vis)
+                            self._pl_hit = station_lookup(self.lib.playlist(fold_key), fold_to or PITCH_FOLD_TO, vis, **_ctx)
                         if self._pl_hit is None:
                             fold_key = None
-                            self._pl_hit = playlist_lookup(pl, self.i, vis)
+                            if down_own_take(self.lib.rows.get(self.key)) and "%s/0" % PITCH_FOLD_TO in (pl.get("bins") or []):
+                                # A DOWN HARVEST TAKE WEARS ITS OWN DESK BANK (HOUSE_MOUTH_DOWN_OWN_TAKE, dark): the tile lookup read each frame row's pitch_bin, and a head track
+                                # that reads ~10 deg shallow on a bow says "forward" on every row (talk-map-down), so the FORWARD bank painted; the take's own desk bin first
+                                self._pl_hit = station_lookup(pl, PITCH_FOLD_TO, vis, **_ctx) or own_bank_fallback(pl, vis, station=PITCH_FOLD_TO)       # a class its desk bin lacks: a neighbour of the SAME bank
+                            if self._pl_hit is None:
+                                self._pl_hit = playlist_lookup(pl, self.i, vis, **_ctx, **_lk_now)
                     self._pl_fold = bool(fold_key)
                     if band:
                         self._pl_cell = MP.cell_key(str(_turn_lib or band), "profile", str(klass))
@@ -10916,7 +16027,14 @@ class Playhead:
                 # hop span. rest is closed after .!? and at idle; several
                 # closed tiles may cycle on rest_step, never mixed with open.
                 _tiles = as_tiles(self._pl_hit)
-                if klass == "rest-open":
+                _smile = (self._sheet_smile(pl) if (SHEET_TAGS and klass in ("rest", "rest-open") and self.mouth.force_class is None
+                                                    and getattr(self, "_stage_override", None) is None) else None)
+                if SHEET_TAGS and klass in ("rest", "rest-open"):
+                    _dbg["smile"] = getattr(self, "_smile_why", None)      # why this rest wore (or did not wear) her line's emote
+                if _smile:
+                    self._rest_i, self._rest_until = None, 0.0
+                    rel = _smile                    # her line's [smile]: the library's smile series on this rest, in place of the rest tile
+                elif klass == "rest-open":
                     self._rest_i, self._rest_until = None, 0.0
                     rel = _tiles[0] if _tiles else None
                 elif klass == "rest" and len(_tiles) > 1:
@@ -10932,8 +16050,27 @@ class Playhead:
                         self._pl_hit, self._pl_t0, self._pl_t1, time.time(),
                         loop=self._pl_loop, land=self._pl_land,
                     )
+                    _r0 = rel
+                    _ov = getattr(self, "_stage_override", None)
+                    if _ov is not None or self.mouth.force_class is not None:
+                        # A BAKE JOB NAMES ITS STAGE (2026-11-14): the size file and the loud span never choose for it; "loud" is the 3rd rank's own bake.
+                        # A forced class is a bake or a Composer hold (no line is being spoken): the hooks stand aside there too, or a bake of a
+                        # one-stage class (stage None) at a frame the size file names would be answered with a size cell.
+                        _sz = self._loud_cell(pl, klass, rel) if (_ov == "loud" and rel and not band) else None
+                    else:
+                        _sz = self._a2f_size(pl, klass, rel) if (A2F_SIZE and rel and not band) else None
+                        if not _sz and SHEET_TAGS and rel and not band:
+                            _sz = self._sheet_loud(pl, klass, rel)      # a spoken line's loud words: the class's own @loud cell
+                    if _sz:
+                        rel = _sz                      # HOW OPEN from the weights; stage 5's walk is not run on the same note
+                    elif STAGE5 and klass in STAGE5_FIRST + STAGE5_LAST and rel and not band and not getattr(self, "_pl_fold", False):
+                        rel = self._stage5(pl, klass, rel)
+                    self._pl_stage = ("a2f-size" if _sz else "setup") if (rel and rel != _r0) else None
                 self._pl_rel = rel
-                if (klass == "rest-open" and not MOUTH_IDLE_REST and MOUTH_REST_OPEN_FILMED
+                # HER LINE'S [smile] IS PAINTED, NOT FILMED (crissa-da 2026-11-15, the first library with a series cell): the smile's tail
+                # rows are plain rest / rest-open, so the two filmed-rest branches below returned her film before the series was ever worn
+                # ("speech: filmed rest (idle_rest off)" on every tail row). While _smile names a tile they stand aside; no smile = as before.
+                if (klass == "rest-open" and not MOUTH_IDLE_REST and MOUTH_REST_OPEN_FILMED and not _smile
                         and self.mouth.force_class is None
                         and rest_open_is_pause(self._pl_t0, self._pl_t1, REST_OPEN_FILM_FRAMES, CLIP_FPS)):
                     # NEVER PAINT A PAUSE (MOUTH_REST_OPEN_FILMED above): a rest-open run long enough to read as a pause
@@ -10943,8 +16080,8 @@ class Playhead:
                     _dbg["branch"] = "speech: filmed pause (rest-open, %.0f ms)" % (
                         1000.0 * (float(self._pl_t1) - float(self._pl_t0)))
                     self._branch_dbg = _dbg
-                    return self._fade_out(base)
-                if klass == "rest" and not MOUTH_IDLE_REST:
+                    return self._film_or_head(base, dt, "filmed pause")
+                if klass == "rest" and not MOUTH_IDLE_REST and not _smile:
                     # IDLE REST OFF MEANS NO CLOSED-REST PASTE, IN A LINE TOO
                     # (the User 2026-09-13 01:5x: "we have a flag set to off for
                     # idle rest tile" — the closed rest after every word and
@@ -10955,7 +16092,7 @@ class Playhead:
                     self._pl_rel = None
                     _dbg["branch"] = "speech: filmed rest (idle_rest off)"
                     self._branch_dbg = _dbg
-                    return self._fade_out(base)
+                    return self._film_or_head(base, dt, "filmed rest")
                 start = self.seq.graph.start(self.key)
                 if rel and closeup_tile(rel) != closeup_dest(
                         self.key, start, row.get("pose_class")):
@@ -10971,6 +16108,10 @@ class Playhead:
                 _dbg["pl_rel"] = rel; _dbg["pl_pair"] = bool(pair); _dbg["pl_box"] = bool(box)
                 self._branch_dbg = _dbg
                 if pair and box:
+                    if W2L_MODE == "flashhead":
+                        _fh = self._flashhead_paint(base, box, dt)      # the drawn head where the tiles would paint (2026-11-24)
+                        if _fh is not None:
+                            return _fh
                     here = _roll_of(str(pl.get("file", "")).replace(".mp4", ""), self.i)
                     there = _tile_roll(rel)
                     d = (here - there) if (here is not None and there is not None) else 0.0
@@ -10982,6 +16123,7 @@ class Playhead:
                         self.skip = "head moving (%.1f w/s)" % self.vel
                         return base
                     painted = None
+                    self._paint_cache = None
                     if MOUTH_ANCHOR == "head":
                         # through the finished-patch store (lib/mouth_patch, 2026-10-24); it calls _paste_head
                         painted = self._paste_head_kept(base, box, pair[0], pair[1], rel)
@@ -10990,6 +16132,12 @@ class Playhead:
                         painted = self._paste_playlist(base, box, pair[0], pair[1], d, rec=_fc)
                     _dbg["pl_painted"] = painted is not None; _dbg["pl_skip"] = self.skip
                     self._branch_dbg = _dbg
+                    if painted is not None and COMPOSER_WORN:
+                        # THE WORN RECORD (crissa-75 2026-11-13): this frame was painted, with this tile; cached or cold from _kept_frame
+                        _pc = getattr(self, "_paint_cache", None)
+                        self._paint_src = {"how": (_pc[0] if _pc and _pc[1] == self.key and _pc[2] == int(self.i)
+                                                   else ("painted" if _MOUTH_PATCH_ON else "painted (no store)")),
+                                           "key": self.key, "frame": int(self.i), "rel": rel, "at": time.time()}
                     if painted is not None:
                         if DRILL.get("on") and self.key == DRILL.get("key"):
                             _th = self.lib.tile_head(rel) or {}
@@ -11009,6 +16157,10 @@ class Playhead:
                         self.painted += 1
                         self.skip = ""
                         return painted
+                if W2L_MODE == "flashhead" and not (pair and box):
+                    _fh = self._flashhead_through(base, dt, "no tile for this frame")   # in a line: the drawn head (2026-11-24)
+                    if _fh is not None:
+                        return _fh
         # NEURAL MOUTH FIRST, WHEN IT IS ON. Wav2Lip conditions on this frame
         # and this audio, so it needs no strip, no per-hub bank, no Haar box
         # beyond the sidecar, and no velocity fade — every constraint the paste
@@ -11051,6 +16203,7 @@ class Playhead:
                 _wbox = self.lib.box(self.key, self.i)
                 if _wbox is not None and self.head_alpha(_wbox, dt) <= 0.02:
                     self.skip = "head moving (%.1f w/s)" % self.vel
+                    getattr(live, "note_skip", lambda _r: None)(self.skip)     # counted on the FlashHead slot (2026-11-24)
                     return base
                 live.feed(self.mouth.pcm_rows, self.mouth.sr)
                 out, why = live.paint(base, self.lib.box(self.key, self.i),
@@ -11240,6 +16393,7 @@ class Playhead:
             _t_comp = _t_enc = _t_pip = 0.0       # the semiframe counter's step times (0 = the step did not run)
             mouth_box = None                      # X-Mouth-Box of this pass's frame (a clip frame, not a cut)
             clip_id = None                        # X-Clip of this pass's frame (round 13)
+            head_box = None                       # X-Head-Box of this pass's frame: her drawn square (2026-11-30)
             self._steps = {}
             if SEMI_GRID:
                 # the row this pass paints (semi_grid_wait's "painted")
@@ -11249,7 +16403,14 @@ class Playhead:
             if _PATCH_PREFILL.get("proc") is not None:
                 # the install's mouth build waits while she speaks or a class is held, every pass (a held or paused
                 # film paints nothing, and the build must go on under it)
-                mouth_patch_prefill_hold(bool(self.mouth.painting() or self.mouth.force_class is not None))
+                # A STILL HOLD LETS THE BUILD RUN (REBAKE_ON_DIAL, crissa-75 2026-11-13): tuning is a class held on a held frame, and the
+                # build was stopped all the while, so a dial step's re-bake waited until he let go. A held class on a FROZEN frame (the
+                # Composer's scrub / hold) paints one frame and then reuses it: the build runs under it. A held class on a moving film stays
+                # "on air" as before.
+                _still = bool(REBAKE_ON_DIAL and self.mouth.force_class is not None        # a held class (a line has none: painted_tick's own test)
+                              and ((SCRUB.get("frame") is not None and SCRUB.get("key") == self.key) or DRILL.get("hold_frame"))
+                              and time.time() - float(_DIAL_PUB.get("t") or 0.0) > REBAKE_HELD_FIRST_S)     # a dial step: the held frame paints first
+                mouth_patch_prefill_hold(bool((self.mouth.painting() and not _still) or (self.mouth.force_class is not None and not _still)))
             if self._revoke_casual:
                 self._revoke_casual = False
                 self.revoke_casual()
@@ -11270,11 +16431,28 @@ class Playhead:
                 self._clip_accum = 0.0
             if not held:
                 self._poll_ft_release()
+                if TOOL_WORK_DOWN:
+                    try:
+                        tool_work_down.STATE.tick(self, busy=bool(say_pending()), anchors=_tool_work_anchors(),
+                                                  ready=lambda k: k in getattr(self.lib, "_frames", {}))
+                    except Exception as _e:  # noqa: BLE001 - never stops a paint
+                        print("[tool-work] tick: %s" % _e, flush=True)
+                if STALL_PLAY:
+                    try:
+                        tool_work_down.STALL.tick(self, busy=bool(say_pending()))
+                    except Exception as _e:  # noqa: BLE001 - never stops a paint
+                        print("[stall] tick: %s" % _e, flush=True)
+                if STALL_SPOKEN:
+                    try:
+                        tool_work_down.SPOKEN.tick(self, busy=bool(say_pending()))
+                    except Exception as _e:  # noqa: BLE001 - never stops a paint
+                        print("[spoken] tick: %s" % _e, flush=True)
             overlay = self._cam_paint(now) if self._cam else None
             arr = self.lib.frames(self.key)
             reuse = False
             if overlay is not None:
                 raw = overlay
+                self._base_ki = None                           # a cut's picture: no frame stamp; the key's picture signature keeps it apart
                 # The voice hops on the connection frames too. Skip _composite only
                 # when there is nothing to paste — never a rest tile for air.
                 role = self.seq.graph.role(self.key) if self.key else ""
@@ -11285,6 +16463,7 @@ class Playhead:
                     frame = overlay
             elif arr is not None:
                 raw = arr[self.i % len(arr)]
+                self._base_ki = (self.key, int(self.i))       # which frame `raw` IS (_cheeks_maps refuses the cache if a seek moves i mid-paint)
                 if MOUTH_BOX_HEADER:
                     try:
                         mouth_box = self.lib.box(self.key, self.i)
@@ -11301,9 +16480,12 @@ class Playhead:
                     reuse = True
                 else:
                     _tc = time.perf_counter()
+                    self._head_box = None
                     frame = self._composite_safe(raw, dt)
                     _t_comp = (time.perf_counter() - _tc) * 1000.0
                     self._painted, self._painted_at = (self.key, self.i), now
+                    if self._head_box is not None and frame is not raw:
+                        head_box = self._head_box     # the drawn head is on this frame (a fault's raw frame: none)
             else:
                 raw = None
                 frame = None
@@ -11349,6 +16531,7 @@ class Playhead:
                         self.frame_t = now
                         self.frame_mouth = mouth_box
                         self.frame_clip = clip_id
+                        self.frame_head = head_box
                         self._cv.notify_all()
                 locked = False
                 if COMPOSER_TRANSPORT and not DRILL.get("on"):
@@ -11461,6 +16644,12 @@ class Playhead:
                         SEMIS.tick_paint(self.mouth, _vt)
                 except Exception:  # noqa: BLE001  a counter never stops a paint
                     pass
+            if PREBAKE_ALL and PREBAKE_LINES:
+                line_jobs_tick(self, time.time())
+                if PAINT_AHEAD:
+                    paint_ahead_tick(self, time.time())
+            if PAINTED_ON:
+                painted_tick(self)
             # An unwatched bench paints at IDLE_FPS (2026-09-15). frame_no
             # keeps climbing so /v1/health stays green; the next reader on
             # /frame.jpg or /frame.mjpg stamps looked_at() and the very next
@@ -11502,13 +16691,16 @@ class Playhead:
             else:
                 nxt = time.perf_counter()      # fell behind; do not spiral
 
-    def wait_frame(self, seen: int, timeout: float = 2.0, pip: bool = False, meta: bool = False):
+    def wait_frame(self, seen: int, timeout: float = 2.0, pip: bool = False, meta: bool = False, head: bool = False):
         """(jpeg, frame_no), or with meta (jpeg, frame_no, (frame_t, frame_mouth, frame_clip)) read under the same
-        lock."""
+        lock; with head too, the meta also carries frame_head (the drawn square, 2026-11-30) as its fourth."""
         with self._cv:
             if self.frame_no == seen:
                 self._cv.wait(timeout)
             blob = self.frame_pip_jpeg if pip else self.frame_jpeg
+            if meta and head:
+                return (blob or self.frame_jpeg), self.frame_no, (self.frame_t, self.frame_mouth, self.frame_clip,
+                                                                  self.frame_head)
             if meta:
                 return (blob or self.frame_jpeg), self.frame_no, (self.frame_t, self.frame_mouth, self.frame_clip)
             return (blob or self.frame_jpeg), self.frame_no
@@ -11907,7 +17099,9 @@ class Handler(BaseHTTPRequestHandler):
             # HOUSE_PIP_W2L unset the two are byte-identical.
             if not rest_read(self.path):        # the resting desk Wall's slow read is not someone looking (2026-10-10)
                 looked_at()
-            blob, _, (f_t, f_mouth, f_clip) = ph.wait_frame(-1, pip=(head == "/frame-pip.jpg"), meta=True)
+            _hb = head == "/frame.jpg" and wall_frame.head_region_on()     # X-Head-Box (2026-11-30): the Wall only
+            blob, _, (f_t, f_mouth, f_clip, *f_head) = ph.wait_frame(-1, pip=(head == "/frame-pip.jpg"), head=_hb,
+                                                                     meta=True)
             if not blob:
                 return self._json(503, {"ok": False, "error": "no frame yet"})
             self.send_response(200)
@@ -11929,6 +17123,9 @@ class Handler(BaseHTTPRequestHandler):
             fpv_ = face_point_value(ph.lib, f_clip)
             if fpv_:
                 self.send_header("X-Face-Point", fpv_)
+            hbv_ = wall_frame.head_box_value(f_head[0]) if (f_head and f_head[0]) else ""
+            if hbv_:
+                self.send_header("X-Head-Box", hbv_)
             self.end_headers()
             self.wfile.write(blob)
             return
@@ -11944,16 +17141,19 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 while True:
                     looked_at()
-                    blob, seen, (f_t, f_mouth, f_clip) = ph.wait_frame(seen, pip=_pip, meta=True)
+                    _hb = (not _pip) and wall_frame.head_region_on()       # X-Head-Box (2026-11-30): the Wall only
+                    blob, seen, (f_t, f_mouth, f_clip, *f_head) = ph.wait_frame(seen, pip=_pip, head=_hb, meta=True)
                     _cv = clip_header_value(f_clip)
                     _fpv = face_point_value(ph.lib, f_clip)
+                    _hbv = wall_frame.head_box_value(f_head[0]) if (f_head and f_head[0]) else ""
                     if not blob:
                         continue
                     self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\n"
                                      b"X-Frame-T: " + ("%.4f" % float(f_t or 0.0)).encode() + b"\r\n"
                                      + mouth_box_header(f_mouth)
                                      + ((b"X-Clip: " + _cv.encode("ascii") + b"\r\n") if _cv else b"")
-                                     + ((b"X-Face-Point: " + _fpv.encode("ascii") + b"\r\n") if _fpv else b"") +
+                                     + ((b"X-Face-Point: " + _fpv.encode("ascii") + b"\r\n") if _fpv else b"")
+                                     + ((b"X-Head-Box: " + _hbv.encode("ascii") + b"\r\n") if _hbv else b"") +
                                      b"Content-Length: " + str(len(blob)).encode() +
                                      b"\r\n\r\n" + blob + b"\r\n")
             except (BrokenPipeError, ConnectionResetError):
@@ -12041,7 +17241,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"ok": True, "agent": crissa_agent.redacted(cfg),
                                     "last": CONNECT["last"], "busy": CONNECT["busy"],
                                     # round 17: the presets the page offers (CRISSA_CONNECT_CLAUDE_PRESET=0 hides Claude)
-                                    "presets": crissa_agent.presets(), "offers": crissa_agent.offers()})
+                                    "presets": crissa_agent.presets(),
+                                    # each detected endpoint is asked first (the User 2026-11-08): a dead one is greyed
+                                    "offers": crissa_agent.probe_offers(crissa_agent.offers())})
         if head == "/v1/announce":
             return self._json(200, dict(LANE.status(), ok=True))
         if head == "/v1/screen":
@@ -12092,6 +17294,9 @@ class Handler(BaseHTTPRequestHandler):
             # the Wall's other three reads beside Init (the register glass, her mouth, what the ear heard): the
             # house's home server answers them there; in a pack the id module's walker does, through crissa_init
             return self._json(200, crissa_init.get(head, self.path.split("?", 1)[1] if "?" in self.path else ""))
+        if head == "/v1/painted":
+            from urllib.parse import parse_qs as _pq_p, urlparse as _pu_p
+            return self._json(200, painted_get(str((_pq_p(_pu_p(self.path).query).get("key") or [""])[0])))
         if head == "/v1/state":
             seq: Sequencer = STATE["seq"]
             lib: Library = STATE["lib"]
@@ -12192,6 +17397,8 @@ class Handler(BaseHTTPRequestHandler):
                 # cheeks solve / cheeks maps / pin-shift LRUs (2026-09-14)
                 "mouth_cache": mouth_cache_stats(),
                 "maps_ahead": (_MAPS_AHEAD["stage"].state() if _MAPS_AHEAD.get("stage") is not None else None),
+                "maps_picture_refused": int(_MAPS_PIC_REFUSED[0]),     # paints whose picture was not frame i's: measured, never kept
+                "pin_picture_refused": int(_PIN_PIC_REFUSED[0]),       # pixel pins measured on a picture that was not frame i's: never kept
                 "mouth_patch": dict(mouth_patch.state(), dials=patch_dials_print()),
                 "paint_cores": paint_cores.state(),
                 "fit": MOUTH_FIT,
@@ -12200,6 +17407,12 @@ class Handler(BaseHTTPRequestHandler):
                 # was a second "pin" key that shadowed the dial's name with
                 # the match record (2026-09-12); the dial is "pin", this is the match
                 "pin_match": getattr(ph, "_pin_dbg", None),
+                "front3d": getattr(ph, "_front3d_dbg", None),
+                "mesh": getattr(ph, "_mesh_dbg", None),
+                "tile_light": getattr(ph, "_tile_light_dbg", None),
+                "chin_hers": getattr(ph, "_chin_hers_dbg", None),
+                "up_cut": getattr(ph, "_up_cut_dbg", None),
+                "handover": getattr(ph, "_handover_dbg", None),
                 "lip_place": getattr(ph, "_lip_dbg", None),
                 "tri_refused": getattr(ph, "_tri_refused", None),
                 "tri_band": getattr(ph, "_pl_band", None),
@@ -12230,6 +17443,7 @@ class Handler(BaseHTTPRequestHandler):
                           "words_error": DRILL.get("words_error"), "needs": DRILL.get("needs"), "graded": DRILL.get("graded")},
                 "hold_class": getattr(STATE["mouth"], "force_class", None),
                 "painted": ph.painted, "skip": ph.skip,
+                "casual_on_bench": bool(BENCH_PLAYS_CASUAL and ph.key and ph.seq.graph.casual(ph.key) and not ph.seq.private),
                 "strip_pose": (seq.here if (STATE.get("strip") and STATE["strip"].bank(seq.here)) else None),
                 "strips": (STATE["strip"].poses if STATE.get("strip") else []),
                 "ram_mb": round(lib.bytes / 1e6),
@@ -12246,6 +17460,8 @@ class Handler(BaseHTTPRequestHandler):
                 "w2l_fps": W2L_FPS, "w2l_gens": W2L_GENS, "w2l_holds": W2L_HOLDS,
                 "w2l_grid": (_w2l_grid(_W2L_LIVE) if _W2L_LIVE is not None else None),
                 "w2l_why": dict(W2L_WHY),
+                # the FlashHead slot's own counters (painted, missed, reasons, service), read-only; absent unless it is the slot (2026-11-24)
+                **({"flashhead": _W2L_LIVE.state()} if getattr(_W2L_LIVE, "is_flashhead", False) else {}),
                 "home": HOME, "at_home": seq.at_home(), "camp": seq.camp,
                 # Where the queue ends. The kit greys against THIS, not `hub`,
                 # so the Composer has to know when it moves or the sections go
@@ -12565,6 +17781,8 @@ class Handler(BaseHTTPRequestHandler):
                                  % len(seq.pool())),
             })
         if head == "/v1/combos":
+            if not COMPOSER_COMBOS:       # the Composer page lost its Combo box 2026-11-03; combos.json stays on disk
+                return self._json(404, {"ok": False, "error": "combos are dark (HOUSE_COMPOSER_COMBOS=1 brings them back)"})
             return self._json(200, {"ok": True, "combos": load_combos(), "file": str(COMBOS_FILE)})
         if head == "/v1/glass-lag":
             return self._json(200, {"ok": True, "glass_lag": glass_lag_state()})
@@ -12576,7 +17794,11 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:  # noqa: BLE001 - a map never breaks the page
                 return self._json(200, {"ok": False, "error": str(e)})
         if head == "/v1/mouth-pins":
-            return self._json(200, mouth_pins_state(STATE.get("playhead")))
+            _mps = mouth_pins_state(STATE.get("playhead"))
+            if JAW_FILL and isinstance(_mps, dict):            # the jaw fill's record of this frame's landing (dark: the route is unchanged off)
+                _mps = dict(_mps, jaw_fill=(getattr(STATE.get("playhead"), "_pin_dbg", None) or {}).get("jaw_fill"),
+                            jaw_fill_tri=getattr(STATE.get("playhead"), "__dict__", {}).get("_jf_tri_dbg"))
+            return self._json(200, _mps)
         if head == "/v1/mouth-presets":
             return self._json(200, {"ok": True, "presets": load_presets(), "default": library_dials(),
                                     "live": preset_dials(), "file": str(PRESETS_FILE),
@@ -12663,9 +17885,17 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(404, {"ok": False, "error": "not in this edition"})
         if head in _GUEST_COMMANDS and _guest_refused():
             return self._json(403, {"ok": False, "error": "a guest does not run commands"})
+        if head == _ANNOUNCE_ROUTE:
+            if not _peer_is_loopback(self.client_address):
+                return self._json(403, {"ok": False, "error": "only this machine's voice may announce a line"})
+            if TOOL_WORK_DOWN and str(body.get("state") or "scheduled") == "scheduled":
+                _tool_work_up("announce")  # (2026-11-29) a line is announced: up to the plate before its first picture
+            return self._json(*_flashhead_announce(body))
         if upload:
             return self._import_upload()
         ph: Playhead = STATE["playhead"]
+        # the load record's `by` for anything this request seats (an HTTP thread is otherwise nameless); the transport route names its verb itself
+        LOAD_BY.who = "POST %s (%s)" % (head, str(body.get("who") or self.headers.get("X-House-Who") or "?")[:40]) if isinstance(body, dict) else "POST " + head
         if head.rstrip("/") in ("/v1/phone/allow", "/v1/phone/remove") and not IS_HOUSE and crissa_phone_room.card_on():
             # LET THE PHONE IN, ONE KEY, AND TAKE IT OUT WITH ANOTHER (the User 2026-10-26 / 10-28,
             # lib/crissa_phone_firewall): one ufw rule on the measured home network through pkexec. This machine only:
@@ -12708,6 +17938,7 @@ class Handler(BaseHTTPRequestHandler):
             # resolves a classic moment key, but camp and INIT_HOLD kept the raw one, so with v2 worn Setup's held
             # walk-in (crissa-walk-in -> v2-walk-in) lost its hold on the first frame and the camp replayed it
             key = ph.seq.graph.resolve(key)
+            adopt_new_clip(ph, key)
             # Keepers have no hubs. Force is the only legal way in; a
             # Composer click that forgot the flag still previews.
             row = ph.seq.graph.row(key) or {}
@@ -12722,24 +17953,25 @@ class Handler(BaseHTTPRequestHandler):
             # Camp BEFORE play: a harvest oneshot can finish on the tick
             # thread before this handler sets camp, then home() dumps work
             # (Composer Tune → Lila, the User 2026-09-14).
-            if bool(body.get("stay")):
-                ph.seq.camp = key
-            # .101 round 29: Setup's walk-in under her last sentence asks to keep her line (keep_line, init only).
-            _keep = bool(body.get("keep_line")) and who == "init"
-            INIT_HOLD["key"] = None                  # round 34: any load ends THE OFFICE WAITS' held first frame
-            ok = ph.play(key, force=force, audio=audio, deliberate=not _keep)   # a load someone asked for stops her line
-            if ok and bool(body.get("hold_first")) and who == "init" and not IS_HOUSE and not IS_BENCH:
-                INIT_HOLD["key"] = key               # round 34: the clip held on its first frame (crissa_init.office_hold)
-            if ok:
-                if not bool(body.get("stay")):
+            with seat_lock():                        # camp + play as one step (ONE SEAT AT A TIME, crissa-75 11-13)
+                if bool(body.get("stay")):
+                    ph.seq.camp = key
+                # .101 round 29: Setup's walk-in under her last sentence asks to keep her line (keep_line, init only).
+                _keep = bool(body.get("keep_line")) and who == "init"
+                INIT_HOLD["key"] = None                  # round 34: any load ends THE OFFICE WAITS' held first frame
+                ok = ph.play(key, force=force, audio=audio, deliberate=not _keep)   # a load someone asked for stops her line
+                if ok and bool(body.get("hold_first")) and who == "init" and not IS_HOUSE and not IS_BENCH:
+                    INIT_HOLD["key"] = key               # round 34: the clip held on its first frame (crissa_init.office_hold)
+                if ok:
+                    if not bool(body.get("stay")):
+                        ph.seq.camp = None
+                elif bool(body.get("stay")):
                     ph.seq.camp = None
-            elif bool(body.get("stay")):
-                ph.seq.camp = None
             action("play", "%s%s%s → %s" % (key, " (replay)" if replay else (" (forced)" if force else ""), " (stay)" if body.get("stay") else "", "ok" if ok else "refused"),
-                   str(body.get("who") or self.headers.get("X-House-Who") or "composer"))
+                   _poster(body, self.headers))
             return self._json(200 if ok else 409, {
                 "ok": ok, "now": ph.key,
-                "error": None if ok else "%s does not attach to %s" % (key, STATE["seq"].here),
+                "error": None if ok else play_refusal(ph, key),
             })
         if head == "/v1/home":
             seq: Sequencer = STATE["seq"]
@@ -12786,7 +18018,7 @@ class Handler(BaseHTTPRequestHandler):
                 br = STATE.get("brain")
                 if br is not None and hasattr(br, "remember_affect"):
                     br.remember_affect(who, aff)
-            action("cue", str(body.get("key") or ""), str(body.get("who") or self.headers.get("X-House-Who") or "composer"))
+            action("cue", str(body.get("key") or ""), _poster(body, self.headers))
             if seq.camp:
                 action("camp", "cleared by cue %s" % body.get("key"), "")
             seq.camp = None
@@ -13051,6 +18283,15 @@ class Handler(BaseHTTPRequestHandler):
             if not out["restart_needed"]:
                 reload_debounced(ph)
             return self._json(200, out)
+        if head == "/v1/library" and body.get("rescan") and crissa_library_banks.enabled():
+            # S1 stage 1 (2026-11-07, CRISSA_LIBRARY_HOTSWAP): re-read the installed packs' faces into FACE_BANKS, no restart
+            if not connect_origin_ok(self.headers):
+                return self._json(403, {"ok": False, "error": "only this machine's pages may do that"})
+            got = rescan_face_banks()
+            action("library", "rescan: +%s -%s" % (",".join(got["added"]) or "none", ",".join(got["dropped"]) or "none"),
+                   str(body.get("by") or "rescan"))
+            reload_debounced(ph)
+            return self._json(200, dict(got, ok=True))
         if head in ("/v1/library", "/v1/library/sync") and crissa_library_sync.enabled():
             # LIBRARY SYNC (2026-10-01): link the user's account (a pasted token) and pull their finished packs
             # into the import folder. The import's only-add rules decide what lands. CRISSA_LIBRARY_SYNC=1.
@@ -13223,6 +18464,96 @@ class Handler(BaseHTTPRequestHandler):
                 "ok": True, "dest": dest, "cued": cued, "now": ph.key,
                 "taken": bool(rec.get("taken")),
             })
+        if head == "/v1/tool-work":
+            # (2026-11-29, lib/tool_work_down) the ear bridge: {"op": "down", "tool": ...} once her lead-in is said,
+            # {"op": "up", "why": ...} when the answer comes or he speaks; {"op": "status"}. 404 with the switch off.
+            if not TOOL_WORK_DOWN:
+                return self._json(404, {"ok": False, "error": "not found"})
+            if not _peer_is_loopback(self.client_address):
+                return self._json(403, {"ok": False, "error": "only this machine's ear may move her"})
+            op = str(body.get("op") or "status")
+            tw = tool_work_down.STATE
+            if op == "down":
+                out = tw.ask_down(str(body.get("by") or ""), str(body.get("tool") or ""))
+                threading.Thread(target=_tool_work_warm, args=(ph,), name="tool-work-warm", daemon=True).start()
+            elif op == "up":
+                out = tw.ask_up(ph, str(body.get("why") or "asked"), _tool_work_anchors())
+            else:
+                out = tw.status()
+            if op in ("down", "up"):
+                action("tool-work", "%s asked: %s" % (op, out.get("last") or out.get("why") or ""), str(body.get("by") or "bridge"))
+            return self._json(200, out)
+        if head == "/v1/stall":
+            # (2026-11-29, lib/tool_work_down.Stall) {"need_s": seconds, "line": name}: ONE stall clip for a wait the drawing
+            # needs, or played null and why (the caller carries on as today); {"op": "end", "why"}: back on the plate now
+            # (he speaks, the pictures came early); {"op": "status"}. 404 with the switch off.
+            if not STALL_PLAY:
+                return self._json(404, {"ok": False, "error": "not found"})
+            if not _peer_is_loopback(self.client_address):
+                return self._json(403, {"ok": False, "error": "only this machine may move her"})
+            op = str(body.get("op") or ("play" if "need_s" in body else "status"))
+            st = tool_work_down.STALL
+            if ph is None:
+                return self._json(200, {"ok": True, "played": None, "lands_at": None, "why": "no player"})
+            if STALL_LAND and op == "land":
+                # (2026-11-29, HOUSE_STALL_LAND) {"loop_frame": N, "at": T, "line"}: off the stall the moment her pictures are
+                # ready, onto the plate loop at frame N at T; answers the REAL time frame N is on the glass
+                out = st.land(ph, body.get("loop_frame"), body.get("at"), str(body.get("line") or ""), _tool_work_anchors(),
+                              busy=bool(say_pending()), tool=tool_work_down.STATE if TOOL_WORK_DOWN else None)
+                action("stall", "land: %s" % (out.get("why") or ""), str(body.get("by") or "speak"))
+                return self._json(200, out)
+            if STALL_SPOKEN and (isinstance(body.get("sequence"), (list, str)) or (op == "end" and tool_work_down.SPOKEN.busy())):
+                # (2026-11-29, HOUSE_STALL_SPOKEN) a sequence of filmed spoken lines and stalls; {op: end} ends the whole of it
+                sp = tool_work_down.SPOKEN
+                _tw = tool_work_down.STATE if TOOL_WORK_DOWN else None
+                if op == "plan":
+                    out = sp.plan(ph, body.get("sequence"), _tool_work_anchors(), tool=_tw, lib_dir=str(POSE_DIR),
+                                  ready=lambda k: k in getattr(ph.lib, "_frames", {}))
+                    threading.Thread(target=_stall_warm, args=(ph,), name="stall-warm", daemon=True).start()
+                elif op == "end":
+                    st.end(ph, str(body.get("why") or "asked"), by=str(body.get("by") or ""))
+                    out = sp.end(ph, str(body.get("why") or "asked"))
+                elif op != "play":
+                    out = sp.status()
+                else:
+                    out = sp.play(ph, body.get("sequence"), str(body.get("line") or ""), _tool_work_anchors(),
+                                  busy=bool(say_pending()), tool=_tw, heard=bool(body.get("heard")),
+                                  heard_at=getattr(st, "heard_at", None), lib_dir=str(POSE_DIR),
+                                  ready=lambda k: k in getattr(ph.lib, "_frames", {}))
+                action("stall", "spoken %s: %s" % (op, out.get("played") or ",".join(out.get("picks") or []) or out.get("why")),
+                       str(body.get("by") or "speak"))
+                return self._json(200, out)
+            if STALL_PLAN and (op in ("plan", "plate") or (op == "play" and "pick" in body)):
+                # (2026-11-29, HOUSE_STALL_PLAN) the stored-line sequence: plan, the plate, the notice, play the planned pick
+                _tw = tool_work_down.STATE if TOOL_WORK_DOWN else None
+                if op == "plan":
+                    out = st.plan(ph, body.get("need_s"), _tool_work_anchors(), busy=bool(say_pending()), tool=_tw,
+                                  ready=lambda k: k in getattr(ph.lib, "_frames", {}))
+                    threading.Thread(target=_stall_warm, args=(ph,), name="stall-warm", daemon=True).start()
+                elif op == "play":
+                    out = st.play_pick(ph, body.get("pick"), str(body.get("line") or ""), _tool_work_anchors(),
+                                       busy=bool(say_pending()), tool=_tw, heard=bool(body.get("heard")))
+                else:
+                    out = st.plate_now(ph, _tool_work_anchors(), tool=_tw)
+                action("stall", "%s: %s" % (op, out.get("pick") or out.get("played") or out.get("lands_at") or out.get("why")),
+                       str(body.get("by") or "speak"))
+                return self._json(200, out)
+            if op == "play":
+                out = st.ask(ph, body.get("need_s"), str(body.get("line") or ""), _tool_work_anchors(),
+                             busy=bool(say_pending()), tool=tool_work_down.STATE if TOOL_WORK_DOWN else None,
+                             ready=lambda k: k in getattr(ph.lib, "_frames", {}))
+                threading.Thread(target=_stall_warm, args=(ph,), name="stall-warm", daemon=True).start()
+                action("stall", "%s: %s" % (out.get("played") or "none", out.get("why") or ""), str(body.get("by") or "speak"))
+            elif STALL_PLAN and op == "end":
+                # (2026-11-29) the post's own `by`: only his first word and the tool-work hearing poll mean he speaks now
+                out = st.end(ph, str(body.get("why") or "asked"), by=str(body.get("by") or ""))
+                action("stall", "end asked: %s" % (out.get("last") or out.get("why") or ""), str(body.get("by") or "bridge"))
+            elif op == "end":
+                out = st.end(ph, str(body.get("why") or "asked"))
+                action("stall", "end asked: %s" % (out.get("last") or out.get("why") or ""), str(body.get("by") or "bridge"))
+            else:
+                out = st.status()
+            return self._json(200, out)
         if head == "/v1/greet-cancel":
             # round 28: the ear heard him go on speaking after the wake; the held close-up greet is not said
             STATE["greet_cancel_ts"] = time.time()
@@ -13231,6 +18562,12 @@ class Handler(BaseHTTPRequestHandler):
             # Hey Crissa from work. Cue FaceTime close-up (insert does not
             # cut), then abort-hub. Sit-up vocative-up is parked.
             seq: Sequencer = STATE["seq"]
+            if TOOL_WORK_DOWN:
+                _tool_work_up("wake")      # (2026-11-29) down at her work: a wake brings her up to the plate now
+            if STALL_PLAY:
+                _stall_end("wake")         # (2026-11-29) a stall in flight: a wake brings her to the plate now
+            if STALL_SPOKEN:
+                _spoken_end("wake")        # (2026-11-29) a spoken sequence in flight: a wake brings her to the plate now
             held = auth_already_held(_http_json_get(PRESENCE_URL) if PRESENCE_URL else None)
             # who the ear says spoke (BB, 2026-10-10): "named" false = not the User, so the greet carries no name
             STATE["vocative_named"] = (bool(body.get("named")) if "named" in body else None)
@@ -13386,9 +18723,9 @@ class Handler(BaseHTTPRequestHandler):
             # typo must not quietly retire the neural mouth for the day.
             if "w2l" in body:
                 want = str(body["w2l"] or "off").strip().lower()
-                if want not in ("off", "gpu", "cpu"):
+                if want not in ("off", "gpu", "cpu", "flashhead"):
                     return self._json(409, {"ok": False,
-                                            "error": "w2l must be off|gpu|cpu",
+                                            "error": "w2l must be off|gpu|cpu|flashhead",
                                             "w2l": W2L_MODE})
                 W2L_MODE = want
             if "anchor" in body:
@@ -13447,6 +18784,10 @@ class Handler(BaseHTTPRequestHandler):
                 apply_dials({"buffer": bool(body["buffer"])}, honour_env=False)
             if "paint_all" in body:
                 apply_dials({"paint_all": bool(body["paint_all"])}, honour_env=False)
+            if "size" in body:                       # "head" | "segments" (apply_dials refuses anything else)
+                apply_dials({"size": body["size"]}, honour_env=False)
+            if "size_level" in body:
+                apply_dials({"size_level": body["size_level"]}, honour_env=False)
             # sync_zero_ms IS APPLIED, NOT JUST LOGGED (the User 2026-09-20: "Did not
             # show calibrated after run/set as default. should so +20ms but does
             # not. Did it save?"). mouth-drill-optimize --calibrate-zero ends with
@@ -13463,6 +18804,8 @@ class Handler(BaseHTTPRequestHandler):
                       "pause_words", "blip_words", "tail_words"):
                 if isinstance(body.get(k), (int, float)):
                     apply_dials({k: body[k]}, honour_env=False)
+            if "class_scale" in body and CLASS_SCALE_ON:     # SIZE BY CLASS: the whole {class: k} map, replaced
+                apply_dials({"class_scale": body["class_scale"]}, honour_env=False)
             who = str(body.get("who") or self.headers.get("X-House-Who") or "composer")
             if body.get("lock"):
                 # THE WINNER IS THE DEFAULT: write the live dials to the library.
@@ -13610,6 +18953,7 @@ class Handler(BaseHTTPRequestHandler):
                 MOUTH_NOSE_EMA = max(0.0, min(1.0, float(body["nose_ema"])))
             if IS_BENCH and MOUTH_TUNE_READINGS:
                 tune_reading(body)
+            dial_rebake_after_tune(STATE.get("playhead"))
             return self._json(200, {"ok": True, "core": MOUTH_CORE,
                                     "default": library_dials(), "dials_file": str(DIALS_FILE),
                                     "fit_under_pixel": MOUTH_FIT_UNDER_PIXEL, "pin_hold": MOUTH_PIN_HOLD,
@@ -13640,7 +18984,7 @@ class Handler(BaseHTTPRequestHandler):
                                     "w2l_detail": getattr(
                                         sys.modules.get("w2l"), "DETAIL_K", None),
                                     "level": mouth.force,
-                                    "class": mouth.force_class})
+                                    "class": mouth.force_class, **_flashhead_field()})
         if head == "/v1/transport":
             # ONE INTENT ROUTE (the User 2026-09-25): play | pause | seek | step | stop_all | grab.
             # The bench resolves the verb against ITS state (lib/bench_transport.plan) and
@@ -13701,7 +19045,7 @@ class Handler(BaseHTTPRequestHandler):
             who = str(body.get("voice") or os.environ.get("HOUSE_SAY_VOICE") or _avatar_current_name() or "crissa")
             code, out = drill_begin(ph, key, row, path, who=who, loop=bool(body.get("loop")), override=text, graded=True,
                                     by=str(body.get("who") or self.headers.get("X-House-Who") or "composer"), voiced=voiced,
-                                    pacer=bool(body.get("pacer")) and DRILL_PACER, mute=bool(body.get("mute")))
+                                    pacer=bool(body.get("pacer")) and DRILL_PACER, mute=bool(body.get("mute")), issued=body.get("issued"))
             return self._json(code, out)
         if head == "/v1/scrub":
             # FRAME BY FRAME WITH THE TILES (the User 2026-09-24). Holds the playhead on a
@@ -13709,7 +19053,7 @@ class Handler(BaseHTTPRequestHandler):
             # "pause Say and go frame by frame".
             f = body.get("frame")
             if f is None:
-                SCRUB.update({"key": None, "frame": None})
+                SCRUB.update({"key": None, "frame": None, "semi": None})
                 # A RELEASE IS A PLAY (the User 2026-09-25: "player wont play on 1/4 speed for audit
                 # of tuned timing" after a match game): a finished pass parks the film on its last
                 # frame (the 09-13 law) and only play() released the park — the transport's ▶ after
@@ -13720,7 +19064,8 @@ class Handler(BaseHTTPRequestHandler):
             if DRILL.get("on"):
                 drill_stop("scrubbed")
             try:
-                SCRUB.update({"key": STATE["playhead"].key, "frame": int(f)})
+                SCRUB.update({"key": STATE["playhead"].key, "frame": int(f),
+                              "semi": (int(body["semi"]) if PLAYER_SEMI and body.get("semi") in (0, 1, "0", "1") else None)})
             except (TypeError, ValueError):
                 return self._json(400, {"ok": False, "error": "frame must be an integer or null"})
             return self._json(200, {"ok": True, "scrub": dict(SCRUB),
@@ -13751,6 +19096,9 @@ class Handler(BaseHTTPRequestHandler):
             key = str(body.get("key") or DRILL.get("key") or "")
             if not key:
                 return self._json(400, {"ok": False, "error": "load a film first"})
+            if not tuner_script().is_file():
+                return self._json(409, {"ok": False, "error": "the tuner is not in this tree: %s (a bench run from a kit needs HOUSE_TUNER_ROOT = the Composer package)" % tuner_script(),
+                                        "autotune": autotune_state()})
             # A SILENT LOOP TUNES TOO (restored 2026-09-18; the 09-14 refusal is gone): its
             # passes are drills, and a drill on a silent film has the voice say the line over the
             # moving loop. The score's answer key is then the loop's own (idle) mouth — r
@@ -13813,6 +19161,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(404, {"ok": False, "error": "post the sheet to the wall (:8099)"})
             return self._json(200, MAILBOX.ingest(body if isinstance(body, dict) else {}))
         if head == "/v1/combos":
+            if not COMPOSER_COMBOS:
+                return self._json(404, {"ok": False, "error": "combos are dark (HOUSE_COMPOSER_COMBOS=1 brings them back)"})
             keys = None if body.get("delete") else (body.get("keys") or [])
             if keys is not None and not isinstance(keys, list):
                 return self._json(400, {"ok": False, "error": "keys must be a list"})
@@ -13994,8 +19344,7 @@ class Handler(BaseHTTPRequestHandler):
                     before = json.loads(track.read_text()).get("frames") or []
                 except (OSError, ValueError):
                     before = None
-                from pose_intake import museum_dir
-                ckdir = museum_dir(POSE_DIR) / ("repin-" + time.strftime("%Y%m%d"))
+                ckdir = repin_checkpoint_dir()
                 ckdir.mkdir(parents=True, exist_ok=True)
                 ck = ckdir / (stem + ".head.json." + time.strftime("%H%M%S"))
                 try:
@@ -14070,7 +19419,7 @@ class Handler(BaseHTTPRequestHandler):
                 # words (it used to send text "" and house-speak exited rc 2)
                 code, out = drill_begin(ph, key, row, path, who=who, loop=bool(body.get("loop")),
                                         override=str(body.get("text") or ""), graded=False,
-                                        by=str(body.get("who") or "composer"))
+                                        by=str(body.get("who") or "composer"), issued=body.get("issued"))
                 out["src"] = "clip"
                 action("say", "clip audio %s (%s)" % (key, "reading" if out.get("reading") else out.get("line_src")), str(body.get("who") or "composer"))
                 return self._json(code, out)
@@ -14175,7 +19524,9 @@ def maps_disk_setup(ph) -> None:
         if not maps_disk.enabled():
             return
         srcs = tuple(inspect.getsource(getattr(Playhead, m)) for m in (
-            "_cheeks_maps", "_cheeks_pin", "_pin_shift", "_nudge_px", "_placement_maps", "_loop_ver"))
+            "_cheeks_maps", "_cheeks_pin", "_pin_shift", "_nudge_px", "_placement_maps", "_loop_ver",
+            "_segments", "_her_hull")) + (inspect.getsource(MP.segments_2x3), inspect.getsource(MP.chord),
+                                          inspect.getsource(maps_after))     # size: segments moves the maps too
         tier = maps_disk.MapsDisk(maps_disk.code_fingerprint(srcs))
         g = globals()
 
@@ -14404,6 +19755,891 @@ def clean_exit(ph=None, ph_thread=None, srv=None, code: int = 0, *, exit_=None, 
 # read, not painted, so a later boot finishes in seconds. Kill HOUSE_MOUTH_PATCH_PREFILL=0 (the disk tier still reads),
 # HOUSE_MOUTH_PATCH_DISK=0 (neither).
 _PATCH_PREFILL: dict = {"proc": None, "held": False}
+# EVERY CLIP, NOT ONLY THE HUB LOOPS (1c 2026-11-08, engine at 48 step 2: "prebake every (frame, class, tile) of a clip in film order, including harvest takes and
+# Composer-played clips"): with HOUSE_MOUTH_PREBAKE_ALL on, the build also walks every other clip that has a film and a playlist, after the hub loops, and a clip the player
+# ENTERS is appended to <disk dir>/want.txt (prebake_want) so the build takes it next, between clips. The build is still SCHED_IDLE, nice 19, held on air.
+# Kill HOUSE_MOUTH_PREBAKE_ALL=0 (the hub loops only, as before).
+PATCH_PREFETCH_FRAMES = int(os.environ.get("HOUSE_MOUTH_PATCH_PREFETCH_FRAMES", "8")) if os.environ.get("HOUSE_MOUTH_PATCH_PREFETCH", "1").strip().lower() not in ("0", "false", "off", "no") else 0
+GC_TUNE = os.environ.get("HOUSE_GC_TUNE", "0").strip().lower() in ("1", "true", "on", "yes")      # default flips ON only after its proof; kill =0
+GC_THRESHOLD0 = int(os.environ.get("HOUSE_GC_THRESHOLD0", "20000"))
+# KEY BY EFFECT (1c 2026-11-08): the patch key carries the VALUES the class and cell reach the paint through (_class_effects), not their names, so classes that paint one tile
+# the same way share one patch (talk-map-1: 18,411 keys, 6,859 pictures). A dial like any uppercase global: flipping it is a new key. Default OFF until verify_bad = 0 on all
+# three stations (HOUSE_MOUTH_PATCH_VERIFY). Kill HOUSE_MOUTH_KEY_BY_EFFECT=0.
+KEY_BY_EFFECT = os.environ.get("HOUSE_MOUTH_KEY_BY_EFFECT", "0").strip().lower() in ("1", "true", "on", "yes")
+PREBAKE_INHERIT = os.environ.get("HOUSE_MOUTH_PREBAKE_INHERIT", "1").strip().lower() not in ("0", "false", "off", "no")
+# THE LINE HE PLAYED, BAKED FIRST (the User 2026-11-11: "get composer to paint at 48 tiles per second so I can barely tell Harvest raw from painted";
+# "we can't get it to work at speed"): a fresh mouth on a 720x1280 library costs 150-260 ms (measured 11-11), so a first play paints ~4 a second and
+# skips the rest, and the whole-library sweep is ~24,000 frame x class jobs a take. With the build-ahead on, the glass notes (time, clip, frame) on every
+# pass while she speaks; when the line ends each sheet row becomes a job - the frame its time fell on, its class, and the class before it on that frame
+# (the dissolve's outgoing tile) - in <disk dir>/want-jobs.jsonl, and the build bakes those (every context the sweep would give them) before anything
+# else, then goes on. The second play of that take is served from the store. A build switch: never part of a patch key. Kill HOUSE_MOUTH_PREBAKE_LINES=0.
+PREBAKE_LINES = os.environ.get("HOUSE_MOUTH_PREBAKE_LINES", "1").strip().lower() not in ("0", "false", "off", "no")
+# THE PLAYED LINE'S OWN CONTEXT FIRST (the User 2026-11-13, his Composer bench: "it stalls on every run down to 20 or so mps"; crissa-77,
+# RESULTS-20261113-bench-stall): each job of a played line carried only (frame, class, look), so the build baked an inheriting class (KG H Y L)
+# in EVERY context prefill_contexts gives it (~16), and a drill re-asked the same ~533 jobs every pass with nothing deduplicated: talk-45L-true's
+# 582-row line grew to 60,400 jobs and 395-3,449 s a bake, so the take warmed over ~20 plays, not 2. Now each job carries the context the
+# painter read at that row (coming_classes on the sheet at the row's own time, the same lists _inherit_ctx hands the paint), the build bakes
+# that ONE context first, every job once per session (line_bake_plan), and the other contexts after, a slice at a time behind any newer line.
+# A build switch: never part of a patch key. Kill HOUSE_MOUTH_PREBAKE_LINE_CTX=0 (every context at once, no dedupe, as before).
+PREBAKE_LINE_CTX = os.environ.get("HOUSE_MOUTH_PREBAKE_LINE_CTX", "1").strip().lower() not in ("0", "false", "off", "no")
+PREBAKE_LINE_SLICE = int(os.environ.get("HOUSE_MOUTH_PREBAKE_LINE_SLICE", "256") or 256)
+# A PLAYED LINE BAKES IN THE ROLE THE FRONT PAINTED IT WITH (crissa-27 for Fable/b6, 2026-11-19: "a played line: 84 jobs, 0 written" on the
+# spoken-test clips). The front paints a spoken-test clip (graph role "oneshot") because the drill forces role "loop" for the drill's own clip;
+# the build child runs no drill, so mouth_paints_on("oneshot") was false there and none of his line's jobs painted. Now each job row carries the
+# role the front's paint gave that clip ("role"), and the child paints the job in that role. No key changes: the child paints what the front
+# painted. A build switch: never part of a patch key. Kill HOUSE_MOUTH_LINE_ROLE=0 (the child's own role for the clip, as before).
+LINE_ROLE = os.environ.get("HOUSE_MOUTH_LINE_ROLE", "1").strip().lower() not in ("0", "false", "off", "no")
+_LINE_REC: dict = {"air": None, "ticks": [], "rows": {}, "seen_list": None, "roles": {}}
+# A DIAL STEP RE-BAKES THE HELD FRAME AND THE PLAYED LINE (crissa-75 for crissa-38, 2026-11-13, his tuning: one nose_u step made the whole
+# clip cold - 167 of 389 painted, 0 patch hits - and only a tried value was warm). The build child is its own process: it read the library's
+# dials at start, so a live (unsaved) Tune step never reached it and it baked keys the bench would never ask for. Now every Tune change
+# publishes the bench's live dials (<disk dir>/live-dials.json, a sequence number) and queues the HELD frame, then the last played line's rows,
+# again; the child applies the published dials before it bakes (its keys are the bench's again) and writes its progress
+# (<disk dir>/bake-progress.json), which /v1/state, the transport block and the Composer's Tune head show as "baking n of m". No key changes:
+# nothing paints differently. Kill HOUSE_MOUTH_REBAKE_ON_DIAL=0 (a step bakes nothing, as before).
+REBAKE_ON_DIAL = os.environ.get("HOUSE_MOUTH_REBAKE_ON_DIAL", "1").strip().lower() not in ("0", "false", "off", "no")
+_LAST_LINE_JOBS: list = []
+_DIAL_PUB: dict = {"sig": None, "seq": 0, "t": 0.0}
+REBAKE_HELD_FIRST_S = float(os.environ.get("HOUSE_MOUTH_REBAKE_HELD_FIRST_S", "1.0"))
+_BAKE_READ: dict = {"mt": None, "val": None}
+
+
+def dial_rebake_after_tune(ph=None) -> None:
+    """A Tune change on the bench: publish the live dials for the build child and queue the held frame + the last played line again (REBAKE_ON_DIAL)."""
+    try:
+        if not (REBAKE_ON_DIAL and PREBAKE_ALL and PREBAKE_LINES and IS_BENCH):
+            return
+        d = getattr(mouth_patch.disk, "dir", None)
+        if d is None:
+            return
+        ld = live_dials()
+        sig = json.dumps(ld, sort_keys=True, default=str)
+        if sig == _DIAL_PUB["sig"]:
+            return
+        _DIAL_PUB["sig"] = sig
+        _DIAL_PUB["seq"] += 1
+        _DIAL_PUB["t"] = time.time()                 # the held frame paints first: the build waits REBAKE_HELD_FIRST_S under a still hold
+        Path(d).mkdir(parents=True, exist_ok=True)
+        tmp = Path(d) / "live-dials.json.tmp"
+        tmp.write_text(json.dumps({"seq": _DIAL_PUB["seq"], "pid": os.getpid(), "at": time.time(), "dials": ld}, default=str), encoding="utf-8")
+        os.replace(tmp, Path(d) / "live-dials.json")
+        rows = []
+        if ph is not None and getattr(ph, "key", None) is not None:
+            hc = getattr(getattr(ph, "mouth", None), "force_class", None)
+            if hc:
+                rows.append({"key": ph.key, "i": int(ph.i), "class": str(hc)})        # the held frame first
+        rows += [r for r in _LAST_LINE_JOBS if r not in rows]
+        if rows:
+            with open(Path(d) / "want-jobs.jsonl", "a", encoding="utf-8") as f:
+                f.write("".join(json.dumps(r) + "\n" for r in rows))
+        print("[conductor] dial step: live dials #%d published, %d frame x class queued again" % (_DIAL_PUB["seq"], len(rows)), flush=True)
+    except Exception:  # noqa: BLE001 - a re-bake never costs the tune
+        pass
+
+
+def bake_progress() -> "dict | None":
+    """The build child's last progress note (<disk dir>/bake-progress.json), or None: {what, n, m, seq, at}."""
+    try:
+        d = getattr(mouth_patch.disk, "dir", None)
+        if d is None:
+            return None
+        p = Path(d) / "bake-progress.json"
+        mt = p.stat().st_mtime
+        if mt != _BAKE_READ["mt"]:
+            _BAKE_READ.update(mt=mt, val=json.loads(p.read_text(encoding="utf-8")))
+        return _BAKE_READ["val"]
+    except (OSError, ValueError):
+        return None
+# THE NARROW LOOK AT RUNTIME (the User 2026-11-12: "It does not appear to be using any narrow tiles for the hits before Woo and Oh"; 11-03 ONE
+# narrow look, the matrix's narrow-hits row): the installer puts <CLASS>@narrow tiles in every playlist and mouth_viseme.look_key_chain walks them
+# first under look "narrow", but the painter's lookup never handed a look, so no narrow tile ever painted. A hit whose next vowel-or-R before a
+# pause narrows the lips (mouth_viseme.LOOK_OF: WOO, OH, R - tag_looks's rule for one note) now asks for its narrow cell; a library with none
+# paints today's tile (the chain's last rung). The played line's jobs carry the look, so the build bakes the narrow tile. A tile choice, keyed by
+# the tile itself, never a patch-key dial. Kill HOUSE_MOUTH_NARROW_LIVE=0.
+NARROW_LIVE = os.environ.get("HOUSE_MOUTH_NARROW_LIVE", "1").strip().lower() not in ("0", "false", "off", "no")
+# STAGE 5, THE TWO-STEP VOWEL (the User 2026-11-12: "the setup shapes, we need that to persist more than minimum semi-frame to equal roughly 1/4 of
+# full phoneme duration"; "the Oh and Woo set up bigger than they end ... the ending shape is the one that hits at 25% - the opposite of the
+# others whose setup shapes are the brief hit"; "yes that rule is right"; docs/MOUTH-MATRIX.md stage 5, owed since 11-05): on the front station a
+# vowel note wears two tiles. EE EH Uh(AH) Ah Aa: its <V>@setup for the first STAGE5_FRAC of the note (at least one semiframe), then its normal
+# tile. OH WOO: the normal tile (rank 1, the larger shape), then the <V>@setup cell's ENDING shape for the last STAGE5_FRAC. A cell whose setup is
+# the normal's own frame changes nothing; a Composer hold and the build's sweep wear the normal; the played line's build bakes both. When a
+# picture is worn, never which: not a patch-key dial (the key holds the tile's own path). Kill HOUSE_MOUTH_STAGE5=0.
+STAGE5 = os.environ.get("HOUSE_MOUTH_STAGE5", "1").strip().lower() not in ("0", "false", "off", "no")
+try:
+    STAGE5_FRAC = max(0.0, min(0.5, float(os.environ.get("HOUSE_MOUTH_STAGE5_FRAC", "0.25"))))
+except ValueError:
+    STAGE5_FRAC = 0.25
+# THE ROUNDERS ARE VOWELS LIKE THE OTHERS (the User 2026-11-12 ~11:55: "Keep it simple go with Blue f86 and 88"; "Go looks perfect at 255 and 256"):
+# OH / WOO lead with their setup like the open vowels unless named in mouth_viseme.ROUND_ENDING_CLASSES (HOUSE_MOUTH_ROUND_ENDING_CLASSES=OH,WOO
+# restores this morning's two-step: the normal, then the @setup cell's ENDING for the last quarter).
+try:
+    from mouth_viseme import ROUND_ENDING_CLASSES as _ROUND_ENDING
+except Exception:  # noqa: BLE001
+    _ROUND_ENDING = ()
+STAGE5_LAST = tuple(c for c in ("OH", "WOO") if c in _ROUND_ENDING)
+STAGE5_FIRST = ("EE", "EH", "AH", "Ah", "Aa") + tuple(c for c in ("OH", "WOO") if c not in _ROUND_ENDING)
+# THE MAPPED HITS (the User 2026-11-12: "When I find it labelled it appears to have hidden mappings. Id like to see the mapped hits"; "replace current
+# is fine"): the strip drew a schedule stamped ahead of time while the painter painted its own live sheet, so what was painted could only be seen
+# by playing it. Now the glass notes, per pass while she speaks, the frame, the class and the tile it wore, and at the line's end keeps per clip
+# frame -> the cells those tiles are (the clip's own playlist index: MBP@narrow, EH@setup, KG>OH@setup for an inheriting hit); GET
+# /v1/painted?key=<clip> serves it and the Composer's strip draws it in place of the stamped plan. Kill HOUSE_MOUTH_PAINTED_MAP=0.
+PAINTED_ON = os.environ.get("HOUSE_MOUTH_PAINTED_MAP", "1").strip().lower() not in ("0", "false", "off", "no")
+_PAINT_REC: dict = {"air": None, "rows": []}
+_PAINTED: dict = {}
+
+
+def painted_label(klass, cells, look=None, stage=None) -> str:
+    """The cell a worn tile stands for: the painter's own choice first (its setup, its narrow cell), then the class's own cell, then any cell of the
+    class, then - a hit wearing another class's tile (KG H Y L inherit the coming vowel's opener) - "<class>><that cell>"."""
+    klass = str(klass)
+    cells = [str(c) for c in (cells or [])]
+    if stage == "setup" and (klass + "@setup") in cells:
+        return klass + "@setup"
+    if look == "narrow" and (klass + "@narrow") in cells:
+        return klass + "@narrow"
+    if klass in cells:
+        return klass
+    own = [c for c in cells if c.split("@")[0] == klass]
+    if own:
+        return own[0]
+    return (klass + ">" + cells[0]) if cells else klass
+
+
+def _painted_dir():
+    d = os.environ.get("HOUSE_BENCH_STATE_DIR", "").strip()
+    return (Path(d) / "painted") if d else None
+
+
+def _painted_flush(ph) -> None:
+    rec = _PAINT_REC
+    rows = rec["rows"]
+    rec.update(air=None, rows=[])
+    by: dict = {}
+    for i, key, k, rel, look, stage in rows:
+        if not key or not rel or not k or k in ("rest", "rest-open"):
+            continue
+        by.setdefault(key, []).append((i, k, rel, look, stage))
+    for key, rr in by.items():
+        try:
+            idx = (ph.lib.playlist(key) or {}).get("index") or {}
+        except Exception:  # noqa: BLE001
+            idx = {}
+        cells_of: dict = {}
+        for ik, v in idx.items():
+            for t in (v if isinstance(v, list) else [v]):
+                cells_of.setdefault(str(t), []).append(str(ik).split("/", 2)[-1])
+        frames: dict = {}
+        for i, k, rel, look, stage in rr:
+            lab = painted_label(k, cells_of.get(str(rel)) or [], look, stage)
+            lst = frames.setdefault(str(int(i)), [])
+            if lab not in lst:
+                lst.append(lab)
+        out = {"key": key, "at": time.time(), "frames": frames}
+        _PAINTED[key] = out
+        d = _painted_dir()
+        if d is not None:
+            try:
+                d.mkdir(parents=True, exist_ok=True)
+                tmp = d / (key + ".json.tmp")
+                tmp.write_text(json.dumps(out), encoding="utf-8")
+                os.replace(tmp, d / (key + ".json"))
+            except OSError:
+                pass
+
+
+def painted_tick(ph) -> None:
+    """PAINTED_ON: the glass's pass while she speaks a line (not a hold): frame, class, the tile worn, its look and stage; the line's end keeps the
+    clip's map. Never costs the paint."""
+    try:
+        m = ph.mouth
+        rec = _PAINT_REC
+        if getattr(m, "speaking", False) and getattr(m, "force_class", None) is None and getattr(m, "force", None) is None:
+            air = getattr(m, "air_at", None)
+            if rec["rows"] and rec["air"] != air:
+                _painted_flush(ph)
+            rec["air"] = air
+            if len(rec["rows"]) < 60000:
+                rec["rows"].append((int(getattr(ph, "i", 0) or 0), getattr(ph, "key", None), getattr(ph, "_pl_class", None),
+                                    getattr(ph, "_pl_rel", None), getattr(ph, "_pl_look", None), getattr(ph, "_pl_stage", None)))
+        elif rec["rows"]:
+            _painted_flush(ph)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def painted_get(key: str) -> dict:
+    """The last line's mapped hits for clip `key` ({} frames when it has not been played on this bench)."""
+    got = _PAINTED.get(key)
+    if got is None:
+        d = _painted_dir()
+        if d is not None and (d / (key + ".json")).is_file():
+            try:
+                got = json.loads((d / (key + ".json")).read_text(encoding="utf-8"))
+                _PAINTED[key] = got
+            except (OSError, ValueError):
+                got = None
+    return {"ok": True, "on": PAINTED_ON, **(got or {"key": key, "at": None, "frames": {}})}
+
+
+def stage5_part(klass, t0: float, t1: float, now: float, semi: float, frac: float = 0.25) -> str:
+    """'setup' or 'normal' for a vowel note [t0, t1) at `now`: the setup leads for max(one semiframe, frac of the note) on EE EH AH Ah Aa,
+    the ending (the setup cell) closes the last max(one semiframe, frac) on OH WOO; anything else, or a note with no length, is 'normal'."""
+    dur = float(t1) - float(t0)
+    if dur <= 0 or klass not in STAGE5_FIRST + STAGE5_LAST:
+        return "normal"
+    q = max(float(semi), float(frac) * dur)
+    if q >= dur:                    # a note too short for both steps wears its normal tile
+        return "normal"
+    if klass in STAGE5_LAST:
+        return "setup" if float(t1) - float(now) <= q else "normal"
+    return "setup" if float(now) - float(t0) < q else "normal"
+
+
+# EVERY ROW A LINE CAN WEAR (crissa-77 for crissa-38, 2026-11-14 02:1x; measured on a FULLY swept forward-2: play 1 missed 46 of 248
+# keys and skipped 46.8 %; 14 of 16 misses examined were the line wearing a LOOK or STAGE row - FV / SH/CH @narrow, WOO / EH / Aa @setup - that the
+# sweep never baked: the sweep paints holds, and a hold never takes a look or a stage). paint_variants(cls, rows) is the one list of (look, stage)
+# a class can wear where the clip's playlist has the row: the sweep bakes every one of them, so a painter row a line can ask for is baked by
+# construction. Kill HOUSE_MOUTH_PREBAKE_VARIANTS=0 (the sweep bakes the plain row only, as before).
+PREBAKE_VARIANTS = os.environ.get("HOUSE_MOUTH_PREBAKE_VARIANTS", "1").strip().lower() not in ("0", "false", "off", "no")
+# THE PAINT NEVER WAITS (crissa-77 for crissa-38, 2026-11-14: on a fully swept forward-2, 15 % misses became 46.8 % skipped, because one cold
+# composite costs 15-28 paint budgets and the rows behind it skip). On a miss DURING A SPOKEN LINE, when cold paints have lately cost more than a
+# budget, the paint does not build: it hands back the picture it last put out (what a skip leaves on the glass anyway) and the next row is on time;
+# the played line's bake (his line first) makes the mouth for the next play. At most PAINT_DEFER_RUN rows in a row are deferred, then one is painted
+# cold, so a take that is not baked at all never freezes her film for a whole line. A hold, a held or scrubbed frame and the build itself paint in
+# place, as before. Counted as "deferred" on the line report and the WORN line. Kill HOUSE_MOUTH_PAINT_NEVER_WAITS=0.
+PAINT_NEVER_WAITS = os.environ.get("HOUSE_MOUTH_PAINT_NEVER_WAITS", "1").strip().lower() not in ("0", "false", "off", "no")
+PAINT_DEFER_RUN = max(0, int(os.environ.get("HOUSE_MOUTH_PAINT_DEFER_RUN", "3") or 3))
+
+
+LOUD_BAKE = (SHEET_TAGS or A2F_SIZE) and os.environ.get("HOUSE_MOUTH_PREBAKE_LOUD", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def paint_variants(cls, rows=None) -> list:
+    """[(look, stage)] the painter can wear for `cls`: (None, None) always; ("narrow", None) for a hit when NARROW_LIVE (narrow_look's rule:
+    not a vowel, R included, never a rest) and the playlist has <cls>@narrow; the STAGE5 pair ("normal", "setup") for a stage-5 vowel whose
+    playlist has <cls>@setup; (None, "loud") under LOUD_BAKE for a class whose playlist has <cls>@loud. `rows` = the clip's row names without the station ("FV@narrow", "EH@setup", ...); None = assume every row."""
+    from mouth_viseme import LOOK_OF, heir_of
+    has = (lambda r: True) if rows is None else (lambda r: r in rows)
+    c = heir_of(cls) if cls is not None else None
+    looks = [None]
+    if NARROW_LIVE and c is not None and not (c in LOOK_OF and c != "R") and c not in ("rest", "rest-open") and has("%s@narrow" % cls):
+        looks.append("narrow")
+    stages = [None]
+    if STAGE5 and cls in STAGE5_FIRST + STAGE5_LAST and has("%s@setup" % cls):
+        stages = ["normal", "setup"]
+    out = [(lo, st) for lo in looks for st in stages]
+    if globals().get("LOUD_BAKE") and cls is not None and c not in ("rest", "rest-open") and has("%s@loud" % cls):
+        # THE 3RD RANK IS BAKED WHERE IT CAN BE WORN (2026-11-14; the dev pair fell from ~48 to ~20 mouths a second on the shouted words: the sweep
+        # and the played-line bake asked for the normal and @setup tiles only, so every @loud paint was cold on every play). One more stage, "loud",
+        # for a class whose playlist has <cls>@loud, only while a switch that can wear it is on. Kill HOUSE_MOUTH_PREBAKE_LOUD=0.
+        out.append((None, "loud"))
+    return out
+
+
+def narrow_look(cls, following) -> str | None:
+    """'narrow' for a note of class `cls` whose next vowel-or-R (in `following`, the run classes after it, as coming_classes gives them)
+    comes before a pause and narrows the lips; else None. Vowels, rests and a pause give None (tag_looks: R takes a look, it is a hit too)."""
+    from mouth_viseme import LOOK_OF, heir_of
+    c = heir_of(cls) if cls is not None else None
+    if c is None or (c in LOOK_OF and c != "R") or c in ("rest", "rest-open") or not following:
+        return None
+    for nc in list(following)[:12]:
+        nc = heir_of(nc) if nc is not None else None
+        if nc is None or nc in ("rest", "rest-open"):
+            return None
+        if nc in LOOK_OF:
+            return "narrow" if LOOK_OF[nc] == "narrow" else None
+    return None
+
+
+def line_jobs(rows, ticks, class_at, look_at=None, ctx_at=None) -> list:
+    """A played line's build jobs: [(clip, frame, class)], unique, in sheet order. `rows` are the sheet's [pts, rms, viseme] rows, `ticks` the
+    glass's passes [(time, clip, frame)] in time order, `class_at(t)` the painter's class at t. A row's frame is the film frame at its time,
+    read between the two passes around it on the same clip, with the frame either side (measured 11-11 on talk-45L-true: a row lands one frame
+    off from play to play; with the exact frame alone the store converged on the fourth play, 333 -> 121 -> 24 -> 0 rows skipped); a row
+    before the first pass or after the last takes that pass's frame. The class of the row before is baked on the same frame too.
+    With `ctx_at(t, cls)` (PREBAKE_LINE_CTX) each job is (clip, frame, class, look, context): the context the painter read for that class at
+    that row ({"following", "preceding"} for an inheriting class, None for its own chain), so the build bakes that one first."""
+    import bisect
+    import math
+    out, seen = [], set()
+    ticks = [t for t in ticks if t and t[1] is not None]
+    if not rows or not ticks:
+        return out
+    times = [float(t[0]) for t in ticks]
+    prev = None
+    prev_lk = ""
+    prev_cx = None
+    for r in rows:
+        try:
+            t = float(r[0])
+        except (TypeError, ValueError, IndexError):
+            continue
+        c = class_at(t)
+        lk = (look_at(t) or "") if look_at is not None else ""
+        cx = ctx_at(t, c) if (ctx_at is not None and c is not None) else None
+        j = bisect.bisect_right(times, t)
+        a = ticks[max(0, j - 1)] if j > 0 else ticks[0]
+        b = ticks[min(len(ticks) - 1, j)] if j > 0 else ticks[0]
+        if a[1] != b[1] or float(b[0]) <= float(a[0]) or int(b[2]) < int(a[2]):
+            at = {(str(a[1]), int(a[2]) + d) for d in (-1, 0, 1)}
+        else:
+            f = (t - float(a[0])) / (float(b[0]) - float(a[0])) * (int(b[2]) - int(a[2]))
+            at = {(str(a[1]), int(a[2]) + int(math.floor(f)) + d) for d in (-1, 0, 1)} | {(str(a[1]), int(a[2]) + int(round(f)))}
+        for key, i in sorted(at):
+            for cls, lo, cc in ((c, lk, cx), (prev, prev_lk, prev_cx)):
+                if cls is None:
+                    continue
+                if ctx_at is not None:
+                    jk = (key, i, str(cls), lo, cc)
+                    sk = (key, i, str(cls), lo, json.dumps(cc, sort_keys=True))
+                else:
+                    jk = sk = (key, i, str(cls)) if look_at is None else (key, i, str(cls), lo)
+                if sk not in seen:
+                    seen.add(sk)
+                    out.append(jk)
+        prev = c
+        prev_lk = lk
+        prev_cx = cx
+    return out
+
+
+def line_roles_of(jobs) -> dict:
+    """LINE_ROLE: {clip: role} from played-line job rows that carry the front's paint role (the last row of a clip wins); rows without one add nothing."""
+    out: dict = {}
+    for j in jobs:
+        try:
+            k, r = j.get("key"), j.get("role")
+        except AttributeError:
+            continue
+        if k and r:
+            out[str(k)] = str(r)
+    return out
+
+
+def line_bake_plan(jobs, contexts_of, done, own_first=True) -> tuple:
+    """(now, later): what the build bakes for a batch of played-line jobs. A job is {"key", "i", "class", "look"?, "ctx"?}; `contexts_of(cls)`
+    is prefill_contexts' list for the class; `done` a set the build keeps for its session. With own_first (PREBAKE_LINE_CTX) a job that carries
+    "ctx" bakes that ONE context now and its class's other contexts later; a job already baked this session (the same frame, class, look and
+    context) is skipped. A job with no "ctx" (an older want-jobs.jsonl, or the switch off at the glass) bakes every context now, as before.
+    own_first False = before 2026-11-13: every context of every job now, nothing skipped. Items are (key, i, class, look, ctx)."""
+    now, later = [], []
+
+    def canon(cx):
+        return json.dumps(cx, sort_keys=True)
+    for j in jobs:
+        try:
+            key, i, c, lo = str(j["key"]), int(j["i"]), str(j["class"]), str(j.get("look") or "")
+        except (KeyError, TypeError, ValueError):
+            continue
+        allc = list(contexts_of(c))
+        if not own_first:
+            now += [(key, i, c, lo, cx) for cx in allc]
+            continue
+        if "ctx" in j:
+            own = j.get("ctx")
+            first = [own]
+            _own0 = own.get("__ctx") if (isinstance(own, dict) and "__mask_mix" in own) else own      # the live arm's wrapped context
+            rest = [cx for cx in allc if canon(cx) != canon(_own0)]
+        else:
+            first, rest = allc, []
+        for bucket, items in ((now, first), (later, rest)):
+            for cx in items:
+                sk = (key, i, c, lo, canon(cx))
+                if sk in done:
+                    continue
+                done.add(sk)
+                bucket.append((key, i, c, lo, cx))
+    return now, later
+
+
+def _row_classes(frames) -> list:
+    """the painter's class at each sheet row's own time, in one pass: viseme_at(frames, t_k) is row k's class whenever the rows' times rise
+    (the sheet's do), so each row is read alone (viseme_at over all rows from every row scanned the sheet n times)"""
+    ts = [float(r[0]) for r in frames]
+    if all(ts[k] < ts[k + 1] for k in range(len(ts) - 1)):
+        return [viseme_at([r], t, 1e9) for r, t in zip(frames, ts)]
+    return [viseme_at(frames, t, 1e9) for t in ts]
+
+
+def _line_job_fns(frames, mix_at=None, fast: bool = False):
+    """(look_at, ctx_at) for a played line's job rows, as the painter reads them at each row: its look (NARROW_LIVE: the run classes after it) and
+    its context (an inheriting class's coming classes; with the live arm's solve, the row's mix wrapped in). Shared by the line's end
+    (_line_jobs_flush) and the paint ahead (PAINT_AHEAD)."""
+    look_at = None
+    if NARROW_LIVE:                       # each row's look, as the painter reads it (the run classes after it)
+        _cl = _row_classes(frames) if fast else [viseme_at(frames, float(r[0]), 1e9) for r in frames]
+        _lk = {}
+        for r_i, r in enumerate(frames):
+            fol = []
+            for c1 in _cl[r_i + 1:]:
+                if c1 == _cl[r_i] and not fol:
+                    continue
+                if not fol or fol[-1] != c1:
+                    fol.append(c1)
+                if len(fol) >= 12:
+                    break
+            _lk[float(r[0])] = narrow_look(_cl[r_i], fol) or ""
+        look_at = lambda t: _lk.get(float(t), "")      # noqa: E731
+    ctx_at = None
+    if PREBAKE_LINE_CTX and MOUTH_CLASSES_V3:
+        def ctx_at(t, cls):                # the lists _inherit_ctx hands the paint at this row (None = the class's own chain)
+            if not mouth_is_inheriting(viseme_of(cls)):
+                return None
+            cc = coming_classes(frames, float(t), 1e9)
+            return None if cc is None else {"following": list(cc[0]), "preceding": list(cc[1])}
+    if ctx_at is not None and globals().get("_MASK_LIVE") and _MASK_LIVE_SOLVE and _MASK_LIVE_TABLE:
+        _ctx0 = ctx_at
+
+        def ctx_at(t, cls):                # THE LIVE ARM's mix rides the row's context (2026-11-21): the build bakes the mix the glass will draw
+            mx = mix_at(t, cls) if mix_at is not None else mask_live_line_mix(frames, float(t), cls, sync=True)
+            if mx is None and mix_at is not None:
+                return {"__ctx": _ctx0(t, cls), "__mask_mix": {}}      # paint ahead: the plain shape, said explicitly (the glass asks with it)
+            return _ctx0(t, cls) if mx is None else {"__ctx": _ctx0(t, cls), "__mask_mix": mx}
+    return look_at, ctx_at
+
+
+def _job_row(j, roles=None) -> dict:
+    out = dict({"key": j[0], "i": j[1], "class": j[2]}, **({"look": j[3]} if len(j) > 3 and j[3] else {}))
+    if len(j) > 4:
+        out["ctx"] = j[4]
+    if len(j) > 5:
+        out["t"] = round(float(j[5]), 4)                  # PAINT_AHEAD: the row's time (the build bakes nearest first, drops passed rows)
+    if len(j) > 6 and j[6]:
+        out["stage"] = j[6]                                # PAINT_AHEAD: the one stage this row paints (stage 5's setup / normal)
+    if len(j) > 7:
+        out["loud"] = bool(j[7])                           # PAINT_AHEAD: the row's line is loud there (its loud picture is baked only then)
+    if LINE_ROLE and (roles or {}).get(j[0]):
+        out["role"] = roles[j[0]]                         # the role the front painted this clip with (the drill's "loop" on a oneshot)
+    return out
+
+
+def _line_jobs_flush() -> None:
+    rec = _LINE_REC
+    ticks, frames = rec["ticks"], [rec["rows"][t] for t in sorted(rec["rows"])]
+    roles = dict(rec.get("roles") or {})
+    rec.update(air=None, ticks=[], rows={}, seen_list=None, roles={})
+    d = getattr(mouth_patch.disk, "dir", None)
+    if d is None or not ticks or not frames:
+        return
+    look_at, ctx_at = _line_job_fns(frames)
+    jobs = line_jobs(frames, ticks, lambda t: viseme_at(frames, t, 1e9), look_at, ctx_at)
+    if not jobs:
+        return
+    Path(d).mkdir(parents=True, exist_ok=True)
+
+    def _row(j):
+        out = dict({"key": j[0], "i": j[1], "class": j[2]}, **({"look": j[3]} if len(j) > 3 and j[3] else {}))
+        if len(j) > 4:
+            out["ctx"] = j[4]
+        if LINE_ROLE and roles.get(j[0]):
+            out["role"] = roles[j[0]]                     # the role the front painted this clip with (the drill's "loop" on a oneshot)
+        return out
+    _LAST_LINE_JOBS[:] = [_row(j) for j in jobs]          # REBAKE_ON_DIAL: a dial step queues this line again
+    with open(Path(d) / "want-jobs.jsonl", "a", encoding="utf-8") as f:
+        f.write("".join(json.dumps(_row(j)) + "\n" for j in jobs))
+    print("[conductor] line jobs: %d frame x class asked of the build (%s, %d rows)" % (len(jobs), jobs[0][0], len(frames)), flush=True)
+
+
+# PAINT AHEAD (crissa-ed 2026-11-21, for the foreman crissa-ff; the rate measured: a played line over a moving loop never lands on the
+# same loop frames twice, so the line-end bake never serves its own line): from the moment a played line's SHEET arrives (0.2-0.3 s before her
+# voice, 2.8-4.1 s of it at once, measured on a bench Say), each new arrival hands the build the rows still ahead of the playhead, at the loop
+# frames the playhead WILL be on (its frame and when that frame began, CLIP_FPS x PLAY_RATE, wrapping on the loop), with the look and context
+# (and the live arm's mix) each row will paint with. The build bakes them while she speaks (needs HOUSE_MOUTH_PREBAKE_LINES_ON_AIR=1), so the
+# glass finds them in the store. A build switch: never part of a patch key. HOUSE_MOUTH_PAINT_AHEAD=1, dark.
+PAINT_AHEAD = os.environ.get("HOUSE_MOUTH_PAINT_AHEAD", "0").strip().lower() in ("1", "true", "yes", "on")
+_AHEAD: dict = {"air": None, "n": 0, "busy": False, "sent": set(), "jobs": 0, "frozen": {}}
+AHEAD_POLL_S = max(0.01, float(os.environ.get("HOUSE_MOUTH_PAINT_AHEAD_POLL_S", "0.05") or 0.05))
+AHEAD_SLICE = max(1, int(os.environ.get("HOUSE_MOUTH_PAINT_AHEAD_SLICE", "6") or 6))
+AHEAD_LOG_EVERY = max(1, int(os.environ.get("HOUSE_MOUTH_PAINT_AHEAD_LOG_EVERY", "48") or 48))
+AHEAD_GC_IDLE = os.environ.get("HOUSE_MOUTH_PAINT_AHEAD_GC_IDLE", "1").strip().lower() not in ("0", "false", "no", "off")
+AHEAD_NEAR_S = float(os.environ.get("HOUSE_MOUTH_PAINT_AHEAD_NEAR_S", "1.2") or 1.2)
+AHEAD_WARMUP = os.environ.get("HOUSE_MOUTH_PAINT_AHEAD_WARMUP", "1").strip().lower() not in ("0", "false", "no", "off")
+AHEAD_DROP_S = float(os.environ.get("HOUSE_MOUTH_PAINT_AHEAD_DROP_S", "60") or 60)
+AHEAD_BOUNDARY = os.environ.get("HOUSE_MOUTH_PAINT_AHEAD_BOUNDARY", "1").strip().lower() not in ("0", "false", "no", "off")
+AHEAD_ONE_THREAD = os.environ.get("HOUSE_MOUTH_PAINT_AHEAD_ONE_THREAD", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def ahead_jobs(rows, key: str, i: int, i_at: float, nfr: int, rate: float, now: float, wrap: bool, look_at=None, ctx_at=None) -> list:
+    """the rows of a played line still ahead of `now`, each as one job (key, the loop frame the playhead will be on at the row's time, the
+    painter's class there, look, context); a non-loop clip past its end has no frame (no job)"""
+    out, seen = [], set()
+    _cls_at = _row_classes(rows)
+    for k_r, r in enumerate(rows):
+        try:
+            t = float(r[0])
+        except (TypeError, ValueError, IndexError):
+            continue
+        if t < now - 0.02:
+            continue
+        f0 = int(i) + int(np.floor((t - float(i_at)) * float(rate)))
+        # A ROW ACROSS A FRAME'S EDGE (the remaining key mismatches, 11-21: the glass paints a row somewhere inside its 20 ms, so a row whose span
+        # crosses into the next film frame can be painted on either): its job is written for both frames
+        _hop = float(rows[k_r + 1][0]) - t if k_r + 1 < len(rows) else 0.0
+        f1 = int(i) + int(np.floor((t + max(0.0, _hop) - 1e-6 - float(i_at)) * float(rate)))
+        fs = [f0] + ([f1] if (AHEAD_BOUNDARY and f1 != f0) else [])
+        c = _cls_at[k_r]
+        if c is None:
+            continue
+        lo = (look_at(t) or "") if look_at is not None else ""
+        cx = ctx_at(t, c) if ctx_at is not None else None
+        for f in fs:
+            if f >= nfr:
+                if not wrap or nfr <= 0:
+                    continue
+                f %= nfr
+            sk = (key, f, str(c), lo, json.dumps(cx, sort_keys=True))
+            if sk in seen:
+                continue
+            seen.add(sk)
+            out.append((key, f, str(c), lo, cx, t))
+    return out
+
+
+def _ahead_fc_mix(j):
+    """PAINT_AHEAD: ONE MIX PER (FILM FRAME, CLASS) (the remaining mismatches, 11-21: the glass and the build each picked a mix per sheet ROW,
+    but the store keys a picture by frame and class, and the two disagreed on which row a frame belonged to). The first job written for a
+    (frame, class) fixes its mix; a later job for the same pair carries that mix; the glass asks with it (frozen_fc)."""
+    try:
+        key, f, c, lo, cx = j[0], j[1], j[2], j[3], j[4]
+        if not (isinstance(cx, dict) and "__mask_mix" in cx):
+            return j
+        fc = _AHEAD.setdefault("frozen_fc", {})
+        k = (str(key), int(f), str(c))
+        if k not in fc:
+            fc[k] = dict(cx["__mask_mix"] or {})
+        if dict(cx["__mask_mix"] or {}) != fc[k]:
+            cx = dict(cx, __mask_mix=dict(fc[k]))
+            return (key, f, c, lo, cx) + tuple(j[5:])
+        return j
+    except Exception:  # noqa: BLE001
+        return j
+
+
+def _ahead_loud(t) -> bool:
+    """PAINT_AHEAD: is the line loud at row time t, as the glass's _sheet_loud reads it (the line's loud words on the mailbox's clock)"""
+    try:
+        if not SHEET_TAGS or MAILBOX is None:
+            return False
+        import sheet_tags
+        d = MAILBOX.d
+        return bool(sheet_tags.loud_at(d.get("clock"), d.get("air_at"), float(t)))
+    except Exception:  # noqa: BLE001
+        return True                     # unknown: bake the loud picture too, as before
+
+
+def ahead_stage(rows, cls, t) -> str | None:
+    """PAINT_AHEAD (a): the stage 5 part ('setup' / 'normal') a row of class `cls` at time t paints, from its note on the sheet (the run of rows
+    of that class around t), as the glass's _stage5 reads it (stage5_part); None for a class with one stage"""
+    if not STAGE5 or cls not in STAGE5_FIRST + STAGE5_LAST:
+        return None
+    try:
+        from mouth_playlist import semi_s
+        ts = [float(r[0]) for r in rows]
+        k = max(0, min(len(ts) - 1, int(np.searchsorted(ts, float(t), side="right")) - 1))
+        a = b = k
+        while a > 0 and viseme_at(rows, ts[a - 1], 1e9) == cls:
+            a -= 1
+        while b + 1 < len(ts) and viseme_at(rows, ts[b + 1], 1e9) == cls:
+            b += 1
+        t1 = ts[b + 1] if b + 1 < len(ts) else ts[b] + (ts[b] - ts[b - 1] if b > 0 else 0.02)
+        return stage5_part(cls, ts[a], t1, float(t), semi_s(), STAGE5_FRAC)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+_MASK_LIVE_LIP_SHIFT = os.environ.get("HOUSE_MOUTH_MASK_LIVE_LIP_SHIFT", "1").strip().lower() not in ("0", "false", "no", "off")   # only a PIXEL-measured offset acts (see _mask_rest_add)
+_TURN_LIMIT: dict = {}
+
+
+def mask_turn_limit(skin: str):
+    """the library's measured paintable turn (deg) for this skin, or None: <library>/mask-turn-limit.json {"turn", "skin"}, made by
+    scripts/fix-checks.py --mask-turn-limit from the audit's rest rows (the last turn where every rest row is green); cached on its mtime"""
+    if os.environ.get("HOUSE_MOUTH_MASK_LIVE_TURN_LIMIT", "1").strip() == "0":      # the measure itself paints past it (fix-checks)
+        return None
+    p = POSE_DIR / "mask-turn-limit.json"
+    try:
+        mt = p.stat().st_mtime_ns
+    except OSError:
+        return None
+    if _TURN_LIMIT.get("mt") != mt:
+        try:
+            _TURN_LIMIT.clear()
+            _TURN_LIMIT.update(mt=mt, fit=json.loads(p.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            _TURN_LIMIT.update(mt=mt, fit=None)
+    fit = _TURN_LIMIT.get("fit") or {}
+    if str(fit.get("skin")) != str(skin) or "turn" not in fit:
+        return None
+    if fit.get("turn") is None:
+        return -1.0                  # MEASURED, and no turn where every rest row is green: nothing is paintable on this skin (never "no limit")
+    return float(fit["turn"])
+
+
+_REST_MEASURING: set = set()      # (film, skin) whose own rest fit is being measured in the background (once each)
+AHEAD_DEFER_MAX = max(0, int(os.environ.get("HOUSE_MOUTH_PAINT_AHEAD_DEFER_MAX", "8") or 8))    # passes the glass may keep a picture for a queued row
+AHEAD_PRIME = os.environ.get("HOUSE_MOUTH_PAINT_AHEAD_PRIME", "1") != "0"                     # the glass primes the loop's arm data on a loop change
+
+
+def ahead_queued(key, i, klass) -> bool:
+    """PAINT_AHEAD: has a job been written for this (loop, film frame, class) on the line now playing (its mix fixed in frozen_fc)"""
+    try:
+        return (str(key), int(i), str(klass)) in (_AHEAD.get("frozen_fc") or {})
+    except (TypeError, ValueError):
+        return False
+
+
+def ahead_prime(ph) -> None:
+    """PAINT_AHEAD: the glass's first cold paint on a loop cost ~0.5 s (the clip's face mesh, angles, stored light and rest fit read for the
+    first time, inside the paint). On a loop change a thread reads them now, so a cold paint on the line finds them in memory."""
+    if not (AHEAD_PRIME and globals().get("_MASK_LIVE")):
+        return
+
+    def _go(key=str(ph.key), lib=ph.lib):
+        _t = time.perf_counter()
+        try:
+            import mask_live as ML
+            import pose_peg as _PG
+            import mask_paste as _MPp  # noqa: F401  (its first import inside a paint)
+            row = lib.rows.get(key) or {}
+            fstem = Path(str(row.get("file") or key)).stem
+            Dm = _F3K.mesh_frames(POSE_DIR, fstem)
+            _mc = getattr(ph, "_mesh_carried", None)
+            if _mc is not None:
+                _mc(fstem)
+            n = len(Dm or [])
+            for fi in range(0, n, max(1, n // 8)):
+                _PG.peg(POSE_DIR, fstem, fi)
+            hl = ML.health(_MASK_LIVE_URL)
+            if hl and hl.get("skin_lt0_median_bgr"):
+                import film_light as _FL
+                _clip = fstem[len("clip-"):] if fstem.startswith("clip-") else fstem
+                _FL.light_at(POSE_DIR, _clip, 0)
+                _FL.light_sig(POSE_DIR, _clip)
+            _r = getattr(ph, "_mask_rest_add", None)
+            if _r is not None and Dm and hl:
+                D0 = next((d for d in Dm if d is not None), None)
+                if D0 is not None:
+                    _r(fstem, Dm, D0, 0.0, hl)
+            print("[conductor] paint ahead: primed the arm's data for %s in %.0f ms" % (key, 1000 * (time.perf_counter() - _t)), flush=True)
+        except Exception as e:  # noqa: BLE001 - a prime never stops a paint
+            print("[conductor] paint ahead: prime %r" % (e,), flush=True)
+    threading.Thread(target=_go, daemon=True, name="paint-ahead-prime").start()
+
+
+def ahead_near_s(solve_s) -> float:
+    """PAINT_AHEAD: how far ahead the rows are frozen as their plain shape and written before the line's blend solve: AHEAD_NEAR_S, or the last
+    solve's time x 1.5 + 0.3 s when that is longer, never past 3 s"""
+    try:
+        sv = float(solve_s or 0.0)
+    except (TypeError, ValueError):
+        sv = 0.0
+    return max(AHEAD_NEAR_S, min(3.0, 1.5 * sv + 0.3))
+
+
+def paint_ahead_tick(ph, now: float) -> None:
+    """The glass, every pass (PAINT_AHEAD): on each new arrival of a played line's sheet, a thread writes the rows still ahead as build jobs. Never
+    costs the paint: the glass only takes a snapshot."""
+    try:
+        if not (PAINT_AHEAD and PREBAKE_ALL and PREBAKE_LINES):
+            return
+        if globals().get("_MASK_LIVE") and not _AHEAD.get("helper"):
+            try:
+                import mask_live as _MLh  # a pack carries no 3-D arm (config/crissa-packages.json reaches_private, K1 2026-11-25)
+                _MLh.use_helper(True)
+            except ImportError:
+                _MLh = None
+            if _MLh is None:
+                return               # the line's solve in its own process (out of the glass's interpreter lock)
+            _AHEAD["helper"] = True
+            if _MASK_LIVE_SOLVE and _MASK_LIVE_TABLE:     # started and its table loaded now, not on the line's first arrival
+                threading.Thread(target=lambda: _MLh._helper_solve(["MBP", "MBP"], _MASK_LIVE_TABLE, _MLh.health(_MASK_LIVE_URL), _MASK_LIVE_CAP),
+                                 daemon=True, name="mask-live-helper-warm").start()
+        _pd = getattr(mouth_patch.disk, "dir", None)
+        if _pd is not None and _AHEAD.get("playing") != str(ph.key):
+            # the loop the player is on, for the workers' warm-up (written on a change only), and the glass's own data for it read now
+            _AHEAD["playing"] = str(ph.key)
+            ahead_prime(ph)
+            try:
+                _tp = _pd / "ahead-playing.json.tmp"
+                _tp.write_text(json.dumps({"key": str(ph.key), "at": now}), encoding="utf-8")
+                os.replace(_tp, _pd / "ahead-playing.json")
+            except OSError:
+                pass
+        m = ph.mouth
+        fr = getattr(m, "frames", None)
+        if not fr or getattr(m, "force_class", None) is not None or getattr(m, "force", None) is not None:
+            return
+        air = getattr(m, "air_at", None)
+        if air is None or float(fr[-1][0]) < now:
+            return
+        if _AHEAD["air"] != air:
+            # a reply comes in pieces, each with its own air_at: the rows frozen so far stay (the build baked them under those mixes; the glass
+            # must ask with the same), pruned by their own time, not by the piece
+            if _AHEAD.get("air_log", 0) < 40:
+                print("[conductor] paint ahead: air %s -> %s" % (_AHEAD["air"], air), flush=True)
+                _AHEAD["air_log"] = _AHEAD.get("air_log", 0) + 1
+            fz = _AHEAD.get("frozen") or {}
+            old = [k_ for k_ in fz if k_ < now - 30.0]
+            for k_ in old:
+                fz.pop(k_, None)
+            if len(_AHEAD["sent"]) > 20000:
+                _AHEAD["sent"] = set()
+            _AHEAD.update(air=air, n=0, frozen=fz, frozen_fc={})       # (frame, class) mixes belong to one line
+        if len(fr) == _AHEAD["n"] or _AHEAD["busy"]:
+            return
+        d = getattr(mouth_patch.disk, "dir", None)
+        arr = ph.lib.frames(ph.key)
+        if d is None or not arr:
+            return
+        snap = dict(rows=list(fr), key=str(ph.key), i=int(ph.i), i_at=float(getattr(ph, "i_at", None) or now), nfr=len(arr),
+                    rate=float(CLIP_FPS) * float(PLAY_RATE), now=now,
+                    wrap=str((ph.lib.rows.get(ph.key) or {}).get("role") or ph.seq.graph.role(ph.key) or "") == "loop",
+                    role=getattr(ph, "_paint_role", None))
+        _AHEAD.update(n=len(fr), busy=True)
+
+        def _write(sn=snap, d_=d):
+            _tw = time.time()
+            try:
+                fz = _AHEAD["frozen"]
+                # (d) THE NEAR ROWS FIRST, AT ONCE: a row due before the line's solve can come back (~1 s under load) is frozen as its painted
+                # shape alone - what the glass asks with for a row not yet frozen - and its job written now, so bake and play agree on every row
+                # the horizon follows the solve's own measured time (1.1 s under load against a fixed 1.2 s left the rows just past it ~0.1 s for
+                # the workers): at least AHEAD_NEAR_S, else 1.5 x the last solve + 0.3 s, at most 3 s
+                horizon = sn["now"] + ahead_near_s(_AHEAD.get("solve_s"))
+                roles0 = {sn["key"]: sn["role"]} if sn["role"] else {}
+                near_rows = [r for r in sn["rows"] if float(r[0]) < horizon]
+                if near_rows:
+                    for r in near_rows:
+                        fz.setdefault(round(float(r[0]), 4), None)
+                    lk0, cx0 = _line_job_fns(sn["rows"], mix_at=lambda t, cls: fz.get(round(float(t), 4)), fast=True)
+                    j0 = ahead_jobs(near_rows, sn["key"], sn["i"], sn["i_at"], sn["nfr"], sn["rate"], sn["now"], sn["wrap"], lk0, cx0)
+                    j0 = [j + (ahead_stage(sn["rows"], j[2], j[5]),) for j in j0]
+                    j0 = [_ahead_fc_mix(j) for j in j0]
+                    new0 = []
+                    for j in j0:
+                        k = json.dumps(_job_row(j, roles0), sort_keys=True)
+                        if k not in _AHEAD["sent"]:
+                            _AHEAD["sent"].add(k)
+                            new0.append(k)
+                    if new0:
+                        Path(d_).mkdir(parents=True, exist_ok=True)
+                        with open(Path(d_) / "want-jobs.jsonl", "a", encoding="utf-8") as f:
+                            f.write("".join(x + "\n" for x in new0))
+                        _AHEAD["jobs"] += len(new0)
+
+                def _mix_frozen(t, cls, rows_=sn["rows"]):
+                    # A ROW'S MIX IS FROZEN ONCE ITS JOB IS WRITTEN: a later arrival never re-writes it, and the glass draws the same frozen mix
+                    k_ = round(float(t), 4)
+                    if k_ not in fz:
+                        fz[k_] = mask_live_line_mix(rows_, float(t), cls, sync=True)
+                    return fz[k_]
+                look_at0, ctx_at0 = _line_job_fns(sn["rows"], mix_at=_mix_frozen, fast=True)
+                _acc = {"look": 0.0, "ctx": 0.0, "mix": 0.0}
+
+                def look_at(t, _f=look_at0):
+                    _a = time.perf_counter()
+                    try:
+                        return _f(t) if _f is not None else ""
+                    finally:
+                        _acc["look"] += time.perf_counter() - _a
+
+                def _mix_timed(t, cls, _f=_mix_frozen):
+                    _a = time.perf_counter()
+                    try:
+                        return _f(t, cls)
+                    finally:
+                        _acc["mix"] += time.perf_counter() - _a
+                look_at1, ctx_at1 = _line_job_fns(sn["rows"], mix_at=_mix_timed, fast=True)
+
+                def ctx_at(t, cls, _f=ctx_at1):
+                    _a = time.perf_counter()
+                    try:
+                        return _f(t, cls) if _f is not None else None
+                    finally:
+                        _acc["ctx"] += time.perf_counter() - _a
+                _t1 = time.time()
+                jobs = ahead_jobs(sn["rows"], sn["key"], sn["i"], sn["i_at"], sn["nfr"], sn["rate"], sn["now"], sn["wrap"], look_at, ctx_at)
+                _t2 = time.time()
+                jobs = [j + (ahead_stage(sn["rows"], j[2], j[5]),) for j in jobs]       # (a) the stage the row's time paints
+                jobs = [j + (_ahead_loud(j[5]),) for j in jobs]                            # and whether its row is loud (the loud picture only then)
+                if _acc["mix"] > 0.05:
+                    _AHEAD["solve_s"] = _acc["mix"]
+                _AHEAD["split"] = "fns %.0f, jobs %.0f (look %.0f, context %.0f of which mix %.0f), stages %.0f ms" % (
+                    1000 * (_t1 - _tw), 1000 * (_t2 - _t1), 1000 * _acc["look"], 1000 * _acc["ctx"], 1000 * _acc["mix"], 1000 * (time.time() - _t2))
+                roles = {sn["key"]: sn["role"]} if sn["role"] else {}
+                new = []
+                jobs = [_ahead_fc_mix(j) for j in jobs]
+                for j in jobs:
+                    r = _job_row(j, roles)
+                    k = json.dumps(r, sort_keys=True)
+                    if k not in _AHEAD["sent"]:
+                        _AHEAD["sent"].add(k)
+                        new.append(k)
+                if new:
+                    Path(d_).mkdir(parents=True, exist_ok=True)
+                    with open(Path(d_) / "want-jobs.jsonl", "a", encoding="utf-8") as f:
+                        f.write("".join(x + "\n" for x in new))
+                    _AHEAD["jobs"] += len(new)
+                print("[conductor] paint ahead: %d rows seen, %d new jobs (%d this line), first row ahead by %.2f s, written in %.0f ms (%s)" % (
+                    len(sn["rows"]), len(new), _AHEAD["jobs"], (min((j[5] for j in jobs), default=sn["now"]) - sn["now"]), 1000 * (time.time() - _tw),
+                    _AHEAD.get("split")), flush=True)
+            except Exception as e:  # noqa: BLE001 - a build hint never stops a paint
+                print("[conductor] paint ahead: %r" % (e,), flush=True)
+            finally:
+                _AHEAD["busy"] = False
+        threading.Thread(target=_write, daemon=True, name="paint-ahead").start()
+    except Exception:  # noqa: BLE001
+        _AHEAD["busy"] = False
+
+
+def line_jobs_tick(ph, now: float) -> None:
+    """The glass, every pass, with the build-ahead on: note (time, clip, frame) while she speaks a line (not a hold); at the line's end hand its
+    rows to the build. Never costs the paint."""
+    try:
+        m = ph.mouth
+        rec = _LINE_REC
+        if getattr(m, "speaking", False) and getattr(m, "force_class", None) is None and getattr(m, "force", None) is None:
+            air = getattr(m, "air_at", None)
+            if rec["ticks"] and rec["air"] != air:
+                _line_jobs_flush()
+            rec["air"] = air
+            if len(rec["ticks"]) < 40000:
+                rec["ticks"].append((now, getattr(ph, "key", None), int(getattr(ph, "i", 0) or 0)))
+            if LINE_ROLE and getattr(ph, "_paint_role", None):
+                rec["roles"][getattr(ph, "key", None)] = str(ph._paint_role)
+            fr = getattr(m, "frames", None)
+            if fr and fr is not rec["seen_list"] and len(rec["rows"]) < 40000:   # /v1/mouth serves a window of the sheet: keep every row seen
+                rec["seen_list"] = fr
+                for r in fr:
+                    try:
+                        rec["rows"].setdefault(float(r[0]), r)
+                    except (TypeError, ValueError, IndexError):
+                        pass
+        elif rec["ticks"]:
+            _line_jobs_flush()
+    except Exception:  # noqa: BLE001 - a build hint never stops a paint
+        pass
+PREBAKE_ALL = os.environ.get("HOUSE_MOUTH_PREBAKE_ALL", "0").strip().lower() not in ("0", "false", "off", "no", "")
+
+
+def prebake_want(key: str) -> None:
+    """The player entered clip `key`: ask the build child to bake it next. Never costs the player anything."""
+    if not PREBAKE_ALL or os.environ.get("HOUSE_MOUTH_PATCH_CHILD"):
+        return
+    try:
+        d = getattr(mouth_patch.disk, "dir", None)
+        if d is None:
+            return
+        last = _PATCH_PREFILL.get("last_want")
+        if last == key:
+            return
+        _PATCH_PREFILL["last_want"] = key
+        Path(d).mkdir(parents=True, exist_ok=True)
+        with open(Path(d) / "want.txt", "a", encoding="utf-8") as f:
+            f.write(str(key) + "\n")
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def mouth_patch_setup(ph) -> None:
@@ -14413,6 +20649,11 @@ def mouth_patch_setup(ph) -> None:
             return
         mouth_patch.disk = mouth_patch_disk.DiskTier(mouth_patch.code_print(), log=lambda m: print(m, flush=True))
         print("[conductor] mouth patch disk: %s" % mouth_patch.disk.dir, flush=True)
+        if not os.environ.get("HOUSE_MOUTH_PATCH_CHILD"):
+            try:
+                mouth_patch.disk.index_warm()              # the index loads off the paint, from boot (THE INDEX IS NEVER READ ON THE PAINT)
+            except Exception:  # noqa: BLE001
+                pass
         if os.environ.get("HOUSE_MOUTH_PATCH_CHILD") or not mouth_patch_disk.prefill_enabled():
             return
         import ctypes
@@ -14422,22 +20663,416 @@ def mouth_patch_setup(ph) -> None:
                 ctypes.CDLL("libc.so.6", use_errno=True).prctl(1, signal.SIGKILL)   # stopped and would sit on a TERM
             except OSError:
                 pass
-        env = dict(os.environ, HOUSE_MOUTH_PATCH_CHILD="1")
-        _PATCH_PREFILL["proc"] = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--mouth-patch-prefill"],
-                                                  env=env, cwd=str(ROOT), preexec_fn=_child_setup)
-        print("[conductor] mouth patch build: pid %d" % _PATCH_PREFILL["proc"].pid, flush=True)
+        k_ = prefill_worker_count() if (PREBAKE_ALL and not BAKE_SPREAD) else 0
+        _PATCH_PREFILL["spawn"] = lambda w_: _prefill_spawn(w_, 1 if BAKE_SPREAD else k_ + 1, _child_setup)
+        _PATCH_PREFILL["proc"] = _PATCH_PREFILL["spawn"](0)
+        _PATCH_PREFILL["workers"] = {w_: _PATCH_PREFILL["spawn"](w_) for w_ in range(1, k_ + 1)}
+        print("[conductor] mouth patch build: pid %d + %d sweep workers %s (asked %d; %.0f GB available)" % (
+            _PATCH_PREFILL["proc"].pid, k_, [p_.pid for p_ in _PATCH_PREFILL["workers"].values()], PREBAKE_WORKERS, mem_available_gb()), flush=True)
+        if PREBAKE_RESPAWN:
+            threading.Thread(target=_prefill_watch, daemon=True, name="build-watch").start()
+        if BAKE_SPREAD and PREBAKE_ALL:
+            threading.Thread(target=_spread_loop, daemon=True, name="build-spread").start()
     except Exception as e:  # noqa: BLE001 - the build never costs the player its boot
         print("[conductor] mouth patch build: %s" % e, flush=True)
 
 
+def _prefill_spawn(w: int, n: int, preexec):
+    """Build process w of n: the child (w 0) runs in the bench's own cgroup as before; a worker (w >= 1) in its own CPU scope when
+    systemd-run is there (its own share, never the bench's quota), at the lowest priority either way."""
+    env = dict(os.environ, HOUSE_MOUTH_PATCH_CHILD="1", HOUSE_MOUTH_PREFILL_WORKER=str(w), HOUSE_MOUTH_PREFILL_SHARE=str(n))
+    cmd = [sys.executable, str(Path(__file__).resolve()), "--mouth-patch-prefill"]
+    if w >= 1 and shutil.which("systemd-run"):
+        cmd = ["systemd-run", "--user", "--scope", "--quiet", "--collect", "-p", "CPUQuota=%s" % PREBAKE_WORKER_QUOTA] + cmd
+    return subprocess.Popen(cmd, env=env, cwd=str(ROOT), preexec_fn=preexec)
+
+
+def _spread_loop() -> None:
+    """BAKE_SPREAD: every HOUSE_MOUTH_BAKE_SPREAD_S, as many sweep workers as the free threads and memory allow (lib/bake_spread.target_workers);
+    more are started, the newest are stopped. A worker that ended 0 found nothing left: none is started again for 30 min (the child re-opens
+    what changes). The bench log says every change."""
+    import bake_spread
+    s = bake_spread.settings()
+    nid = max([0] + list(_PATCH_PREFILL.get("workers") or {}))
+    quiet_until = 0.0
+    while True:
+        try:
+            ws = _PATCH_PREFILL.setdefault("workers", {})
+            for w_, p_ in list(ws.items()):
+                if p_.poll() is not None:
+                    ws.pop(w_)
+                    if p_.returncode == 0:
+                        quiet_until = time.time() + 1800.0
+            cur = len(ws)
+            load = os.getloadavg()[1]
+            mem = mem_available_gb()
+            tgt = bake_spread.target_workers(os.cpu_count() or 1, load, mem, cur, PREBAKE_WORKER_MIN_GB, s["reserve"], s["max"])
+            if time.time() < quiet_until:
+                tgt = min(tgt, cur)
+            started, stopped = [], []
+            while len(ws) < tgt:
+                nid += 1
+                ws[nid] = _PATCH_PREFILL["spawn"](nid)
+                started.append(nid)
+            while len(ws) > tgt:
+                w_ = max(ws)
+                p_ = ws.pop(w_)
+                try:
+                    p_.terminate()
+                except OSError:
+                    pass
+                stopped.append(w_)
+            if started or stopped:
+                print("[conductor] build spread: %d sweep workers (load %.1f of %d threads, %.0f GB free)%s%s" % (
+                    len(ws), load, os.cpu_count() or 1, mem, "; started %s" % started if started else "", "; stopped %s" % stopped if stopped else ""),
+                    flush=True)
+        except Exception as e:  # noqa: BLE001 - the controller never stops; a failed round is said and the next one tries again
+            print("[conductor] build spread: %s" % e, flush=True)
+        time.sleep(s["every_s"])
+
+
+def _prefill_watch() -> None:
+    """A build process that died (rc != 0) is started again after a pause that grows (30 s, doubling, at most 10 min); one that ended 0
+    has nothing left to do. Says so in the bench log."""
+    pause: dict = {}
+    while True:
+        time.sleep(15.0)
+        procs = [(0, _PATCH_PREFILL.get("proc"))] + ([] if BAKE_SPREAD else sorted((_PATCH_PREFILL.get("workers") or {}).items()))
+        for w, p in procs:
+            if p is None or p.poll() is None or p.returncode == 0:
+                continue
+            t = pause.setdefault(w, [30.0, time.time() + 30.0])
+            if time.time() < t[1]:
+                continue
+            try:
+                q = _PATCH_PREFILL["spawn"](w)
+            except Exception as e:  # noqa: BLE001
+                print("[conductor] mouth patch build %d: respawn failed: %s" % (w, e), flush=True)
+                continue
+            print("[conductor] mouth patch build %d ended rc %s: started again, pid %d (next pause %.0f s)" % (w, p.returncode, q.pid, min(600.0, t[0] * 2)), flush=True)
+            if w == 0:
+                _PATCH_PREFILL["proc"] = q
+                _PATCH_PREFILL["held"] = False
+            else:
+                _PATCH_PREFILL.setdefault("workers", {})[w] = q
+            t[0] = min(600.0, t[0] * 2); t[1] = time.time() + t[0]
+
+
+def prefill_contexts(c, classes, inherit=None) -> list:
+    """The contexts the prefill bakes for ONE class: [None] (its own chain) and, for an inheriting class (KG H Y L), one per
+    neighbouring class plus one empty. The loop and the progress TOTAL both read this, so jobs_done can never pass total (the
+    kit's bar read "173 %": the total counted a class once, the loop ran its contexts). Kill HOUSE_MOUTH_PREBAKE_TOTAL_CTX=0
+    (the total counts each class once, as before)."""
+    import mouth_viseme
+    ctxs = [None]
+    if (PREBAKE_INHERIT if inherit is None else inherit) and mouth_is_inheriting(c):
+        nb = [x for x in classes if x not in mouth_viseme.INHERIT and not str(x).lower().startswith("rest")]
+        ctxs += [{"following": [x], "preceding": []} for x in nb] + [{"following": [], "preceding": []}]
+    return ctxs
+
+
+PREBAKE_TOTAL_CTX = os.environ.get("HOUSE_MOUTH_PREBAKE_TOTAL_CTX", "1").strip().lower() not in ("0", "false", "off", "no")
+# THE WHOLE-LIBRARY BUILD FITS ITS BUDGET (crissa-77, 2026-11-13, his Composer bench): PREBAKE_ALL queued every clip of his library,
+# 863,770 jobs (~70 GB at ~84 KB a job) against a 20 GB budget; in 4.4 h it finished 3 of 41 clips and dropped other prints' caches to go
+# on. Now the sweep is sized BEFORE it starts and after every clip (size_sweep): the hub loops always, then the other clips in order while
+# their jobs fit the room the budget leaves (another print's directory counts only once it is idle, lib/mouth_patch_disk.drop_idle_hours);
+# the rest are named in the log and painted the first time they play, as before 11-08. A played line still goes first (PREBAKE_LINES) and
+# the build still stops while she is on air (mouth_patch_prefill_hold). HOUSE_MOUTH_PREBAKE_JOB_KB: the bytes a job leaves on disk until
+# the build has measured its own (default 84, his library 11-12/13: 3.9 GB over the first 46,290 writes).
+# Kill HOUSE_MOUTH_PREBAKE_SIZED=0 (every clip queued, as before).
+PREBAKE_SIZED = os.environ.get("HOUSE_MOUTH_PREBAKE_SIZED", "1").strip().lower() not in ("0", "false", "off", "no")
+PREBAKE_JOB_KB = float(os.environ.get("HOUSE_MOUTH_PREBAKE_JOB_KB", "84") or 84)
+
+
+def size_sweep(order, jobs_of, per_job_bytes, room_bytes, keep=()) -> tuple:
+    """(kept, dropped, need_bytes): the clips the build can still fill in `room_bytes`, in order. A clip in `keep` (the hub loops)
+    is always kept and counted; any other is kept only while the running total of jobs_of(k) * per_job_bytes still fits."""
+    kept, dropped, need = [], [], 0.0
+    keep = set(keep)
+    for k in order:
+        n = float(jobs_of(k) or 0) * float(per_job_bytes)
+        if k in keep or need + n <= room_bytes:
+            kept.append(k)
+            need += n
+        else:
+            dropped.append(k)
+    return kept, dropped, need
+
+
+# A PLAYED LINE BAKES WHILE SHE SPEAKS (crissa-77, 2026-11-13, his Composer bench: "none of them smooth out for player no matter how
+# many rounds I play"): the build was STOPPED (SIGSTOP) for as long as she was on air, so on a drill - one pass after another with a second
+# between - the played line's bake ran only in the gaps and a take never warmed (scratch A/B on talk-45L-true: 43-55 % skipped over six
+# back-to-back passes either way; 4.5 % once the bake had 156 s). Now the build is told by a flag file (<disk dir>/on-air) instead: while it is
+# there the whole-library sweep waits, and only the played lines (PREBAKE_LINES) are baked - at SCHED_IDLE, nice 19, off the paint's cores,
+# so they take only what her paint leaves idle.
+# DARK BY DEFAULT (crissa-38's ship rule 2026-11-13, "the painter keeps every semiframe"): measured like for like against main, baking
+# under her pass made the FILM later on a cold take - forward-1 runs 1-2 at 24-29 pictures/s and 30-35 gaps over 100 ms against main's
+# 27-32 and 19-21; the cold listen loop 25-27 pictures/s against 27-30 - because a Composer bench and its build share one CPUQuota (his
+# bench's scope: 300 %) and SCHED_IDLE does not protect the paint from the quota. On (=1) only where the build has CPU of its own.
+PREBAKE_LINES_ON_AIR = os.environ.get("HOUSE_MOUTH_PREBAKE_LINES_ON_AIR", "0").strip().lower() in ("1", "true", "on", "yes")
+ON_AIR_FLAG = "on-air"
+
+# HIS LINE FIRST, THE SWEEP YIELDS (crissa-77 for crissa-38, 2026-11-13 22:3x, the User: "2 mouths per second, not getting better after
+# first run ... i quit it"): the build child is BOTH the library sweep and the bake of the line he just played (want-jobs.jsonl). Two faults kept
+# his second play cold: (1) an external guard froze the whole child while he was active (stopped; never again: a guard never stops the child), and
+# (2) the sweep looked at want-jobs only between its passes - one pass is a whole clip for one class and context, minutes when cold - so his line
+# waited behind it. Now, inside the build, before EVERY sweep frame: his line's jobs (and their other contexts) are baked first; and the SWEEP
+# alone waits while she is on air, for SWEEP_YIELD_S after her last line (the bench touches <disk dir>/last-air at each on/off), or while it is
+# switched off (HOUSE_MOUTH_SWEEP_OFF=1, or the file <disk dir>/sweep-off, read every frame: no restart). A dial step's re-bake (held frame, then
+# his line) rides the same want-jobs, so it goes first too. Kill HOUSE_MOUTH_LINE_FIRST=0 (the sweep as before: want-jobs between passes).
+LINE_FIRST = os.environ.get("HOUSE_MOUTH_LINE_FIRST", "1").strip().lower() not in ("0", "false", "off", "no")
+SWEEP_YIELD_S = float(os.environ.get("HOUSE_MOUTH_SWEEP_YIELD_S", "45") or 45)
+SWEEP_OFF = os.environ.get("HOUSE_MOUTH_SWEEP_OFF", "0").strip().lower() in ("1", "true", "on", "yes")
+LAST_AIR_FLAG = "last-air"
+SWEEP_OFF_FLAG = "sweep-off"
+
+
+def line_jobs_waiting(jobs_path, pos: int, later) -> bool:
+    """Is a played line (or a slice of its other contexts) waiting for the build? Cheap: one stat."""
+    if later:
+        return True
+    try:
+        return Path(jobs_path).stat().st_size > int(pos)
+    except OSError:
+        return False
+
+
+def sweep_wait_reason(disk_dir, now: float | None = None, off: bool | None = None, yield_s: float | None = None) -> str:
+    """Why the SWEEP (never his line) waits right now: "off" (switched off: env or <disk dir>/sweep-off), "on air" (<disk dir>/last-air touched
+    under SWEEP_YIELD_S ago: she is speaking or just spoke), or "" (go)."""
+    d = Path(disk_dir)
+    if (SWEEP_OFF if off is None else off) or (d / SWEEP_OFF_FLAG).exists():
+        return "off"
+    try:
+        age = (time.time() if now is None else now) - (d / LAST_AIR_FLAG).stat().st_mtime
+    except OSError:
+        return ""
+    return "on air" if age < (SWEEP_YIELD_S if yield_s is None else yield_s) else ""
+
+
+# THE BUILD'S WORKERS AND ITS DONE LIST (crissa-77 for crissa-38, 2026-11-14; measured 11-13 night on his Mobile pair):
+# (1) ONE build child bakes about 940 jobs a minute against a 41-clip library of 895,390 jobs (16 h); a cold mouth costs 4-28 paint budgets,
+#     so the Composer only paints at speed what is already baked. The bench now also starts PREBAKE_WORKERS sweep workers (the same
+#     --mouth-patch-prefill, HOUSE_MOUTH_PREFILL_WORKER=1..K), each in its OWN CPU scope (systemd-run, PREBAKE_WORKER_QUOTA), with a 1/(K+1)
+#     share of the patch and maps budgets (so K+1 processes can never overshoot a cap together), its own progress file, and a round-robin
+#     share of the clips. Only the child (worker 0) reads the bench's asked list (want.txt) and bakes his line (want-jobs): his line first,
+#     always. A worker starts only with PREBAKE_WORKER_MIN_GB of memory available per worker (+ 8 GB left over). Proven 11-13 on scratch:
+#     5,316 of 5,316 entries byte-identical to a single child's, verify_bad 0 while being read, cache audit 0 poisoned.
+# (2) The child's done list was a list of NAMES, kept in memory: a cuts save at 22:27 re-keyed every baked mouth, and the child never went
+#     back to the 16 clips it had marked done. Now each done clip carries its CONTENT EPOCH (clip_bake_epoch: the paint print, the saved
+#     paint dials, mouth-turn.json's content and the clip's own sidecars, all by content); between clips and every PREBAKE_REOPEN_S while
+#     idle the build re-reads them and re-opens a clip whose epoch moved. A save that changes nothing re-opens nothing. The build never
+#     ends after its sweep (it waits, baking his lines and re-checking), and the bench re-spawns a build process that dies (rc != 0),
+#     with a growing pause. Kills: HOUSE_MOUTH_PREBAKE_WORKERS=0 (the child alone), HOUSE_MOUTH_PREBAKE_REOPEN=0 (a done clip stays done,
+#     the build ends after its sweep unless it bakes lines, as before), HOUSE_MOUTH_PREBAKE_RESPAWN=0.
+PREBAKE_WORKERS = max(0, int(os.environ.get("HOUSE_MOUTH_PREBAKE_WORKERS", "2") or 0))
+# HIS LINE ON EVERY BUILD PROCESS (crissa-opus 2026-11-17, the User: "We need to speed up 3d" / "use the whole machine"): the line he just played
+# (want-jobs.jsonl) was the child's alone, one process, while the sweep workers swept; on the all-fixes-on entry a 48 s line was not baked in
+# 5 minutes. With HOUSE_MOUTH_LINE_SHARE=1 every build process (the child = worker 0 and the K sweep workers) bakes its own slice of each
+# played line - film frames by index mod (K+1) - before it sweeps on. The same paints into the same store (the 11-13 proof: a worker's entries
+# are byte-identical to the child's); only the child writes the "baking n of m" progress. DARK (0 = the child alone, byte for byte).
+LINE_SHARE = os.environ.get("HOUSE_MOUTH_LINE_SHARE", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def line_share_mine(i, w: int, n: int) -> bool:
+    """LINE_SHARE: does build process `w` of `n` bake film frame `i`'s jobs (frame index mod n)."""
+    return int(n) <= 1 or int(i) % int(n) == int(w)
+
+
+PREBAKE_WORKER_QUOTA = os.environ.get("HOUSE_MOUTH_PREBAKE_WORKER_QUOTA", "100%").strip() or "100%"
+PREBAKE_WORKER_MIN_GB = float(os.environ.get("HOUSE_MOUTH_PREBAKE_WORKER_MIN_GB", "6") or 6)
+PREBAKE_REOPEN = os.environ.get("HOUSE_MOUTH_PREBAKE_REOPEN", "1").strip().lower() not in ("0", "false", "off", "no")
+PREBAKE_REOPEN_S = float(os.environ.get("HOUSE_MOUTH_PREBAKE_REOPEN_S", "30") or 30)
+PREBAKE_RESPAWN = os.environ.get("HOUSE_MOUTH_PREBAKE_RESPAWN", "1").strip().lower() not in ("0", "false", "off", "no")
+# THE BAKE SPREADS OVER THE MACHINE'S FREE CORES (crissa-da 2026-11-15, lib/bake_spread.py; the User: "use more threads without waiting
+# all night"): workers are re-sized from free threads and memory every few minutes and take clips from ONE shared claim list, not a
+# share fixed at start. Default 0 (the fixed PREBAKE_WORKERS split, as before).
+BAKE_SPREAD = os.environ.get("HOUSE_MOUTH_BAKE_SPREAD", "0").strip().lower() not in ("0", "false", "off", "no", "")
+
+
+def prefill_worker_id(env=None) -> int:
+    """0 = the bench's build child (his line, the asked list); 1..K = a sweep worker."""
+    try:
+        return max(0, int((os.environ if env is None else env).get("HOUSE_MOUTH_PREFILL_WORKER", "0") or 0))
+    except ValueError:
+        return 0
+
+
+def prefill_share(env=None) -> int:
+    """How many build processes share this print's folder and budgets (the child + its workers)."""
+    try:
+        return max(1, int((os.environ if env is None else env).get("HOUSE_MOUTH_PREFILL_SHARE", "1") or 1))
+    except ValueError:
+        return 1
+
+
+def prefill_partition(loops: list, w: int, n: int) -> list:
+    """Worker w's clips of n: round-robin over the build's own order, so the first clips (her boot / listen loops) spread over all of them
+    and no two processes ever bake the same clip."""
+    return [k for i, k in enumerate(loops) if i % max(1, n) == w] if n > 1 else list(loops)
+
+
+def mem_available_gb() -> float:
+    try:
+        for line in open("/proc/meminfo"):
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) / 1048576.0
+    except OSError:
+        pass
+    return 0.0
+
+
+def prefill_worker_count(k: int | None = None, avail_gb: float | None = None) -> int:
+    """The workers this bench may start now: PREBAKE_WORKERS, fewer when memory is short (each needs PREBAKE_WORKER_MIN_GB, 8 GB left over).
+    Counted once, at the bench's start: running workers do not shrink if the box tightens later."""
+    k = PREBAKE_WORKERS if k is None else k
+    a = mem_available_gb() if avail_gb is None else avail_gb
+    return max(0, min(int(k), int((a - 8.0) // max(0.5, PREBAKE_WORKER_MIN_GB))))
+
+
+def clip_bake_epoch(key: str, lib=None) -> str:
+    """A done clip's CONTENT epoch: what its baked keys read from the library, by content (the paint print, the library lock's paint dials,
+    mouth-turn.json, turn-fill.env, the library-wide files a save changes for some clips' frames - mouth-pins.json, mouth-dials.clips.json,
+    station-geometry.json, bow-tiers.json (crissa-75's review 11-14: one pin save re-opens every clip, over-eager but never stale) -
+    and the clip's own sidecars). Equal epochs = its baked mouths are still the ones a paint asks for.
+    NOT in it (rare; the key still has them, so a paint never serves a stale mouth - the clip is only not re-baked ahead): a tile PNG re-cut
+    without a playlist change, and the tile's source take's mesh / head sidecars."""
+    bd = bank_dir(key)
+    row = (getattr(lib, "rows", None) or {}).get(key) or {}
+    stem = Path(str(row.get("file") or key)).stem
+    parts = [mouth_patch.code_print(), _lock_paint_digest(bd / "mouth-dials.json"), _file_digest(bd / "mouth-turn.json"),
+             _file_digest(bd / "turn-fill.env")]
+    parts.append("pins=" + _clip_rows_digest(bd / "mouth-pins.json", "cells", _clip_cell_test(key, lib, bd, stem)))
+    parts.append("clipdials=" + _clip_rows_digest(bd / "mouth-dials.clips.json", "clips", lambda k_: k_ == key, whole_if_none=True))
+    for f in ("station-geometry.json", "bow-tiers.json"):
+        parts.append(f + "=" + _file_digest(bd / f))
+    for f in sorted(bd.glob(stem + ".*")):
+        parts.append(f.name + "=" + _file_digest(f))
+    return mouth_patch.digest(*parts).hex()[:20]
+
+
+def _clip_cell_test(key: str, lib, bd, stem):
+    """Which pin cells a clip's frames can wear (cell = <library>/<station>/<class>): the stations of its playlist index, and "profile" when
+    any of its frames turns past 15 degrees (a turn tile's cell). The library part is not narrowed (over-eager, never stale)."""
+    pl = None
+    try:
+        pl = lib.playlist(key) if hasattr(lib, "playlist") else None
+    except Exception:  # noqa: BLE001
+        pl = None
+    if not pl:
+        try:
+            pl = json.loads((bd / (stem + ".playlist.json")).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pl = {}
+    stations = {str(k_).split("/", 1)[0] for k_ in (pl.get("index") or {})}
+    if any(abs(float((r or {}).get("yaw") or 0.0)) > 15.0 for r in (pl.get("frames") or []) if isinstance(r, dict)):
+        stations.add("profile")
+    return lambda cell: (str(cell).split("/") + ["", ""])[1] in stations
+
+
+def _clip_rows_digest(f, field: str, mine, whole_if_none: bool = False) -> str:
+    """The digest of ONLY the rows of a library-wide file (mouth-pins.json cells, mouth-dials.clips.json clips) that apply to one clip; with
+    whole_if_none, the whole file when none apply (a clip with no set of its own wears its hub's, so any set can move it)."""
+    try:
+        d = json.loads(Path(f).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        d = {}                                 # no file = no rows: the same digest as a file with none that apply
+    rows = (d.get(field) if isinstance(d, dict) else None) or {}
+    got = {k_: v_ for k_, v_ in rows.items() if mine(k_)}
+    if not got and whole_if_none:
+        got = rows
+    import hashlib
+    return hashlib.sha1(json.dumps(got, sort_keys=True, default=str).encode()).hexdigest()[:16]
+
+
+def _touch_last_air() -> None:
+    """The bench, at each on-air change: <disk dir>/last-air, which the build's sweep reads (LINE_FIRST)."""
+    if not LINE_FIRST or getattr(mouth_patch.disk, "dir", None) is None:
+        return
+    try:
+        f = Path(mouth_patch.disk.dir) / LAST_AIR_FLAG
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("%.3f\n" % time.time())
+    except OSError:
+        pass
+
+
+_STAGE_TIMES = os.environ.get("HOUSE_MOUTH_STAGE_TIMES", "").strip()
+
+
+def _stage_row(ph, T: list, how: str) -> None:
+    """HOUSE_MOUTH_STAGE_TIMES=<dir>: one row per paint through the store, ms per stage: prefetch, the patch key, the store lookup (memory, then
+    disk), the index note, then for a fresh paint the paint itself (with the live arm's own split) and the store write; <dir>/<role>-<pid>.jsonl"""
+    try:
+        d = [round(1000.0 * (T[k + 1] - T[k]), 2) for k in range(len(T) - 1)]
+        names = ["prefetch", "key", "lookup", "index", "paint", "put"]
+        row = {"how": how, "t": round(time.time(), 3), "frame": int(getattr(ph, "i", -1)), "class": getattr(ph, "_pl_class", None),
+               **{names[k]: d[k] for k in range(min(len(d), len(names)))}, "total": round(1000.0 * (T[-1] - T[0]), 2),
+               "arm": (((getattr(ph, "_mesh_dbg", None) or {}).get("mask_live") or {}).get("t_ms") if how == "painted" else None),
+               "paste": (((getattr(ph, "_mesh_dbg", None) or {}).get("mask_live") or {}).get("paste_ms") if how == "painted" else None),
+               "key_split": getattr(ph, "_key_split", None)}
+        role = "build%s" % os.environ.get("HOUSE_MOUTH_PREFILL_WORKER", "0") if os.environ.get("HOUSE_MOUTH_PATCH_CHILD") else "glass"
+        Path(_STAGE_TIMES).mkdir(parents=True, exist_ok=True)
+        with open(Path(_STAGE_TIMES) / ("%s-%d.jsonl" % (role, os.getpid())), "a", encoding="utf-8") as f:
+            f.write(json.dumps(row) + "\n")
+    except Exception:  # noqa: BLE001 - a diagnostic never costs a paint
+        pass
+
+
+def _install_composite_profile(role: str) -> None:
+    """THE PAINT, STAGE BY STAGE (crissa-ed 2026-11-21, ff's ask: measure where a paint's time goes, do not guess): with
+    HOUSE_MOUTH_COMPOSITE_PROFILE=<dir>, Playhead._composite runs under cProfile; this process's first 4 calls (cold) and its next 40 (warm) are
+    written to <dir>/<role>-<pid>-cold.prof / -warm.prof (pstats). A diagnostic, off unless the variable is set; never part of a patch key."""
+    d = os.environ.get("HOUSE_MOUTH_COMPOSITE_PROFILE", "").strip()
+    if not d or getattr(Playhead, "_profiled", False):
+        return
+    import cProfile
+    Path(d).mkdir(parents=True, exist_ok=True)
+    real = Playhead._composite
+    st = {"n": 0, "pr": cProfile.Profile(), "wall": []}
+
+    def _composite(self, base, dt):
+        n = st["n"]
+        if n >= 44 or (role == "glass" and not getattr(getattr(self, "mouth", None), "speaking", False)):
+            return real(self, base, dt)               # the glass: only passes while she speaks
+        t0 = time.perf_counter()
+        st["pr"].enable()
+        try:
+            return real(self, base, dt)
+        finally:
+            st["pr"].disable()
+            st["wall"].append(1000.0 * (time.perf_counter() - t0))
+            st["n"] = n + 1
+            if st["n"] in (4, 44):
+                tag = "cold" if st["n"] == 4 else "warm"
+                st["pr"].dump_stats(str(Path(d) / ("%s-%d-%s.prof" % (role, os.getpid(), tag))))
+                Path(d, "%s-%d-%s.wall.json" % (role, os.getpid(), tag)).write_text(json.dumps(st["wall"]))
+                st["pr"], st["wall"] = cProfile.Profile(), []
+    Playhead._composite = _composite
+    Playhead._profiled = True
+
+
 def mouth_patch_prefill_hold(on_air: bool) -> None:
     """Called by the paint every frame: the build stops while she is on air (her line's paint keeps every core it had)
-    and goes on after."""
+    and goes on after. With PREBAKE_LINES_ON_AIR the build is not stopped: a flag file tells it to bake played lines only."""
     p = _PATCH_PREFILL.get("proc")
     if p is None or bool(on_air) == _PATCH_PREFILL["held"]:
         return
     if p.poll() is not None:
         _PATCH_PREFILL["proc"] = None
+        return
+    _touch_last_air()                                   # LINE_FIRST: the sweep yields for SWEEP_YIELD_S after this
+    if PREBAKE_LINES_ON_AIR and getattr(mouth_patch.disk, "dir", None) is not None:
+        try:
+            flag = Path(mouth_patch.disk.dir) / ON_AIR_FLAG
+            if on_air:
+                flag.parent.mkdir(parents=True, exist_ok=True)
+                flag.write_text("%.3f\n" % time.time())
+            else:
+                flag.unlink(missing_ok=True)
+            _PATCH_PREFILL["held"] = bool(on_air)
+        except OSError:
+            pass
         return
     try:
         os.kill(p.pid, signal.SIGSTOP if on_air else signal.SIGCONT)
@@ -14450,6 +21085,18 @@ def mouth_patch_prefill_main() -> None:
     """The child: this library's hub loops (her listen loop first), each frame x class x tile, through the paint itself
     (Playhead._composite under a class hold, then every other tile of the class the frame's playlist row holds)."""
     import mouth_patch_disk
+    # >>> PAINT_AHEAD
+    # A PAINT-AHEAD WORKER KEEPS NORMAL PRIORITY (the foreman's call 11-21): at SCHED_IDLE / nice 19 a worker got CPU only when nobody else
+    # wanted it, so under load (17-48) its jobs ran 58-168 ms and a played line's rows passed before they were baked; once lowered a process can
+    # never come back (EPERM / EACCES, RLIMIT_NICE 0). For a worker (w >= 1) with the switch on, the two lowering calls below do nothing; the
+    # child (w 0, in the bench's own quota) and every process with the switch off lower themselves exactly as before. Each worker's own CPU scope
+    # (PREBAKE_WORKER_QUOTA, one core) still caps it.
+    _ahead_prio = PAINT_AHEAD and int(os.environ.get("HOUSE_MOUTH_PREFILL_WORKER", "0") or 0) >= 1
+    if _ahead_prio:
+        _ahead_real = (os.sched_setscheduler, os.nice)
+        os.sched_setscheduler = lambda *a_, **k_: None
+        os.nice = lambda *a_: 0
+    # <<< PAINT_AHEAD
     try:
         os.sched_setscheduler(0, os.SCHED_IDLE, os.sched_param(0))
     except (AttributeError, OSError):
@@ -14458,6 +21105,14 @@ def mouth_patch_prefill_main() -> None:
         os.nice(19)
     except OSError:
         pass
+    # >>> PAINT_AHEAD
+    if _ahead_prio:
+        os.sched_setscheduler, os.nice = _ahead_real
+    # <<< PAINT_AHEAD
+    # >>> PAINT_AHEAD
+    if PAINT_AHEAD and os.environ.get("HOUSE_MOUTH_COMPOSITE_PROFILE"):
+        _install_composite_profile("build%s" % os.environ.get("HOUSE_MOUTH_PREFILL_WORKER", "0"))
+    # <<< PAINT_AHEAD
     os.environ["HOUSE_MOUTH_PATCH_MB"] = "0"          # the child keeps nothing in memory: it writes the disk
     tag = "[mouth-patch build]"
     inv = inv_load()
@@ -14492,18 +21147,60 @@ def mouth_patch_prefill_main() -> None:
     first = [k for k in (boot, getattr(graph, "listen_loop", None), graph.rest_for("down")) if k]
     loops = [k for k in dict.fromkeys(first + sorted(clips)) if k in clips and graph.role(k) == "loop"
              and lib.playlist(k) and (clips.get(k) or {}).get("file")]
+    _only = [x.strip() for x in os.environ.get("HOUSE_MOUTH_PREBAKE_ONLY", "").split(",") if x.strip()]
+    if _only:             # a proof or a pack builds only the named clips (1c 2026-11-08: no whole-library bake before the size work)
+        loops = [k for k in _only if k in clips and lib.playlist(k) and (clips.get(k) or {}).get("file")]
+    elif PREBAKE_ALL:     # then every other clip with a film and a playlist (harvest takes, talk clips), hub loops first
+        loops += [k for k in sorted(clips) if k not in loops and lib.playlist(k) and (clips.get(k) or {}).get("file")]
+    _w, _n = prefill_worker_id(), prefill_share()
+    if _n > 1 and not BAKE_SPREAD:
+        loops = prefill_partition(loops, _w, _n)
+        tag = "[mouth-patch build %d/%d]" % (_w, _n - 1)
+    elif BAKE_SPREAD and _w > 0:
+        tag = "[mouth-patch build %d, spread]" % _w
     import mouth_viseme
     classes = list(mouth_viseme.CLASSES)
     totals = {}
+    def rows_of(k_):
+        """The clip's playlist row names without the station ("FV@narrow", "EH@setup", ...): what paint_variants may bake."""
+        try:
+            return {str(r_).split("/", 2)[-1] for r_ in ((lib.playlist(k_) or {}).get("index") or {})}
+        except Exception:  # noqa: BLE001
+            return None
     for k in loops:
         try:
-            totals[k] = len(lib.frames(k) or []) * len(classes)
+            _nv = (lambda c_: len(paint_variants(c_, rows_of(k))) if PREBAKE_VARIANTS else 1)
+            totals[k] = len(lib.frames(k) or []) * (sum(len(prefill_contexts(c_, classes)) * _nv(c_) for c_ in classes) if PREBAKE_TOTAL_CTX
+                                                    else sum(_nv(c_) for c_ in classes))
         except Exception:  # noqa: BLE001
             totals[k] = 0
+    hubs = [k for k in loops if graph.role(k) == "loop"]
+    size_room = None
+    if PREBAKE_SIZED and PREBAKE_ALL and not _only:
+        try:
+            if not getattr(disk, "_sized", False):
+                disk.size_up()
+            idle_h = mouth_patch_disk.drop_idle_hours(disk.env, disk.cfg)
+            gone = 0
+            for d_ in disk.base.iterdir():
+                if d_.is_dir() and d_ != disk.dir and (idle_h <= 0 or time.time() - mouth_patch_disk.newest_mtime(d_) >= idle_h * 3600.0):
+                    gone += mouth_patch_disk._dir_bytes(d_)
+            size_room = max(0.0, float(disk.cap) - float(disk.used) + float(gone))
+            loops, cut, need = size_sweep(loops, totals.get, PREBAKE_JOB_KB * 1024.0, size_room, keep=hubs)
+            for k in cut:
+                totals.pop(k, None)
+            print("%s sized to the disk budget: %d of %d clips (%.1f GB of %.1f GB room at %.0f KB a job); left to their first play: %s" % (
+                tag, len(loops), len(loops) + len(cut), need / mouth_patch_disk.GB, size_room / mouth_patch_disk.GB, PREBAKE_JOB_KB,
+                ", ".join(cut) or "none"), flush=True)
+        except Exception as e:  # noqa: BLE001 - sizing never stops the build
+            print("%s sizing skipped (%s)" % (tag, e), flush=True)
+            size_room = None
     total = sum(totals.values())
     st = {"total": total, "jobs_done": 0, "painted": 0, "had": 0, "loops": loops, "loops_done": [], "done": False,
           "stopped": "", "since": time.time(), "code": mouth_patch.code_print(), "pid": os.getpid()}
     disk.progress(st)
+    if size_room is not None:
+        st["used0"] = float(disk.used)
     print("%s %d hub loops, %d frame x class jobs, into %s" % (tag, len(loops), total, disk.dir), flush=True)
     orig = ph._paste_head_kept
     seen: set = set()
@@ -14520,44 +21217,531 @@ def mouth_patch_prefill_main() -> None:
         return out
     ph._paste_head_kept = every_tile
     dt = 1.0 / float(CLIP_FPS)
-    for k in loops:
-        arr = lib.frames(k) or []
-        ph.play(k, force=True)
-        globals()["MOUTH_XFADE_MS"] = 0.0            # a clip's own dials may set it back on entry
-        for c in classes:
-            mouth.force_class = c
-            mouth.force = mouth.force if mouth.force is not None else 0.8     # a hold's level, as /v1/mouth sets it
-            for i in range(len(arr)):
-                ph.i = i
-                h0, w0 = mouth_patch.stats["hit"], disk.stats["wrote"]
+    want_path = disk.dir / "want.txt"
+    pending = list(loops)
+    jobs_path = disk.dir / "want-jobs.jsonl"
+    line_roles: dict = {}                       # LINE_ROLE: clip -> the role the front painted his line with
+    jobs_pos = [0]
+    import collections
+    on_air_flag = disk.dir / ON_AIR_FLAG
+    try:
+        on_air_flag.unlink(missing_ok=True)      # a flag left by a conductor that died on air
+    except OSError:
+        pass
+    line_done: set = set()                 # PREBAKE_LINE_CTX: every (frame, class, look, context) baked this session, once
+    line_later = collections.deque()       # the played lines' other contexts, a slice at a time
+
+    dial_pub = [None]
+
+    def sync_live_dials() -> None:
+        """REBAKE_ON_DIAL: the bench's live dials (<disk dir>/live-dials.json), applied before a bake, so this child's keys are the bench's."""
+        if not REBAKE_ON_DIAL:
+            return
+        try:
+            j = json.loads((disk.dir / "live-dials.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        tag_ = (j.get("pid"), j.get("seq"))
+        if tag_ == dial_pub[0]:
+            return
+        dial_pub[0] = tag_
+        apply_dials({k_: v_ for k_, v_ in (j.get("dials") or {}).items() if k_ in DIAL_ENV}, honour_env=False)
+        print("%s the bench's live dials #%s applied" % (tag, j.get("seq")), flush=True)
+
+    def note_progress(what, n_, m_) -> None:
+        """REBAKE_ON_DIAL: where a bake is ("baking n of m" on the Composer's Tune head). The child's alone (a LINE_SHARE worker bakes a slice)."""
+        if not REBAKE_ON_DIAL or _w != 0:
+            return
+        try:
+            tmp_ = disk.dir / "bake-progress.json.tmp"
+            tmp_.write_text(json.dumps({"what": what, "n": int(n_), "m": int(m_), "seq": (dial_pub[0] or (None, None))[1], "at": time.time()}),
+                            encoding="utf-8")
+            os.replace(tmp_, disk.dir / "bake-progress.json")
+        except OSError:
+            pass
+
+    def bake_line_jobs(cur_key) -> bool:
+        """The rows of a line he played (want-jobs.jsonl, PREBAKE_LINES): each (frame, class) with every context the sweep gives it, before the
+        sweep goes on; then the sweep's clip is entered again. True = some were baked (the caller sets its class hold again)."""
+        # >>> PAINT_AHEAD
+        if PAINT_AHEAD:
+            return bake_line_jobs_ahead(cur_key)
+        # <<< PAINT_AHEAD
+        if not (PREBAKE_ALL and PREBAKE_LINES) or (_w != 0 and not LINE_SHARE):      # his line: the child's alone (a worker sweeps), unless LINE_SHARE
+            return False
+        sync_live_dials()
+        try:
+            size = jobs_path.stat().st_size
+        except OSError:
+            return False
+        if size <= jobs_pos[0]:
+            return False
+        with open(jobs_path, "rb") as f:
+            f.seek(jobs_pos[0])
+            data = f.read(size - jobs_pos[0])
+        cut = data.rfind(b"\n") + 1
+        if cut <= 0:
+            return False
+        jobs_pos[0] += cut
+        rows = []
+        for ln in data[:cut].splitlines():
+            try:
+                rows.append(json.loads(ln))
+            except ValueError:
+                continue
+        if LINE_ROLE:
+            line_roles.update(line_roles_of(rows))
+        if PREBAKE_LINE_CTX:
+            now_items, later_items = line_bake_plan(rows, lambda c_: prefill_contexts(c_, classes), line_done, True)
+            if LINE_SHARE:
+                later_items = [x for x in later_items if line_share_mine(x[1], _w, _n)]
+            line_later.extend(later_items)
+        else:
+            now_items, later_items = line_bake_plan(rows, lambda c_: prefill_contexts(c_, classes), set(), False)
+        if LINE_SHARE:
+            now_items = [x for x in now_items if line_share_mine(x[1], _w, _n)]
+        return bake_items(now_items, cur_key, "a played line", len(later_items))
+    # >>> PAINT_AHEAD
+    ahead_pending: list = []
+
+    def bake_line_jobs_ahead(cur_key) -> bool:
+        """PAINT_AHEAD: the played line's rows, baked by the WORKERS only (each in its own CPU scope; the child shares the bench's quota and is
+        stopped while she speaks), frames split among them; nearest row first by the row's time ("t"), a row the playhead has passed dropped,
+        and AHEAD_SLICE items at a time so a newer, nearer row gets in. Only each row's own context (no other contexts on air)."""
+        if not (PREBAKE_ALL and PREBAKE_LINES) or (_w == 0 and _n > 1):
+            return False
+        _wk = None
+        if AHEAD_WARMUP:
+            # WARM ON THE LOOP THE PLAYER IS ON (crissa-ed 11-21: the first warm-up took the sweep's first hub loop, crissa-phone-scroll,
+            # while the player played crissa-phone-listen; at the first line each worker dropped scroll's caches and loaded listen cold, its first
+            # paint 2.2 s after the voice started): the glass names its loop in ahead-playing.json; a worker warms on it, and again on a change
+            try:
+                _pp = disk.dir / "ahead-playing.json"
+                _mt = _pp.stat().st_mtime
+                if _mt != ahead_st.get("playing_mt"):
+                    ahead_st["playing_mt"] = _mt
+                    _pk = str(json.loads(_pp.read_text(encoding="utf-8")).get("key") or "")
+                    if _pk and _pk != ahead_st.get("warm_key") and lib.playlist(_pk) and (clips.get(_pk) or {}).get("file"):
+                        _wk = _pk
+            except (OSError, ValueError):
+                pass
+            if _wk is None and not ahead_st.get("warm"):
                 try:
-                    ph._composite(arr[i], dt)
-                except Exception as e:  # noqa: BLE001 - one frame is the live paint's to make
-                    print("%s %s f%d %s: %s" % (tag, k, i, c, e), flush=True)
-                st["jobs_done"] += 1
-                st["dials"] = patch_dials_print()
-                st["painted"] += disk.stats["wrote"] - w0
-                st["had"] += mouth_patch.stats["hit"] - h0
-                if disk.stats["refused_budget"]:
-                    st["stopped"] = "budget"
+                    _hub = [k_ for k_ in first if k_ in clips]          # no loop named yet: her boot / listen loop
+                except NameError:
+                    _hub = []
+                _wk = next((k_ for k_ in _hub + sorted(clips) if lib.playlist(k_) and (clips.get(k_) or {}).get("file")), None)
+            ahead_st["warm"] = True
+        if _wk:
+            ahead_st["warm_key"] = _wk
+            bake_ahead([(_wk, k_, c_, "", None) for k_, c_ in enumerate(("MBP", "EE", "AH", "OH"))])
+            print("%s paint ahead: warmed on %s (%d jobs)" % (tag, _wk, ahead_st["n"]), flush=True)
+            ahead_st.update(n=0, w=0, ms=[])
+        try:
+            size = jobs_path.stat().st_size
+        except OSError:
+            size = 0
+        if size > jobs_pos[0]:
+            sync_live_dials()
+            with open(jobs_path, "rb") as f:
+                f.seek(jobs_pos[0])
+                data = f.read(size - jobs_pos[0])
+            cut = data.rfind(b"\n") + 1
+            if cut > 0:
+                jobs_pos[0] += cut
+                rows = []
+                for ln in data[:cut].splitlines():
+                    try:
+                        rows.append(json.loads(ln))
+                    except ValueError:
+                        continue
+                if LINE_ROLE:
+                    line_roles.update(line_roles_of(rows))
+                tmap = {}
+                for r in rows:
+                    if "t" in r:
+                        k_ = (str(r.get("key")), int(r.get("i", -1)), str(r.get("class")))
+                        tmap[k_] = min(float(r["t"]), tmap.get(k_, 1e18))
+                        if r.get("stage"):
+                            ahead_stages.setdefault(k_, set()).add(str(r["stage"]))
+                        if "loud" in r:
+                            ahead_loud[k_] = ahead_loud.get(k_, False) or bool(r["loud"])
+                now_items, _later = line_bake_plan(rows, lambda c_: prefill_contexts(c_, classes), line_done, True)
+                mine = [x for x in now_items if line_share_mine(x[1], _w - 1, _n - 1)] if _n > 1 else now_items
+                ahead_pending.extend((tmap.get((str(x[0]), int(x[1]), str(x[2])), 0.0), x) for x in mine)
+                ahead_pending.sort(key=lambda tx: tx[0])
+        if ahead_pending and getattr(disk, "cap", 0) and disk.used > 0.9 * disk.cap:
+            mouth_patch_disk.drop_raw_written(disk, 0.0)          # store pressure: a played line's raw patches go at once
+        if not ahead_pending:
+            if mouth_patch_disk.RAW_WRITTEN:
+                mouth_patch_disk.drop_raw_written(disk, AHEAD_DROP_S)    # idle: a played line's raw patches go a minute after
+            if AHEAD_GC_IDLE:
+                import gc as _gc
+                if not _gc.isenabled():
+                    _gc.enable()
+                    _gc.collect()           # idle: the pauses kept out of the line's bake are paid here
+            return False
+        now_ = time.time()
+        while ahead_pending and 0.0 < ahead_pending[0][0] < now_ - 0.05:
+            ahead_pending.pop(0)                    # the playhead has passed it
+        part = [ahead_pending.pop(0)[1] for _ in range(min(AHEAD_SLICE, len(ahead_pending)))]
+        return bake_ahead(part) if part else False
+
+    ahead_st: dict = {"n": 0, "w": 0, "t": 0.0, "ms": []}
+    ahead_stages: dict = {}             # (key, frame, class) -> the stage 5 parts its rows paint (a)
+    ahead_loud: dict = {}               # (key, frame, class) -> whether any of its rows is loud (the loud picture only then)
+
+    def bake_ahead(items) -> bool:
+        """PAINT_AHEAD's own bake loop for its slices: the clip is played once (not per slice, as bake_items does), each item painted under the
+        row's look, context and mix like _bake_items; its patches written RAW (mouth_patch_disk.RAW_BLOBS, no webp encode); a timing line every
+        48 jobs"""
+        mouth_patch_disk.RAW_BLOBS = True
+        if AHEAD_ONE_THREAD and not ahead_st.get("threads_set"):
+            try:                            # a worker's scope has a ONE-CORE quota: many OpenCV threads spend it in a burst, then the scope is throttled
+                import cv2 as _cv2
+                _cv2.setNumThreads(1)
+            except Exception:  # noqa: BLE001
+                pass
+            ahead_st["threads_set"] = True
+        import gc as _gc
+        if AHEAD_GC_IDLE:
+            _gc.disable()                   # no collector pause inside a played line's bake; collected when the worker is idle (below)
+        try:
+            for key, i, c, lo, cx in items:
+                if key not in clips:
+                    continue
+                if getattr(ph, "key", None) != key and not ph.play(key, force=True) and getattr(ph, "key", None) != key:
+                    continue
+                arr2 = lib.frames(key) or []
+                if not 0 <= i < len(arr2):
+                    continue
+                globals()["MOUTH_XFADE_MS"] = 0.0
+                ph._role_override = line_roles.get(key) if LINE_ROLE else None
+                ph._look_override = lo
+                mouth.force_class = c
+                mouth.force = mouth.force if mouth.force is not None else 0.8
+                ctx = cx
+                ph._mask_mix_override = None
+                if isinstance(ctx, dict) and "__mask_mix" in ctx:
+                    ph._mask_mix_override, ctx = dict(ctx["__mask_mix"] or {}), ctx.get("__ctx")
+                ph._inherit_override = ctx
+                ph._pl_hit = None
+                ph._pl_class = None
+                seen.clear()
+                ph.i = i
+                w0, t1 = disk.stats["wrote"], time.time()
+                _loud = ("loud",) if (LOUD_BAKE and any(sg_ == "loud" for _lo, sg_ in paint_variants(c, rows_of(key)))) else ()
+                if _loud and ahead_loud.get((str(key), int(i), str(c))) is False:
+                    _loud = ()                  # every row of this frame and class said its line is not loud there
+                _named = ahead_stages.get((str(key), int(i), str(c)))
+                _sts = tuple(sorted(_named)) if (_named and STAGE5 and c in STAGE5_FIRST + STAGE5_LAST) else (
+                    ("normal", "setup") if (STAGE5 and c in STAGE5_FIRST + STAGE5_LAST) else (None,))
+                for _st in _sts + _loud:
+                    ph._stage_override = _st
+                    try:
+                        ph._composite(arr2[i], dt)
+                    except Exception as e:  # noqa: BLE001
+                        print("%s %s f%d %s: %s" % (tag, key, i, c, e), flush=True)
+                ph._stage_override = None
+                ahead_st["n"] += 1
+                ahead_st["w"] += disk.stats["wrote"] - w0
+                ahead_st["ms"].append(1000.0 * (time.time() - t1))
+                if ahead_st["n"] % AHEAD_LOG_EVERY == 0:
+                    xs = sorted(ahead_st["ms"][-AHEAD_LOG_EVERY:])
+                    print("%s a played line ahead: %d jobs, %d written, a job %.0f ms p50 / %.0f p90, %d waiting" % (
+                        tag, ahead_st["n"], ahead_st["w"], xs[len(xs) // 2], xs[int(0.9 * (len(xs) - 1))], len(ahead_pending)), flush=True)
+        finally:
+            mouth_patch_disk.RAW_BLOBS = False
+            ph._inherit_override = None
+            ph._mask_mix_override = None
+            ph._look_override = None
+            ph._role_override = None
+        return True
+    # <<< PAINT_AHEAD
+
+    def bake_later(cur_key) -> bool:
+        """A slice of the played lines' other contexts (PREBAKE_LINE_CTX), behind any newer line."""
+        if not line_later:
+            return False
+        part = [line_later.popleft() for _ in range(min(PREBAKE_LINE_SLICE, len(line_later)))]
+        return bake_items(part, cur_key, "its other contexts", len(line_later))
+
+    def bake_items(items, cur_key, what, left) -> bool:
+        if not items:
+            return False
+        try:
+            return _bake_items(items, cur_key, what, left)
+        finally:
+            ph._role_override = None
+
+    def _bake_items(items, cur_key, what, left) -> bool:
+        by: dict = {}
+        for key, i, c, lo, cx in items:
+            by.setdefault(key, []).append((i, c, lo, cx))
+        n = w = h = 0
+        t0 = time.time()
+        for key, pairs in by.items():
+            if key not in clips:
+                continue
+            arr2 = lib.frames(key) or []
+            if not ph.play(key, force=True) and getattr(ph, "key", None) != key:
+                continue
+            globals()["MOUTH_XFADE_MS"] = 0.0
+            ph._role_override = line_roles.get(key) if LINE_ROLE else None
+            for i, c, lo, cx in pairs:
+                if not 0 <= i < len(arr2):
+                    continue
+                ph._look_override = lo
+                mouth.force_class = c
+                mouth.force = mouth.force if mouth.force is not None else 0.8
+                for ctx in (cx,):
+                    ph._mask_mix_override = None
+                    if isinstance(ctx, dict) and "__mask_mix" in ctx:          # the live arm's mix for this row (2026-11-21)
+                        ph._mask_mix_override, ctx = dict(ctx["__mask_mix"]), ctx.get("__ctx")
+                    ph._inherit_override = ctx
+                    ph._pl_hit = None
+                    ph._pl_class = None
+                    seen.clear()
+                    ph.i = i
+                    h0, w0 = mouth_patch.stats["hit"], disk.stats["wrote"]
+                    _loud = ("loud",) if (LOUD_BAKE and any(sg_ == "loud" for _lo, sg_ in paint_variants(c, rows_of(key)))) else ()
+                    for _st in (("normal", "setup") if (STAGE5 and c in STAGE5_FIRST + STAGE5_LAST) else (None,)) + _loud:
+                        ph._stage_override = _st          # STAGE5: both tiles of a vowel note; "loud": its 3rd rank, where the playlist has one
+                        try:
+                            ph._composite(arr2[i], dt)
+                        except Exception as e:  # noqa: BLE001
+                            print("%s %s f%d %s: %s" % (tag, key, i, c, e), flush=True)
+                    ph._stage_override = None
+                    n += 1
+                    w += disk.stats["wrote"] - w0
+                    h += mouth_patch.stats["hit"] - h0
+                    if n % 4 == 0 or n == len(items):
+                        note_progress(what, n, len(items))
+        ph._inherit_override = None
+        ph._mask_mix_override = None
+        ph._look_override = None
+        st["line_jobs"] = int(st.get("line_jobs") or 0) + n
+        note_progress(what, len(items), len(items))
+        disk.progress(st)
+        print("%s %s: %d jobs, %d written, %d already on disk, %.0f s%s" % (tag, what, n, w, h, time.time() - t0,
+                                                                           (", %d other contexts after" % left) if left else ""), flush=True)
+        if cur_key:
+            ph.play(cur_key, force=True)
+            globals()["MOUTH_XFADE_MS"] = 0.0
+        return True
+
+    _claims = None
+    if BAKE_SPREAD:
+        import bake_spread
+        _claims = bake_spread.Claims(disk.dir)
+
+    def _epoch(k_):
+        try:
+            return clip_bake_epoch(k_, lib)
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _next_clip():
+        """A clip the player entered (want.txt) goes first, in the order it was asked; else the next in line. BAKE_SPREAD: the next
+        clip no other build process holds and none has finished at its present content (None = every clip left is held elsewhere)."""
+        try:
+            asked = [x.strip() for x in want_path.read_text(encoding="utf-8").splitlines() if x.strip()] if (PREBAKE_ALL and _w == 0) else []
+        except OSError:
+            asked = []
+        if _claims is None:
+            for w in reversed(asked):
+                if w in pending:
+                    pending.remove(w)
+                    return w
+            return pending.pop(0)
+        for k_ in [x for x in reversed(asked) if x in pending] + list(pending):
+            if k_ not in pending:
+                continue
+            if _claims.is_done(k_, _epoch(k_)):
+                pending.remove(k_)
+                continue
+            if _claims.try_claim(k_):
+                pending.remove(k_)
+                return k_
+        return None
+    def reopen_moved() -> list:
+        """PREBAKE_REOPEN: done clips whose content epoch moved go back on the list (a cuts or dials save that changed what they paint)."""
+        if not PREBAKE_REOPEN:
+            return []
+        back = []
+        for k_ in list(st["loops_done"]):
+            try:
+                now_ = clip_bake_epoch(k_, lib)
+            except Exception:  # noqa: BLE001
+                continue
+            if now_ != (st.get("epochs") or {}).get(k_):
+                st["loops_done"].remove(k_)
+                (st.get("epochs") or {}).pop(k_, None)
+                if k_ not in pending:
+                    pending.append(k_)
+                back.append(k_)
+        if _claims is not None and _w == 0:      # BAKE_SPREAD: a clip another process finished, at content that has moved since
+            for k_, ep_ in _claims.done_keys().items():
+                if k_ in loops and k_ not in pending and _epoch(k_) != ep_:
+                    _claims.undone(k_)
+                    pending.append(k_)
+                    back.append(k_)
+        if back:
+            print("%s re-opened (its library content changed): %s" % (tag, ", ".join(back)), flush=True)
+        return back
+
+    while True:
+        while pending:
+            reopen_moved()
+            bake_line_jobs(None) or bake_later(None)
+            k = _next_clip()
+            if k is None:              # BAKE_SPREAD: the clips left are held by other build processes (one that dies is taken over)
+                if _w > 0:             # a worker with nothing to take ends (its memory back); the child stays to take over a dead holder's clip
+                    pending.clear()
                     break
-            seen.clear()
-            disk.progress(st)
+                time.sleep(5.0)
+                continue
+            arr = lib.frames(k) or []
+            if not ph.play(k, force=True) and PREBAKE_ALL and getattr(ph, "key", None) != k:
+                print("%s %s: the player would not enter it (a casual take): skipped" % (tag, k), flush=True)
+                if _claims is not None:
+                    _claims.done(k, _epoch(k))
+                continue
+            globals()["MOUTH_XFADE_MS"] = 0.0            # a clip's own dials may set it back on entry
+            for c in classes:
+                mouth.force_class = c
+                mouth.force = mouth.force if mouth.force is not None else 0.8     # a hold's level, as /v1/mouth sets it
+                # AN INHERITING CLASS (KG H Y L) paints the tile its NEIGHBOURS name (the coming vowel's opener, an own-tile hit, rest-open): the
+                # line hands that context from the sheet, a hold hands none (its own chain). Bake each distinct one, or a line's KG/H/L misses
+                # (measured 2026-11-08: all 14 misses of a 700-row pass, one tile). Kill HOUSE_MOUTH_PREBAKE_INHERIT=0.
+                ctxs = prefill_contexts(c, classes)
+                variants = paint_variants(c, rows_of(k)) if PREBAKE_VARIANTS else [(None, None)]
+                for ctx in ctxs:
+                    if bake_line_jobs(k) or bake_later(k):          # a line he just played goes first (PREBAKE_LINES), then a slice of its other contexts
+                        mouth.force_class = c
+                    ph._inherit_override = ctx
+                    ph._pl_hit = None                     # the tile is looked up again under the new context
+                    ph._pl_class = None
+                    if ctx is not None:
+                        seen.clear()
+                    for i in range(len(arr)):
+                        # >>> PAINT_AHEAD
+                        if PAINT_AHEAD and _w > 0 and bake_line_jobs(k):
+                            mouth.force_class = c
+                            mouth.force = mouth.force if mouth.force is not None else 0.8
+                            ph._inherit_override = ctx
+                            ph._pl_hit = None
+                            ph._pl_class = None
+                            globals()["MOUTH_XFADE_MS"] = 0.0
+                        # <<< PAINT_AHEAD
+                        if PREBAKE_LINES_ON_AIR and on_air_flag.exists():
+                            # she is speaking: the sweep waits; a played line is baked meanwhile, then this frame's class and context are set again
+                            while on_air_flag.exists():
+                                # only a played line's OWN contexts while she speaks (scratch B2: the other contexts baking under her pass cost
+                                # it 17 % skipped against 4.5 % with the build quiet); its other contexts wait until she stops
+                                if not bake_line_jobs(k):
+                                    time.sleep(0.2)
+                            mouth.force_class = c
+                            mouth.force = mouth.force if mouth.force is not None else 0.8
+                            ph._inherit_override = ctx
+                            ph._pl_hit = None
+                            ph._pl_class = None
+                            globals()["MOUTH_XFADE_MS"] = 0.0
+                        if LINE_FIRST:
+                            moved, why_was = False, ""
+                            while True:
+                                if line_jobs_waiting(jobs_path, jobs_pos[0], line_later) and (bake_line_jobs(k) or bake_later(k)):
+                                    moved = True                       # his line (then its other contexts) before this sweep frame
+                                    continue
+                                why = sweep_wait_reason(disk.dir)
+                                if not why:
+                                    break
+                                if why != why_was:
+                                    print("%s sweep waits (%s) at %s f%d; his line still bakes" % (tag, why, k, i), flush=True)
+                                    why_was = why
+                                time.sleep(0.5)
+                            if why_was:
+                                print("%s sweep goes on at %s f%d" % (tag, k, i), flush=True)
+                            if moved:                                  # bake_items put the player back on k: this frame's class and context again
+                                mouth.force_class = c
+                                mouth.force = mouth.force if mouth.force is not None else 0.8
+                                ph._inherit_override = ctx
+                                ph._pl_hit = None
+                                ph._pl_class = None
+                                globals()["MOUTH_XFADE_MS"] = 0.0
+                        ph.i = i
+                        h0, w0 = mouth_patch.stats["hit"], disk.stats["wrote"]
+                        for lo_, sg_ in variants:
+                            if lo_ is not None or sg_ is not None:
+                                ph._look_override, ph._stage_override = lo_, sg_
+                                ph._pl_hit = None
+                                ph._pl_class = None
+                            try:
+                                ph._composite(arr[i], dt)
+                            except Exception as e:  # noqa: BLE001 - one frame is the live paint's to make
+                                print("%s %s f%d %s: %s" % (tag, k, i, c, e), flush=True)
+                            if lo_ is not None or sg_ is not None:
+                                ph._look_override = ph._stage_override = None
+                                ph._pl_hit = None
+                                ph._pl_class = None
+                        st["jobs_done"] += 1
+                        st["dials"] = patch_dials_print()
+                        st["painted"] += disk.stats["wrote"] - w0
+                        st["had"] += mouth_patch.stats["hit"] - h0
+                        if disk.stats["refused_budget"]:
+                            st["stopped"] = "budget"
+                            break
+                    if st["stopped"]:
+                        break
+                ph._inherit_override = None
+                seen.clear()
+                disk.progress(st)
+                if st["stopped"]:
+                    break
             if st["stopped"]:
                 break
-        if st["stopped"]:
-            break
-        st["loops_done"].append(k)
+            st["loops_done"].append(k)
+            if _claims is not None:
+                _claims.done(k, _epoch(k))
+            try:
+                st.setdefault("epochs", {})[k] = clip_bake_epoch(k, lib)
+            except Exception:  # noqa: BLE001
+                pass
+            if size_room is not None and pending and st["jobs_done"] > 2000:
+                # re-sized on what a job really left on disk this session (written bytes over jobs), never more than the room first given
+                per = max(1.0, (float(disk.used) - float(st.setdefault("used0", 0.0))) / float(st["jobs_done"])) if st.get("used0") else PREBAKE_JOB_KB * 1024.0
+                room = max(0.0, size_room - (float(disk.used) - float(st.get("used0") or disk.used)))
+                keep_now, cut, _need = size_sweep(pending, totals.get, per, room, keep=[x for x in pending if x in hubs])
+                if cut:
+                    pending[:] = keep_now
+                    print("%s re-sized at %.0f KB a job: left to their first play: %s" % (tag, per / 1024.0, ", ".join(cut)), flush=True)
+            disk.progress(st)
+            print("%s %s done: %d written, %d already on disk, %.2f GB" % (tag, k, st["painted"], st["had"],
+                                                                         disk.used / mouth_patch_disk.GB), flush=True)
+        st["done"] = not st["stopped"]
         disk.progress(st)
-        print("%s %s done: %d written, %d already on disk, %.2f GB" % (tag, k, st["painted"], st["had"],
-                                                                     disk.used / mouth_patch_disk.GB), flush=True)
-    st["done"] = not st["stopped"]
-    disk.progress(st)
-    print("%s %s: %d written, %d on disk already" % (tag, "done" if st["done"] else "stopped on the disk budget",
-                                                    st["painted"], st["had"]), flush=True)
+        print("%s %s: %d written, %d on disk already" % (tag, "done" if st["done"] else "stopped on the disk budget",
+                                                        st["painted"], st["had"]), flush=True)
+        if st["stopped"] or (BAKE_SPREAD and _w > 0) or not (PREBAKE_REOPEN or (PREBAKE_ALL and PREBAKE_LINES and _w == 0)):
+            break   # BAKE_SPREAD: a sweep worker ends when its sweep does (the controller starts more when there is work)
+        t_re = 0.0
+        while True:     # the sweep is done: his line is still baked (the child), and a done clip whose content moved is baked again
+            if time.time() - t_re >= PREBAKE_REOPEN_S:
+                t_re = time.time()
+                if reopen_moved():
+                    st["done"] = False
+                    break
+            if not (bake_line_jobs(None) or bake_later(None)):
+                # >>> PAINT_AHEAD
+                if PAINT_AHEAD:
+                    time.sleep(AHEAD_POLL_S)
+                    continue
+                # <<< PAINT_AHEAD
+                time.sleep(2.0)
 
 
 def main() -> None:
+    _install_composite_profile("glass")           # HOUSE_MOUTH_COMPOSITE_PROFILE only (a diagnostic)
     inv = inv_load()
     clips, pools = inv["clips"], (inv.get("pools") or {})
     lib0 = Library(merge_face_bank_clips(clips))
@@ -14604,6 +21788,23 @@ def main() -> None:
         graph.roles = _avatar_roles(POSE_DIR)                # the named moments by role (MOMENT_ROLES, 2026-10-29)
     except Exception as e:  # noqa: BLE001  never costs the player its boot
         print("[conductor] listen loop: %s" % e, flush=True)
+    if STALL_PLAY:
+        # (2026-11-29) the stall pool this player found, or why it is empty: a gate reads this line before any case runs
+        try:
+            _sh = graph.start(graph.listen_loop or "") or graph.start(seq.now or "") or "down"
+            print("[conductor] %s" % tool_work_down.stall_pool_report(graph, _sh, str(POSE_DIR)), flush=True)
+        except Exception as e:  # noqa: BLE001 - a report, never costs the boot
+            print("[conductor] stall pool: unreadable (%s)" % e, flush=True)
+    if STALL_PLAY:
+        _stall_hooks_attach()
+        threading.Thread(target=_stall_warm_at_start, name="stall-warm-start", daemon=True).start()
+    if STALL_PLAY and STALL_SPOKEN:
+        # (2026-11-29) each spoken pool with its count, and any film left out for a missing wav
+        try:
+            _sh2 = graph.start(graph.listen_loop or "") or graph.start(seq.now or "") or "down"
+            print("[conductor] %s" % tool_work_down.spoken_pool_report(graph, _sh2, str(POSE_DIR)), flush=True)
+        except Exception as e:  # noqa: BLE001 - a report, never costs the boot
+            print("[conductor] spoken pools: unreadable (%s)" % e, flush=True)
     try:
         seq.flourish_pct = int(load_wall_prefs().get("flourish_pct", 35))
     except Exception:
@@ -14614,6 +21815,14 @@ def main() -> None:
     ph = Playhead(lib, seq, strip, mouth)
     maps_disk_setup(ph)
     mouth_patch_setup(ph)
+    if GC_TUNE:       # a collector pause of 5-19 ms (measured 2026-11-08, 5 in 744 rows) costs a semiframe: what boot built is frozen out of it
+        try:
+            import gc
+            gc.collect()
+            gc.freeze()
+            gc.set_threshold(GC_THRESHOLD0, 20, 100)
+        except Exception:  # noqa: BLE001
+            pass
     stall_watch_start()
     gc_quiet_start()
     house_poll_start()
@@ -14783,10 +21992,36 @@ def main() -> None:
             seq.brain_obj = STATE["brain"]
     ph_thread = threading.Thread(target=ph.run, daemon=True, name="playhead")
     ph_thread.start()
+    # A RESTART NEVER MOVES HIM (the User 2026-11-08): a BENCH persists its transport block (clip, frame, mode, hold) and restores it at boot, so a restart returns it to the same clip and frame.
+    # Benches only, never the wall. Kill HOUSE_BENCH_TRANSPORT_PERSIST=0. lib/bench_transport_state.py.
+    if IS_BENCH and COMPOSER_TRANSPORT:
+        try:
+            import bench_transport_state as _bts
+        except ImportError:          # a pack without the module boots on its hub loop, as before
+            _bts = None
+        if _bts is not None and _bts.on():
+            def _persist_apply(act, arg):
+                if act == "play":              # the load verb's own steps (bench_transport.plan: release, play), applied directly: the boot path never goes through the served transport verb
+                    transport_apply(ph, "release", "boot", "boot")
+                    transport_apply(ph, "play", {"key": arg["key"], "deliberate": True}, "boot")
+                elif act in ("hold", "pause"):
+                    transport_apply(ph, "hold", int(arg), "boot")
+                elif act == "seek_playing":
+                    ph.i = int(arg)
+                    ph.i_at = time.time()
+                    ph._clip_accum = 0.0
+
+            def _persist_has(k):
+                try:
+                    return ph.lib.frames(k) is not None
+                except Exception:
+                    return False
+            _bts.start(PORT, transport_state, _persist_apply, _persist_has, log=action, ready=lambda: bool(getattr(ph, "key", None)))
 
     crissa_init.configure(base_url="http://127.0.0.1:%d" % PORT, speak=_spawn_speak,
                           speaking=lambda: bool(STATE["mouth"].speaking),
                           busy=lambda: say_pending() > 0 or clip_audio.playing())
+    _flashhead_slot_at_boot()        # (e4 11-28, dark) the drawn head's slot asks its service before her first line
     srv = ThreadingHTTPServer((HOST, PORT), Handler)
     srv.daemon_threads = True
     print("[%s] http://%s:%d  resting on %s  strip=%s  pool=%s%s"

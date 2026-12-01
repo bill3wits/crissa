@@ -120,7 +120,10 @@ def test_house_speak_main_hands_a_long_line_to_the_pieces_before_any_mouth():
     src = (ROOT / "scripts" / "house-speak.py").read_text(encoding="utf-8")
     main = src.split("\ndef main() -> int:\n")[1]
     i_pieces, i_mouth = main.index("pieces = line_pieces(text)"), main.index("_AIR_TEXT = cap_text(")
-    assert i_pieces < i_mouth and "return speak_pieces(pieces, sys.argv[1:])" in main
+    # the FlashHead branch passes the arguments through _argv_unheld (it drops only --prepare-hold: the pieces of a
+    # released line are never held again); with no hold the arguments are the same list
+    assert i_pieces < i_mouth and ("return speak_pieces(pieces, sys.argv[1:])" in main
+                                   or "return speak_pieces(pieces, _argv_unheld(sys.argv[1:]))" in main)
 
 
 # ---- the bridge: pieces as it arrives ----------------------------------------------------------------------------
@@ -307,3 +310,96 @@ def test_dispatch_reads_a_long_answer_as_it_streams_and_keeps_it(monkeypatch):
     assert _norm(" ".join(t for _, t in calls)) == _norm(text)
     hist = mem.messages()
     assert hist and hist[0]["content"] == "Read me the Melville passage." and "Moby-Dick" in hist[1]["content"]
+
+
+def test_prespeak_pieces_arms_each_next_piece_while_the_one_before_plays(monkeypatch):
+    """(opus 11-27, case 8) EAR_BRIDGE_PRESPEAK_PIECES=1: before each piece is said, the NEXT piece is armed for prespeak
+    (started once this one is on the air); the last piece arms nothing, and nothing is skipped. Off = nothing armed."""
+    from crissa_bridge import prespeak
+    got, armed = [], []
+
+    def _speak(t, **k):                      # as speak_blocking: take (bumps the generation), start its line, play
+        prespeak.PRE.take(eb.spoken_form(t), eb._cancel_token)
+        eb._LINE_START.update(t=time.time(), text=eb.spoken_form(t))
+        got.append(t)
+        order.append(("line", eb.spoken_form(t)))
+        time.sleep(0.15)                     # it plays: the arm for the next piece happens meanwhile
+    order = []
+    monkeypatch.setattr(eb, "speak_blocking", _speak)
+    monkeypatch.setattr(prespeak.PRE, "arm",
+                        lambda text, token, since, **k: (armed.append(text), order.append(("arm", text))))
+    monkeypatch.setattr(eb, "READ_CHUNK", 700)
+    monkeypatch.setenv("EAR_BRIDGE_PRESPEAK_PIECES", "0")
+    eb.speak_long(TEXT, voice="crissa")
+    assert armed == [] and len(got) > 5
+    got.clear()
+    order.clear()
+    monkeypatch.setenv("EAR_BRIDGE_PRESPEAK_PIECES", "1")
+    said = eb.speak_long(TEXT, voice="crissa")
+    time.sleep(0.3)
+    assert _norm(said) == _norm(TEXT)
+    assert armed == [eb.spoken_form(p) for p in got[1:]]
+    # each next piece is armed only AFTER the piece before it started its line (an arm made before that line's take of a
+    # prespoken process is cancelled by it: case 8 long8-four)
+    n_lines = 0
+    n_arms = 0
+    for kind, _ in order:                    # the k-th arm comes after at least k + 1 lines have started
+        if kind == "line":
+            n_lines += 1
+        else:
+            n_arms += 1
+            assert n_lines >= n_arms, order[:6]
+
+
+def test_prespeak_rest_arms_the_first_piece_of_a_long_rest(monkeypatch):
+    from crissa_bridge import prespeak
+    armed = []
+    monkeypatch.setattr(prespeak.PRE, "arm", lambda text, token, since, **k: armed.append(text))
+    monkeypatch.setattr(eb, "READ_CHUNK", 700)
+    monkeypatch.setenv("EAR_BRIDGE_PRESPEAK_PIECES", "0")
+    eb.prespeak_rest(TEXT, "crissa", 0, clause="x")
+    assert armed == []                                             # today: a long rest is not prespoken
+    monkeypatch.setenv("EAR_BRIDGE_PRESPEAK_PIECES", "1")
+    eb.prespeak_rest(TEXT, "crissa", 0, clause="x")
+    first, _ = eb.next_reading_piece(TEXT, 0, target=700, chunk=700, done=True)
+    assert armed == [eb.spoken_form(first.strip())]
+
+
+def test_the_stream_reader_arms_each_next_piece_once_it_is_final(monkeypatch):
+    """(opus 11-27, the 1.0.20 gate: every later piece of a streamed reading paused 2.2-2.75 s; speak_long armed its next
+    piece, the stream reader - the kit's path for a long answer - did not) EAR_BRIDGE_PRESPEAK_PIECES=1: while a piece is
+    said, the piece after it is armed for prespeak once it is final in the stream, EXACTLY the text then said, and only after
+    the current piece's line started. Off = nothing armed."""
+    from crissa_bridge import prespeak
+    clause = "Here is the opening of Moby-Dick by Herman Melville."
+
+    def run(on):
+        monkeypatch.setenv("EAR_BRIDGE_PRESPEAK_PIECES", "1" if on else "0")
+        spoken, armed, order = [], [], []
+
+        def speak(p):                         # as speak_blocking: take, start its line, play a while
+            prespeak.PRE.take(eb.spoken_form(p), eb._cancel_token)
+            eb._LINE_START.update(t=time.time(), text=eb.spoken_form(p))
+            order.append("line")
+            spoken.append(p)
+            time.sleep(0.3)
+        monkeypatch.setattr(prespeak.PRE, "arm", lambda text, token, since, **k: (armed.append(text), order.append("arm")))
+        r = eb.StreamReader(speak, lambda: True, engage=100, first=120, chunk=400, limit=16000,
+                            arm=lambda cur, nxt, t0: eb._arm_next_piece(cur, nxt, t0, eb._cancel_token, "crissa"))
+        r.clause_said(clause)
+        for k in range(200, len(TEXT) + 1, 150):
+            r.feed(TEXT[:k])
+            time.sleep(0.02)
+        r.finish(TEXT)
+        r.join(20)
+        time.sleep(0.3)
+        return spoken, armed, order
+    spoken, armed, _ = run(False)
+    assert armed == [] and len(spoken) > 3
+    spoken, armed, order = run(True)
+    assert armed == [eb.spoken_form(p) for p in spoken[1:]]            # every later piece, exactly as then said
+    n_lines = n_arms = 0
+    for kind in order:                                                  # the k-th arm after at least k + 1 lines started
+        n_lines += kind == "line"
+        n_arms += kind == "arm"
+        assert n_lines >= n_arms or kind == "line"

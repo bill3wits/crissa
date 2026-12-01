@@ -38,6 +38,40 @@ def request_not_pause_on() -> bool:
     return os.environ.get("EAR_BRIDGE_OVER_LINE_REQUEST_PAUSE", "0").strip().lower() in ("0", "false", "no", "off")
 
 
+def pause_meaning_on() -> bool:
+    return os.environ.get("EAR_BRIDGE_OVER_LINE_PAUSE_MEANING", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+# what round 28 met as a "PAUSE": an ask for something done ("Could you display on the screen?", "put that up on the screen")
+_ASK_FIRST = frozenset("""can could would will please show put display read open tell what why how where when who which
+find play search look bring pull give make write send start turn go do let's print close check add remove
+save set change switch try get type copy""".split())
+
+
+def is_request(user: str) -> bool:
+    """A question or an ask for something done (round 28's PAUSEs), not a hold or a correction."""
+    t = " ".join((user or "").split()).strip()
+    if not t:
+        return False
+    if t.endswith("?") or re.search(r"\bplease\b", t, re.I):
+        return True
+    first = re.findall(r"[a-z']+", t.lower())[:1]
+    return bool(first and first[0] in _ASK_FIRST)
+
+
+# round 18's listener words (crissa_ear.barge._BACKCHANNEL) and "huh" of "uh huh"
+_LISTENER = frozenset(("yeah", "yes", "yep", "yup", "uh", "um", "uhhuh", "huh", "ok", "okay", "mm", "mmm", "hmm", "mmhmm",
+                       "mhm", "mhmm", "right", "sure", "k", "kay", "ah", "oh"))
+
+
+def listener_only(user: str) -> bool:
+    """Every word a listener's (round 18's backchannel list), so nothing to decide."""
+    if os.environ.get("EAR_BRIDGE_OVER_LINE_LISTENER", "1").strip().lower() in ("0", "false", "no", "off"):
+        return False
+    words = re.findall(r"[a-z]+", (user or "").lower().replace("-", ""))
+    return bool(words) and all(w in _LISTENER for w in words)
+
+
 def messages(user: str, where: dict[str, Any], request: str = "") -> list[dict[str, str]]:
     said = str(where.get("said") or "")[-400:]
     nxt = str(where.get("next_sentence") or "")
@@ -45,8 +79,13 @@ def messages(user: str, where: dict[str, Any], request: str = "") -> list[dict[s
            "Decide what happens to your speech. Reply with exactly one of these words on the first line: PAUSE (stop "
            "now and wait; you will pick up where you stopped if asked), STOP (stop now and drop the rest), CONTINUE "
            "(keep speaking; you will answer him after), IGNORE (it was not said to you - he is talking to someone "
-           "else or to himself; keep speaking and do not answer it). PAUSE only when he asks you to wait or hold on; a question or "
-           "a request is never PAUSE - it is CONTINUE, or STOP when it replaces what you are saying. On the second "
+           "else or to himself; keep speaking and do not answer it). PAUSE when he asks you, in any words, to wait, hold on, "
+           "let him speak, or says you have it wrong (\"that's not what I asked\", \"no, listen\", \"let me finish\"); a "
+           "question or a request is never PAUSE - it is CONTINUE, or STOP when it replaces what you are saying. Side talk is "
+           "IGNORE, never PAUSE or STOP: a listener's word (yes, okay, uh huh, right), a remark or an exclamation (\"oh wow "
+           "look at that\", \"that's funny\"), and anything said to someone else in the room (\"did you feed the cat?\", "
+           "\"honey, can you grab the door?\"). A request or question to you that changes what you should be doing now "
+           "(\"print it up\", \"what model are you?\") is STOP. On the second "
            "line, optionally, one very short sentence to say right after you stop; nothing for CONTINUE or IGNORE.")
     ctx = []
     if request:
@@ -78,12 +117,23 @@ def decide(user: str, where: dict[str, Any], ask: Callable[[list], str | None], 
     if mode() == "stop":
         stops = bool(stop_only and stop_only(user))
         return {"action": "PAUSE" if stops else "CONTINUE", "say": "", "by": "stop words"}
+    if listener_only(user):
+        # A LISTENER'S WORD NEVER STOPS HER (the User 2026-11-10: "yes, okay, uh huh" over her line never cut her; measured
+        # 2026-11-12 on her ops model: "Yes.", "Uh huh.", "Mm-hmm, right." each came back PAUSE). Not asked. Kill:
+        # EAR_BRIDGE_OVER_LINE_LISTENER=0.
+        return {"action": "IGNORE", "say": "", "by": "a listener's word"}
     reply = None
     try:
         reply = ask(messages(user, where, request))
     except Exception:  # noqa: BLE001 - the fallback decides
         reply = None
     act, say = parse(reply)
+    if act == "PAUSE" and pause_meaning_on() and not is_request(user):
+        # HIS PAUSE IN OTHER WORDS STANDS (the User 2026-11-12: "if she hears my speech but without stop words, she can still
+        # pause if the message asks for that in other words"): the model's PAUSE for words that are not a question or a
+        # request ("that's not what I asked", "no, listen", "let me finish") pauses her - "go on" resumes. A request
+        # still takes round 28's road below. Kill: EAR_BRIDGE_OVER_LINE_PAUSE_MEANING=0 (round 28 for every PAUSE).
+        return {"action": "PAUSE", "say": say, "by": "model, a pause in other words"}
     if act == "PAUSE" and request_not_pause_on() and stop_only is not None and not stop_only(user):
         # round 28 (.101 2026-10-17 05:14: "Could you display on the screen?" -> PAUSE, she went PAUSED and every
         # later ask was dropped): a request is never a pause; it is answered right after her line

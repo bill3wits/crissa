@@ -22,6 +22,10 @@ Protocol (child = `python wall_film_proc.py --child W H SHM`, stdin/stdout, bina
               child respawned on new code) gets today's RGB reply and diff, unchanged. Kill: HOUSE_WALL_FILM_LEAN=0.
     mouth:    the conductor's mouth box for this frame (X-Mouth-Box), passed to the render as `mouth`: the
               exposure leaves her mouth out (house_wall_ascii_render.norm_cells). None = today's exposure.
+    head:     (2026-11-30) her drawn square on this frame (X-Head-Box, frame pixels), sent only when the Wall's
+              HOUSE_WALL_HEAD_REGION is on and the frame carries one: the ASCII cache draws the frame with its loop
+              frame's own exposure, a region over that frame's picture (wall_ascii_cache "THE HEAD RULE"). Absent =
+              today's request, byte for byte.
 
 Any failure (the child died, a reply late past REPLY_S, a bad reply) returns None and the caller draws in its own
 thread exactly as before; the child is started again at most once per RESPAWN_S. The child lives in the wall
@@ -117,6 +121,17 @@ def box_lean_enabled() -> bool:
     picture whose changed cells already span more than that, and writes only a patch's rows into the frame file.
     Kill: HOUSE_WALL_FILM_BOX_LEAN=0 (the request then carries no box_max: the child as it was)."""
     return os.environ.get("HOUSE_WALL_FILM_BOX_LEAN", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def head_of(raw) -> tuple | None:
+    """A request's drawn square as four ints with a positive size, else None (never a fault)."""
+    try:
+        v = tuple(int(x) for x in raw)
+    except (TypeError, ValueError):
+        return None
+    if len(v) != 4 or not (v[2] > 0 and v[3] > 0):
+        return None
+    return v
 
 
 def mouth_of(raw) -> tuple | None:
@@ -298,13 +313,14 @@ class FilmProcess:
     def render_patch(self, jpeg: bytes | None, density: float, own: bool, t: float, hole_zoom=None,
                      brightness=None, shift=None, patch_max: float = 0.4, cache: bool = False, mouth=None,
                      clip=None, quiet=None, norm=None,
-                     frame=None):
+                     frame=None, head=None):
         """(image, xy): xy None = the whole picture; else `image` is only the part that changed since the previous
         picture, to be laid at xy over it (a mouth step between two film frames). A change larger than `patch_max`
         of the picture comes back whole. (None, None) = nothing changed. None = draw it yourself. `cache`: the
         child may answer from the ASCII cache (lib/wall_ascii_cache.py: the fresh render, exact). `mouth`: her
         mouth box in the frame (x, y, w, h), left out of the exposure; None = today's. `frame`: the film's frame
-        (lib/wall_frame.py), None = the kiosk frame; sent only when set, so a child of either age reads the request."""
+        (lib/wall_frame.py), None = the kiosk frame; sent only when set, so a child of either age reads the request.
+        `head`: her drawn square on this frame (X-Head-Box), sent only when set (2026-11-30)."""
         with self._lock:
             if not self.alive():
                 return None
@@ -316,6 +332,8 @@ class FilmProcess:
                 ask["clip"] = tuple(clip)                 # X-Clip (round 13): the disk tier's key; sent only when set
             if norm is not None:
                 ask["norm"] = bool(norm)                  # round 14: the pre-fill leaves her mouth out as the Wall does
+            if head is not None:
+                ask["head"] = tuple(head)                 # X-Head-Box (2026-11-30): sent only when set
             if self.lean:
                 ask.update(lean=True, box=patch_max > 0, mouth=tuple(mouth) if mouth is not None else None)
                 if patch_max > 0 and box_lean_enabled():
@@ -453,14 +471,20 @@ def _child(W: int, H: int, shm_path: str) -> int:
             want_box = bool(req.get("box", True))     # an older parent always reads the box
             box_max = req.get("box_max")              # the parent's patch limit (round 12), else None
             mouth = mouth_of(req.get("mouth"))
+            head = head_of(req.get("head")) if "head" in req else None
             if use:
                 try:
                     # the box is against the picture actually sent last: after today's path, the whole picture
                     if "norm" in req and getattr(cache, "disk", None) is not None:
                         cache.disk.norm = bool(req["norm"])
-                    p, how, region = cache.picture(req["jpeg"], g, bool(req["own"]), req["t"], req["hole_zoom"],
-                                                   req["shift"], prev_pic, mouth=mouth, frame=req.get("frame"),
-                                                   clip=_clip_of(req.get("clip")))
+                    if head is None:
+                        p, how, region = cache.picture(req["jpeg"], g, bool(req["own"]), req["t"], req["hole_zoom"],
+                                                       req["shift"], prev_pic, mouth=mouth, frame=req.get("frame"),
+                                                       clip=_clip_of(req.get("clip")))
+                    else:
+                        p, how, region = cache.picture(req["jpeg"], g, bool(req["own"]), req["t"], req["hole_zoom"],
+                                                       req["shift"], prev_pic, mouth=mouth, frame=req.get("frame"),
+                                                       clip=_clip_of(req.get("clip")), head=head)
                     pal = R.palette_for(req["brightness"])
                     got = (p, how, pal, cache.box(prev_pic, prev_pal, p, pal, region, whole_over=box_max)
                            if want_box else None)

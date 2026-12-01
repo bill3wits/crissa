@@ -63,6 +63,31 @@ AGENT_EYES = ("camera", "presence", "oracle")
 AGENT_LANES = ("asr", "stt", "ear", "bridge", "aligner", "tts", "multilingual", "turbo", "pocket", "audio8", "warm",
                "enroll") + AGENT_EYES
 AGENT_OPENED = "agent_opened_at"
+# OPEN THE WALL IS NOT UNDONE BY ITS OWN STOP (his Wall 2026-11-28 07:41:55-07:42:01: Face only closed the Wall - its unit
+# stopped clean -, six seconds later his Open the Wall cleared the close and asked the launcher for a start; the watch's
+# tick fell BETWEEN the cleared close and the unit's start, read the old clean stop as a new close on purpose and wrote
+# "closed: its unit was stopped (systemctl stop)" again, so the Wall ran while every reader - her window's --window path,
+# the menu, the next start - took it for closed, and opened her browser Wall over the desktop). The person's open is
+# stamped per lane (OPENED); for OPEN_GRACE_S after it a lane found down is a start on its way, never a close, and a close
+# record the watch wrote itself (AUTO_WHYS) on a lane that runs is cleared. Kill CRISSA_WATCH_OPEN_GRACE=0.
+OPENED = "opened_at"
+OPEN_GRACE_S = 30.0
+AUTO_WHYS = ("its unit was stopped (systemctl stop)", "it exited cleanly (closed)", "it was stopped (SIGTERM)")
+
+
+def open_grace_on(env=None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_WATCH_OPEN_GRACE", "1")).strip().lower() not in ("0", "off", "false", "no")
+
+
+def opened_recently(home: Path | None, lane: str, now: float | None = None, within: float = OPEN_GRACE_S) -> bool:
+    """The person opened `lane` (set_closed off) less than `within` seconds ago."""
+    try:
+        at = float((_read(closed_path(home)).get(OPENED) or {}).get(lane) or 0.0)
+    except (TypeError, ValueError, AttributeError):
+        return False
+    t = time.time() if now is None else float(now)
+    return bool(at) and -1.0 <= t - at < float(within)       # the stamp is rounded to the millisecond
 OPENED_WHY = "opened again (Open Agent)"            # in CLOSED: when Open Agent last ran (the panel clears a stale Off by it)
 AGENT_WHY = "Close Agent (%s): Open Agent brings her back"
 DELIBERATE_CODES = (0, -15)                 # a clean exit, or a SIGTERM (someone stopped it); anything else crashed
@@ -144,12 +169,18 @@ def set_closed(lane: str, on: bool, by: str = "", home: Path | None = None) -> d
         lanes.pop(lane, None)
         if lane == AGENT:
             d[AGENT_OPENED] = time.strftime("%Y-%m-%dT%H:%M:%S")
+        if open_grace_on():                          # 11-28: when the person opened it (the watch's grace reads it)
+            opened = d.get(OPENED) if isinstance(d.get(OPENED), dict) else {}
+            opened[lane] = round(time.time(), 3)
+            d[OPENED] = opened
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_name(p.name + ".tmp")
         out = {"schema": "crissa-closed/1", "lanes": lanes}
         if d.get(AGENT_OPENED):
             out[AGENT_OPENED] = d[AGENT_OPENED]
+        if isinstance(d.get(OPENED), dict) and d[OPENED]:
+            out[OPENED] = d[OPENED]
         tmp.write_text(json.dumps(out, indent=1), encoding="utf-8")
         tmp.replace(p)
     except OSError:
@@ -327,6 +358,7 @@ class Watch:
                        "last_at": None, "last_health": ""} for k in self.kids}
         self._wrote = 0.0
         self._down_at, self._down = -1e9, False
+        self._audio_at = 0.0
         reqs = self.home / REQUESTS
         if reqs.is_dir():
             for p in reqs.iterdir():          # a request left from an earlier run is not this run's
@@ -481,8 +513,43 @@ class Watch:
             self.event(lane, why)
         self.write()
 
+    def _audio_sweep(self, t: float) -> None:
+        """G16b: every CRISSA_AUDIO_SWEEP_S (300) count the sound server's clients and end the orphaned ones (lib/audio_orphans.sweep). Never
+        in a test (unless CRISSA_AUDIO_SWEEP_TEST=1); kill CRISSA_AUDIO_REAP=0 (no sweep, no counting)."""
+        if t < self._audio_at:
+            return
+        try:
+            self._audio_at = t + max(30.0, float(os.environ.get("CRISSA_AUDIO_SWEEP_S") or 300))
+        except ValueError:
+            self._audio_at = t + 300.0
+        if str(os.environ.get("CRISSA_AUDIO_REAP", "1")).strip().lower() in ("0", "off", "false", "no"):
+            return
+        if os.environ.get("PYTEST_CURRENT_TEST") and not os.environ.get("CRISSA_AUDIO_SWEEP_TEST"):
+            return
+        try:
+            import audio_orphans
+            audio_orphans.sweep(self.log)
+        except Exception as e:  # noqa: BLE001 - a sweep that cannot run never stops the lane watch
+            self.log("[audio] sweep did not run: %s" % str(e)[:100])
+
+    def _security_after(self, t: float) -> None:
+        """Setup's Security answer is applied here, once her loops are built plus a delay (crissa_home.security_pending_tick:
+        the User 2026-11-09). One look a minute; nothing pending = one stat. Kill CRISSA_SECURITY_AFTER_LOADING=0."""
+        if t - getattr(self, "_sec_at", -1e9) < 60.0:
+            return
+        self._sec_at = t
+        try:
+            import crissa_home
+            got = crissa_home.security_pending_tick(self.home, t)
+            if got.startswith("applied") or got == "cancelled":
+                self.log("[watch] Security after loading: %s" % got)
+        except Exception:  # noqa: BLE001 - a look at a pending answer never costs the watch
+            pass
+
     def tick(self) -> None:
         t, changed = self.now(), False
+        self._audio_sweep(t)
+        self._security_after(t)
         every = float(self.cfg.get("health_every_s") or 10)
         give_up = int(self.cfg.get("give_up_after") or 0)
         for lane, kid in self.kids.items():
@@ -537,6 +604,8 @@ class Watch:
                     rec = closed(self.home, lane)
                     if not rec:
                         how = deliberate_end(self.group.procs.get(lane))
+                        if how and open_grace_on() and opened_recently(self.home, lane, t):
+                            continue               # 11-28: he just opened it; its start is on the way, not a close
                         if how:
                             rec = set_closed(lane, True, by=how, home=self.home)
                     if rec:
@@ -572,6 +641,14 @@ class Watch:
                 s.update(state="up", down_since=None, started_at=t, streak=0, last_why="opened again", last_at=t)
                 self.event(lane, "opened again")
                 changed = True
+            if lane in self.closable and open_grace_on():
+                stale = closed(self.home, lane)
+                if stale and str(stale.get("by") or "") in AUTO_WHYS:
+                    # 11-28: a close the watch wrote itself, on a lane that RUNS, is wrong: cleared (the person's own
+                    # close - Face only, Close the Wall, Ctrl+Q - is never touched here)
+                    set_closed(lane, False, home=self.home)
+                    self.event(lane, "running, so the close the watch had written (%s) is cleared" % stale.get("by"))
+                    changed = True
             path, port = (self.cfg.get("health") or {}).get(lane), kid.get("port")
             if path and port and t - s["checked_at"] >= every:
                 s["checked_at"] = t

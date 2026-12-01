@@ -10,6 +10,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+# the kit's shipped start (config/crissa-mouth.json CRISSA_LIPSYNC_DEFAULT_MS): read, not pinned, so a new start is a
+# config change (2026-11-30; it was 375 from round 36)
+START = float(json.loads((ROOT / "config" / "crissa-mouth.json").read_text(encoding="utf-8"))["env"]["CRISSA_LIPSYNC_DEFAULT_MS"])
 
 PROBE = r"""
 import json, sys
@@ -49,9 +52,9 @@ def test_a_process_without_the_env_reads_the_kit_file_and_writes_nothing(tmp_pat
     home = tmp_path / "home"
     home.mkdir()
     got = _run(_kit_tree(tmp_path), home)
-    assert got["start"] == 375.0 and got["writes"] is False
-    assert got["outcome"] == "measured" and got["file"] is False and got["offset"] == 375.0
-    assert got["log"].startswith("lip sync: Setup measured +") and ", keeping +375 ms (" in got["log"]
+    assert got["start"] == START and got["writes"] is False
+    assert got["outcome"] == "measured" and got["file"] is False and got["offset"] == START
+    assert got["log"].startswith("lip sync: Setup measured +") and ", keeping +%s ms (" % (("%d" % round(START)) if abs(START - round(START)) < 0.05 else ("%.1f" % START)) in got["log"]
 
 
 def test_the_source_tree_and_the_kill_keep_round_36(tmp_path):

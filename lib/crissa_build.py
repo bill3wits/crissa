@@ -105,12 +105,13 @@ def mouths_view(home=None, now=None) -> dict | None:
     of, jobs = int(st.get("total") or 0), int(st.get("jobs_done") or 0)
     pct = int(100 * jobs / of) if of else 100
     running = not st.get("done") and not st.get("stopped") and _alive(st.get("pid"))
+    loops_n, loops_done_n = len(st.get("loops") or []), len(st.get("loops_done") or [])
     note = "mouths %d %% - %d of %d frame x class, %.2f GB%s" % (
         pct, jobs, of, float(st.get("disk_used") or 0) / GB,
         " - limited by the disk budget; the rest are painted the first time they play" if st.get("stopped") else
         (" - done" if st.get("done") else ""))
     return {"running": running, "pct": pct, "done": bool(st.get("done")), "stopped": st.get("stopped") or "",
-            "jobs": jobs, "of": of, "note": note}
+            "jobs": jobs, "of": of, "note": note, "loops": loops_n, "loops_done": loops_done_n}
 
 
 # THE PLATE STAYS WHILE SHE IS JUMPY (round 29, the User 2026-10-17 on .101: "I like to let them know if it is jumpy,
@@ -369,6 +370,28 @@ def _left(n: int, rate) -> str:
     return "about %d min left" % max(1, int(round(s / 60.0)))
 
 
+# THE MOUTHS BUILD HAS A BAR TOO (the User 2026-11-09, "no loader bar": the pictures were built, 3709 of 3709, so the plate
+# went away while the mouth-patch prefill - the longest build of a first start, about an hour here - ran on with nothing on
+# the glass). While the pictures are built and the mouths build runs, the Building plate says so: loops built of the
+# loops it has, a bar that never reads 100 % until the build says done (its job count can run past its total: the
+# conductor counts inherit contexts the total does not). Goes away on done / stopped / process gone. Never while Setup runs
+# (crissa_menu.build_view). Kill CRISSA_PLATE_MOUTHS=0 (no plate for it, as before).
+def plate_mouths_on(env=None) -> bool:
+    return str((os.environ if env is None else env).get("CRISSA_PLATE_MOUTHS", "1")).strip().lower() not in (
+        "0", "off", "false", "no")
+
+
+def mouths_plate(mv: dict) -> dict:
+    n, d = int(mv.get("loops") or 0), int(mv.get("loops_done") or 0)
+    raw = int(mv.get("pct") or 0)
+    # a count past its total (the conductor's job count runs ahead of its total) is not a percentage: the bar then
+    # follows the loops built of the loops it has, which cannot overshoot
+    pct = (int(100 * d / n) if (n and raw > 100) else raw)
+    pct = max(0, min(99, pct))
+    line = ("%d of %d loops" % (d, n)) if n else ("%d %%" % pct)
+    return {"show": True, "title": "Building her mouths\u2026", "line": line, "done": pct / 100.0, "mouths": True}
+
+
 def plate_view(b: dict) -> dict:
     """THE BUILDING PLATE ON THE GLASS (round 15, 2026-10-12, the User: "needs a popup building crissa"): while a build
     for this screen runs and her loops are not built yet, the desk Wall shows her name, the loops' pictures built of
@@ -396,6 +419,9 @@ def plate_view(b: dict) -> dict:
             return {"show": True, "title": "Building %s\u2026" % name, "jumpy": True,
                     "done": (max(0, n - int(lap["fresh"])) / n) if n else 0.0,
                     "line": "%d of the last %d pictures drawn fresh" % (int(lap["fresh"]), n)}
+        mv = b.get("mouths") or {}
+        if plate_mouths_on() and mv.get("running") and not mv.get("done") and not mv.get("stopped"):
+            return mouths_plate(mv)
         return {"show": False}       # (a run with nothing to draw for her loops - the ten-minute re-ask - shows nothing)
     if lt and b.get("loops_counted"):
         left = _left(lt - lb, plate_rate(b))

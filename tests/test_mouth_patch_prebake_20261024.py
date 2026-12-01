@@ -3,8 +3,10 @@ frame and tile could be built ahead <- we do this for all ascii frames too at fi
 lib/mouth_patch (memory), lib/mouth_patch_disk (disk + budget), the conductor's hook and its build child, and the
 build view's mouths row."""
 from __future__ import annotations
+from _patch_not_dials import not_dials_text  # the tuple read as Python (f9 11-24)
 
 import json
+import time
 import os
 import sys
 from pathlib import Path
@@ -84,9 +86,12 @@ def test_the_budget_drops_dead_code_first_then_refuses(tmp_path):
     dead = tmp_path / "cache" / "mouth-patch" / "oldprint"
     dead.mkdir(parents=True)
     (dead / "x.mpt").write_bytes(b"0" * 20000)
+    _old = time.time() - 3 * 86400          # 2026-11-13: a print is dead once idle past config drop_idle_hours (a recent one may be another conductor's)
+    for _p in (dead, dead / "x.mpt"):
+        os.utime(_p, (_old, _old))
     ent = mouth_patch.entry_of(base, out)
     size = len(mouth_patch_disk.pack(ent))
-    d = mouth_patch_disk.DiskTier("print2", home=tmp_path, env={"HOUSE_MOUTH_PATCH_DISK_GB": str((size + 100) / (1 << 30))},
+    d = mouth_patch_disk.DiskTier("print2", home=tmp_path, env={"HOUSE_MOUTH_PATCH_DISK_GB": str((size + 100) / (1 << 30)), "HOUSE_MOUTH_PATCH_PACK": "0"},   # the budget logic on the v1 form
                                   log=lambda m: None)
     assert d.put(mouth_patch.digest("a"), ent)
     assert not dead.exists()                    # another code print's folder went first
@@ -130,7 +135,10 @@ def test_the_build_is_the_conductor_itself_held_while_she_speaks():
     setup = SRC.split("def mouth_patch_setup(ph) -> None:", 1)[1].split("\ndef ", 1)[0]
     assert "HOUSE_MOUTH_PATCH_CHILD" in setup and "prctl(1, signal.SIGKILL)" in setup
     run = SRC.split("    def run(self) -> None:", 1)[1][:2500]
-    assert "mouth_patch_prefill_hold(bool(self.mouth.painting() or self.mouth.force_class is not None))" in run
+    # 2026-11-13 (REBAKE_ON_DIAL): a class held on a FROZEN frame lets the build run after a dial step; with the switch off _still is False and
+    # this is the old line exactly (painting or a held class)
+    assert "mouth_patch_prefill_hold(bool((self.mouth.painting() and not _still) or (self.mouth.force_class is not None and not _still)))" in run
+    assert "_still = bool(REBAKE_ON_DIAL and" in run
     hold = SRC.split("def mouth_patch_prefill_hold(on_air: bool) -> None:", 1)[1].split("\ndef ", 1)[0]
     assert "signal.SIGSTOP if on_air else signal.SIGCONT" in hold
     child = SRC.split("def mouth_patch_prefill_main() -> None:", 1)[1].split("\ndef ", 1)[0]
@@ -168,7 +176,7 @@ def test_the_dissolve_is_blended_from_two_kept_frames_on_this_film_frame():
     assert 'if getattr(self, "_xf_bypass", False):' in xf
     fade = SRC.split("    def _fade_out(self, base: np.ndarray) -> np.ndarray:", 1)[1].split("\n    def ", 1)[0]
     assert "mouth_patch.lerp_frames(base, f_out, base, xfade_ease(t))" in fade
-    nd = SRC.split("_PATCH_NOT_DIALS = (", 1)[1].split(")", 1)[0]
+    nd = not_dials_text(SRC)
     assert "MOUTH_XFADE_MS" in nd and "MOUTH_FAST_TRACK" in nd                        # a steady paint's key ignores the dissolve
     child = SRC.split("def mouth_patch_prefill_main() -> None:", 1)[1].split("\ndef ", 1)[0]
     assert "off under a dissolve" not in child and 'globals()["MOUTH_XFADE_MS"] = 0.0' in child
@@ -204,3 +212,25 @@ def test_the_runtime_hooks_are_not_dials_so_the_build_and_the_glass_key_alike():
     line = src[i:src.index("\n", i)]
     for n in ("LILA_PAINTS", "MOUTH_HUSH", "MOUTH_XFADE_MS"):
         assert '"%s"' % n in line, n
+
+
+def test_the_blend_from_the_taken_boxes_is_the_full_scan_byte_for_byte_and_the_kill_restores_the_scan(monkeypatch):
+    """Engine at 48 step 2: take() notes the differing bbox of the frame it returns and lerp_frames uses the union instead of two
+    full-frame != scans (14 ms of a dissolve pass). Same bytes either way; HOUSE_MOUTH_BLEND_BOX=0 is the old scan."""
+    rng = np.random.default_rng(11)
+    base = rng.integers(0, 255, (120, 160, 3), dtype=np.uint8)
+    k0, k1 = b"k0" * 8, b"k1" * 8
+    for k, (y0, y1, x0, x1) in ((k0, (20, 50, 30, 70)), (k1, (35, 80, 50, 120))):
+        out = base.copy(); out[y0:y1, x0:x1] = rng.integers(0, 255, (y1 - y0, x1 - x0, 3), dtype=np.uint8)
+        mouth_patch.put(k, base, out, {})
+    f0, _ = mouth_patch.take(k0, base)
+    f1, _ = mouth_patch.take(k1, base)
+    for t in (0.1, 0.5, 0.9):
+        hinted = mouth_patch.lerp_frames(base, f0, f1, t)
+        monkeypatch.setattr(mouth_patch, "_BOX_HINT", False)
+        scanned = mouth_patch.lerp_frames(base, f0, f1, t)
+        monkeypatch.setattr(mouth_patch, "_BOX_HINT", True)
+        assert hinted.tobytes() == scanned.tobytes(), t
+    other = base.copy()                                   # a frame take() never returned: the scan answers
+    other[5:9, 5:9] = 7
+    assert mouth_patch._box_of(other, base) is mouth_patch._UNKNOWN

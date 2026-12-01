@@ -742,8 +742,12 @@ def _record_until(path: Path, site, stop: threading.Event, max_s: float, started
         print("  recording on %s (until her line is said, %.0f s at most)" % (mic, max_s), flush=True)
         if started is not None:
             started.append(time.monotonic())
-        proc = subprocess.Popen(["parec", "--device", mic, "--format=s16le", "--rate=%d" % sr, "--channels=1",
-                                 "--latency-msec=20"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        try:
+            from crissa_audio_child import popen as _bound_popen   # G16b: this recorder dies with its parent, whatever ends it
+        except ImportError:                                         # a module installed on its own: the plain call
+            _bound_popen = subprocess.Popen
+        proc = _bound_popen(["parec", "--device", mic, "--format=s16le", "--rate=%d" % sr, "--channels=1",
+                             "--latency-msec=20"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         try:
             while len(raw) < cap and not stop.is_set():
                 chunk = proc.stdout.read(1600) if proc.stdout is not None else b""

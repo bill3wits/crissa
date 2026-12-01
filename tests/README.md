@@ -1,0 +1,1 @@
+Before running any test here on a machine with a live Crissa kit, load `tests/no-live-ports.env` (one file per process, with the log tripwire it describes): repo tests otherwise reach the kit's live voice and player ports (2026-11-28).

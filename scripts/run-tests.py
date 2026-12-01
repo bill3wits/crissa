@@ -4,6 +4,10 @@
 Several modules are loaded under two names (a module's own package and the Wall's copy, a script by path and by
 import), so one process for the whole suite lets one file's import shadow another's. One process per file is how
 the suite is proven. usage: python scripts/run-tests.py [-j N] [pytest args...]   exit 0 = every file green
+
+A file that times real processes against the wall clock (an end-to-end test of her voice's release path) says so with a
+line `CI_SERIAL = True` at the start of a line in its source: it runs ALONE, after the parallel files, so the load of
+the others never moves its clock (2026-11-28: 1.0.23's CI went red on such a file under -j 4, 3 of 3 green alone).
 """
 from __future__ import annotations
 
@@ -22,6 +26,8 @@ def main(argv: list[str]) -> int:
     if argv[:1] == ["-j"]:
         jobs, argv = int(argv[1]), argv[2:]
     files = sorted(str(p.relative_to(ROOT)) for p in (ROOT / "tests").rglob("test_*.py"))
+    serial = [f for f in files if re.search(r"(?m)^CI_SERIAL = True\b", (ROOT / f).read_text(encoding="utf-8", errors="replace"))]
+    files = [f for f in files if f not in serial]
 
     def one(f: str) -> tuple[str, int, str]:
         r = subprocess.run([sys.executable, "-m", "pytest", f, "-o", "addopts=", "-q", "-p", "no:cacheprovider", *argv],
@@ -30,16 +36,22 @@ def main(argv: list[str]) -> int:
 
     totals = {"passed": 0, "failed": 0, "skipped": 0, "errors": 0}
     bad = []
-    with ThreadPoolExecutor(max_workers=jobs) as ex:
-        for f, rc, out in ex.map(one, files):
-            for k in totals:
-                m = re.search(r"(\d+) %s" % ("error" if k == "errors" else k), out.splitlines()[-1] if out.strip() else "")
-                totals[k] += int(m.group(1)) if m else 0
-            if rc not in (0, 5):
-                bad.append(f)
-                print(out, end="")
-    print("%d files: %d passed, %d failed, %d errors, %d skipped" % (
-        len(files), totals["passed"], totals["failed"], totals["errors"], totals["skipped"]))
+
+    def results():
+        with ThreadPoolExecutor(max_workers=jobs) as ex:
+            yield from ex.map(one, files)
+        for f in serial:                                  # alone, after the pool: nothing else is running
+            yield one(f)
+
+    for f, rc, out in results():
+        for k in totals:
+            m = re.search(r"(\d+) %s" % ("error" if k == "errors" else k), out.splitlines()[-1] if out.strip() else "")
+            totals[k] += int(m.group(1)) if m else 0
+        if rc not in (0, 5):
+            bad.append(f)
+            print(out, end="")
+    print("%d files (%d alone): %d passed, %d failed, %d errors, %d skipped" % (
+        len(files) + len(serial), len(serial), totals["passed"], totals["failed"], totals["errors"], totals["skipped"]))
     if bad:
         print("red: " + ", ".join(bad))
         return 1

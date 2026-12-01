@@ -21,6 +21,8 @@ import random
 import re
 from pathlib import Path
 
+from mouth_viseme import look_key_chain  # noqa: E402  (consonant looks, 2026-11-02)
+from mouth_viseme import CLASSES_V3, paint_chain  # noqa: E402  (the class fold, 2026-11-05)
 from mouth_viseme import (
     CLASS_FALLBACK,
     CLASSES,
@@ -121,6 +123,9 @@ def _report_refused() -> None:
               file=_sys.stderr, flush=True)
 
 
+# CONSONANT LOOKS on the lookup (2026-11-02): a caller that passes a look gets its keys first. Kill: HOUSE_MOUTH_LOOKS=0.
+LOOKS_ON = os.environ.get("HOUSE_MOUTH_LOOKS", "1").strip().lower() not in ("0", "false", "off", "no")
+
 import atexit as _atexit  # noqa: E402
 _atexit.register(_report_refused)
 
@@ -180,13 +185,25 @@ def _jaw_crop_mouth(shape, mouth, nose=None, chin=None, s=None):
         return None
     return x0, y0, x1, y1
 
-def _tries(klass: str) -> tuple:
+def _tries(klass: str, look: str | None = None, following=None, preceding=None) -> tuple:
     """The index keys a class may paint from, in order: itself; rest-open falls back to rest; a new class with no
-    tile yet to its fallback (round 41: Ah and Aa paint today's AH tile until he picks theirs), never blank."""
+    tile yet to its fallback (round 41: Ah and Aa paint today's AH tile until he picks theirs), never blank.
+    Under a consonant LOOK (2026-11-02, mouth_viseme.look_key_chain) the look's own keys come first and today's
+    keys stay last, so a library with no look picks paints exactly as before.
+    THE CLASS FOLD (2026-11-05, mouth_viseme.paint_chain, HOUSE_MOUTH_CLASSES_V3): an inheriting class (KG H Y L) paints the
+    next vowel's opener first (`following` / `preceding` = the classes around its run, from the sheet), R holds its own tile,
+    and an R with no tile paints the ER tile the library had - the old keys still close the chain, so nothing goes blank."""
+    look = look if (look and LOOKS_ON) else None
+    if CLASSES_V3:
+        return paint_chain(klass, look, following, preceding)
     if klass == REST_OPEN:
         return (klass, REST)
     fb = CLASS_FALLBACK.get(klass)
-    return (klass, fb) if fb else (klass,)
+    base = (klass, fb) if fb else (klass,)
+    if look:
+        chain = look_key_chain(klass, look)
+        return tuple(k for k in chain if k != klass) + base
+    return base
 
 
 # ASSUMED Preston-Blair typical openness 0=shut 1=wide. Used only when a
@@ -239,7 +256,7 @@ def viseme_lead_hops(hop_ms: float = 20.0, raw: float | None = None) -> int:
 #   profile  the 45/90 profile takes — and any FRAME past PROFILE_YAW
 # Encoded as pitch_bin=<station>, yaw_bin="0" so every "pitch/yaw/class" key,
 # the conductor's lookup and the grid keep working unchanged.
-STATIONS = ("forward", "desk", "turn", "close", "profile")
+STATIONS = ("forward", "desk", "turn", "close", "profile", "downturn")
 STATION_YAW = "0"
 PROFILE_YAW = 40.0
 HUB_STATION = {
@@ -250,6 +267,14 @@ HUB_STATION = {
     # a profile take is a profile bank by its pose_class (2026-09-29: the left-turn takes, minted with no
     # hub, fell through to "forward" and labelled every frame under 40 degrees forward)
     "profile": "profile",
+    # the TURNED 45 takes (Crissa Mobile talk-45-l/-r, desk v2 talk-pause-45l) are minted with pose_class "turn": their
+    # playlists dress at profile/0 and the painter's turn fill reads them as the profile libraries, but this table had no
+    # row for the word, so station_of fell through to the pitch and tagged all 384 Mobile tiles "forward" - the User's
+    # pick from the take could then never land on the take's own profile bin (2026-11-05, "i cannot delete the 2nd rank
+    # FV"). The station "turn" (angled at the screen) is reached by its hubs above, never by this word.
+    "turn": "profile",
+    # a take minted bowed AND turned (the compound row, 2026-11-06): its own bank, read by the two-axis switch
+    "downturn": "downturn",
 }
 STATION_NAMES = (   # stem substring -> station, first match wins
     ("profile", "profile"), ("angled", "turn"), ("mouthzoom", "close"), ("close", "close"),
@@ -278,6 +303,94 @@ def station_of(row: dict | None = None, stem: str = "", pitch: float | None = No
     return "forward"
 
 
+# A CLIP'S ROW IS HER HEAD'S, NOT ITS HUB'S NAME (crissa-opus 2026-11-16; the User on the office profile test: "that horrible
+# ellipse we eliminated the very first day"; 03:45 "we needed three x,y,z for effective pinning"): the office room's hub is NAMED `down`
+# (a desk v2 inheritance: the conductor boots on rest_for('down')), so station_of gave every flourish with no pose_class the desk row
+# from its start/end hub, and her upright frames (pose pitch -12.5, the forward loops' own -11..-14) wore the bowed down take's tiles
+# (-28): a pale, edgeless oval. With HOUSE_STATION_BY_PITCH=1 (env, else the library's turn-fill.env; DARK) a clip whose desk station
+# came ONLY from its hub (no pose_class, no telling name such as "-work") is a forward clip when the median of its own front-facing
+# pose.json pitches is above the library's per-frame fold-out (HOUSE_POSE_FOLD_OUT, -15); the painter's fold still hands its own dips
+# below the fold-in to the desk row, frame by frame. A clip that is down by its own pitch stays down on every frame (the User 10-28,
+# the two tiers: "This is solved in Crissa"), so the lift is not used. Off = station_of byte for byte. MOUTH-JAW-PINS §8 compound angle.
+STATION_PITCH_MIN_FRAMES = 24
+STATION_PITCH_FRONT_YAW = 25.0
+
+
+def _lib_value(name: str, pose_dir, default: str = "") -> str:
+    v = os.environ.get(name)
+    if v is not None and v.strip() != "":
+        return v.strip()
+    if pose_dir:
+        try:
+            for ln in (Path(pose_dir) / "turn-fill.env").read_text(encoding="utf-8").splitlines():
+                if ln.startswith(name + "="):
+                    return ln.split("=", 1)[1].strip()
+        except OSError:
+            pass
+    return default
+
+
+def station_by_pitch_on(pose_dir=None) -> bool:
+    return _lib_value("HOUSE_STATION_BY_PITCH", pose_dir, "0").lower() in ("1", "true", "yes", "on")
+
+
+def own_pitch_median(pose_dir, stem: str) -> float | None:
+    """The median pitch of a clip's front-facing frames (|yaw| <= 25) from its <stem>.pose.json (the fold's own scale), None with fewer
+    than STATION_PITCH_MIN_FRAMES."""
+    try:
+        d = json.loads((Path(pose_dir) / (Path(str(stem)).stem + ".pose.json")).read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return None
+    ps = sorted(float(f["pitch"]) for f in (d.get("frames") or []) if isinstance(f, dict) and f.get("ok")
+                and f.get("pitch") is not None and abs(float(f.get("yaw") or 0.0)) <= STATION_PITCH_FRONT_YAW)
+    if len(ps) < STATION_PITCH_MIN_FRAMES:
+        return None
+    n = len(ps)
+    return ps[n // 2] if n % 2 else 0.5 * (ps[n // 2 - 1] + ps[n // 2])
+
+
+def station_by_own_pitch(row: dict | None, stem: str, pose_dir) -> tuple[str, str]:
+    """(station, why). station_of's answer, except that a desk station that came only from the start/end hub's NAME becomes forward
+    when the clip's own median pitch is above the library's fold-out (HOUSE_STATION_BY_PITCH). why = '' when station_of stands."""
+    st = station_of(row, stem)
+    if st != "desk" or not station_by_pitch_on(pose_dir):
+        return st, ""
+    row = row or {}
+    if HUB_STATION.get(str(row.get("pose_class") or "")):
+        return st, ""
+    if not any(HUB_STATION.get(str(row.get(k) or "")) == "desk" for k in ("end", "start")):
+        return st, ""
+    name = str(stem or row.get("file") or row.get("key") or "").lower()
+    if any(sub in name for sub, _ in STATION_NAMES):
+        return st, ""
+    stem = stem or str(row.get("file") or "")
+    med, src, key, dflt = own_pitch_median(pose_dir, stem), "pose", "HOUSE_POSE_FOLD_OUT", "-15"
+    if med is None:                      # no per-frame pose: the raw tilt the fold reads without one, against the library's own fold-out
+        med, src, key, dflt = own_tilt_median(pose_dir, stem), "tilt", "HOUSE_PITCH_FOLD_OUT", "-11.5"
+    if med is None:
+        return st, ""
+    try:
+        out = float(_lib_value(key, pose_dir, dflt))
+    except ValueError:
+        out = float(dflt)
+    if med > out:
+        return "forward", "own %s pitch %.1f above the fold-out %.1f (the hub's name said desk)" % (src, med, out)
+    return st, ""
+
+
+def own_tilt_median(pose_dir, stem: str) -> float | None:
+    """The median of a clip's raw <stem>.tilt.json pitches (the fold's scale when the clip has no pose.json)."""
+    try:
+        d = json.loads((Path(pose_dir) / (Path(str(stem)).stem + ".tilt.json")).read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return None
+    ps = sorted(float(v) for v in (d.get("pitch") or []) if v is not None)
+    if len(ps) < STATION_PITCH_MIN_FRAMES:
+        return None
+    n = len(ps)
+    return ps[n // 2] if n % 2 else 0.5 * (ps[n // 2 - 1] + ps[n // 2])
+
+
 # TURN BANDS (the User 2026-09-29, "make the band limits settings"). A frame's own measured yaw
 # picks its tiles: under TURN_FRONT_MAX she is facing us, TURN_FRONT_MAX..TURN_P45_MAX is the 45
 # library's band, past TURN_P45_MAX the 90's. TURN_FILL_SIDE is the sign of yaw the "-r" takes
@@ -296,6 +409,71 @@ TURN_LIBRARIES = {"45": os.environ.get("HOUSE_TURN_LIB_45", "profile-45-r"),
 # these when the library has the class; the mirror of the right-hand tile only where it does not.
 TURN_LIBRARIES_OTHER = {"45": os.environ.get("HOUSE_TURN_LIB_45_OTHER", "profile-45-l"),
                         "90": os.environ.get("HOUSE_TURN_LIB_90_OTHER", "profile-90-l")}
+# THE LOWER-TURNED ROW (the User 2026-11-06, "like teeth": L-L / L-R): a frame bowed past the fold AND turned past the hand-off wears the
+# tiles of the library's own bowed-and-turned take (<C>@downturn on its `downturn/0` bin), the left from HOUSE_TURN_LIB_DOWN45, the other
+# side from _OTHER (else the mirror of the first, as the turn fill does). Empty = no such take: the turned frame keeps its turn library.
+TURN_LIBRARIES_DOWN = {"45": os.environ.get("HOUSE_TURN_LIB_DOWN45", ""), "90": os.environ.get("HOUSE_TURN_LIB_DOWN45", "")}
+TURN_LIBRARIES_DOWN_OTHER = {"45": os.environ.get("HOUSE_TURN_LIB_DOWN45_OTHER", ""), "90": os.environ.get("HOUSE_TURN_LIB_DOWN45_OTHER", "")}
+MOUTH_DOWNTURN = os.environ.get("HOUSE_MOUTH_DOWNTURN", "0").strip().lower() in ("1", "true", "yes", "on")   # DEFAULT OFF = today's bytes
+
+
+# THE DOWNTURN TAKE IS THE DOWNTURN ROW BY DEFINITION (crissa-20 / helper 2 for crissa-49, 2026-11-15; DARK `HOUSE_MOUTH_DOWNTURN_OWN_TAKE`, needs HOUSE_MOUTH_DOWNTURN=1):
+# the two-axis row asks for the frame's raw pitch past the fold, but on a bowed-and-turned HARVEST take the head track reads about 10 deg shallow (Crissa Mobile dt1109: raw tilt
+# -5.3 / -4.1 / -11.7 at f89 / f110 / f138, median -4.35, against the fold IN -12.5 and the gate instrument's -15.7), so the row never fired and the painter wore the turn
+# library's 45L profile tiles on it (L -7..-10, a* -3..-5 against her skin: the grey-green box under the chin, and none of its own downturn cells could paint). A clip whose
+# inventory pose_class IS "downturn" wears its own downturn bank on every turned frame, no pitch test. Loops whose head moves through angles keep the per-frame rule: they are
+# not pose_class "downturn". Kill: leave HOUSE_MOUTH_DOWNTURN_OWN_TAKE at 0.
+MOUTH_DOWNTURN_OWN_TAKE = os.environ.get("HOUSE_MOUTH_DOWNTURN_OWN_TAKE", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+# THE FALLBACK STAYS INSIDE THE STATION (crissa-49's ruling 2026-11-15, after the A library showed 54 of 126 painted frames on a 45L PROFILE tile where the downturn bank lacked the class):
+# when a downturn take wears its own bank and the bank has no tile for the class (or its own chain), the nearest SHAPE neighbour the bank does hold stands in, then rest-open / rest of the same
+# bank; never the turn library's profile tile (another station, another take's lighting). Each chain is the class's neighbours by mouth shape. None when the bank holds none of them.
+OWN_BANK_NEAR = {
+    "MBP": ("rest", "rest-open"), "FV": ("TH", "TDN", "rest-open", "rest"), "TH": ("TDN", "S/Z", "FV", "rest-open", "rest"), "TDN": ("S/Z", "TH", "rest-open", "rest"),
+    "S/Z": ("TDN", "SH/CH", "TH", "rest-open", "rest"), "SH/CH": ("S/Z", "R", "OH", "rest-open", "rest"), "R": ("OH", "WOO", "rest-open", "rest"),
+    "EE": ("EH", "Ah", "rest-open", "rest"), "EH": ("EE", "AH", "Ah", "rest-open", "rest"), "AH": ("Ah", "Aa", "EH", "rest-open", "rest"),
+    "Ah": ("AH", "Aa", "EH", "rest-open", "rest"), "Aa": ("Ah", "AH", "EH", "rest-open", "rest"), "OH": ("WOO", "R", "rest-open", "rest"), "WOO": ("OH", "R", "rest-open", "rest"),
+}
+
+
+def own_bank_fallback(turn_pl: dict | None, viseme, station: str = "downturn") -> str | list[str] | None:
+    """A tile of the take's OWN bank for a class the bank lacks (see OWN_BANK_NEAR); None when it holds none of the neighbours."""
+    klass = viseme_of(viseme) if viseme is not None else None
+    if not klass or not turn_pl:
+        return None
+    idx = turn_pl.get("index") or {}
+    for k in OWN_BANK_NEAR.get(klass, ()) or ("rest-open", "rest"):
+        tiles = as_tiles(idx.get(index_key(station, STATION_YAW, k)))
+        if tiles:
+            return tiles if len(tiles) > 1 else tiles[0]
+    return None
+
+
+# A DOWN HARVEST TAKE WEARS ITS OWN DESK BANK (crissa-da's finding on pair C, 2026-11-15; DARK `HOUSE_MOUTH_DOWN_OWN_TAKE`): the lift ("a DOWN clip lifted above the fold wears the
+# face's FORWARD tiles", for glances, nods, the bun wobble) judges each frame by the raw pitch against the fold, and a down harvest take's head track can sit above the fold on every
+# frame (Crissa Mobile talk-map-down: tilt median -1.9, min -6.6, 0 of 361 frames at or past -12.5), so the lift hands every painted frame to the FORWARD bank and its desk row, the
+# 13 cells that moved on 11-15 included, never paints. A clip whose inventory pose_class is "down" and role "oneshot" (a harvest take, not a moving loop) keeps its own desk bank on
+# every frame: the lift is skipped for it. Loops whose head moves through angles keep the per-frame rule. Kill: leave HOUSE_MOUTH_DOWN_OWN_TAKE at 0.
+MOUTH_DOWN_OWN_TAKE = os.environ.get("HOUSE_MOUTH_DOWN_OWN_TAKE", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def down_own_take(row) -> bool:
+    """True when the switch is on and this clip's inventory row is a down HARVEST take (pose_class "down", role "oneshot")."""
+    return bool(MOUTH_DOWN_OWN_TAKE and isinstance(row, dict) and str(row.get("pose_class") or "") == "down" and str(row.get("role") or "") == "oneshot")
+
+
+def downturn_own_take(row) -> bool:
+    """True when the switch is on and this clip's inventory row is a bowed-and-turned take (pose_class "downturn")."""
+    return bool(MOUTH_DOWNTURN and MOUTH_DOWNTURN_OWN_TAKE and isinstance(row, dict) and str(row.get("pose_class") or "") == "downturn")
+
+
+def downturn_row(turned: bool, pitch: float | None, was: bool = False) -> bool:
+    """The two-axis decision for ONE frame: is it on the LOWER-turned row? Needs a turned frame (the caller's band) AND the same pitch fold
+    (pitch_fold's own in / out numbers, so the hysteresis is the fold's). Pitch alone is the desk fold, yaw alone the turn band, both = this."""
+    return bool(MOUTH_DOWNTURN and turned and pitch_fold(was, pitch))
+
+
 # A PROFILE TAKE'S FRONTAL FRAMES ARE NOT PROFILE FRAMES (2026-09-29): the 90 opens and closes facing
 # us (yaw -1..-10 on its first ~32 and last ~40 frames), but every row said `profile`, so the bench
 # pasted a 60 deg mouth on a frontal face. Under TURN_FRONT_MAX such a frame is `forward`; the take's
@@ -313,6 +491,8 @@ PROFILE_FRONT_FOLD = os.environ.get("HOUSE_PROFILE_FRONT_FOLD", "0").strip().low
 def frame_station(station: str, yaw: float | None) -> str:
     """A frame turned past PROFILE_YAW is a profile frame whatever its loop; a profile take's
     frame facing us (under TURN_FRONT_MAX) is not."""
+    if station == "downturn":       # the bowed-and-turned take keeps its own bank on every frame (its yaw straddles PROFILE_YAW)
+        return station
     try:
         if yaw is not None and abs(float(yaw)) >= PROFILE_YAW:
             return "profile"
@@ -421,14 +601,16 @@ def station_tiles(playlist: dict | None, station: str) -> list[str]:
     return out
 
 
-def station_lookup(playlist: dict | None, station: str, viseme: str | int | None) -> str | list[str] | None:
+def station_lookup(playlist: dict | None, station: str, viseme: str | int | None,
+                   following=None, preceding=None) -> str | list[str] | None:
     """Tile(s) for a class from a playlist's `<station>/0` bin, whatever its own rows say (the pitch fold reads
-    another loop's index; that loop's frame rows describe ITS film, not this one)."""
+    another loop's index; that loop's frame rows describe ITS film, not this one). `following` / `preceding`: the
+    classes around the note, for an inheriting class (the fold, 2026-11-05)."""
     klass = viseme_of(viseme) if viseme is not None else None
     if not klass or not isinstance(playlist, dict):
         return None
     idx = playlist.get("index") or {}
-    for k in _tries(klass):
+    for k in _tries(klass, None, following, preceding):
         tiles = as_tiles(idx.get(index_key(station, STATION_YAW, k)))
         if tiles:
             return tiles if len(tiles) > 1 else tiles[0]
@@ -457,17 +639,49 @@ def turn_band(yaw: float | None, bands: tuple[str, ...] | None = None, front: fl
     return band + MIRROR_SUFFIX if other else band
 
 
-def turn_lookup(turn_pl: dict | None, viseme: str | int | None) -> str | list[str] | None:
-    """The turn library's tile(s) for this class, off its profile bin (rest-open falls to rest)."""
+def turn_lookup(turn_pl: dict | None, viseme: str | int | None, following=None, preceding=None, station: str = "profile") -> str | list[str] | None:
+    """The turn library's tile(s) for this class, off its profile bin (rest-open falls to rest). `following` / `preceding`:
+    the classes around the note, for an inheriting class (the fold, 2026-11-05); None = the class's own chain."""
     klass = viseme_of(viseme) if viseme is not None else None
     if not klass or not turn_pl:
         return None
     idx = turn_pl.get("index") or {}
-    for k in _tries(klass):
-        tiles = as_tiles(idx.get(index_key("profile", STATION_YAW, k)))
+    own = turn_own_only_take(turn_pl)
+    for k in _tries(klass, None, following, preceding):
+        tiles = as_tiles(idx.get(index_key(station, STATION_YAW, k)))
+        if own:
+            tiles = [t for t in tiles if tile_of_take(t, own)]
         if tiles:
             return tiles if len(tiles) > 1 else tiles[0]
+    if own:
+        # NOTHING OF ITS OWN FOR THIS CLASS: its own rest-open, then its own rest - never another take's tile (crissa-78 2026-11-15: "a profile
+        # frame never borrows a three-quarter tile ... where nothing is close, the profile rest-open rather than a 45 tile")
+        for k in ("rest-open", "rest"):
+            tiles = [t for t in as_tiles(idx.get(index_key(station, STATION_YAW, k))) if tile_of_take(t, own)]
+            if tiles:
+                return tiles if len(tiles) > 1 else tiles[0]
     return None
+
+
+# A TURN LIBRARY WEARS ONLY ITS OWN TILES (item 6b, crissa-opus 2026-11-15 night; the profile tester take V2R-TALK-PROFL): a turned take's playlist
+# index holds the cells its own word-map picks gave it AND the borrowed row of the other turned takes (three-quarter tiles); on a profile frame a borrowed
+# 45 tile pops as a wide mouth with teeth past her profile line. HOUSE_TURN_OWN_ONLY = a comma list of take keys (or 1 = every turn library): those
+# takes' bins wear their own tiles only, a class with none takes the take's own rest-open (then rest). DARK: unset = today, byte for byte.
+def turn_own_only_take(turn_pl: dict | None) -> str | None:
+    v = os.environ.get("HOUSE_TURN_OWN_ONLY", "").strip()
+    if not v or v.lower() in ("0", "off", "false", "no") or not isinstance(turn_pl, dict):
+        return None
+    take = str(turn_pl.get("clip") or "").removeprefix("clip-")
+    if not take:
+        return None
+    if v.lower() in ("1", "on", "true", "yes"):
+        return take
+    return take if take in {x.strip() for x in v.split(",") if x.strip()} else None
+
+
+def tile_of_take(rel, take: str) -> bool:
+    """a tile file cut from this take (tiles are named <take>_f<frame>_<station>_...; a mirror tag stays on the rel)"""
+    return Path(str(rel).split("#", 1)[0]).name.startswith(take + "_f")
 
 
 def station_bin(station: str) -> str:
@@ -524,6 +738,9 @@ def frames_from_head(head_frames: list, station: str, fps: float = 24.0, n: int 
 # hole (a hole paints the legacy sticker), and replaced by the first real pick a talking take brings
 # (install_playlist, pose_intake.need_playlist). Kill HOUSE_LOOP_SILENT_SUPPLY=0.
 SILENT_GUESS = "silent-guess"
+# HOUSE_SILENT_FILM_NO_TILES (dark, 2026-11-15): a silent film's own frames fill no cell, rest included; callers that know the library pass
+# silent_no_tiles (pose-loop-playlist reads the library's turn-fill.env too). Off = LOOP_SILENT_SUPPLY's rule, byte for byte.
+SILENT_NO_TILES = os.environ.get("HOUSE_SILENT_FILM_NO_TILES", "0").strip().lower() in ("1", "true", "yes", "on")
 LOOP_SILENT_SUPPLY = os.environ.get("HOUSE_LOOP_SILENT_SUPPLY", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
@@ -541,13 +758,34 @@ def film_speaks(pose_dir: Path, file_name: str) -> bool:
     return any(isinstance(w, dict) and str(w.get("w") or w.get("word") or "").strip() for w in (words or []))
 
 
-def frames_stale(pl: dict | None, n_film: int | None) -> str:
-    """Why this playlist's rows do not cover its film; "" = they do."""
+# A LOOP'S STATION IS ITS HUB (2026-11-10, down rows): Mobile's scroll loop had its `frames` written when it wore only the
+# forward bin; the picker's @down picks were installed later as a desk bin, but rows are re-synced only when stale by film
+# length or head gap, so all 258 frames kept pitch_bin "forward" and painted office Crissa's stand-ins. Now the station comes
+# from the row's hub (HUB_STATION), never the first bin, and frames_stale names rows whose bin is not that station.
+# DARK until the User has seen the down rows paint (1c 2026-11-10): HOUSE_FRAMES_STATION=1 arms it; unset/0 = the old first-bin
+# station and no station test, byte for byte.
+FRAMES_STATION = os.environ.get("HOUSE_FRAMES_STATION", "0").strip().lower() in ("1", "true", "on", "yes")
+
+
+def frames_stale(pl: dict | None, n_film: int | None, station: str = "") -> str:
+    """Why this playlist's rows do not cover its film; "" = they do. `station` (optional): the loop's hub station."""
     if not isinstance(pl, dict) or not pl.get("index"):
         return ""
     fr = pl.get("frames") or []
     if not fr:
         return "no frames"
+    if not isinstance(fr, list):                    # a frame COUNT (an old or stub playlist), not rows: nothing to judge here (cut 11 red, 2026-11-12)
+        return ""
+    if FRAMES_STATION and station in STATIONS and station != "profile":
+        # a frame turned past PROFILE_YAW is legitimately profile; any other bin that is not the station is a stale label
+        bins = {}
+        for r in fr:
+            if isinstance(r, dict):
+                b = str(r.get("pitch_bin")); bins[b] = bins.get(b, 0) + 1
+        wrong = {b: n for b, n in bins.items() if b not in (station, "profile", "None")}
+        have = {"/".join(str(k).split("/")[:2]) for k in (pl.get("index") or {})}
+        if wrong and (station + "/" + STATION_YAW) in have:
+            return "frames labelled %s, hub station %s" % (",".join("%s x%d" % kv for kv in sorted(wrong.items())), station)
     if n_film and len(fr) != int(n_film):
         return "frames %d, film %d" % (len(fr), int(n_film))
     # A FLAT `open` COLUMN IS A STUB (2026-09-18, measured on the bench): the close-up take's
@@ -564,6 +802,11 @@ def playlist_station(pl: dict, row: dict | None = None, stem: str = "") -> str:
     st = str(pl.get("station") or "")
     if st in STATIONS:
         return st
+    if FRAMES_STATION:
+        for k in ("pose_class", "end", "start"):   # the hub first, never the first bin
+            hub = HUB_STATION.get(str((row or {}).get(k) or ""))
+            if hub:
+                return hub
     for b in pl.get("bins") or []:
         if is_station_bin(b) and str(b).split("/")[0] != "profile":
             return str(b).split("/")[0]
@@ -622,12 +865,17 @@ def lookup(
     playlist: dict,
     frame_i: int,
     viseme: str | int | None,
+    look: str | None = None,
+    following=None,
+    preceding=None,
 ) -> str | list[str] | None:
     """Tile path(s) for this playhead frame + class.
 
     A string is one mouth for the whole note. A list is a series the
     conductor walks once over the note (vowels: half → full → half) and
     then holds the last. Never a GIF — the wall paints PNGs.
+    `following` / `preceding` (the fold, 2026-11-05): the classes around this note on the sheet, so an inheriting class
+    (KG H Y L) paints the coming vowel's opener; None = the class's own chain, as before.
     """
     klass = viseme_of(viseme) if viseme is not None else None
     if not klass:
@@ -643,7 +891,7 @@ def lookup(
     if not pb or not yb:
         return None
     idx = playlist.get("index") or {}
-    tries = _tries(klass)
+    tries = _tries(klass, look, following, preceding)
     for k in tries:
         for key in (
             index_key(pb, yb, k),
@@ -657,6 +905,45 @@ def lookup(
     return None
 
 
+def cell_lookup(playlist: dict, frame_i: int, cell: str) -> str | None:
+    """One raw index cell (e.g. "EE@setup") for this playhead frame, through lookup()'s bin fall-back (the frame's bin, its yaw 0, level);
+    None when the playlist has no tile there. Stage 5 reads the vowel's setup cell with it (house-conductor STAGE5)."""
+    frames = playlist.get("frames") or []
+    if not frames:
+        return None
+    fr = frames[min(max(int(frame_i), 0), len(frames) - 1)]
+    if not isinstance(fr, dict):
+        return None
+    pb, yb = str(fr.get("pitch_bin") or ""), str(fr.get("yaw_bin") or "")
+    if not pb or not yb:
+        return None
+    idx = playlist.get("index") or {}
+    for key in (index_key(pb, yb, cell), index_key(pb, "0", cell), index_key("level", yb, cell)):
+        tiles = as_tiles(idx.get(key))
+        if tiles:
+            return tiles[0]
+    return None
+
+
+def cell_series(playlist: dict, frame_i: int, cell: str) -> list:
+    """Every tile of one raw index cell, in order (a series such as "smile"), through cell_lookup's bin fall-back; [] when the playlist has none there."""
+    frames = playlist.get("frames") or []
+    if not frames:
+        return []
+    fr = frames[min(max(int(frame_i), 0), len(frames) - 1)]
+    if not isinstance(fr, dict):
+        return []
+    pb, yb = str(fr.get("pitch_bin") or ""), str(fr.get("yaw_bin") or "")
+    if not pb or not yb:
+        return []
+    idx = playlist.get("index") or {}
+    for key in (index_key(pb, yb, cell), index_key(pb, "0", cell), index_key("level", yb, cell)):
+        tiles = as_tiles(idx.get(key))
+        if tiles:
+            return list(tiles)
+    return []
+
+
 def build_playlist(
     *,
     clip: str,
@@ -668,6 +955,7 @@ def build_playlist(
     lead_ms: int | None = None,
     station: str | None = None,
     own_speaks: bool = True,
+    silent_no_tiles: bool | None = None,
 ) -> dict:
     """entries = this loop's harvested frames. donors = labelled mouths
     at the SAME hub pose (never a face-on /ah/ onto a heads-down jaw).
@@ -709,6 +997,7 @@ def build_playlist(
     index: dict[str, str] = {}
     how: dict[str, str] = {}
     missing: list[str] = []
+    no_own = (not own_speaks) and (SILENT_NO_TILES if silent_no_tiles is None else bool(silent_no_tiles))
     for pb, yb in bins:
         bin_pool = [
             e for e in pool
@@ -719,7 +1008,16 @@ def build_playlist(
         pose_pool = [e for e in pool if str(e.get("pose") or pose) == str(pose)]
         silent = LOOP_SILENT_SUPPLY and not own_speaks
         for klass in CLASSES:
-            if silent and klass != "rest":
+            if no_own:
+                # A SILENT FILM SUPPLIES NO TILE (crissa-da 2026-11-15, crissa-49: "a silent flourish or loop NEVER supplies mouth tiles
+                # ... the sentence IS the map"): a cell comes from a talking take's labelled tile at this bin's station, else it stays empty.
+                not_own = lambda p: [e for e in p if str(e.get("file") or "") != str(file)]  # noqa: E731
+                hit, src = _pick(not_own(bin_pool), klass)
+                if hit is None:
+                    hit, src = _pick(not_own([e for e in pose_pool if str(e.get("pitch_bin") or "") == pb]), klass)
+                if hit is not None and str(hit.get("file") or "") == str(file):
+                    hit = None
+            elif silent and klass != "rest":
                 not_own = lambda p: [e for e in p if str(e.get("file") or "") != str(file)]  # noqa: E731
                 hit, src = _pick(not_own(bin_pool), klass)
                 if hit is None:
@@ -742,6 +1040,22 @@ def build_playlist(
             else:
                 missing.append(key)
 
+    if no_own:
+        # a bin no talking take fills is not listed: its frames wear nothing from this playlist (a turned frame goes to the painter's turn
+        # handling, the library's profile row; a forward frame to her filmed mouth) - never a silent frame of its own
+        # ... EXCEPT THE FILM'S HOME BIN (crissa Opus 2026-11-15, rehearsal (b) rerun: at the library step no talking take is
+        # picked yet, so listen lost its only bin and step 9's picks had nowhere to land - the hub loop shipped painting nothing).
+        # The home bin (most of the film's frames) stays listed, empty until the picks dress it; only an OTHER bin leaves.
+        counts: dict[tuple[str, str], int] = {}
+        for f in frames_out:
+            counts[(f["pitch_bin"], f["yaw_bin"])] = counts.get((f["pitch_bin"], f["yaw_bin"]), 0) + 1
+        home = max(bins, key=lambda b: (counts.get(b, 0), -bins.index(b))) if bins else None
+        filled = {k.rsplit("/", 1)[0] for k in index}
+        drop = [(pb, yb) for pb, yb in bins if "%s/%s" % (pb, yb) not in filled and (pb, yb) != home]
+        if drop:
+            bins = [b for b in bins if b not in drop]
+            gone = {"%s/%s/" % b for b in drop}
+            missing = [m for m in missing if not any(m.startswith(g) for g in gone)]
     n_need = max(1, len(bins) * len(CLASSES))
     covered = n_need - len(missing)
     return {
@@ -1445,9 +1759,13 @@ def lookup_tile(
     playlist: dict,
     frame_i: int,
     viseme: str | int | None,
+    look: str | None = None,
+    following=None,
+    preceding=None,
 ) -> str | None:
-    """First tile of the lookup. Benches that still hold one mouth per note."""
-    tiles = as_tiles(lookup(playlist, frame_i, viseme))
+    """First tile of the lookup. Benches that still hold one mouth per note. `following` / `preceding` as in lookup
+    (the fold, 2026-11-05); without them the class paints its own chain."""
+    tiles = as_tiles(lookup(playlist, frame_i, viseme, look, following, preceding))
     return tiles[0] if tiles else None
 
 
@@ -1478,6 +1796,13 @@ def how_hand(tag) -> str:
     if not HOW_HAND:
         return s
     return s.split(":", 1)[0].split(" ", 1)[0]
+
+
+# THE INDEX KEEPS A MACHINE PICK TOO (2026-11-06, 2b's finding): the installer wrote every map-pick row into the index as "eye:", so by_eye overstated his
+# hand and no reader could tell his picks from the judge's. The tag is honest now ("map-pick:"), and what may not be overwritten at the INDEX level
+# (cull, headless, the writer, donor-fill) is his hands PLUS the picker's judged rows; by_eye still counts his hands alone, and the picks-file merge
+# (harvest_pick) still replaces its own earlier rows.
+INDEX_PROTECTED_HOW = PROTECTED_HOW + ("map-pick",)
 
 
 def is_protected_how(tag, protect: tuple[str, ...] = PROTECTED_HOW) -> bool:
@@ -1549,7 +1874,7 @@ def merge_playlist(
     path: Path,
     picks: dict[str, str | list[str]],
     how_tag: str,
-    protect: tuple[str, ...] = PROTECTED_HOW,
+    protect: tuple[str, ...] = INDEX_PROTECTED_HOW,
     hows: dict[str, str] | None = None,
     replace: bool = False,
 ) -> dict:
@@ -1630,7 +1955,7 @@ def inventory_files(inv: dict | None) -> set[str]:
     return {str(r.get("file") or "") for r in ((inv or {}).get("clips") or {}).values() if r.get("file")}
 
 
-def culled_slots(pl: dict, mmap: dict, inv_files: set[str], protect: tuple[str, ...] = PROTECTED_HOW) -> list[str]:
+def culled_slots(pl: dict, mmap: dict, inv_files: set[str], protect: tuple[str, ...] = INDEX_PROTECTED_HOW) -> list[str]:
     """Index keys whose tile comes from a film the inventory no longer names,
     excluding protected picks."""
     file_of = {}
@@ -1652,7 +1977,7 @@ def culled_slots(pl: dict, mmap: dict, inv_files: set[str], protect: tuple[str, 
     return out
 
 
-def headless_slots(pl: dict, mmap: dict, protect: tuple[str, ...] = PROTECTED_HOW) -> list[str]:
+def headless_slots(pl: dict, mmap: dict, protect: tuple[str, ...] = INDEX_PROTECTED_HOW) -> list[str]:
     """Index keys whose tile has no `head` block in map.json (unpinnable under
     anchor=head), excluding protected picks. 2026-09-16: four of harvest-2's
     slots came from the old mouthzoom bank and painted in the corner."""
@@ -1745,7 +2070,7 @@ def protected_map(pl: dict) -> dict[str, tuple]:
     how = pl.get("how") or {}
     out: dict[str, tuple] = {}
     for key, tag in how.items():
-        if not is_protected_how(tag):
+        if not is_protected_how(tag, INDEX_PROTECTED_HOW):
             continue
         tiles = as_tiles(index.get(key))
         if len(tiles) > 1:

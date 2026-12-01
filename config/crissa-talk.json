@@ -8,9 +8,9 @@
   "working_filler": ["One moment."],
   "working_every_s": 20,
   "max_tokens": 4096,
-  "reading_tokens": 1000,
+  "reading_tokens": 4096,
   "context_tokens": 10000,
-  "_tokens_doc": "What the chat is asked for (round 15, 2026-10-12): max_tokens is a turn's reply budget; reading_tokens is a reading's budget per request (\"go on\" fetches the next part); context_tokens caps what is sent (system prompt + recent history + the turn, about 4 characters a token; the oldest history goes first). EAR_BRIDGE_MAX_TOKENS, EAR_BRIDGE_READING_TOKENS, EAR_BRIDGE_CONTEXT_TOKENS override. 0 = no cap of ours."
+  "_tokens_doc": "What the chat is asked for (round 15, 2026-10-12): max_tokens is a turn's reply budget; reading_tokens is a reading's budget per request (\"go on\" fetches the next part); context_tokens caps what is sent (system prompt + recent history + the turn, about 4 characters a token; the oldest history goes first). EAR_BRIDGE_MAX_TOKENS, EAR_BRIDGE_READING_TOKENS, EAR_BRIDGE_CONTEXT_TOKENS override. 0 = no cap of ours. 11-28 (1.0.23, foreman 84's ruling, WALL PARITY row NEW-A): reading_tokens 4096, his Wall's own talk.json value, shipped HERE so a person's own talk.json still wins (an environment key would outrank it)."
  },
  "speak": {
   "max_chars": 0,
@@ -39,9 +39,9 @@
  "turn": {
   "speculate": true,
   "end_s": 0.6,
-  "final_s": 2.0,
+  "final_s": 1.0,
   "gap_s": 0.3,
-  "_doc": "When his turn ends and her mouth opens (round 17, 2026-10-13, the User: \"yes cut the waits\"; checkpoint round17-waits-20261013). end_s: the silence that closes his utterance in a conversation (the ear's hangover; was 2.0 s, 0.6 = two of its 0.3 s frames). speculate: her turn starts as his lands and is cancelled silently, then asked again with the whole utterance, if he goes on before her mouth opens. final_s: her mouth opens only after this much silence since he was last heard (2.0: a thinking pause of up to 1.5 s inside his sentence is not taken for his end even on a fast machine; the ear sees him start again 0.3-0.5 s late, so a pause about final_s long can still be answered early). gap_s: and this long after his turn reached the bridge (was 2.0 s). CRISSA_EAR_SPECULATE=0 (the 2.0 s hangover back, no speculation), CRISSA_SPEAK_GAP_S (2 = the old quiet), CRISSA_EAR_END_S, CRISSA_TURN_FINAL_S override."
+  "_doc": "When his turn ends and her mouth opens (round 17, 2026-10-13, the User: \"yes cut the waits\"; checkpoint round17-waits-20261013). end_s: the silence that closes his utterance in a conversation (the ear's hangover; was 2.0 s, 0.6 = two of its 0.3 s frames). speculate: her turn starts as his lands and is cancelled silently, then asked again with the whole utterance, if he goes on before her mouth opens. final_s: her mouth opens only after this much silence since he was last heard: THE QUIET WAIT DIAL (2026-11-30, the User: \"Let's put lowest possible with dials\"): shipped at its floor 1.0 s, range 1.0-3.0 in the Control Panel (Ears and mouth); the ear sees him start again 0.3-0.5 s late, so a pause up to final_s - 0.5 (a comma, a breath) is never answered; a longer thinking pause can be, and round 17's barge-in stops her on his first word (2.0 until 2026-11-30: a thinking pause of up to 1.5 s). gap_s: and this long after his turn reached the bridge (was 2.0 s). CRISSA_EAR_SPECULATE=0 (the 2.0 s hangover back, no speculation), CRISSA_SPEAK_GAP_S (2 = the old quiet), CRISSA_EAR_END_S, CRISSA_TURN_FINAL_S override."
  },
  "speak_tuning": {
   "tempo": null,

@@ -36,6 +36,19 @@ import threading
 import time
 
 PCM_ROWS = 80
+
+
+def keep_line_on() -> bool:
+    """(e4 2026-11-28, JOB 1) HOUSE_MOUTH_MAILBOX_KEEP_LINE=1: a post with a new air_at but the SAME drawn-head line name
+    (fh_line) as every sound row in hand keeps those rows. Dark: today = 0."""
+    import os
+    return os.environ.get("HOUSE_MOUTH_MAILBOX_KEEP_LINE", "0") == "1"
+
+
+# house-speak's MouthAir arms its clock at her first voice bytes and only ever moves air_at LATER, by the voice's start delay;
+# a post without a name moving air_at later by at most this, while every sound row in hand is one named line, is that line
+# re-timed (a new turn moves air_at by many seconds and wipes as before)
+REARM_S = 2.0
 HOLD_S = 4.0
 ROW_CAP = 600        # envelope rows kept (the wall's own cap is per-POST)
 POST_CAP = 512       # rms values accepted from one POST
@@ -66,7 +79,21 @@ class MouthMailbox:
             if air_at is not None and air_at != m["air_at"]:
                 m["frames"] = []
                 # the samples belong to the turn as much as the envelope does
-                m["pcm"] = []
+                name = d.get("fh_line") if isinstance(d.get("fh_line"), str) else ""
+                held = {r[2] for r in m["pcm"] if len(r) > 2} if m["pcm"] else set()
+                named = bool(m["pcm"]) and all(len(r) > 2 and r[2] for r in m["pcm"]) and len(held) == 1
+                same = named and name and name in held
+                try:
+                    rearm = (named and not name and m["air_at"] is not None
+                             and 0.0 < float(air_at) - float(m["air_at"]) <= REARM_S)
+                except (TypeError, ValueError):
+                    rearm = False
+                if not (keep_line_on() and (same or rearm)):
+                    m["pcm"] = []
+                # (e4 11-28, JOB 1) the SAME line re-timed (house-speak's MouthAir arms its clock at her first voice bytes,
+                # air_at = max(air_at, now + latency), after the held sound was posted under the old air_at): with
+                # HOUSE_MOUTH_MAILBOX_KEEP_LINE=1 its sound rows stay, so the drawn head's slot never reads an empty sheet
+                # in the middle of a line. Another line's air_at wipes them as before.
                 m["air_at"] = float(air_at)
                 m["speaker"] = ""
                 m.pop("clock", None)
@@ -117,7 +144,10 @@ class MouthMailbox:
             if isinstance(blob, str) and blob and pts0 is not None:
                 try:
                     rows = m["pcm"]
-                    rows.append([round(float(pts0), 4), blob])
+                    row = [round(float(pts0), 4), blob]
+                    if isinstance(d.get("fh_line"), str) and d.get("fh_line"):
+                        row.append(d["fh_line"])     # (HOUSE_FLASHHEAD_LINE_BY_NAME) the drawing service's line, by name
+                    rows.append(row)
                     keep = now - HOLD_S
                     m["pcm"] = [r for r in rows if r[0] >= keep][-PCM_ROWS:]
                 except (TypeError, ValueError):
@@ -145,4 +175,6 @@ class MouthMailbox:
                 "pcm": [r for r in m["pcm"] if r[0] >= now - HOLD_S],
                 "speaker": m.get("speaker") or "",
                 **({"clock": dict(m["clock"])} if m.get("clock") else {}),
+                # a cut line's cut time (G2, 11-25): the drawn head stops at it; an added field, unknown readers ignore it
+                **({"cut_at": m["cut_at"]} if m.get("cut_at") is not None else {}),
             }

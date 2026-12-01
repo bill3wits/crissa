@@ -38,7 +38,11 @@ def test_match_system_off():
     assert match_control("shut down")["cmd"] == "system-off"
 
 
-def test_match_confirm_cancel():
+def test_match_confirm_cancel(monkeypatch):
+    from crissa_bridge import house_commands as H
+    assert match_control("confirm") is None and match_control("cancel") is None           # cut 8: only while a house command waits for one
+    monkeypatch.setattr(H._STATE, "phase", "await_confirm")
+    monkeypatch.setattr(H._STATE, "deadline", 9e12)
     assert match_control("confirm")["cmd"] == "confirm"
     assert match_control("cancel")["cmd"] == "cancel"
 

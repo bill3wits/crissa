@@ -195,6 +195,14 @@ def grow(buf: str, now: float | None = None) -> None:
             if row is None or row.get("state") != "open":
                 return
             raw = _complete(buf or "")
+            old = str(_OPEN.get("raw") or "")
+            n0 = int(_OPEN.get("raw_n") or 0)
+            if (n0 and old and raw[:n0] != old[:n0] and os.environ.get("EAR_BRIDGE_MIDTEXT_WHOLE", "0").strip().lower()
+                    in ("1", "true", "yes", "on")):
+                # 2026-11-29: the stream no longer holds what the row was grown from (her in-between words were
+                # dropped): the row is grown again from this stream, never from an offset into other text
+                _OPEN.update(raw="", raw_n=0, acc="")
+                row["text"] = ""
             if len(raw) > len(str(_OPEN.get("raw") or "")):
                 _OPEN["raw"] = raw
             if len(str(_OPEN.get("raw") or "")) <= int(_OPEN.get("raw_n") or 0):

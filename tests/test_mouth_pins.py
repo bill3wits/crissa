@@ -89,7 +89,8 @@ def test_hull_points_origin():
 def test_lips_mask_wiring():
     src = (ROOT / "scripts" / "house-conductor.py").read_text()
     assert 'os.environ.get("HOUSE_MOUTH_LIPS_MASK", "1")' in src
-    assert "cover_alpha=(jaw_on or _mask is not None)," in src
+    # the mask still opens the cover; later terms (the head-back fade 10-16 d07577788, and later ones) only add to it
+    assert "cover_alpha=(jaw_on or _mask is not None or " in src
     assert 'if path == "lips" else None' in src
 
 
@@ -148,7 +149,13 @@ def test_anchor_points_five_or_three():
 def test_lips_all_is_off_by_default_and_skips_the_fade_only_when_it_owns_the_frame():
     src = (ROOT / "scripts" / "house-conductor.py").read_text()
     assert 'os.environ.get("HOUSE_MOUTH_LIPS_ALL", "0")' in src
-    assert src.count("self.lib.lips_own(self.key, int(self.i))") == 2
+    # the two fade decisions own the expression; the drawn head's slot (_flashhead_paint, 2026-11-24, FlashHead branch) uses
+    # the SAME head-motion guard on purpose (a frame the tiles would skip for motion is held there too): counted apart
+    i = src.index("    def _flashhead_paint(")
+    j = src.index("\n    def ", i + 10)
+    fh = src[i:j]
+    assert (src.count("self.lib.lips_own(self.key, int(self.i))") - fh.count("self.lib.lips_own(self.key, int(self.i))")) == 2
+    assert fh.count("self.lib.lips_own(self.key, int(self.i))") == 1 and "self.head_alpha(box, dt) <= 0.02" in fh
 
 
 def test_mouth_region_limits_the_mask_to_the_lips():
@@ -193,5 +200,5 @@ def test_the_mask_is_only_for_a_turn():
     src = (ROOT / "scripts" / "house-conductor.py").read_text()
     assert "if _turned and MOUTH_LIPS_REGION_S > 0" in src            # the mouth region only on a turn
     assert 'MOUTH_LIPS_SKIN and getattr(self, "_lip_turned", False)' in src
-    i = src.index("_turned = yaw is not None and abs(yaw) >= TURN_FRONT_MAX")
+    i = src.index("_turned = yaw is not None and abs(yaw) >= MOUTH_TURN_MASK_FROM")   # the mask dial since 11-05 (0deae37de), unset = the hand-off
     assert "if MOUTH_LIPS_MASK:" in src[i:i + 200]                   # the face mask on every lips frame

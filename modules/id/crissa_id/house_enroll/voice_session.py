@@ -337,6 +337,11 @@ def record_fixed(path: Path, site: Site, seconds: float, started: list | None = 
         "--channels=1",
         "--latency-msec=20",
     ]
+    try:                                    # G16b: this recorder dies with its parent, whatever ends it (the plain argv where the helper is absent)
+        from crissa_audio_child import bound_argv as _bound_argv
+        cmd = _bound_argv(cmd)
+    except ImportError:
+        pass
     if started is not None:
         started.append(time.monotonic())
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)

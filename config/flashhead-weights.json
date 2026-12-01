@@ -1,0 +1,103 @@
+{
+ "schema": "crissa-flashhead-weights/1",
+ "about": "FlashHead's weights for the GPU mouth tier (K5, 1d 2026-11-25): every file the Pro route reads, with its pinned source and sha256; scripts/flashhead-weights.py fetches and checks them (or copies them from a folder that holds them) and refuses any other file. NEVER the fast variant: Model_Lite and VAE_LTX (Open-RAIL-M) are refused by name. Shas as on disk in the 11-23 trial (G6 page section 2). Pins looked up by e0 11-25 (no download): SoulX-FlashHead-1_3B rev 74d81686, wav2vec2-base-960h rev 22aad52d, taehv commit 1a88a7dc (taew2_1.pth's own blob; not LFS).",
+ "refuse": [
+  "Model_Lite",
+  "VAE_LTX",
+  "ltx"
+ ],
+ "files": [
+  {
+   "path": "SoulX-FlashHead-1_3B/Model_Pro/config.json",
+   "sha256": "94b480d3af70e73989371ed0c106656c2c887201286b1210e835cd09e71e32b1",
+   "size": 353,
+   "url": "https://huggingface.co/Soul-AILab/SoulX-FlashHead-1_3B/resolve/74d81686a7bd750b276ec1ade295bc4077c5868a/Model_Pro/config.json",
+   "licence": "Apache-2.0"
+  },
+  {
+   "path": "SoulX-FlashHead-1_3B/Model_Pro/diffusion_pytorch_model.safetensors",
+   "sha256": "e47e61b9023ea1aac60c0c0fff077289bc6cca443c71907e5a76a411480af250",
+   "size": 6030864656,
+   "url": "https://huggingface.co/Soul-AILab/SoulX-FlashHead-1_3B/resolve/74d81686a7bd750b276ec1ade295bc4077c5868a/Model_Pro/diffusion_pytorch_model.safetensors",
+   "licence": "Apache-2.0"
+  },
+  {
+   "path": "SoulX-FlashHead-1_3B/VAE_Wan/Wan2.1_VAE.pth",
+   "sha256": "38071ab59bd94681c686fa51d75a1968f64e470262043be31f7a094e442fd981",
+   "size": 507609880,
+   "url": "https://huggingface.co/Soul-AILab/SoulX-FlashHead-1_3B/resolve/74d81686a7bd750b276ec1ade295bc4077c5868a/VAE_Wan/Wan2.1_VAE.pth",
+   "licence": "Apache-2.0"
+  },
+  {
+   "path": "SoulX-FlashHead-1_3B/config.json",
+   "sha256": "8dfdbf11629cb780c51481fe45d1cd0ced69a752d09f5ac9aa895e92ff2f9a21",
+   "size": 99,
+   "url": "https://huggingface.co/Soul-AILab/SoulX-FlashHead-1_3B/resolve/74d81686a7bd750b276ec1ade295bc4077c5868a/config.json",
+   "licence": "Apache-2.0"
+  },
+  {
+   "path": "SoulX-FlashHead-1_3B/model_index.json",
+   "sha256": "3a6905cabd634f94a3e7eea7fc85828c51db026d271f4fd490a91fdcf03c5689",
+   "size": 77,
+   "url": "https://huggingface.co/Soul-AILab/SoulX-FlashHead-1_3B/resolve/74d81686a7bd750b276ec1ade295bc4077c5868a/model_index.json",
+   "licence": "Apache-2.0"
+  },
+  {
+   "path": "wav2vec2-base-960h/config.json",
+   "sha256": "d3ec255c063d9f95057b553b19c20135b259875834a4fe9deb218a6be25b4cf3",
+   "size": 1596,
+   "url": "https://huggingface.co/facebook/wav2vec2-base-960h/resolve/22aad52d435eb6dbaf354bdad9b0da84ce7d6156/config.json",
+   "licence": "Apache-2.0"
+  },
+  {
+   "path": "wav2vec2-base-960h/feature_extractor_config.json",
+   "sha256": "d3de0c797bf9b65f90bc65c30cb7b303ebeda341f6fc80af33628c4b26b95632",
+   "size": 158,
+   "url": "https://huggingface.co/facebook/wav2vec2-base-960h/resolve/22aad52d435eb6dbaf354bdad9b0da84ce7d6156/feature_extractor_config.json",
+   "licence": "Apache-2.0"
+  },
+  {
+   "path": "wav2vec2-base-960h/model.safetensors",
+   "sha256": "8aa76ab2243c81747a1f832954586bc566090c83a0ac167df6f31f0fa917d74a",
+   "size": 377607901,
+   "url": "https://huggingface.co/facebook/wav2vec2-base-960h/resolve/22aad52d435eb6dbaf354bdad9b0da84ce7d6156/model.safetensors",
+   "licence": "Apache-2.0"
+  },
+  {
+   "path": "wav2vec2-base-960h/preprocessor_config.json",
+   "sha256": "b225d617c025463b9e157e06afea8b90dc7078fc70b013c533328423e0486b4a",
+   "size": 159,
+   "url": "https://huggingface.co/facebook/wav2vec2-base-960h/resolve/22aad52d435eb6dbaf354bdad9b0da84ce7d6156/preprocessor_config.json",
+   "licence": "Apache-2.0"
+  },
+  {
+   "path": "wav2vec2-base-960h/special_tokens_map.json",
+   "sha256": "bb7068de1150661a10b55f9e4b12a0e77af8bf91f5e45e1b58afaf1d0e17f675",
+   "size": 85,
+   "url": "https://huggingface.co/facebook/wav2vec2-base-960h/resolve/22aad52d435eb6dbaf354bdad9b0da84ce7d6156/special_tokens_map.json",
+   "licence": "Apache-2.0"
+  },
+  {
+   "path": "wav2vec2-base-960h/tokenizer_config.json",
+   "sha256": "dc790594f5bc351a4311c6624f40acd95850d4aaf2a5cb3c656c9b610720b608",
+   "size": 163,
+   "url": "https://huggingface.co/facebook/wav2vec2-base-960h/resolve/22aad52d435eb6dbaf354bdad9b0da84ce7d6156/tokenizer_config.json",
+   "licence": "Apache-2.0"
+  },
+  {
+   "path": "wav2vec2-base-960h/vocab.json",
+   "sha256": "19727f8944fe6459fc3f240ae2c198395b740f6a029bd23e06656266b83bcf64",
+   "size": 291,
+   "url": "https://huggingface.co/facebook/wav2vec2-base-960h/resolve/22aad52d435eb6dbaf354bdad9b0da84ce7d6156/vocab.json",
+   "licence": "Apache-2.0"
+  },
+  {
+   "path": "taehv/taew2_1.pth",
+   "sha256": "d26151e76cdc2c9424bef988de874b33d9a53f30ef3060cd556c429c469c797e",
+   "size": 22678901,
+   "url": "https://raw.githubusercontent.com/madebyollin/taehv/1a88a7dcafa06f46866661c0d687654aafa5521b/taew2_1.pth",
+   "licence": "MIT"
+  }
+ ],
+ "pin_owed": []
+}

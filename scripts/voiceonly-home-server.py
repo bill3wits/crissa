@@ -972,7 +972,7 @@ def register_glass_view(fetch_player=None) -> dict:
 
 
 PANEL_PAGE = Path(__file__).resolve().parent.parent / "display" / "voiceonly-panel.html"
-# The framed board. Krew is the agent framework's own React app on :9119, a tree we may
+# The framed board. Krew is the agent framework's own React app (krew's dashboard, :9129 since 2026-11-15), a tree we may
 # not patch (its updates reset it), so :8099 serves ONE wrapper that
 # frames it and carries the house toolbar — a way back to the wall and the
 # Control Panel. Its address is this machine's (config `panel.board_url`); "" in a pack
@@ -981,9 +981,29 @@ PANEL_PAGE = Path(__file__).resolve().parent.parent / "display" / "voiceonly-pan
 # rail itself (lib/house_nav.py), so /composer 302s there. Framing it gave
 # two bars and ate ?key= deep links — the "two Composers" the User saw.
 FRAME_PAGE = Path(__file__).resolve().parent.parent / "display" / "voiceonly-frame.html"
+# THE KREW BUTTON FINDS THE BOARD IN A PACK (crissa-da 2026-11-15, the User: "no [board] works. none of my buttons get me there"): a
+# pack has no machine config, so board_url was "" and the Wall's Krew key framed nothing (src=""), while krew's own install already
+# names its dashboard in the add-on manifest it writes (<state>/panel.d/krew.json, the krew-dashboard tile, :9129). With no board_url
+# the frame takes that tile's address + the tile's own `board_path` (none = the dashboard's front page; 2026-11-16: no framework word in a shipped file). A board_url in the machine config still wins. Kill HOUSE_WALL_BOARD_FROM_ADDON=0.
+def _board_url() -> str:
+    u = str(_PANEL.get("board_url") or "")
+    if u or os.environ.get("HOUSE_WALL_BOARD_FROM_ADDON", "1").strip().lower() in ("0", "false", "off", "no"):
+        return u
+    try:
+        import crissa_panel_addons as addons
+        import crissa_panel_conf as conf
+        tiles = [t for t in (addons.view(conf.load(), []).get("tiles") or []) if t.get("href")]
+        for t in sorted(tiles, key=lambda t: 0 if "krew-dashboard" in str(t.get("unit") or "") else 1):
+            if str(t.get("unit") or "").endswith("dashboard.service"):
+                return urllib.parse.urljoin(str(t["href"]), str(t.get("board_path") or ""))
+    except Exception as e:  # noqa: BLE001 - no add-on = no board, as before
+        print(f"krew board from the add-on: {type(e).__name__}: {e}", file=sys.stderr, flush=True)   # log() is defined below
+    return ""
+
+
 FRAMED = {
     # route: (button id on the toolbar, tab/frame title, what to frame)
-    "/krew": ("rbKrew", "Krew", str(_PANEL.get("board_url") or "")),
+    "/krew": ("rbKrew", "Krew", _board_url()),
 }
 # Where /composer goes. One origin for the Composer; the wallpaper's COMP
 # key, the keeper's home tabs and Crissa's `composer` view already open it.

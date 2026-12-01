@@ -281,8 +281,10 @@ function showOffers(list) {
     t.textContent = o.ok ? (o.name + " — " + o.url + (o.model ? " (" + o.model + ")" : "") + ", " + key +
       (o.by ? ", offered by " + o.by : "") + (o.no_prompt ? ", own personality" : ""))
       : (o.id + ": not usable — " + (o.error || "unknown"));
+    const down = o.ok && o.alive === false;       // the server asked it (probe_offers): not answering = greyed, never a pick
+    if (down) { t.textContent = (o.name || o.id) + " — " + (o.down || "not answering"); row.style.opacity = ".55"; }
     row.appendChild(t);
-    if (o.ok) {
+    if (o.ok && !down) {
       const b = document.createElement("button");
       b.type = "button";
       b.textContent = (stored.url === o.url) ? "Use again" : "Use";

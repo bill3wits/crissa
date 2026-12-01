@@ -18,6 +18,15 @@ import pytest
 
 import test_crissa_panel as base
 
+
+class _KrewShown(base.Machine):
+    """These tests read the add-on's tiles, so Show Krew is on for them (the attention plan 2026-11-09 hides an
+    add-on area behind its switch by default; test_panel_krew_switch.py proves the default)."""
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.env["CRISSA_PANEL_KREW_SHOW"] = "1"
+
 ROOT = base.ROOT
 svc = base.svc
 
@@ -64,7 +73,7 @@ def install(m: base.Machine, man: dict | None = None, name: str = "krew.json") -
 
 @pytest.fixture
 def addon_machine(tmp_path):
-    return base.Machine(tmp_path, addon_units(tmp_path / "install"))
+    return _KrewShown(tmp_path, addon_units(tmp_path / "install"))
 
 
 def test_the_shipped_defaults_hold_one_slot_and_the_code_names_none():
@@ -134,7 +143,7 @@ def test_all_os_off_covers_the_addons_units(addon_machine):
 
 
 def test_a_curated_tile_the_addon_claims_moves_to_the_bottom_once(tmp_path):
-    m = base.Machine(tmp_path, addon_units(tmp_path / "install"),
+    m = _KrewShown(tmp_path, addon_units(tmp_path / "install"),
                      extra_cfg={"tiles": [{"unit": "agent-dashboard", "label": "Dashboard", "section": "Agents"}]})
     install(m)
     s = base.Server(m)
@@ -323,3 +332,39 @@ def test_run_now_and_the_off_file_follow_the_manifest(addon_machine):
         assert ["user", "enable", "--now", "boot.service"] in addon_machine.systemd()["calls"]
     finally:
         s.stop()
+
+
+def test_a_home_the_pointer_names_stands_in_for_an_unset_home_env(tmp_path, monkeypatch):
+    """2026-11-09: the panel's unit has no KREW_HOME, so every tile with an off file (keeper, gate, window ticker ...) was refused.
+    settings home_from names a file in the state home and a key; only an existing absolute path under $HOME is taken."""
+    import crissa_home
+    import crissa_panel_addons as A
+    home = tmp_path / "krewhome"
+    home.mkdir()
+    off = home / "x.off"
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(crissa_home, "HOME", tmp_path / "state")
+    (tmp_path / "state").mkdir()
+    monkeypatch.delenv("KREW_HOME", raising=False)
+    spec = {"file": "{state}/krew-render.json", "key": "krew_home"}
+    # no pointer: refused, as today
+    assert A.off_file_ok(str(off), "KREW_HOME", spec) is None
+    (tmp_path / "state" / "krew-render.json").write_text(json.dumps({"krew_home": str(home)}))
+    assert A.off_file_ok(str(off), "KREW_HOME", spec) == str(off)
+    assert A.off_file_ok(str(tmp_path / "elsewhere.off"), "KREW_HOME", spec) is None        # outside the named home
+    # a pointer that names $HOME itself, a missing folder, a relative path, or a place outside $HOME is refused
+    for bad in (str(tmp_path), str(tmp_path / "nope"), "relative/home", "/etc"):
+        (tmp_path / "state" / "krew-render.json").write_text(json.dumps({"krew_home": bad}))
+        assert A.off_file_ok(str(off), "KREW_HOME", spec) is None, bad
+    # the env var, when set, still wins; no spec means today's rule
+    (tmp_path / "state" / "krew-render.json").write_text(json.dumps({"krew_home": str(home)}))
+    assert A.off_file_ok(str(off), "KREW_HOME", None) is None
+    monkeypatch.setenv("KREW_HOME", str(home))
+    assert A.off_file_ok(str(off), "KREW_HOME", None) == str(off)
+
+
+def test_the_shipped_settings_carry_the_pointer_spec():
+    import crissa_panel_addons as A
+    d = json.loads((ROOT / "config/crissa-panel.json").read_text())["addons"]
+    assert d["home_from"] == {"file": "{state}/krew-render.json", "key": "krew_home"}
+    assert A.settings({"addons": d})["home_from"] == d["home_from"]

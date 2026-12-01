@@ -1,0 +1,76 @@
+{
+ "about": "THE KIT's FlashHead settings (K5, 1d 2026-11-25): setting C, the drawn head of record (his pick 11-25: the original square + the full decoder at 448, the light decoder beside it as the fallback under load). lib/crissa_flashhead_install.py writes <state home>/flashhead/service.json from this: the paths filled from the install (code: third_party/soulx-flashhead; weights: <home>/flashhead/weights; the library's own flashhead.json), the tier's block over the common one. No house path here. The env blocks are what each process needs for the drawn head (launch_env). 11-25: (e) the pad during the draw kept (dd's ruling) in the speak block. 11-25 (B3a read, dd's ruling): the loop anchors ON with no quiet lead on those lines (start and end on the loop frame on the glass, dissolve); the library's flashhead.json must carry its loop anchors (scripts/flashhead-loop-anchors.py); without them a line starts as before. 11-27 (1.0.21, the 1.0.20 gate's causes A / B / C): the join stays ON; the service takes only a rest's FIRST post as a join (join_first_only); both reading paths prespeak the next piece (EAR_BRIDGE_PRESPEAK_PIECES, now in the stream reader too); every piece house-speak prepares as its own line names that line on its sound rows and the slot opens it by name (HOUSE_FLASHHEAD_LINE_BY_NAME, in player and speak: the bridge's house-speak sends the name, the player's slot reads it). HOUSE_FLASHHEAD_LINE_GAP_S stays at its default 2.0: the gap rule now decides only unnamed rows, i.e. a joined rest, which must stay on its line across the join's pause (0.4 up to 1.6 s); the stopgap's 0.5 would split it. 11-27 (for 1.0.22, the 1.0.21 gate's wake case): the player's takeover window starts after its first pictures answer for the line (HOUSE_FLASHHEAD_TAKEOVER_AFTER_FETCH); the start bias is kept per kind of line (loop_bias_by_kind, 4e). 1.0.22: the full tier = the 4d winner B3 (light head on every line, adaptive hand-back); loop_key_match OFF as in every 4d arm (D(1) without D(2)'s per-film anchor sets starts a door / work line from the still: its own run first). 11-28 (1.0.23, foreman 84's ruling from gate B, WALL PARITY row 21): BOTH JOINS OFF (HOUSE_FLASHHEAD_JOIN=0 in the player block, HOUSE_SPEAK_FLASHHEAD_JOIN=0 in the speak block), as his Wall has run them since the 1.0.20 stopgap (his drop-in 53) and through every line he called right: each piece of a reply is its own line. The line gap 0.5 that goes with it comes from the kit's shipped defaults (HOUSE_FLASHHEAD_LINE_GAP_S); the note above on the join staying on and the gap at 2.0 is history. 11-30 (the warm start, builder S's 0df7d91ea): warm_start ON by the user's word 2026-11-30 ('push this one to repo with keep warm on'): the quiet lead of every start still is drawn once, stored under <home>/flashhead/warm-starts/<library>/ and every line starts from it; Setup makes them right after the tier is settled (lib/crissa_mouth_tiers.ensure -> make_warm, kill CRISSA_INIT_WARM_START=0), else the service makes them while idle. Off for one install = \"warm_start\": false in its service.json.",
+ "common": {
+  "host": "127.0.0.1",
+  "port": 8392,
+  "model_type": "pro",
+  "size": 448,
+  "steps": 4,
+  "cfg": 2.0,
+  "cfg_passes": 2,
+  "seed": 42,
+  "vram_cap_gb": 11.0,
+  "headroom_gb": 1.0,
+  "jpeg_quality": 92,
+  "idle_s": 1.5,
+  "tail_chunks": 1,
+  "squeeze": "mxfp8",
+  "rope_real": true,
+  "quiet_lead_chunks": 1,
+  "prime_quiet_lead": true,
+  "warm_start": true,
+  "join_lines": true,
+  "decline_slow_s": 1.3,
+  "tiny_lead_in_full": 3,
+  "tiny_vram_cap_gb": 14.0,
+  "loop_anchors": true,
+  "loop_no_lead": true,
+  "busy_until_heard": true,
+  "join_first_only": true,
+  "loop_key_match": false,
+  "loop_bias_by_kind": true
+ },
+ "tiers": {
+  "flashhead-full": {
+   "decoder_start": "full",
+   "light_fallback": true,
+   "decline_slow_s": 0.0,
+   "light_head_chunks": 2,
+   "busy_reqs": 0,
+   "light_head_ahead_s": 1.6,
+   "note": "1.0.22 (his pick 11-27 'small decoder for first two chunks then full', 4d arm B3): every line opens on the small decoder and goes back to the full one only once its next chunk is due 1.6 s ahead (never back to small inside a line except by the fallback); on the test install: long answers 99.9 %, wake 97 %, door 100 %, 0 let go, no added wait"
+  },
+  "flashhead": {
+   "decoder_start": "small",
+   "light_fallback": false,
+   "note": "the light decoder with the full one's lead-in (FIT)"
+  }
+ },
+ "env": {
+  "player": {
+   "HOUSE_W2L": "flashhead",
+   "HOUSE_FLASHHEAD_JOIN": "0",
+   "HOUSE_FLASHHEAD_LOOP_ANCHORS": "1",
+   "HOUSE_FLASHHEAD_GAP_FROM_SOUND": "1",
+   "HOUSE_FLASHHEAD_REFUSED_NOT_DOWN": "1",
+   "HOUSE_FLASHHEAD_LINE_BY_NAME": "1",
+   "HOUSE_FLASHHEAD_TAKEOVER_AFTER_FETCH": "1"
+  },
+  "speak": {
+   "HOUSE_SPEAK_FLASHHEAD_READY": "1",
+   "HOUSE_SPEAK_FLASHHEAD_JOIN": "0",
+   "HOUSE_SPEAK_FLASHHEAD_PAD_OVERLAP": "1",
+   "HOUSE_FLASHHEAD_LINE_BY_NAME": "1"
+  },
+  "bridge": {
+   "EAR_BRIDGE_PREPARE_HOLD": "1",
+   "EAR_BRIDGE_PREPARE_RELEASE_AT": "1",
+   "EAR_BRIDGE_PRESPEAK_PIECES": "1"
+  }
+ },
+ "service_env": {
+  "HF_HUB_OFFLINE": "1",
+  "TRANSFORMERS_OFFLINE": "1",
+  "PYTHONNOUSERSITE": "1"
+ }
+}

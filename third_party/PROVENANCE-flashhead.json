@@ -1,0 +1,9 @@
+{
+ "about": "Third-party code carried for the GPU mouth tier (K5, 1d 2026-11-25), unchanged from upstream; each folder keeps its own LICENSE. Never the fast variant's LTX code (flash_head/ltx_video is left out; the Pro route never imports it).",
+ "soulx-flashhead": {"upstream": "https://github.com/Soul-AILab/SoulX-FlashHead", "commit": "9bc03de06bb0de82cd6bc477804512ae06144bf2",
+                     "licence": "Apache-2.0 (LICENSE; no NOTICE file at that commit, e0 11-25)", "carried": "flash_head/ without ltx_video/; LICENSE",
+                     "citation_asked": "arXiv 2602.07449 (a courtesy, not a term)"},
+ "taehv": {"upstream": "https://github.com/madebyollin/taehv", "commit": "011dfc2112197741c540e0bdd5b7b67bcc930771",
+           "file_sha256": {"taehv.py": "99545f093b36c16297ad182ce18a5dce2ebc98bb611f5e8dfa2dce431ba39ce2"},
+           "licence": "MIT, Copyright (c) 2025 Ollin Boer Bohan (LICENSE)"}
+}

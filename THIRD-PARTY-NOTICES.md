@@ -12,7 +12,8 @@ Three kinds of use, named on every entry:
 - **Used to build the data**: a tool that made data this repository carries (its films' face and lip tracks).
   The tool itself is not shipped.
 
-Everything else in the repository is covered by `LICENSE` (the code, MIT) and `MEDIA-LICENSE.md` (the films,
+Everything else in the repository is covered by `LICENSE` (the code, Apache-2.0, with `NOTICE`; versions 1.0.0 to
+1.0.7 were released under the MIT License) and `MEDIA-LICENSE.md` (the films,
 images, audio, voices and characters). The full MIT, Apache-2.0 and BSD texts are at the end of this file.
 
 
@@ -326,6 +327,49 @@ images, audio, voices and characters). The full MIT, Apache-2.0 and BSD texts ar
   or used (2026-10-22): an ear set to it uses Silero VAD.
 - **Copyright**: Silero Team; John Wiseman.
 - **Source**: https://github.com/snakers4/silero-vad · https://github.com/wiseman/py-webrtcvad
+
+
+## The drawn head: SoulX-FlashHead and its parts (optional, on an NVIDIA card)
+
+Her drawn head is turned on at Setup (`CRISSA_MOUTH_TIER_INIT=1`) and only where the card passes Setup's check. Only
+the model's high-quality route is used (the Pro model with the Wan 2.1 picture decoder); the fast variant's files
+(Model_Lite, VAE_LTX, under Open-RAIL-M) and its LTX code are never carried or fetched, and the fetcher refuses them by
+name. Every pin and checksum: `third_party/PROVENANCE-flashhead.json` and `config/flashhead-weights.json`.
+
+| part | what it does here | use | licence |
+|---|---|---|---|
+| SoulX-FlashHead code, by Soul AI Lab (`flash_head/`, without `ltx_video/`), commit 9bc03de0: https://github.com/Soul-AILab/SoulX-FlashHead | draws her face from her voice | **shipped**: `third_party/soulx-flashhead` (its own `LICENSE`) | Apache-2.0 |
+| SoulX-FlashHead-1.3B Pro weights, revision 74d81686: https://huggingface.co/Soul-AILab/SoulX-FlashHead-1_3B | the drawing model | **installed on first use**, sha256 checked | Apache-2.0 (the model card: "If you only use Pro variant (VAE_WAN), the whole workflow is under Apache-2.0") |
+| Wan 2.1 VAE (VAE_Wan, from the same model archive), by the Wan team, Alibaba | the full picture decoder | **installed on first use**, sha256 checked | Apache-2.0 |
+| wav2vec2-base-960h, by Facebook AI (Meta), revision 22aad52d: https://huggingface.co/facebook/wav2vec2-base-960h | reads her voice for the drawing model | **installed on first use**, sha256 checked | Apache-2.0 |
+| TAEHV small decoder, by Ollin Boer Bohan: `taehv.py` (commit 011dfc21) and `taew2_1.pth` (commit 1a88a7dc), https://github.com/madebyollin/taehv | the light picture decoder, under load | code **shipped**: `third_party/taehv` (its own `LICENSE`); weights **installed on first use**, sha256 checked | MIT, Copyright (c) 2025 Ollin Boer Bohan |
+| PyTorch (torch) | runs the model on the card | **installed on first use** into the drawn head's own environment, from the hash-pinned lock `config/flashhead-locks/` | its wheel's own list: Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-2-Clause AND BSD-3-Clause AND BSL-1.0 AND MIT |
+| torchao, by Meta and contributors | the speed-up: the model's large layers in MXFP8 | installed on first use, as above | BSD-3-Clause |
+| Triton, by OpenAI and contributors | compiles the model's code for the card | installed on first use, as above | MIT |
+| transformers, diffusers, safetensors (Hugging Face), xfuser, opencv-python-headless, opencv-contrib-python, mediapipe (Google) | loading, video and face-crop helpers the model's code uses | installed on first use, as above | Apache-2.0 |
+| einops, loguru (MIT); librosa (ISC); numpy (BSD-3-Clause); imageio and imageio-ffmpeg (BSD-2-Clause) | helpers the model's code uses | installed on first use, as above | as named; imageio-ffmpeg brings its own FFmpeg program (v9.0.2), under FFmpeg's licence (a GPL build) |
+
+The lock names every package of that environment, each pinned by hash; the rows above are the ones the
+model's code uses directly.
+
+The authors ask for a citation (arXiv 2602.07449): a courtesy, not a term. No speed library beyond those above is used
+(no SageAttention, no flash-attn, no vLLM).
+
+
+## Services her web tools call (not software we ship)
+
+When she uses a tool, these services receive the request; each is run by its own operator under its own terms:
+
+- **A web page you ask her to read**: the page's own site. For books her reading tool goes to Project Gutenberg
+  (https://www.gutenberg.org) and suggests Wikisource (https://en.wikisource.org); for scripture, bible-api.com.
+- **Web search**: only through a search service whose address you set yourself (`CRISSA_SEARCH_URL`, a SearXNG
+  instance; SearXNG is AGPL-3.0, you run it, Crissa does not carry it), and the search engines that instance asks
+  (`CRISSA_SEARCH_ENGINES`, for example bing, yandex, wikipedia). Without that address she has no web search.
+- **A deep page read**: only through a self-hosted Firecrawl whose address you set (`CRISSA_FIRECRAWL_URL`; Firecrawl
+  is AGPL-3.0, never carried).
+- **The weather**: wttr.in (https://wttr.in), which sees your connection's address and places you by it until you
+  tell her your town.
+- **The search link on her display**: opens DuckDuckGo (https://duckduckgo.com) in the page.
 
 
 ## Packages the installers bring (under their own licences)

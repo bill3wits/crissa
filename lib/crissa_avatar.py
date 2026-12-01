@@ -155,7 +155,7 @@ def default_skin_enabled(env: dict | None = None) -> bool:
 
 def default_face(root: Path | None = None, home: Path | None = None, env: dict | None = None) -> str:
     """The library she wears when nobody picked one: the pack's default skin when it is there and built, else the
-    face table's default."""
+    face table's default - unless that face is no face to wear (THE FALLBACK IS THE CARRIED SKIN, below)."""
     root = ROOT if root is None else Path(root)
     if default_skin_enabled(env):
         try:
@@ -166,7 +166,51 @@ def default_face(root: Path | None = None, home: Path | None = None, env: dict |
             for l in libraries(root, home):
                 if l["key"] == key and l["built"]:
                     return key
-    return DEFAULT_FACE
+    fb = fallback_skin(root, env)
+    return fb[0] if fb else DEFAULT_FACE
+
+
+# THE FALLBACK IS THE CARRIED SKIN (the User 2026-11-30: the old office Crissa leaves the 1.0.23 pack). The face table's
+# default (display/crissa-poses, the classic office face) ships as Setup's library only: Lila's lila-* rows and the hubs
+# they stand on, which the player borrows whatever she wears (house-conductor with_setup_films). A Setup-only library is
+# no face to wear: none of its loops is hers (every loop row is a guest host's, rack host-*), so a stranger would meet
+# Lila's host loop or nothing. When the face table's default is not wearable and the pack carries its default skin
+# (config/crissa-default-skin.json `key`, at libraries/<key>/ with an inventory), that library is the fallback - built or
+# not (an unbuilt map paints no mouth but every film plays), and also under the default-skin kill
+# (CRISSA_DEFAULT_SKIN=0) and for a --face naming the hidden classic face. The house (its classic face whole) and a
+# pack that still ships it whole are unchanged. Kill CRISSA_FALLBACK_SKIN=0 (the face table's default, as before).
+def wearable(d: Path) -> bool:
+    """A library a person can wear: its inventory has a live loop of its own (not a guest host's rack host-*) whose
+    film is there."""
+    d = Path(d)
+    try:
+        clips = json.loads((d / INVENTORY).read_text(encoding="utf-8")).get("clips") or {}
+    except (OSError, ValueError, AttributeError):
+        return False
+    for row in (clips.values() if isinstance(clips, dict) else []):
+        if (isinstance(row, dict) and row.get("role") == "loop" and row.get("element") is not False
+                and not str(row.get("rack") or "").startswith("host-") and row.get("file")
+                and (d / str(row["file"])).is_file()):
+            return True
+    return False
+
+
+def fallback_skin(root: Path | None = None, env: dict | None = None) -> tuple[str, str] | None:
+    """(key, folder) of the carried default skin when the face table's default is no face to wear; else None."""
+    e = os.environ if env is None else env
+    if str(e.get("CRISSA_FALLBACK_SKIN", "1")).strip().lower() in ("0", "off", "no", "false"):
+        return None
+    root = ROOT if root is None else Path(root)
+    if wearable(root / SHIPPED[DEFAULT_FACE]):
+        return None
+    try:
+        key = str(json.loads((root / DEFAULT_SKIN_FILE).read_text(encoding="utf-8")).get("key") or "").strip().lower()
+    except (OSError, ValueError, AttributeError):
+        return None
+    d = root / LIBRARIES_DIR / key
+    if not key or not (d / INVENTORY).is_file():
+        return None
+    return key, str(d)
 
 
 def state_path(home: Path | None = None) -> Path:
@@ -220,6 +264,99 @@ def agent_flavor(d: Path, key: str, label: str) -> dict:
 SKIN_CONFIG = Path("config") / "crissa-skin.json"
 
 
+# THE AGENT CARD (PLAN-20261031-agent-switcher-v2 landing 4): the Control Panel lists AGENTS (a face + voice + name + wake word + krew
+# profile) beside Choose skin; a pick wears the agent's library AND writes agent-pick.json (lib/crissa_agent_record), so the next boot
+# wears the last pick. Dark: CRISSA_AGENT_PANEL (needs CRISSA_AGENT_RECORD too); with one agent installed the card draws nothing new.
+# While it is on the 1.0.5 offer rule (Crissa looks only) is lifted: the card IS the switcher the rule was waiting for.
+AGENT_PANEL_ENV = "CRISSA_AGENT_PANEL"
+
+
+def agent_panel_on(env: dict | None = None) -> bool:
+    if crissa_home.is_house():
+        return False
+    e = os.environ if env is None else env
+    try:
+        import crissa_agent_record as ar
+        if not ar.enabled(e):
+            return False
+    except ImportError:
+        return False
+    return str(e.get(AGENT_PANEL_ENV, "")).strip().lower() in ("1", "on", "true", "yes")
+
+
+def library_agent(d: Path | str) -> dict:
+    """{id, name, rec} of the agent a library carries (a valid library.json `agent` block), else Crissa by default."""
+    try:
+        import crissa_agent_record as ar
+        rec, _bad = ar.load_library_record(d)
+        if rec is not None:
+            return {"id": rec["id"], "name": rec["name"], "rec": rec}
+        default = ar.default_record()
+    except ImportError:
+        return {"id": "crissa", "name": "Crissa", "rec": None}
+    return {"id": default["id"], "name": default["name"], "rec": None}
+
+
+def agents(root: Path | None = None, home: Path | None = None, env: dict | None = None) -> list[dict]:
+    """The agents the installed, offered libraries belong to, each with its libraries, whether it is worn, its voice and wake words."""
+    rule = offer_rule(root, env)
+    libs = [l for l in libraries(root, home) if offered(l, rule)]
+    running = running_face(home)
+    c = choice(home)
+    worn_key = c.get("key") if c.get("key") in {l["key"] for l in libs} else running
+    out: dict[str, dict] = {}
+    for l in libs:
+        a = library_agent(l["dir"])
+        row = out.setdefault(a["id"], {"id": a["id"], "name": a["name"], "libraries": [], "worn": False,
+                                       "voice": "", "wake": "", "rec": a["rec"]})
+        row["libraries"].append(l["key"])
+        row["worn"] = row["worn"] or l["key"] == worn_key
+    try:
+        import crissa_agent_record as ar
+        for row in out.values():
+            rec = row.pop("rec") or ar.default_record()
+            sex = ar.sex(rec)
+            row["voice"] = ("his voice" if sex == "m" else "her voice" if sex == "f" else "its voice") if row["id"] != "crissa" else "her voice"
+            row["wake"] = "answers to its name" if ar.wakeable_by_name(rec) else "not wakeable by name until its wake words are measured"
+    except ImportError:
+        pass
+    return sorted(out.values(), key=lambda r: (r["id"] != "crissa", r["id"]))
+
+
+def library_for_agent(agent_id: str, root: Path | None = None, home: Path | None = None, env: dict | None = None) -> str:
+    """The library key that wears this agent: the worn one when it already belongs to the agent, else the agent's first flavor
+    (an 'original' flavor first). '' when the agent has no offered library here."""
+    rows = {a["id"]: a for a in agents(root, home, env)}
+    row = rows.get(str(agent_id or "").strip().lower())
+    if not row:
+        return ""
+    c = choice(home).get("key")
+    if c in row["libraries"]:
+        return c
+    libs = {l["key"]: l for l in libraries(root, home)}
+    ordered = sorted(row["libraries"], key=lambda k: (agent_flavor(Path(libs[k]["dir"]), k, libs[k].get("label") or k)["flavor"] != "original", k))
+    return ordered[0] if ordered else ""
+
+
+def write_agent_pick(key: str, by: str, home: Path | None = None, root: Path | None = None) -> dict:
+    """After a library pick: Crissa's library (or one with no valid block) = no agent-pick.json (first boot / Crissa); another
+    agent's = the pick file. A flavor pick inside the worn agent changes `library` and leaves the rest."""
+    import crissa_agent_record as ar
+    libs = {l["key"]: l for l in libraries(root, home)}
+    if key not in libs:
+        return {}
+    a = library_agent(libs[key]["dir"])
+    h = home or crissa_home.HOME
+    if a["id"] == ar.DEFAULT_ID:
+        ar.forget_pick(h)
+        return {"agent": ar.DEFAULT_ID}
+    fl = agent_flavor(Path(libs[key]["dir"]), key, libs[key].get("label") or key)["flavor"]
+    old = ar.read_pick(h)
+    voice = old.get("voice") if old.get("agent") == a["id"] else {}
+    ar.write_pick(h, a["id"], key, flavor=fl, voice=voice, by=by)
+    return {"agent": a["id"], "flavor": fl}
+
+
 def offer_rule(root: Path | None = None, env: dict | None = None) -> dict:
     """CRISSA LOOKS ONLY IN 1.0.5 (the User 2026-10-31: "Crissa looks only for 1.0.5. V2 we can install the switcher"):
     {agents, note} from config/crissa-skin.json `offer`; agents None = every agent (the house, or CRISSA_SKIN_ALL_AGENTS=1)."""
@@ -228,7 +365,8 @@ def offer_rule(root: Path | None = None, env: dict | None = None) -> dict:
         o = json.loads((ROOT / SKIN_CONFIG).read_text(encoding="utf-8")).get("offer") or {}   # the code's own rule
     except (OSError, ValueError, AttributeError):
         o = {}
-    every = crissa_home.is_house() or str(e.get("CRISSA_SKIN_ALL_AGENTS", "0")).strip().lower() in ("1", "on", "true", "yes")
+    every = (crissa_home.is_house() or agent_panel_on(e)
+             or str(e.get("CRISSA_SKIN_ALL_AGENTS", "0")).strip().lower() in ("1", "on", "true", "yes"))
     agents = None if every or not o.get("agents") else {str(x).strip().lower() for x in o["agents"]}
     return {"agents": agents, "note": str(o.get("note") or "")}
 
@@ -300,7 +438,7 @@ BOW_ENV = "HOUSE_MOUTH_BOW"
 
 def is_library_key(key: str) -> bool:
     """A player variable that belongs to the library worn (dropped when another library is put on)."""
-    return key in PLAYER_ENV_KEYS or key == BOW_ENV or key.startswith("HOUSE_TURN_") or key.startswith("HOUSE_MOUTH_TURN_")
+    return key in PLAYER_ENV_KEYS or key == BOW_ENV or key.startswith("HOUSE_TURN_") or key.startswith("HOUSE_MOUTH_TURN_") or key in LIBRARY_DIAL_KEYS
 
 
 def _off(env: dict | None, name: str) -> bool:
@@ -308,15 +446,36 @@ def _off(env: dict | None, name: str) -> bool:
     return str(e.get(name, "1")).strip().lower() in ("0", "off", "no", "false")
 
 
-def turn_env(d: Path) -> dict:
+# THE KEYS A LIBRARY'S turn-fill.env MAY NOT SET: they name the pair itself, not the painting (the launcher sets them) - the same list the Composer reads (composer_libraries.LIBRARY_ENV_RESERVED).
+LIBRARY_ENV_RESERVED = ("HOUSE_CONDUCTOR_PORT", "HOUSE_CONDUCTOR_ROLE", "HOUSE_POSE_DIR", "HOUSE_FRAME_FROM_LIBRARY", "HOUSE_FACES", "HOUSE_MUSEUM_DIR")
+
+
+# the dial lines a library's turn-fill.env carries beyond the turn keys (Crissa Mobile's file, 2026-11-08): they belong to the library worn and go with it when another is put on
+LIBRARY_DIAL_KEYS = ("HOUSE_MOUTH_LIPS_ALL", "HOUSE_FLOURISH_CONVERSATION_HOLD", "HOUSE_MOUTH_SEMI_GRID", "HOUSE_MOUTH_POLL_S", "HOUSE_MOUTH_XFADE_MS", "HOUSE_MOUTH_CHEEKS_MAPS", "HOUSE_MOUTH_DENTAL_MAPS",
+                     "HOUSE_SPEAK_STAMP_HOLD", "HOUSE_SPEECH_HOLD_CLIPS", "HOUSE_SPEECH_TAIL_HOLD_S", "HOUSE_PAINT_CORES", "HOUSE_MOUTH_MAPS_DISK", "HOUSE_TURN_FILL_BANDS", "HOUSE_PITCH_FOLD_IN",
+                     "HOUSE_PITCH_FOLD_OUT", "HOUSE_MOUTH_LIPS_REGION_S", "HOUSE_INSTALL_NO_STATION_DONOR", "HOUSE_MOUTH_TRI_CACHE_SIZING", "HOUSE_PICK_DOWN_PITCH_MAX", "HOUSE_PICK_DOWNTURN_YAW",
+                     "HOUSE_PICK_DOWN_INSTRUMENT")
+
+
+def turn_env(d: Path, env: dict | None = None) -> dict:
+    """THE LIBRARY BRINGS ITS DIALS (1c + the User 2026-11-08, the kit's scroll-loop mouth looked PATCHED next to the Composer's over the same Crissa Mobile library): the kit read only HOUSE_TURN_* / HOUSE_MOUTH_TURN_*
+    lines of turn-fill.env, 14 of Mobile's 34, so the pitch fold (HOUSE_PITCH_FOLD_IN / _OUT: the bow), the in-frame dissolve (HOUSE_MOUTH_XFADE_MS 20.833), the lip region (HOUSE_MOUTH_LIPS_ALL / _REGION_S), the cheeks / dental map
+    sizes, HOUSE_MOUTH_POLL_S, HOUSE_PAINT_CORES, the tri-cache sizing and the picker's down instrument never reached the player, while the Composer (composer_libraries.turn_env_of, 11-05) carried all 34. Now every HOUSE_*
+    line of the file is the library's, but the keys that name the pair itself (LIBRARY_ENV_RESERVED) and HOUSE_COMPOSER_*. Kill CRISSA_LIBRARY_ENV_ALL=0 = the old two-prefix read."""
     out: dict = {}
     try:
         lines = (Path(d) / TURN_ENV_FILE).read_text(encoding="utf-8").splitlines()
     except OSError:
         return {}
+    all_keys = not _off(env, "CRISSA_LIBRARY_ENV_ALL")
     for ln in lines:
         k, eq, v = ln.strip().partition("=")
-        if eq and not k.startswith("#") and (k.startswith("HOUSE_TURN_") or k.startswith("HOUSE_MOUTH_TURN_")):
+        if not eq or k.startswith("#"):
+            continue
+        if all_keys:
+            if k.startswith("HOUSE_") and k not in LIBRARY_ENV_RESERVED and not k.startswith("HOUSE_COMPOSER_"):
+                out[k] = v
+        elif k.startswith("HOUSE_TURN_") or k.startswith("HOUSE_MOUTH_TURN_"):
             out[k] = v
     return out
 
@@ -331,7 +490,7 @@ def player_env(pose_dir: str | os.PathLike, env: dict | None = None) -> dict:
     if got and tuple(got) not in NATIVE_SIZES:
         out[FRAME_FROM_LIBRARY_ENV] = "1"
     if not _off(env, "CRISSA_LIBRARY_TURN_ENV"):
-        out.update(turn_env(d))
+        out.update(turn_env(d, env))
     if not _off(env, "CRISSA_LIBRARY_BOW") and d.is_dir() and any(d.glob("clip-*.bow.json")):
         out[BOW_ENV] = "1"
     return out
@@ -417,6 +576,10 @@ def pose_dir(root: Path | None = None, home: Path | None = None, face: str | Non
             want = c["key"]
     if want in libs:
         return want, libs[want]["dir"]
+    if want == DEFAULT_FACE or want not in SHIPPED:      # the classic face (hidden) or a name gone: never a missing face
+        fb = fallback_skin(root, env)
+        if fb:
+            return fb
     return want, str(root / SHIPPED.get(want, SHIPPED[DEFAULT_FACE]))
 
 
@@ -563,6 +726,10 @@ def status(root: Path | None = None, home: Path | None = None, env: dict | None 
     out = {"ok": True, "enabled": enabled(env), "libraries": libs, "chosen": chosen, "running": running,
            **({"phone_looks": looks, "phone_chosen": pc} if looks else {}),
            "apply_needed": bool(chosen and running and chosen != running), "state_file": str(state_path(home))}
+    if agent_panel_on(env):
+        ag = agents(root, home, env)
+        out["agents"] = [{k: v for k, v in a.items() if k != "libraries"} | {"libraries": list(a["libraries"])} for a in ag]
+        out["agent_card"] = len(ag) > 1                  # one agent installed: the card draws nothing new
     if rule["agents"] is not None:
         out["agents_note"] = rule["note"]                 # one line where other agents would appear (1.0.5)
         if len(libs) < len(every):
@@ -626,6 +793,11 @@ def wear(key: str, by: str, home: Path, procs, root: Path | None = None, env: di
     res = choose(key, root=root, home=home, by=by, env=env)
     if not res.get("ok"):
         return res
+    if agent_panel_on(env):
+        try:
+            res["agent_pick"] = write_agent_pick(res["key"], by, home=home, root=root)    # the next boot wears the last pick
+        except Exception as e:  # noqa: BLE001  the library pick stands; a pick file that cannot be written is said
+            res["agent_pick"] = {"error": "%s: %s" % (type(e).__name__, str(e)[:100])}
     libs = {l["key"]: l for l in libraries(root, home)}
     res["label"] = libs.get(res["key"], {}).get("label", res["key"])
     lib = libs.get(res["key"]) or {}

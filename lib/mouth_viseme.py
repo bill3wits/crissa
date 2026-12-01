@@ -55,8 +55,507 @@ CLASSES_V2 = os.environ.get("HOUSE_MOUTH_CLASSES_V2", "1").strip().lower() in ("
 if CLASSES_V2:
     CLASSES = CLASSES + ("Ah", "Aa")
 CLASS_FALLBACK = {"Ah": "AH", "Aa": "AH"}
+V2_NEW_CLASSES = ("Ah", "Aa")                  # the two round-41 shapes a pack may lack (phone_sheet.pack_has_v2 asks by these)
 CLASSES_SET = frozenset(CLASSES)
 CLASS_INDEX = {c: i for i, c in enumerate(CLASSES)}
+REST_OPEN_NAME = "rest-open"
+
+# THE FINAL CLASS SET (the User 2026-11-05, config/harvest-plan-crissa.json `final_classes_20261105`): "You can remove Er
+# from the list. R will do. You could say the word 'girl' at the end of Far like fargirl and no one could tell"; "reduce
+# complexity if no quality dropoff. Certainly then if no detectable tradeoffs, right?"; "KG do inherit"; "L inherits so no
+# combine"; "R cannot combine"; "R must hold no matter what follows"; "L does not". Measured the same morning on her takes
+# (lips/2 inside the aligned spans): ER corners 0.341 / aperture 0.052, R 0.316 / 0.053 - the four axes cannot tell them
+# apart (the house law allows the merge).
+#   own-tile hits   MBP FV TH SH/CH TDN R   - a tile of their own; R HOLDS: its own tile for its whole span, never the
+#                                              coming vowel's look, never a donor to a merge (lib/mouth_timing HOLD)
+#   inheriting      KG H Y L                - NO tile of their own: at paint time they wear the NEXT vowel's S opener
+#                                              (<V>@setup) for their span (an inheriting hit before a vowel = the opener
+#                                              comes early); before an own-tile hit, that hit's shape; at a pause or the
+#                                              line's end the vowel before them closing (its @setup), else rest-open;
+#                                              then the old chain, so a library with no opener tiles paints as before
+#   vowels S/M/L    EE EH AH OH WOO Ah Aa   - seven (ER is gone); Ah / Aa are vowels to the clock too (mouth_timing)
+#   rest, rest-open unchanged. S/Z -> TDN and Y -> H were folded in round 41 (the phone map); this fold adds ER -> R.
+# THE WIRE IS STABLE: CLASSES is append-only, ER keeps its id (12) for old sheets, packs and picks files, and is read as
+# its heir everywhere a class is read (viseme_of, class_of_phone, the look tags, the picks migration, the grid's order).
+# ONE SWITCH for the whole fold, HOUSE_MOUTH_CLASSES_V3: unset / 1 = the ruling; 0 = the tree as it was, byte for byte
+# (pinned by tests/test_class_fold_20261105.py on goldens read off 4a6ec8d82). The stamper (mouth_timing), the painter
+# (mouth_playlist), the grid (clip-doctor-shell), the picker (harvest_pick) and the installer (pose-install-picks) all
+# read the key set from here and nowhere else.
+CLASSES_V3 = os.environ.get("HOUSE_MOUTH_CLASSES_V3", "1").strip().lower() not in ("0", "false", "off", "no")
+RETIRED = {"ER": "R"} if CLASSES_V3 else {}          # a retired class -> its heir (read time); the id stays on the wire
+# THE FOLDS HE AGREED TO, FINISHED (the User 2026-11-15: "we did not get all the ones I agreed to I just left it. Maybe now is the right time to
+# simplify all we can"; of S/Z and TDN: "width changes with following in all the same ways too / by nature they bin"; "sEE sEW, tEE tOO, mE,
+# mOO - ALL SAME"). His 11-05 class set already said S/Z -> TDN and Y -> H, but only the phone map did it: S/Z and Y stayed classes on the sheet
+# and S/Z wore a tile of its own wherever a library had one. Under HOUSE_MOUTH_CLASSES_V4 both are RETIRED like ER: read as their heir everywhere
+# a class is read; their ids stay on the wire (CLASSES is append-only). DARK, default 0 = the V3 tree byte for byte. Needs V3.
+CLASSES_V4 = CLASSES_V3 and os.environ.get("HOUSE_MOUTH_CLASSES_V4", "0").strip().lower() in ("1", "true", "on", "yes")
+if CLASSES_V4:
+    RETIRED = dict(RETIRED, **{"S/Z": "TDN", "Y": "H"})
+OWN_HITS = ("MBP", "FV", "TH", "SH/CH", "TDN", "R")   # the hits with a tile of their own
+INHERIT = ("KG", "H", "Y", "L") if CLASSES_V3 else ()  # the hits that wear the next vowel's opener (no tile of their own)
+HOLD = frozenset({"R"}) if CLASSES_V3 else frozenset()  # "R must hold no matter what follows"
+if CLASSES_V3:
+    CLASS_FALLBACK = dict(CLASS_FALLBACK, R="ER")      # an R with no tile paints the ER tile the library had: never blank
+
+
+def heir_of(cls):
+    """A class as it is read today: a retired class (ER) is its heir (R); everything else itself. None stays None."""
+    if cls is None:
+        return None
+    return RETIRED.get(str(cls), cls)
+
+
+def active_classes() -> list:
+    """CLASSES less the retired ones - the key set the grid, the picker and the installer agree on."""
+    return [c for c in CLASSES if c not in RETIRED]
+
+
+def is_inheriting(cls) -> bool:
+    return str(cls) in INHERIT
+
+
+# AN INHERITING CLASS BEFORE A ROUNDER WEARS THE ROUNDER'S NORMAL (the User 2026-11-12 on "Lou": "what is WOO@setup? Shouldn't that want for L narrow?";
+# "Woo setup would be correct after the L narrow but would come after the Woo as per our newer formulation"; crissa-38): since MP 6.0 rule 18 and
+# stage 5 the rounders' @setup cell is their ENDING (the small closing pucker), so "the coming vowel's opener" would put the ending BEFORE the vowel.
+# Before OH / WOO an inheriting class (KG H Y L) wears the rounder's normal; the vowel then plays normal -> ending. Before the open vowels nothing
+# changes (their @setup is still the opener); "the vowel before them closing" keeps <V>@setup (for a rounder that IS its closing shape).
+# Kill HOUSE_MOUTH_INHERIT_ROUNDER_NORMAL=0 (the opener for every vowel, as before).
+# THE ROUNDERS WITH AN ENDING (the User 2026-11-12 ~11:55, picking from the sheet: "Keep it simple go with Blue f86 and 88"; "Go looks perfect at 255
+# and 256"; earlier "F5 and F6 just in order like the others"): OH and WOO are vowels like the others - <V>@setup then <V>, in order - so the list of
+# rounders whose @setup cell is an ENDING (MP 6.0 rule 18 / stage 5's last quarter / the grid's "ending" label / the inherit-normal rule above) is EMPTY
+# by default. ONE setting restores any of it: HOUSE_MOUTH_ROUND_ENDING_CLASSES=OH,WOO (the 11-12 morning build), =OH (OH only).
+ROUND_ENDING_CLASSES = tuple(c.strip() for c in os.environ.get("HOUSE_MOUTH_ROUND_ENDING_CLASSES", "").split(",") if c.strip() in ("OH", "WOO"))
+INHERIT_ROUNDER_NORMAL = os.environ.get("HOUSE_MOUTH_INHERIT_ROUNDER_NORMAL", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def inherit_key(cls, following=None, preceding=None):
+    """The key an inheriting class (KG H Y L) paints FIRST under the fold, or None (not inheriting, or the fold is off).
+    `following` = the classes after its run, in order (rests included; a None is a pause); `preceding` = the classes
+    before it, in order. The next vowel's opener (<V>@setup); past another inheriting class; an own-tile hit = that hit;
+    a pause / rest / line end with nothing before = the previous vowel closing (its @setup), else rest-open.
+    UNKNOWN IS NOT EMPTY (review 2026-11-05): with NO context at all (`following` and `preceding` both None - a Composer
+    class hold, a bench's lookup_tile, a turn library's bin, the guard that asks whether a bin holds a class) there is no
+    inherit key and the class paints its own chain; rest-open is the answer only for a KNOWN empty neighbourhood (both
+    lists given, nothing but pauses either side). Before this an H with no neighbourhood painted the rest-open tile
+    every library has, in the line's prep window and for the whole line-initial run after it."""
+    if not CLASSES_V3 or str(cls) not in INHERIT:
+        return None
+    if following is None and preceding is None:
+        return None
+    for nc in following or ():
+        nc = heir_of(nc)
+        if nc is None or str(nc).lower().startswith("rest"):
+            break
+        if nc in INHERIT:
+            continue
+        if nc in LOOK_OF and nc != "R":              # a vowel: its S opener, early
+            if INHERIT_ROUNDER_NORMAL and nc in ROUND_ENDING_CLASSES:
+                return str(nc)                       # a rounder's @setup is its ENDING (rule 18 / stage 5): before it, its NORMAL ("Lou": L -> WOO -> ending)
+            return f"{nc}{LOOK_SEP}{SETUP}"
+        return str(nc)                               # an own-tile hit: its shape
+    for pc in reversed(list(preceding or ())):
+        pc = heir_of(pc)
+        if pc is None or str(pc).lower().startswith("rest"):
+            break
+        if pc in LOOK_OF and pc != "R":
+            return f"{pc}{LOOK_SEP}{SETUP}"          # the vowel before it, closing
+        if pc in HOLD:
+            return str(pc)                           # an R stood where the vowel was ("girl": the L after it wears R)
+    return REST_OPEN_NAME
+
+
+def tag_inherit(classes: list) -> list:
+    """Per note of a class sequence (None = a pause), the key an inheriting class paints first, else None."""
+    out = []
+    for i, c in enumerate(classes):
+        out.append(inherit_key(c, classes[i + 1:], classes[:i]) if c is not None else None)
+    return out
+
+# CONSONANT LOOKS (the User 2026-11-02: "Two types of MBP the kind puckered in front of Woo and the spread out relaxed kind
+# in front of Ee and Eh ... both will get wider now we dont need to split the difference"; measured by crissa-ac on
+# 3,308 spans: before WOO/OH every consonant sits on WOO's own frames, before ER/R on ER's, MBP and FV keep their
+# closure; MP 6-two). A consonant takes the look of the vowel coming next: "wide", "narrow", or "relaxed" at a pause.
+# ONE NARROW LOOK (the User 2026-11-03, "they both pucker ... agree ... 1 narrow"; ac's measure, her own frames: WOO corners 0.316 /
+# aperture 0.016, ER 0.333 / 0.018, a 0.3-quartile-step corner difference and nothing on the aperture; consonant contexts pooled:
+# before WOO 0.317 / 0.033, before ER/R 0.330 / 0.019, before wide 0.349 / 0.051 - ER sits with WOO, not with wide): the
+# old "woo" and "er" looks are ONE, "narrow". The coming vowel's own tile (WOO or ER) still carries the corner difference.
+# A tile for a look is indexed "<CLASS>@<look>"; look_key_chain is the ONE fall-through every reader uses (the playlist
+# lookup, the installer, the phone bake): the look's own pick, else the narrow vowel's own tile (woo/er, not MBP/FV),
+# else the wide pick (relaxed), else today's tile. A library with no look picks paints exactly as before.
+# Uh's side is HOUSE_MOUTH_LOOK_UH (wide, as measured; his grouping 11-02 put it narrow: "woo" until ac confirms).
+LOOKS = ("wide", "narrow", "relaxed")
+LOOK_VOWEL = {"narrow": "WOO"}               # the narrow vowel a chain ends on when the caller does not name the coming one
+LOOK_KEEP = frozenset({"MBP", "FV"})          # a closed family keeps its own (puckered) closure
+# THE NARROW BINS (crissa-ac's measure 11-02, bins.json, store-master measurements/two-trees-20261102): before a
+# narrow vowel the lips sort the rest into a CLOSED pucker and an OPEN pucker (~3 quartile boxes apart in aperture).
+# R IS AN OPEN PUCKER (the User 2026-11-03, "do we have R and ER in the pucker group? I think they belong there"): R's own
+# frames read corners 0.329 / aperture 0.048 (two-trees targets), with KG / H / L (0.30-0.31 / 0.046-0.057), so R joins
+# PUCK-O. ER stays a vowel with its own tile: a consonant before ER takes the bin, then ER itself; the ER context differs
+# from the WOO context by a quarter of a quartile step on both axes (0.330/0.019 vs 0.317/0.033), under the eye's step.
+# TH IS ITS OWN NARROW SHAPE (the User 2026-11-04, after stamping Crissa Mobile by eye: "th must be separate from the other
+# TDN for narrow ... with the exception of a bad th or two we have improved noticeably"): TH leaves the closed pucker bin
+# and takes its own narrow cell (TH@narrow); TDN and S/Z stay PUCK-C.
+PUCKER_BIN = {"TDN": "PUCK-C", "S/Z": "PUCK-C",
+              "KG": "PUCK-O", "Y": "PUCK-O", "H": "PUCK-O", "L": "PUCK-O", "SH/CH": "PUCK-O", "R": "PUCK-O"}
+if CLASSES_V3:
+    PUCKER_BIN.pop("R")                           # R holds its own tile (its narrow cell is its own: R@narrow), never the bin's
+LOOK_SEP = "@"
+NARROW_FAMILY = {"S/Z": "TDN"}                  # a class whose family paints with another class's tiles (v2 "TDN+S/Z") takes that class's narrow cell
+NARROW_FAMILY_ON = os.environ.get("HOUSE_MOUTH_NARROW_FAMILY", "1").strip().lower() not in ("0", "false", "off", "no")
+_UH_LOOK = os.environ.get("HOUSE_MOUTH_LOOK_UH", "wide").strip().lower()
+LOOK_OF = {"WOO": "narrow", "OH": "narrow", "ER": "narrow", "R": "narrow",
+           "EE": "wide", "EH": "wide", "Ah": "wide", "Aa": "wide", "AH": "narrow" if _UH_LOOK in ("woo", "narrow") else "wide"}
+for _retired in RETIRED:
+    LOOK_OF.pop(_retired, None)                   # ER is gone from the vowel table under the fold (R stays: the narrow driver)
+OLD_LOOKS = ("woo", "er")                     # the two looks before 2026-11-03: read as "narrow", rewritten on the next write
+
+
+def migrate_key(key: str) -> str:
+    """"PUCK-C@woo" / "MBP@er" -> "...@narrow"; under the fold a retired class's key is its heir's ("ER" -> "R", "ER@down" ->
+    "R@down", "ER@setup" / "ER@loud" -> "R": a hit has one tile, so the S and L rows fold into R's M); every other key unchanged."""
+    k = str(key)
+    if LOOK_SEP in k:
+        c, lk = k.rsplit(LOOK_SEP, 1)
+        if lk in OLD_LOOKS:
+            lk = "narrow"
+        if c in RETIRED:
+            c = RETIRED[c]
+            if lk in (SETUP, SETUP2, LOUD):
+                return c
+        if lk == SETUP2 and RULING_ROWS and c in wide_vowels():
+            lk = LOUD                    # THE RULING (2026-11-06): "setup 3" was where the big shapes went; @setup2 is read as 3 big
+        return f"{c}{LOOK_SEP}{lk}"
+    return RETIRED.get(k, k)
+
+
+def lib_switch(name: str, pose_dir=None) -> bool:
+    """A library-level switch: the environment first, else a `NAME=1` line in the library's own turn-fill.env (as
+    pose-install-picks reads HOUSE_INSTALL_NO_STATION_DONOR). Default OFF."""
+    on = ("1", "true", "yes", "on")
+    v = os.environ.get(name)
+    if v is not None and v.strip() != "":
+        return v.strip().lower() in on
+    if pose_dir:
+        try:
+            for ln in (Path(pose_dir) / "turn-fill.env").read_text(encoding="utf-8").splitlines():
+                if ln.startswith(name + "="):
+                    return ln.split("=", 1)[1].strip().lower() in on
+        except OSError:
+            pass
+    return False
+
+
+def retired_slots(index: dict) -> dict:
+    """THE ONE RULE FOR A RETIRED CLASS'S PLAYLIST SLOT (crissa-da 2026-11-15; crissa-49's GO): {key: heir key} for every index
+    slot whose class is retired (ER; S/Z and Y under HOUSE_MOUTH_CLASSES_V4) while its heir holds a slot in the same bin. The painter
+    reads the class as its heir, so that slot is never worn; it only made the tile judge fail a fresh library ("cut from a loop") that
+    his own library, folded by hand-era installs, never shows. A retired slot whose heir has NO slot stays (it is still the bin's only
+    tile for that sound). Callers: pose-install-picks under HOUSE_INSTALL_FOLD_RETIRED (env or the library's turn-fill.env)."""
+    out = {}
+    keys = set(str(k) for k in (index or {}))
+    for k in keys:
+        if "/" not in k:
+            continue
+        b, klass = k.rsplit("/", 1)
+        base = klass.split(LOOK_SEP, 1)[0]
+        if base not in RETIRED:
+            continue
+        heir = "%s/%s" % (b, migrate_key(klass))
+        if heir != k and heir in keys:
+            out[k] = heir
+    return out
+
+
+def fold_report(m: dict) -> list:
+    """What migrate_map WOULD fold in a picks file's map, without folding it: [{from, to, rows}] per key that moves (the old @woo /
+    @er spellings and, under the fold, every retired class's key). Empty = the file is already in today's spelling. The dry run
+    the User's rule asks for before a write (CLAUDE.md: a hand reports before it folds)."""
+    out = []
+    for k, rows in (m or {}).items():
+        nk = migrate_key(k)
+        if nk != str(k):
+            out.append({"from": str(k), "to": nk, "rows": len(rows or [])})
+    return out
+
+
+def migrate_map(m: dict) -> dict:
+    """A picks file's map with its old @woo / @er keys read as @narrow and, under the fold, a retired class's keys read as its
+    heir's. Where more than one spelling holds picks, the rows are kept as RANKS of the one column - the key's own spelling first
+    (@narrow's; R's own), then the folded ones (@woo's, then @er's; ER's rows after R's own), a record that is the same clip and
+    frame once - so nothing is dropped. Returns a NEW dict."""
+    out: dict = {}
+    spell: dict = {}
+    for k, rows in (m or {}).items():
+        sk = str(k)
+        nk = migrate_key(sk)
+        c, lk = (sk.rsplit(LOOK_SEP, 1) + [""])[:2] if LOOK_SEP in sk else (sk, "")
+        rank = (0 if nk == sk else 1 if lk == "woo" else 2 if lk == "er" else 1, 0 if c not in RETIRED else 1)
+        spell.setdefault(nk, []).append((rank, sk, rows))
+    for nk, parts in spell.items():
+        if len(parts) == 1 and parts[0][1] == nk:
+            out[nk] = parts[0][2]
+            continue
+        merged, seen = [], set()
+        for _rank, _sk, rows in sorted(parts, key=lambda p: p[0]):
+            for r in (rows or []):
+                key = (r.get("clip"), r.get("f")) if isinstance(r, dict) else None
+                if key is not None and key in seen:
+                    continue
+                seen.add(key)
+                merged.append(r)
+        out[nk] = merged
+    return out
+
+
+def split_look(key: str) -> tuple:
+    """"MBP@woo" -> ("MBP", "woo"); "MBP" -> ("MBP", None); an unknown look -> (key, None)."""
+    k = str(key or "")
+    if LOOK_SEP in k:
+        c, lk = k.rsplit(LOOK_SEP, 1)
+        if lk in LOOKS:
+            return c, lk
+    return k, None
+
+
+def look_key(cls: str, look: str | None) -> str:
+    return f"{cls}{LOOK_SEP}{look}" if look in LOOKS else str(cls)
+
+
+def look_key_chain(cls: str, look: str | None, vowel: str | None = None) -> tuple:
+    """The index keys a class paints from under a look, in order (see the block above): <CLASS>@narrow, the bin's @narrow, the
+    COMING vowel's own tile (`vowel`, a narrow vowel; WOO when the caller does not name it), <CLASS>@wide for relaxed, today's."""
+    cls = str(heir_of(cls))
+    vowel = heir_of(vowel)
+    if look in OLD_LOOKS:
+        look = "narrow"                           # a caller still saying woo / er is saying narrow
+        vowel = vowel or LOOK_VOWEL["narrow"]
+    if cls in HOLD:
+        # R HOLDS (the User 2026-11-05, "R must hold no matter what follows"): its own tile for its whole span, never the
+        # coming vowel's look and never the bin's; its narrow cell (R@narrow, a legal key under the fold) is its own shape
+        return (look_key(cls, "narrow"), cls) if look == "narrow" else (cls,)
+    if look not in LOOKS or cls in LOOK_OF or cls in (REST_OPEN_NAME, "rest"):
+        return (cls,)
+    out = [look_key(cls, look)]
+    if look in LOOK_VOWEL and cls not in LOOK_KEEP:
+        if cls in PUCKER_BIN:
+            out.append(look_key(PUCKER_BIN[cls], look))
+        if NARROW_FAMILY_ON and cls in NARROW_FAMILY:
+            # S/Z IS TDN'S FAMILY (crissa-38 Fable's review 2026-11-12: "S/Z before OH/WOO/R has no S/Z@narrow and no PUCK-C@narrow -> wears
+            # the WOO vowel tile, not TDN@narrow"; his v2 merged TDN+S/Z): the family's own narrow cell comes before the vowel's tile.
+            out.append(look_key(NARROW_FAMILY[cls], look))
+        if vowel and vowel in HOLD:
+            # THE FOLD (review 2026-11-05): a hit before an ER was painted off the ER tile; the ER picks live under R now, so
+            # the rung is R's tile, then the ER tile a library not yet migrated still carries, then the narrow vowel as before
+            out.append(vowel)
+            if CLASS_FALLBACK.get(vowel):
+                out.append(CLASS_FALLBACK[vowel])
+        out.append(vowel if vowel and LOOK_OF.get(vowel) == "narrow" and vowel != "R" else LOOK_VOWEL[look])
+    if look == "relaxed":
+        out.append(look_key(cls, "wide"))
+    out.append(cls)
+    return tuple(out)
+
+
+# THE GRID'S COLUMNS (crissa-46, 2026-11-03): the narrow group is ONE table, derived here from the bins above, so the
+# Composer grid never copies a class list. Order: the two puckers, then the closures that keep their own.
+# A NARROW REST-OPEN (the User 2026-11-04, "give me a narrow rest open"): the barely parted mouth before a narrow vowel has its own
+# cell beside TH, MBP and FV.
+NARROW_COLUMNS = tuple(dict.fromkeys(list(PUCKER_BIN.values()) + ["MBP", "FV", "TH"] + (["R"] if CLASSES_V3 else []) + ["rest-open"]))
+NARROW_LOOKS = tuple(LOOK_VOWEL)               # ("narrow",)
+
+
+# THE SETUP RANK (the User 2026-11-03, "twin tables with two ranks for double move wide shapes"; round-two plan 5): a wide vowel's
+# column holds two ranks, the APEX (the bare class, today's pick) and a SETUP (lips parting on the way, never more open than its
+# apex). The setup rank's key is "<CLASS>@setup". The two-step paint walk is stage 5; the key and the table are here.
+SETUP = "setup"
+
+
+def wide_vowels() -> list:
+    """The vowels whose look is wide, in CLASSES order (the ones that take a setup rank)."""
+    return [c for c in CLASSES if LOOK_OF.get(c) == "wide"]
+
+
+def sml_vowels() -> list:
+    """The vowels that take the S and L rows, in CLASSES order: every class with a look that is a vowel (R is the consonant that
+    drives the narrow look). Eight before the fold (EE EH ER AH OH WOO Ah Aa), SEVEN under it (ER is R, 2026-11-05). Everything
+    else has one tile, in M."""
+    return [c for c in CLASSES if c in LOOK_OF and c != "R"]
+
+
+def narrow_vowels() -> dict:
+    """{look: [vowel classes]} for the narrow looks - WOO and OH (and ER before the fold); R is a consonant that drives the look."""
+    return {lk: [c for c in CLASSES if LOOK_OF.get(c) == lk and c != "R"] for lk in NARROW_LOOKS}
+
+
+def pucker_bins() -> dict:
+    """{bin: [member families]} from PUCKER_BIN, the ONE table (PUCK-C: TDN S/Z; PUCK-O: KG Y H L SH/CH, and R before the fold)."""
+    out: dict = {}
+    for fam, b in PUCKER_BIN.items():
+        out.setdefault(b, []).append(fam)
+    return out
+
+
+# THE STATION ROWS (the User 2026-11-05: "At least one down, one profile, and a narrow hits rank, in addition to the 2 or 3-stage
+# setups in three rows of normal 1st row shapes"): a shape's heads-down and turned versions are ROWS of the one matrix, keyed
+# <CLASS>@down / <CLASS>@turn (and <CLASS>@up for a library whose home is heads-down); the installer puts them on that station's
+# bins only, the normal row fills every bin. Which row paints at runtime is the two dials: the tilt fold (HOUSE_PITCH_FOLD_IN/OUT)
+# and the yaw hand-off (HOUSE_TURN_FRONT_MAX) - the thresholds are not fixed here; the rows are named by them on the page.
+STATION_LOOKS = {"down": "desk", "turn": "profile", "up": "forward", "downturn": "downturn"}   # downturn = the LOWER-turned row (L-L / L-R, the User 2026-11-06)
+SETUP2 = "setup2"                                # the retired third stage ("setup 3", 2026-11-05 am): old files still load, no row draws it
+# S / M / L (the User 2026-11-05 pm, with the vowel columns on his screen: "Only in the widest vowels as in picture should there be
+# multiple rows. All the rest have but one tile to store. These get three. It goes S, M, L with whichever style getting at least ONE
+# SEMI-frame hit ... even if there is merely one frame of room for a wide vowel (never) then we get the opener in and the standard in
+# for normal speech. If it is yelling, then will always be room for the three semi-frames. Of course if a whisper then only the first
+# Small mouth mover tile will be needed"): the top of the matrix is three rows, S (opener, <V>@setup - the old setup key, so today's
+# setup picks move into it unchanged), M (standard, the plain <C> - what paints in normal speech, every existing pick stays) and
+# L (loud, <V>@loud, NEW). Only the EIGHT vowels (EE EH ER Uh OH WOO Ah Aa) have an S and an L cell; every other family has its one
+# tile in M. ONE TILE PER CELL: a stamp into a cell that already holds this library's record REPLACES it (the shell keeps the old
+# record in the file's "replaced" list). The runtime does not paint @loud yet (stage 5): see docs/MOUTH-MATRIX.md.
+LOUD = "loud"
+
+
+def station_of_key(key: str) -> tuple:
+    """("MBP", "desk") for MBP@down; (key, None) for anything else."""
+    k = str(key or "")
+    if LOOK_SEP in k:
+        c, lk = k.rsplit(LOOK_SEP, 1)
+        if lk in STATION_LOOKS:
+            return c, STATION_LOOKS[lk]
+    return k, None
+
+
+def column_key_ok(key: str) -> bool:
+    """A grid column key the stamp may write: a class, <class-or-narrow-bin>@<look> for a consonant (never a vowel),
+    <vowel>@setup (S) / <vowel>@loud (L) for the eight S/M/L vowels, <wide vowel>@setup2 (retired; old files still load),
+    or <class>@down / @turn / @up (the station rows)."""
+    k = str(key)
+    c0, st = station_of_key(k)
+    if st:
+        return c0 in CLASSES and c0 not in RETIRED
+    if k.endswith(LOOK_SEP + SETUP2):
+        return k[: -len(LOOK_SEP + SETUP2)] in wide_vowels()
+    if k.endswith(LOOK_SEP + SETUP):
+        return k[: -len(LOOK_SEP + SETUP)] in sml_vowels()
+    if k.endswith(LOOK_SEP + LOUD):
+        return k[: -len(LOOK_SEP + LOUD)] in sml_vowels()
+    c, lk = split_look(key)
+    if lk is None:
+        return str(key) in CLASSES and str(key) not in RETIRED
+    # a vowel takes no look; R drives the narrow look and, under the fold, has a narrow cell of its OWN (R@narrow): the one key
+    # the matrix refused before the fold, and the last one - after it no matrix key is refused
+    if (c in LOOK_OF and not (c in HOLD and lk == "narrow")) or c == "rest":
+        return False
+    # rest-open has a narrow box (the User 2026-11-04 "give me a narrow rest open"): it is in NARROW_COLUMNS, and nowhere else
+    return c in NARROW_COLUMNS or (c in CLASSES and c != REST_OPEN_NAME)
+
+
+# THE RULING (the User 2026-11-06, indelible; docs/MOUTH-MATRIX.md, MP 11.ap P5): the top section's ranks are 1 = SETUP (<C>@setup),
+# 2 = NORMAL (<C>), 3 = BIG (<V>@loud) on the WIDE vowels only; "setup 2 / setup 3" and @setup2 retired; KG, H and Y are ONE merged cell
+# (they look alike and inherit), L its own inheriting cell. Rank 1 is drawn for the vowels only (the User 2026-11-07: a hit needs no setup tile - white it out); an inheriting class wears
+# the NEXT vowel's setup at paint time, so its setup box is whited out (10.z 6: "the grid should white those cells out, not ask for them"),
+# as are rest and rest-open. One tile per cell, a stamp replaces, the size judge as S/M/L. Kill HOUSE_MOUTH_RULING_ROWS=0 (the two layouts
+# of 2026-11-05 as they were).
+RULING_ROWS = CLASSES_V3 and os.environ.get("HOUSE_MOUTH_RULING_ROWS", "1").strip().lower() not in ("0", "false", "off", "no")   # rides on the fold
+MERGED_CELL = ("KG", "H", "Y")
+
+
+def ruling_setup_classes() -> list:
+    """The classes with a rank-1 setup box under the ruling: the S/M/L VOWELS only (the User 2026-11-07: "Not to say MBP need any setups. White all
+    those out, they are correctly not chosen" - "everything gets 1 and 2" is TIMING: two semiframes fit in one film frame, so a setup always fits before
+    its normal, not a tile per class). Every hit's setup box is whited out, as the inheriting classes' and the rests' are."""
+    return [c for c in sml_vowels() if c not in RETIRED]
+
+
+def ruling_key_ok(key: str) -> bool:
+    """A key the ruling's top section may write: <C>@setup for ruling_setup_classes, <V>@loud for the wide vowels, else column_key_ok."""
+    k = str(key)
+    if k.endswith(LOOK_SEP + SETUP):
+        return k[: -len(LOOK_SEP + SETUP)] in ruling_setup_classes()
+    if k.endswith(LOOK_SEP + LOUD):
+        return k[: -len(LOOK_SEP + LOUD)] in wide_vowels()
+    if k.endswith(LOOK_SEP + SETUP2):
+        return False                                             # retired by the ruling
+    return column_key_ok(k)
+
+
+def look_grid_layout() -> dict:
+    """{wide: [class...], narrow: {look: [bin...]}} the Composer's look columns come from. Wide = every class that
+    can take a look + the vowels and rests, as the grid lists them today."""
+    out = {"narrow": {lk: list(NARROW_COLUMNS) for lk in NARROW_LOOKS}, "stations": dict(STATION_LOOKS), "setup2": SETUP2,
+            "sml": {"s": SETUP, "l": LOUD}, "sml_vowels": sml_vowels(),
+            "wide_can": [c for c in CLASSES if c not in LOOK_OF and c not in ("rest", REST_OPEN_NAME)],
+            "wide_vowels": wide_vowels(), "narrow_vowels": narrow_vowels(), "bins": pucker_bins(), "closed": sorted(LOOK_KEEP, key=["MBP", "FV"].index),
+            "rule": "narrow = before WOO OH ER R; wide = before EE EH Uh Ah Aa"}
+    if RULING_ROWS:
+        out.update({"ruling": True, "ruling_setup": ruling_setup_classes(), "ruling_big": wide_vowels(), "merged": list(MERGED_CELL)})
+    if CLASSES_V3:   # the fold's own keys ride only under the fold: off, the layout is today's byte for byte
+        out.update({"v3": True, "retired": dict(RETIRED), "own_hits": list(OWN_HITS), "inherit": list(INHERIT), "hold": sorted(HOLD),
+                    "rule": "narrow = before WOO OH R; wide = before EE EH Uh Ah Aa"})
+    return out
+
+
+def look_of_next(next_cls: str | None) -> str:
+    """The look a consonant takes from the class coming next (a vowel, or R); "relaxed" when none follows."""
+    return LOOK_OF.get(str(heir_of(next_cls) or ""), "relaxed")
+
+
+def tag_vowels(classes: list, gap_max: int = 12) -> list:
+    """Per note, the COMING vowel (or R) the look came from - the class look_key_chain's `vowel` names; None for a vowel, a rest, a
+    pause, or a consonant with nothing after it before a pause. A retired class (ER) reads as its heir."""
+    classes = [heir_of(c) for c in classes]
+    out = []
+    n = len(classes)
+    for i, c in enumerate(classes):
+        got = None
+        if not (c is None or c in LOOK_OF and c != "R" or c in ("rest", REST_OPEN_NAME)):
+            for j in range(i + 1, min(n, i + 1 + gap_max)):
+                nc = classes[j]
+                if nc is None or nc in ("rest", REST_OPEN_NAME):
+                    break
+                if nc in LOOK_OF:
+                    got = nc; break
+        out.append(got)
+    return out
+
+
+def tag_looks(classes: list, gap_max: int = 12) -> list:
+    """Per note of a class sequence (one entry per note, None = a pause), the look each consonant takes: the next
+    vowel-or-R within gap_max notes before a pause, else "relaxed"; vowels and rests get None. A retired class reads as its heir."""
+    classes = [heir_of(c) for c in classes]
+    out = []
+    n = len(classes)
+    for i, c in enumerate(classes):
+        if c is None or c in LOOK_OF and c != "R" or c in ("rest", REST_OPEN_NAME):
+            out.append(None); continue
+        look = "relaxed"
+        for j in range(i + 1, min(n, i + 1 + gap_max)):
+            nc = classes[j]
+            if nc is None or nc in ("rest", REST_OPEN_NAME):
+                break
+            if nc in LOOK_OF:
+                look = LOOK_OF[nc]; break
+        out.append(look)
+    return out
+
+
+def paint_chain(cls, look=None, following=None, preceding=None, vowel=None) -> tuple:
+    """THE ONE CHAIN the painter walks for a note (2026-11-05): an inheriting class's key first (inherit_key: the next vowel's
+    opener, the next own hit, the previous vowel closing, rest-open), then the look chain (look_key_chain), then the class's
+    fallback (CLASS_FALLBACK: Ah/Aa -> AH, R -> ER), rest-open -> rest. Never empty, never blank: the last key is the class
+    itself or its fallback, which is what the library painted before."""
+    cls = str(heir_of(cls))
+    out: list = []
+    ik = inherit_key(cls, following, preceding)
+    if ik:
+        out.append(ik)
+    out.extend(look_key_chain(cls, look, vowel))
+    if cls == REST_OPEN_NAME:
+        out.append("rest")
+    fb = CLASS_FALLBACK.get(cls)
+    if fb:
+        out.append(fb)
+    return tuple(dict.fromkeys(out))
+
 
 # Retired 4-still names, now aliases of the 13-class shorts. Tests and any
 # leftover hop that still says "aa" land on the open-jaw class, not a still.
@@ -75,7 +574,7 @@ CLASS_LONG = {
     "TH": "TH (tongue to teeth)",
     "TDN": "TDN (tongue tip)",
     "L": "L (tongue up)",
-    "R": "R",
+    "R": "R (and ER since 2026-11-05: fargirl)",
     "KG": "KG (back)",
     "S/Z": "S/Z (teeth close)",
     "SH/CH": "SH/CH (pursed)",
@@ -94,6 +593,8 @@ CLASS_LONG = {
 }
 if CLASSES_V2:
     CLASS_LONG["AH"] = "Uh (cut, about)"
+if not CLASSES_V3:
+    CLASS_LONG["R"] = "R"
 
 # Sentence-final punct. Comma is mid-sentence (open rest), not this.
 _SENTENCE_END = re.compile(r'[.!?]+["\'\)]*\s*$')
@@ -166,10 +667,22 @@ def v2_glides(phones: list[str]) -> list[str]:
     return out
 
 
+SZ_OWN = os.environ.get("HOUSE_MOUTH_SZ_OWN", "1").strip().lower() not in ("0", "false", "off", "no")   # ONE switch: the phone map AND the espeak map below
 if CLASSES_V2:
     PHONE_TO_CLASS = {ph: _v2(row["family_v2"][0]) for ph, row in _SHEET_ROWS.items() if row.get("family_v2")}
+    # S/Z UNFOLDED ON THE NORMAL ROW (the User 2026-11-12: "still seeing the small mouth at 'chess' in the sses"; "yes to all recommended"): an S / Z phone
+    # paints its OWN class again - the picker already fills the S/Z cell (teeth together, lips spread) - where round 41 painted it with TDN's closure tile.
+    # The narrow row stays ONE bin (his 10:25 ruling: TDN@narrow serves S/Z through NARROW_FAMILY). Kill HOUSE_MOUTH_SZ_OWN=0 (S/Z -> TDN, as round 41).
+    if SZ_OWN:
+        # ...and where a row owns no S/Z cell (desk, profile, downturn: config station_cells) an S paints its family's TDN tile in the SAME bin, as it
+        # did before the unfold - never a front S/Z tile on a turned face (the family rule his narrow ruling keeps: "internal differences")
+        CLASS_FALLBACK["S/Z"] = "TDN"
+        PHONE_TO_CLASS.update({ph: "S/Z" for ph, row in _SHEET_ROWS.items() if (row.get("family") or [None])[0] == "S/Z" and row.get("family_v2")})
     DIPHTHONG = {ph: tuple(V2_PHONE[f] for f in row["family_v2"]) for ph, row in _SHEET_ROWS.items()
                  if len(row.get("family_v2") or []) == 2 and all(f in V2_PHONE for f in row["family_v2"])}
+# THE FOLD AT THE PHONE MAP (2026-11-05): every phone whose family is a retired class paints the heir - ER, AXR, espeak's 3 / 3: /
+# the @-glides' tails all land on R. One place, so the letter rules, espeak and the hand calls agree.
+PHONE_TO_CLASS = {ph: RETIRED.get(c, c) for ph, c in PHONE_TO_CLASS.items()}
 DIGRAPH = [
     ("TH", "TH"), ("SH", "SH"), ("CH", "CH"), ("PH", "F"), ("CK", "K"),
     ("NG", "NG"), ("OO", "OO"), ("EE", "EE"), ("EA", "EE"), ("OA", "OW"),
@@ -218,6 +731,10 @@ WORD_G2P = {
     # "hue" is h-oh-woo on her face (the User 2026-09-24): espeak's Y glide reads as the
     # rounding starting — OH, then WOO.
     "HUE": ["HH", "AO", "UW"],
+    # "jam": NO override. jam's middle vowel is read from the take's own phone sheet (the plan's sheet_vowel rule), never typed here. His two lines, as said:
+    # 2026-11-14 (typed): "in the English UK accent 'jam' is sh ah mbp. Here and in her west coast accent, jam is Sh Eh MBP."
+    # 2026-11-15 (at the picker strip, relayed by crissa-49): "Jam does start with CH ... just should have the Aa in between."
+    # Aa's first source stays "cat" / "bat" (the plan's source_words).
 }
 
 
@@ -272,6 +789,9 @@ ESPEAK_PHONE = {tok: list(row["phones"]) for tok, row in FAMILIES["espeak"].item
 if CLASSES_V2:                       # each token through his column, as the stand-in phones of its families
     ESPEAK_PHONE = {tok: [V2_PHONE[f] for f in row["family_v2"] if f in V2_PHONE]
                     for tok, row in FAMILIES["espeak"].items()}
+    if SZ_OWN:                       # S/Z UNFOLDED (above): espeak's s / z spell their own phone again, never TDN's stand-in "D"
+        ESPEAK_PHONE.update({tok: list(row["phones"]) for tok, row in FAMILIES["espeak"].items()
+                             if row.get("phones") and all((_SHEET_ROWS.get(ph) or {}).get("family", [None])[0] == "S/Z" for ph in row["phones"])})
 _ESPEAK_CACHE: dict[str, list[str] | None] = {}
 _ESPEAK_DEAD = False
 
@@ -605,13 +1125,13 @@ def viseme_of(v) -> str | None:
         if not v.strip() or v.strip() == "-":
             return None
         s = viseme_short(v)
-        return s if s in CLASSES_SET else None
+        return RETIRED.get(s, s) if s in CLASSES_SET else None     # a retired class is read as its heir (ER -> R, 2026-11-05)
     try:
         i = int(v)
     except (TypeError, ValueError):
         return None
     if 0 <= i < len(CLASSES):
-        return CLASSES[i]
+        return RETIRED.get(CLASSES[i], CLASSES[i])                 # an old sheet's id 12 (ER) paints R
     return None
 
 

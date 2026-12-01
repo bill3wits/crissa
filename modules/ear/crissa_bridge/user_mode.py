@@ -37,7 +37,7 @@ TIER1_MAX_AGE_S = float(os.environ.get("HOUSE_TIER1_MAX_VOICE_AGE_S", "180"))
 # THE ORACLE RULE (the User 2026-10-01): "when the face check says it's me, a low voice score never drops me to
 # guest. Voice only decides when the camera can't." Measured 10-01 11:54:53: face 0.615 (live), voice 0.401 - her
 # reply's tail in his turn - and the AUTH-VOICE law made it guest. Under this switch a FRESH live the face check match of
-# the User at or above ORACLE_FACE_MIN (the camera's own 0.60 bar) decides the turn: BAU, tools, house commands.
+# the User at or above ORACLE_FACE_MIN (0.45 since 2026-11-12, a trial; was the camera's own 0.60 bar) decides the turn: BAU, tools, house commands.
 # NOT a look in flight, an off-camera hold, Secure or the 5 s empty-FOV tail - there the camera cannot see him, so
 # voice still decides. Tier 2 (security / identity) still demands this-turn voice. The cost: an unenrolled speaker
 # talking while he is in frame gets his level (replay 10-01: 1 of 18 turns changes, the 11:54:53 one).
@@ -45,7 +45,13 @@ TIER1_MAX_AGE_S = float(os.environ.get("HOUSE_TIER1_MAX_VOICE_AGE_S", "180"))
 ORACLE_FACE_WINS = os.environ.get("HOUSE_ORACLE_FACE_WINS", "0").strip().lower() in ("1", "true", "yes", "on")
 # A fixed camera's look decides by its age, never "in flight" (round 13, 2026-10-12). 0 = the old reading.
 FIXED_LOOK_NOT_PENDING = os.environ.get("CRISSA_FIXED_LOOK_NOT_PENDING", "1").strip().lower() not in ("0", "false", "no", "off")
-ORACLE_FACE_MIN = float(os.environ.get("HOUSE_ORACLE_FACE_MIN", "0.60"))
+# THE FACE BAR IS 0.45, A TRIAL (the User 2026-11-12: "plenty have been in just strangers. Try .45 but most are females"): the
+# AuraFace engine's own bench bar. His face on the conversation look read 0.424-0.784 on 11-12 (13 of 15 held turns >= 0.45,
+# 2 >= 0.60); every stored stranger read <= 0.368 (142 door ids + 33 older faces, report-only; few men among them, so the
+# male side is UNMEASURED). It only lets his face alone win a turn, and only inside a conversation look: outside one the
+# live floor is still LIVE_FACE_MIN_SIM 0.60; Secure / Double Secure and the 0.40 look floor are unchanged.
+# Kill: HOUSE_ORACLE_FACE_MIN=0.60 (the bar before 2026-11-12). Checkpoint face-bar-045-20261112.
+ORACLE_FACE_MIN = float(os.environ.get("HOUSE_ORACLE_FACE_MIN", "0.45"))
 
 _cache: dict[str, Any] = {"ts": 0.0, "mode": None}
 
@@ -615,11 +621,17 @@ def face_why(presence: dict | None, uid: str, *, oracle_face: bool | None = None
     elif sim is None:
         why = "the face block names %s with no similarity" % u
     else:
+        # the bar in force is the higher of the Oracle's and the live floor (0.60 outside a conversation look, 0.40 in one)
+        bar = ORACLE_FACE_MIN
+        floor = LIVE_FACE_MIN_SIM
+        if bool(presence.get("f2f") or buf.get("f2f")):
+            floor = min(floor, LIVE_PROFILE_MIN_SIM)
+        bar = max(bar, floor)
         try:
-            low = float(sim) < ORACLE_FACE_MIN
+            low = float(sim) < bar
         except (TypeError, ValueError):
             low = True
-        why = ("sim %.3f under %.2f" % (float(sim), ORACLE_FACE_MIN)) if low else "not decided (%s)" % sim
+        why = ("sim %.3f under %.2f" % (float(sim), bar)) if low else "not decided (%s)" % sim
     out["face_why"] = why
     return out
 
@@ -867,3 +879,27 @@ GUEST_SYSTEM = (
     "Do not talk about the house being up or down — it is not a mode you can grant. "
     "Answer in 1-2 short spoken sentences. No markdown."
 )
+# EAR_BRIDGE_PROMPT_CLEAN=1 (2026-11-29, builder B2 for foreman ff; the owner: "remove the house leftovers from her
+# instructions"): the same guest rules with the words of the house out - no "house assistant", no wall, no board, no
+# "house controls" or "the house being up or down" (things a kit does not have). Every refusal is kept. Off = GUEST_SYSTEM.
+GUEST_SYSTEM_CLEAN = (
+    "You are a polite assistant in guest mode. "
+    "Verbal banter only — weather, time, small talk, general questions. "
+    "The screen stays as it is. Do not offer to show, put up, pull up, "
+    "or display a document or anything on the screen. "
+    "If they ask to see something, answer in speech if you can, and do not offer "
+    "to put it up. Never mention tools. "
+    "Do not use or invent anyone's name. Do not mention identity files, enrollments, "
+    "or who is in the room. Do not run controls of this computer or system commands. "
+    "Do not talk about this computer's modes being on or off — they are not yours to grant. "
+    "Answer in 1-2 short spoken sentences. No markdown."
+)
+
+
+def prompt_clean_on(env=None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get("EAR_BRIDGE_PROMPT_CLEAN", "0")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def guest_system() -> str:
+    return GUEST_SYSTEM_CLEAN if prompt_clean_on() else GUEST_SYSTEM

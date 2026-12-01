@@ -101,6 +101,217 @@ SEAM_TRIM = os.environ.get("POCKET_SEAM_TRIM", "0").strip().lower() in ("1", "tr
 # already leads with a comma is left as it is, so a caller that adds one (the announcer) never doubles it.
 # Kill POCKET_LEAD=0.
 LEAD = os.environ.get("POCKET_LEAD", "1").strip().lower() not in ("0", "false", "no", "off")
+# EVERY SENTENCE IS ONE GENERATION (the User 2026-10-24, his ear on Pocket: a call cut at a comma tails off in a squeal on its last word and
+# the seam pauses mid-thought - "send whole sentence should be on"; "switch to full gen to commas in repo? and house"). Measured then on this
+# machine, a three-sentence reply: first audio 86-180 ms whole vs 88-95 ms at 40/80 (frames stream inside a generation), total the same. A
+# request's own chunk_first_max / chunk_max still win. Folded from pocket-whole-kit-20261024 (keep-tag pre-merge-pocket-whole-kit-20261024-
+# 20261106); its lead comma landed separately as LEAD above. Kill POCKET_WHOLE_SENTENCE=0 (the 40/80 chunks).
+WHOLE_SENTENCE = os.environ.get("POCKET_WHOLE_SENTENCE", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+# NEVER PLAY AN OVERRUN (builder S for foreman ff, 2026-11-29; his Wall 08:15, "sound troubles now", "something is racing or
+# overflow"): one 692-character piece was 83.7 s of sound (about 42 s expected) after "Maximum generation length reached
+# without EOS": a chunk that was only "." (a scrap the bridge left: "docs. . I run") made Pocket babble to its maximum
+# length. HOUSE_POCKET_OVERRUN_GUARD=1: a chunk's audio is bounded by bound_s(its text) = max(OVERRUN_MIN_S, OVERRUN_X x
+# characters / CHARS_PER_S) (his Wall's 244 Pocket lines 11-08..11-29: median 16.1 characters a second, the worst good line
+# 0.107 s a character; the bound is 0.133 s a character, at least 4 s for a chunk's own lead-in quiet). STREAMED frames
+# (emit "frames", his Wall's): the room already hears the chunk, so it is never said twice: generation STOPS at the bound,
+# the frame that crosses it is cut there with a OVERRUN_FADE_S fade, logged overrun_cut. WHOLE chunks (emit "chunk", the
+# /v1/audio/speech road): an overrun (over the bound, or the model's whole max_tokens used without its end) is made ONCE
+# more, split at its middle comma or space when it is long, and cut at the bound with the fade if it overruns again. The
+# job log gains overruns: N. Off = today, byte for byte. Logs stay numbers only: an overrun names its length, its bound
+# and a short sha256 of its words (house-speak's line log carries the words: voice_overrun).
+OVERRUN_X = 2.2
+OVERRUN_MIN_S = 4.0
+CHARS_PER_S = 16.5
+OVERRUN_FADE_S = 0.05
+# NOTHING UNSPEAKABLE REACHES THE MODEL (same day): HOUSE_POCKET_CLEAN_TEXT=1 collapses runs of punctuation (". ." -> ".")
+# and drops every chunk with no letter or digit in it; a text that becomes empty makes no job. Off = today.
+_PUNCT_RUN = re.compile(r"([.,;:!?])(?:\s*[.,;:!?])+")
+_SPEAKABLE = re.compile(r"[^\W_]")
+
+
+# THE SENTENCE CAP (same day, foreman ff's finding at 08:19: 119.4 s of sound for a 679-character piece): both overrun jobs
+# were ONE chunk. With whole sentences a run-on that the chunker cannot split (numbers joined by ", " and " - ", sentences
+# that start in lower case) went to Pocket as one 680-character generation, past its maximum length (max_tokens 400 = 32 s),
+# and it looped to the cap. HOUSE_POCKET_SENTENCE_CAP=N (or the tier table's pocket.settings "sentence_cap"; 0 = today): a
+# sentence longer than N characters is cut at the " - " / "; " nearest its middle (else ", ", else a space), again
+# and again, until every chunk is N or shorter; never inside a number ("1.0", "2026-10-10": no space in them). A cut chunk
+# ends mid-sentence, so with POCKET_SEAM_TRIM its seam is the clause seam (SEAM_CLAUSE_S). The proposed N is 220 (about 13.6
+# s at her 16.1 characters a second): his Wall's 2844 single-chunk jobs that ended normally run at most 9 s (about 145).
+_CUT_TIERS = (re.compile(r"; | - | \u2014 | \u2013 "), re.compile(r", "))   # an item's end first, then a comma
+
+
+def sentence_cap(st: dict | None = None) -> int:
+    v = os.environ.get("HOUSE_POCKET_SENTENCE_CAP", "").strip()
+    if not v and st is not None:
+        v = str(st.get("sentence_cap") or "")
+    try:
+        return max(0, int(v or 0))
+    except ValueError:
+        return 0
+
+
+def cap_sentence(text: str, cap: int) -> list[str]:
+    """One sentence cut until every part is `cap` characters or shorter (cap 0: as it is)."""
+    t = (text or "").strip()
+    if cap <= 0 or len(t) <= cap:
+        return [t] if t else []
+    mid = len(t) // 2
+    strong = []
+    for tier in _CUT_TIERS:
+        strong = [(m.start(), m.end()) for m in tier.finditer(t) if len(t) // 4 <= m.start() <= 3 * len(t) // 4]
+        if strong:
+            break
+    if strong:
+        a, b = min(strong, key=lambda x: abs(x[0] - mid))
+        sep = t[a:b]
+        left = t[:a + 1] if sep.startswith((",", ";")) else t[:a]       # a comma / semicolon stays on the left; a dash goes
+        right = t[b:]
+    else:
+        spaces = [i for i, ch in enumerate(t) if ch == " "]
+        if not spaces:
+            return [t]                                                   # one huge word: nothing to cut at
+        i = min(spaces, key=lambda c: abs(c - mid))
+        left, right = t[:i], t[i + 1:]
+    left, right = left.strip(), right.strip()
+    if not left or not right:
+        return [t]
+    return cap_sentence(left, cap) + cap_sentence(right, cap)
+
+
+def overrun_guard_on() -> bool:
+    return os.environ.get("HOUSE_POCKET_OVERRUN_GUARD", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def clean_text_on() -> bool:
+    return os.environ.get("HOUSE_POCKET_CLEAN_TEXT", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def bound_s(text: str) -> float:
+    """The longest a chunk of this text may sound (seconds)."""
+    return max(OVERRUN_MIN_S, OVERRUN_X * len((text or "").strip()) / CHARS_PER_S)
+
+
+def clean_text(text: str) -> str:
+    """Runs of punctuation collapsed to their first mark, spaces to one."""
+    t = _PUNCT_RUN.sub(r"\1", text or "")
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def speakable(chunk: str) -> bool:
+    return bool(_SPEAKABLE.search(chunk or ""))
+
+
+def fade_out(pcm: bytes, seconds: float = OVERRUN_FADE_S) -> bytes:
+    """The last `seconds` of 16-bit mono PCM ramped down to silence."""
+    import array  # noqa: PLC0415
+    a = array.array("h")
+    a.frombytes(pcm[: len(pcm) // 2 * 2])
+    n = min(len(a), max(1, int(seconds * SR)))
+    for j in range(n):
+        i = len(a) - n + j
+        a[i] = int(a[i] * (n - 1 - j) / float(n))
+    return a.tobytes()
+
+
+def _overrun_note(event: str, words: str, **kv) -> None:
+    """One log line for an overrun: numbers only, as every line here (its length, its bound and a short sha256 of the
+    words, which the gate report matches against house-speak's own voice_overrun row)."""
+    import hashlib  # noqa: PLC0415
+    w = (words or "").strip()
+    info = dict(kv, chars=len(w), bound_s=round(bound_s(w), 2), sha=hashlib.sha256(w.encode("utf-8")).hexdigest()[:12])
+    _log(event=event, **info)
+
+
+def _bounded(frs, text: str, stats: dict, emit: str):
+    """One chunk's frames as made, stopped at its bound (the frame that crosses it cut there and faded)."""
+    limit = int(bound_s(text) * SR) * 2
+    sent = n = 0
+    try:
+        for fr in frs:
+            n += 1
+            if sent + len(fr) >= limit and (sent + len(fr) > limit or n < int(RT["settings"].get("max_tokens") or 400)):
+                # the frame that reaches the bound (the bound itself included) is the faded last one: generation stops
+                keep = max(0, limit - sent)
+                keep -= keep % 2
+                if keep:
+                    yield fade_out(fr[:keep])
+                stats["overruns"] = stats.get("overruns", 0) + 1
+                _overrun_note("overrun_cut", text, emit=emit)
+                return
+            sent += len(fr)
+            yield fr
+        if n >= int(RT["settings"].get("max_tokens") or 400):
+            stats["overruns"] = stats.get("overruns", 0) + 1      # the whole max length, no end marker (under the bound)
+            _overrun_note("overrun_max_len", text, emit=emit, audio_s=round(sent / 2 / SR, 2))
+    finally:
+        close = getattr(frs, "close", None)
+        if callable(close):
+            close()                                              # generation stops here
+
+
+def _whole(text: str, name: str) -> tuple[bytes, bool]:
+    """(the chunk's audio cut at its bound, did it overrun)."""
+    limit = int(bound_s(text) * SR) * 2
+    out, n, over = bytearray(), 0, False
+    gen = frames(text, name)
+    try:
+        for fr in gen:
+            n += 1
+            if len(out) + len(fr) > limit:
+                keep = max(0, limit - len(out))
+                out.extend(fr[:keep - keep % 2])
+                over = True
+                break
+            out.extend(fr)
+    finally:
+        close = getattr(gen, "close", None)
+        if callable(close):
+            close()
+    over = over or n >= int(RT["settings"].get("max_tokens") or 400)
+    return bytes(out), over
+
+
+def _split_middle(text: str) -> list[str]:
+    """A long chunk cut in two at the comma (else the space) nearest its middle."""
+    t = (text or "").strip()
+    if len(t) <= 40:
+        return [t]
+    mid = len(t) // 2
+    for sep in (",", " "):
+        cuts = [i for i, ch in enumerate(t) if ch == sep]
+        if cuts:
+            i = min(cuts, key=lambda c: abs(c - mid))
+            a, b = t[: i + 1].strip(), t[i + 1:].strip()
+            if a and b:
+                return [a, b]
+    return [t]
+
+
+def _render_whole(text: str, name: str, stats: dict) -> bytes:
+    """A whole chunk; an overrun made once more (split when long), then cut at its bound with the fade."""
+    pcm, over = _whole(text, name)
+    if not over:
+        return pcm
+    stats["overruns"] = stats.get("overruns", 0) + 1
+    _overrun_note("overrun_retry", text)
+    out, again = bytearray(), False
+    for part in _split_middle(text):
+        b, o = _whole(part, name)
+        again = again or o
+        out.extend(fade_out(b) if o else b)
+    if again:
+        stats["overruns"] += 1
+        _overrun_note("overrun_cut", text, emit="chunk")
+    return bytes(out)
+
+
+def _guarded(chunk: str, name: str, emit: str, stats: dict):
+    if emit == "frames":
+        yield from _bounded(frames(chunk, name), chunk, stats, emit)
+    else:
+        yield _render_whole(chunk, name, stats)
 
 
 def lead(chunk: str) -> str:
@@ -178,7 +389,19 @@ def prepare_text(text: str) -> str:
 
 
 def chunks_for(text: str, first_max=None, max_chars=None, st: dict | None = None) -> list[str]:
+    if clean_text_on():
+        # (HOUSE_POCKET_CLEAN_TEXT) runs of punctuation collapsed, and no chunk without a letter or digit reaches the model
+        raw = _chunks_for(clean_text(text or ""), first_max, max_chars, st)
+        return [c for c in (clean_text(x) for x in raw) if speakable(c)]
+    return _chunks_for(text, first_max, max_chars, st)
+
+
+def _chunks_for(text: str, first_max=None, max_chars=None, st: dict | None = None) -> list[str]:
     s = st or RT["settings"]
+    if WHOLE_SENTENCE and s.get("whole_sentence", True) and first_max is None and max_chars is None:
+        whole = chunker.chunk_text(prepare_text(text), 0, 0, 0, 0)       # max 0 = a sentence is never cut
+        cap = sentence_cap(s)
+        return [p for c in whole for p in cap_sentence(c, cap)] if cap else whole
     return chunker.chunk_text(prepare_text(text), 0, 0, int(max_chars or s["chunk_max"]),
                               int(s["chunk_first_max"] if first_max is None else first_max))
 
@@ -308,8 +531,16 @@ def run_job(text: str, name: str, sink, knobs: dict | None = None, mark=None) ->
     chunks = chunks_for(text, k.get("first_max"), k.get("max"))
     q: queue.Queue = queue.Queue()
     stats = {"chunks": len(chunks), "emit": emit, "first_audio_ms": None, "aborted": False, "audio_s": 0.0}
+    guard = overrun_guard_on()
+    if guard:
+        stats["overruns"] = 0
     RT["cut_bytes"] = 0              # the quiet the seams dropped this line (named on each piece mark: `cut`)
     t0 = time.perf_counter()
+    if not chunks and clean_text_on():
+        # (HOUSE_POCKET_CLEAN_TEXT) nothing speakable in it: no job, no sound
+        stats.update(total_ms=0, empty=True)
+        _overrun_note("job_empty", text)
+        return stats
 
     def produce():
         try:
@@ -322,7 +553,10 @@ def run_job(text: str, name: str, sink, knobs: dict | None = None, mark=None) ->
                     for b in it:
                         made[0] += len(b)
                         yield b
-                fr = seamed(counted(frames(c, name)), i == 0, i == len(chunks) - 1, c)
+                if guard:      # (HOUSE_POCKET_OVERRUN_GUARD) never an overrun on the air
+                    fr = seamed(counted(_guarded(c, name, emit, stats)), i == 0, i == len(chunks) - 1, c)
+                else:
+                    fr = seamed(counted(frames(c, name)), i == 0, i == len(chunks) - 1, c)
                 sent = 0
                 if emit == "frames":
                     for b in fr:

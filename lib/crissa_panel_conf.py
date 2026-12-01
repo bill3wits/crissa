@@ -161,3 +161,59 @@ def bare(unit: str) -> str:
 def full(unit: str) -> str:
     u = str(unit or "")
     return u if u.endswith((".service", ".timer", ".path", ".socket")) else u + ".service"
+
+
+# ---- settings a person may flip from the page (2026-11-09, the Control Panel attention plan) -----------------------
+# The User 2026-11-09: "Krew-only services invisible behind a toggle the Krew plugin may itself flip on". One key so far,
+# written into the install's own <state home>/panel.json (the same layer Init writes; other keys are kept), validated
+# here and nowhere else. krew's own installer (krew-panel-tiles) writes the same key when it drops its manifest.
+# CRISSA_PANEL_KREW_SHOW=1|0 wins (tests, a support session).
+SETTABLE = {"show_krew": bool}
+SETTING_ENV = {"show_krew": "CRISSA_PANEL_KREW_SHOW"}
+SETTING_DEFAULT = {"show_krew": False}
+
+
+def _install_file(env=None) -> Path:
+    env = os.environ if env is None else env
+    return _state_home(env) / "panel.json"
+
+
+def settings(env=None, path: Path | None = None) -> dict:
+    """{key: value} for every SETTABLE key: the environment, then the install's panel.json, then the default."""
+    env = os.environ if env is None else env
+    d = _read(path or _install_file(env))
+    out = {}
+    for k, typ in SETTABLE.items():
+        raw = str(env.get(SETTING_ENV.get(k, ""), "") or "").strip().lower()
+        if raw:
+            out[k] = raw not in ("0", "off", "false", "no")
+        elif k in d:
+            out[k] = bool(d[k]) if typ is bool else d[k]
+        else:
+            out[k] = SETTING_DEFAULT.get(k)
+    return out
+
+
+def set_setting(key: str, value, env=None, path: Path | None = None) -> dict:
+    """Write one SETTABLE key into panel.json (atomic; every other key kept). Raises ValueError on an unknown key."""
+    if key not in SETTABLE:
+        raise ValueError(f"not a setting: {key}")
+    typ = SETTABLE[key]
+    if typ is bool:
+        if isinstance(value, str):
+            value = value.strip().lower() not in ("0", "off", "false", "no", "")
+        value = bool(value)
+    env = os.environ if env is None else env
+    p = Path(path or _install_file(env))
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+        if not isinstance(d, dict):
+            d = {}
+    except (OSError, ValueError):
+        d = {}
+    d[key] = value
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(p.name + ".tmp-%d" % os.getpid())
+    tmp.write_text(json.dumps(d, indent=1) + "\n", encoding="utf-8")
+    os.replace(tmp, p)
+    return settings(env, p)

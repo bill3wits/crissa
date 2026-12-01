@@ -387,15 +387,20 @@ def keep_her_sound(log=print) -> bool:
 
     def loop() -> None:
         while True:
+            proc = None
             try:
                 once()
-                proc = subprocess.Popen(["pactl", "subscribe"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                        text=True)
+                import crissa_audio_child        # G16b: the subscriber dies with this process, and is ended on every path out of this pass
+                proc = crissa_audio_child.popen(["pactl", "subscribe"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                                text=True)
                 for ln in proc.stdout:            # "Event 'new' on sink-input #N", "... on sink #N" (a reload)
                     if "'new'" in ln and (" sink-input " in ln or " sink " in ln):
                         once()
             except Exception as e:  # noqa: BLE001  the sound server restarted: subscribe again
                 log("her window's sound: %s" % str(e)[:120])
+            finally:
+                if proc is not None:
+                    crissa_audio_child.stop(proc)
             time.sleep(2.0)
     threading.Thread(target=loop, name="her-window-sound", daemon=True).start()
     return True

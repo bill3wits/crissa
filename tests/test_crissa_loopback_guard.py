@@ -175,8 +175,6 @@ ALLOW = {
         "routed: the ImportError fallback under crissa_ports.url('player') two lines up (the table's own number)",
     ("lib/house_wall_ascii.py", 8100, 'return "http://127.0.0.1:8100"'):
         "routed: the ImportError fallback under crissa_ports.url('player') two lines up (the table's own number)",
-    ("lib/house_wall_ascii.py", 8199, 'open_url("http://127.0.0.1:8199/" if crissa_home.is_house()'):
-        "the house's own branch (is_house()); a pack opens crissa_home.composer_url()",
     ("lib/crissa_presence.py", 8219, "DEFAULT_PORT = 8219"):
         "routed: the lamp's ImportError fallback under crissa_ports.port('presence') (the table's own number)",
     ("lib/crissa_presence.py", 8191, "HOUSE_PORT = 8191"):
@@ -203,7 +201,13 @@ ALLOW = {
 # the demo's clone voice (house voice_url, else this install's turbo) and the chip ('chip', the house's chip_url).
 # The machine-check job's seven (lib/crissa_init's coach fallback, init_wizard's engine probe, the id module's
 # sequence and site example) moved to the table on 2026-10-10 with the short walk: the list is empty.
-OWED: dict = {}
+OWED: dict = {
+    ("scripts/house-conductor.py", 8342, '_MASK_LIVE_URL = _front3d_lib_line("HOUSE_MOUTH_MASK_LIVE_URL", "http://127.0.0.1:8342")'):
+        "the live 3-D arm's default heads-service address (branch live-arm-chin-20261123, dark: the arm runs only when a library's "
+        "turn-fill.env turns it on, and every library that does names HOUSE_MOUTH_MASK_LIVE_URL itself). The heads service is SCRATCH "
+        "today (splatmesh/splat_server.py); it needs a crissa_ports entry ('mask_live') when it becomes code in the round-up (track R3), "
+        "and then this line asks the table (house-rails-f9 2026-11-24)",
+}
 
 
 def _listed(hit: dict, table: dict):

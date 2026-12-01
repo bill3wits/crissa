@@ -23,6 +23,7 @@ flipped there).
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 LOOPBACK_NAMES = ("127.0.0.1", "localhost", "::1")
 
@@ -90,8 +91,26 @@ def check(handler, names=(), env=None, default: str = "1") -> bool:
     why = foreign_request(handler.headers, names)
     if not why:
         return True
+    audit_refusal(handler, why)
     refuse(handler, why)
     return False
+
+
+def audit_refusal(handler, why: str) -> None:
+    """One dated row per refused origin a minute (CP audit B9, 2026-11-12; lib/crissa_audit, kill CRISSA_PANEL_AUDIT=0):
+    the server that refused, what it was asked, the Origin/Host it refused. Never raises."""
+    try:
+        import sys as _sys
+        import crissa_audit
+        h = handler.headers
+        seen = str(h.get("Origin") or h.get("Host") or "")[:120]
+        srv = Path(_sys.argv[0]).stem if _sys.argv and _sys.argv[0] else "server"
+        path = str(getattr(handler, "path", "") or "").split("?")[0][:80]
+        crissa_audit.record_once("guard|%s|%s" % (srv, seen), 60.0, "refused page", target=seen,
+                                 by="guard (%s)" % srv, gate="refused", outcome="403 %s %s" % (
+                                     getattr(handler, "command", ""), path), why=why)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def body_length(headers, cap: int | None = None) -> int | None:
