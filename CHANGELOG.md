@@ -9,7 +9,7 @@ release's own notes and its record test, before the release is cut: the docs che
 installing it will notice, in plain words, then what is known not to work; a number in it carries its date. Versions
 that were built but never published are named, not described one by one.
 
-## 1.0.23 (2026-11)
+## 1.0.23 (2026-12-02)
 
 The first public release since 1.0.7. Versions 1.0.8 to 1.0.22 were built and tested but not published; everything
 they added is here.

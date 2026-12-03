@@ -40,6 +40,9 @@ In order, it:
    checked by sha256;
 5. copies her phone loops to `~/.crissa/phone/packs` when the download carries them.
 
+In 1.0.23 it does not install her knowledge index (what her `recall` tool reads). To add it, run once
+`.venv/bin/python modules/knowledge/scripts/crissa-knowledge.py --install` (see `modules/knowledge/README.md`).
+
 It keeps no download cache (`PIP_NO_CACHE_DIR=1`, `UV_NO_CACHE=1`), so a second run downloads again. Nothing outside
 this folder, `~/.crissa` and `~/.local/bin` is written.
 
