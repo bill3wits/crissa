@@ -36,6 +36,15 @@ def test_a_bound_client_dies_when_its_parent_is_killed():
     child = int(parent.stdout.readline())
     try:
         assert alive(child)
+        # setpriv arms pdeathsig and then execs the client: kill the parent before that and nothing is armed (the 1.0.23 public CI red,
+        # a loaded runner). Wait until the child IS the client, i.e. setpriv has already set the signal.
+        for _ in range(100):
+            try:
+                if Path("/proc/%d/comm" % child).read_text().strip() == "sleep":
+                    break
+            except OSError:
+                break
+            time.sleep(0.05)
         parent.send_signal(signal.SIGKILL)               # the parent cannot clean up: only the kernel's pdeathsig can end the child
         parent.wait(5)
         for _ in range(40):
