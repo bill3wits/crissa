@@ -106,7 +106,9 @@ def test_motion_records_subthreshold_and_onset(monkeypatch, _clean_energy):
 
 def test_pan_records_no_sample(monkeypatch, _clean_energy):
     monkeypatch.setattr(g, "camera_is_ours", lambda now=None: False)
-    monkeypatch.setattr(g, "get_ctrl", lambda *a, **k: 0)  # factory home
+    # 2026-12-03 (ci-skip triage, STALE since 8fa84ae58 10-25 '1.0.1: no shipped file knows a room'): an untaught door
+    # home IS the camera's own forward (pan 0), so 'factory home' is the door now; a pan is a pan away from the door
+    monkeypatch.setattr(g, "get_ctrl", lambda *a, **k: g.door_pose()["pan"] + 2 * g.MOTION_PAN_TOL + 36000)
     frame = np.zeros((90, 160, 3), dtype=np.uint8)
     g._maybe_motion_trigger(frame, 1, 4000.0)
     rows = g.energy_rows()

@@ -121,6 +121,11 @@ def collect_release(ctx: dict, stats: dict):
     version = installed_version(ctx.get("pack"))
     cache = Path(ctx.get("cache") or paths.cache_dir()) / "release"
     notes = ctx.setdefault("notes", {})
+    if not repos:
+        # 12-03: an empty list read nothing and reported ok, so the panel never showed that the release's docs are not
+        # followed. It is a warning now (the build writes the list; CRISSA_KNOWLEDGE_REPOS names them by hand).
+        empty(ctx, "release", "no repositories are named, so the release's documentation is not read "
+                              "(config/knowledge-release.json, or CRISSA_KNOWLEDGE_REPOS)")
     for name, url in repos.items():
         try:
             tags = fetch.github_tags(str(url), "the release tags of %s" % name)
@@ -288,7 +293,16 @@ def collect_files(ctx: dict, stats: dict):
         notes["files"] = "not approved: nothing of your files is read (Setup's Your files, or scan --approve)"
         return
     st: dict = {}
-    for d in scan.iter_docs(ap.get("folders") or [], st):
+    folders = [str(x) for x in (ap.get("folders") or [])]
+    gone = [f for f in folders if not Path(os.path.expanduser(f)).is_dir()]
+    if not folders:
+        empty(ctx, "files", "approved, but no folder is named, so none of your files is read (Setup's Your files)")
+    elif gone:
+        # 12-03: his scan.json named a deleted test folder for days and the source said ok with 0 files
+        empty(ctx, "files", "%d of %d approved folder%s do%s not exist (%s), so %s not read" % (
+            len(gone), len(folders), "" if len(folders) == 1 else "s", "es" if len(gone) == 1 else "",
+            ", ".join(gone[:3]), "it is" if len(gone) == 1 else "they are"))
+    for d in scan.iter_docs(folders, st):
         yield d
     stats.update({"scan_" + k: v for k, v in st.items()})
     notes["files"] = "%d file(s) in %d folder(s); skipped: %d hidden, %d secret-looking, %d other kinds, %d too big" % (
@@ -300,6 +314,12 @@ def collect_files(ctx: dict, stats: dict):
         p.write_text(json.dumps(ap, indent=1) + "\n", encoding="utf-8")
     except OSError:
         pass
+
+
+def empty(ctx: dict, name: str, why: str) -> None:
+    """A source that read nothing where it should read something: a warning on the panel, not ok (12-03). The refresh
+    keeps it as the source's `empty` and the status tile's level is warn while any source has one."""
+    ctx.setdefault("empty", {})[name] = why
 
 
 # ---- memory -----------------------------------------------------------------------------------------------------------
@@ -326,7 +346,9 @@ def _day_text(p: Path) -> str:
     if not isinstance(d, dict):
         return ""
     out = ["# %s" % (d.get("day") or p.stem)]
-    for k in ("asks", "shown", "kept", "said", "notes"):
+    # 12-03: her day files are written by own_tools as {day, asked, shown, remembered}; this reader looked for asks /
+    # kept only, so 16 of his 25 day files gave no text but the date. Both spellings are read.
+    for k in ("asked", "asks", "shown", "remembered", "kept", "said", "notes"):
         v = d.get(k)
         if isinstance(v, list) and v:
             out.append("%s: %s" % (k, "; ".join(str(x) for x in v[:40])))

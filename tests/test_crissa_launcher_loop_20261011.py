@@ -103,6 +103,8 @@ def _run_loop(src: str, passes: int = 3) -> dict:
         "voice_demand_pass": lambda *a, **kw: [],   # a voice runs only while a role uses it (round 17): nothing here
         "demand_state": {},
         "setup_end_pass": lambda *a, **kw: "",      # Setup's end (round 15): nothing to do here
+        # her stored lines drawn while idle (508cc9d19, 11-29; added 2026-12-03, ci-skip triage HARNESS): nothing here
+        "stored_lines_pass": lambda *a, **kw: "", "stored_state": {},
         "stop_of_everything": lambda *a, **kw: False,   # a clean stop of everything (round 15): not this loop's case
         "_log": lambda *a, **kw: None, "_cut_note": lambda: None, "_cap": lambda s: s, "PLAIN_LANES": {},
         "lane_plain": lambda m: (), "log_tail": lambda *a, **kw: "", "why_tail": lambda *a, **kw: "",

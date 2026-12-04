@@ -27,7 +27,13 @@
     "snapshot": "os-off.snapshot.json",
     "report": "os-power.last.json",
     "switch_name": "All OS Off",
-    "on_name": "Turn On All Services"
+    "on_name": "Turn On All Services",
+    "_keep_note": "Services All OS Off leaves running: the public site, its tunnel and the store host, on the machine that serves them. On any other machine these names match no service and change nothing. The kit rename leaves the two site unit names as they are so they still match. <state home>/power.local.json adds to this list.",
+    "keep": {
+      "zoeyos-site.service": "the public site (crissa.ai, zoeyos.dev) - the landing on :8204",
+      "cloudflared-zoeyos.service": "the tunnel that carries the public site and the store to the internet",
+      "house-clip-doctor.service": "the store host (store.zoeyos.dev: packs, the interest form, privacy) - also the Composer"
+    }
   },
   "gpu": {},
   "refuse_env": [],

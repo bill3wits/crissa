@@ -9,14 +9,15 @@ cd "$(dirname "$0")"
 export PIP_NO_CACHE_DIR=1 UV_NO_CACHE=1
 # uv: fetched here when this computer has none (the User 2026-10-29: "make it the first step in install script"), with
 # uv's own installer, into ~/.local/bin - no sudo, and your shell files are left as they are. Only with no curl / wget or
-# no network does the install stop, with the link.
+# no network does the install stop, with the link. UV_INSTALL_DIR pins it there: with XDG_BIN_HOME or XDG_DATA_HOME set,
+# uv's installer would put it elsewhere and this script would not find it (found 2026-12-03 on a fresh tiles install).
 if ! command -v uv >/dev/null; then
   export PATH="$HOME/.local/bin:$PATH"
 fi
 if ! command -v uv >/dev/null; then
   echo "Fetching uv (the installer Crissa uses) into ~/.local/bin ..."
-  if command -v curl >/dev/null; then curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh
-  elif command -v wget >/dev/null; then wget -qO- https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh
+  if command -v curl >/dev/null; then curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 UV_INSTALL_DIR="$HOME/.local/bin" sh
+  elif command -v wget >/dev/null; then wget -qO- https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 UV_INSTALL_DIR="$HOME/.local/bin" sh
   fi
   export PATH="$HOME/.local/bin:$PATH"
   command -v uv >/dev/null || { echo "install.sh could not fetch uv; install it, then run ./install.sh again: https://docs.astral.sh/uv/getting-started/installation/"; exit 1; }
@@ -30,6 +31,12 @@ for s in modules/oracle/scripts/crissa-oracle.py modules/presence/scripts/crissa
          scripts/crissa-voice-tier.py modules/render/scripts/crissa-render.py; do
   .venv/bin/python "$s" --install
 done
+# her knowledge lane (what she recalls: this kit's docs, the release's docs, the files you approve): its own small env
+# (about 156 MB, from a hash lock) and one embedding model (about 490 MB, sha256 checked), fetched once. Without the
+# model it runs on keywords; Setup's "Your files" needs it installed.
+if [ -f modules/knowledge/scripts/crissa-knowledge.py ]; then
+  .venv/bin/python modules/knowledge/scripts/crissa-knowledge.py --install
+fi
 if [ -d phone-packs ]; then                       # the phone module's loops (the library download carries them)
   mkdir -p "$HOME/.crissa/phone/packs" && cp -a phone-packs/. "$HOME/.crissa/phone/packs/"
   echo "Your phone: her phone loops are in ~/.crissa/phone/packs (the menu's Your phone shows the code to scan)."

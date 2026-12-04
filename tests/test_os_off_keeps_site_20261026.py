@@ -10,7 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
-SITE = ("crissa-site.service", "cloudflared-crissa.service", "house-clip-doctor.service")
+SITE = ("zoeyos-site.service", "cloudflared-zoeyos.service", "house-clip-doctor.service")
 
 
 def _row(unit, active="active"):

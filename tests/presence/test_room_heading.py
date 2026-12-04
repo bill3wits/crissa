@@ -14,15 +14,27 @@ from crissa_presence.room_heading import (
     glass_clock,
     pose_hflip,
     pose_hflip_from_az,
+    _site_heading,
 )
-from crissa_presence.seat_slots import camera_door_station, load_room_geometry
+from crissa_presence.seat_slots import load_room_geometry
+
+
+def _taught_door_hour(h: dict):
+    """2026-12-03 (ci-skip triage, STALE since 8fa84ae58 10-25 '1.0.1: no shipped file knows a room'): an untaught door
+    is no door on the dial (None), never this office's hour 10 / the init station. Taught = the geometry's heading, else
+    (a pack) Init's Your room."""
+    for src in (h, _site_heading()):
+        if src.get("door_hour") is not None:
+            return int(src["door_hour"])
+        if src.get("door_az_deg") is not None:
+            return round(float(src["door_az_deg"]) % 360.0 / 30.0) or 12
+    return None
 
 
 def test_this_office_door_is_hour_10_monitor_frame():
     g = load_room_geometry()
     h = g.get("heading") if isinstance(g.get("heading"), dict) else {}
-    expect = int(h.get("door_hour") or camera_door_station())
-    assert door_hour() == expect
+    assert door_hour() == _taught_door_hour(h)
     if h.get("door_az_deg") is not None:
         assert door_az_deg() == float(h["door_az_deg"])
     pose = door_home_pose()
@@ -39,7 +51,7 @@ def test_glass_clock_for_vo_dial():
     init = load_room_geometry()
     h = init.get("heading") if isinstance(init.get("heading"), dict) else {}
     assert g["twelve"] == (h.get("twelve") or "monitor")
-    assert g["door_hour"] == int(h.get("door_hour") or camera_door_station())
+    assert g["door_hour"] == _taught_door_hour(h)
     if h.get("door_home_pan") is not None:
         assert g["door_home_pan"] == int(h["door_home_pan"])
 

@@ -28,6 +28,10 @@ from ._shared import shared
 
 TICK_S = 60.0
 MAX_BODY = 64 * 1024
+# (12-03 review) the model is loaded once by one thread; a recall while it loads waits up to QUERY_WAIT_S for it, then
+# answers on keywords; a load that found no model (not fetched yet) is tried again after EMB_RETRY_S, not never
+QUERY_WAIT_S = 15.0
+EMB_RETRY_S = 600.0
 
 
 class Service:
@@ -37,6 +41,8 @@ class Service:
         self.log = log
         self.emb = None
         self.emb_tried = False
+        self._emb_at = 0.0
+        self._emb_lock = threading.Lock()
         self.lock_repo = ""
         try:
             self.lock_repo = str(embed.lock().get("repo") or "")
@@ -45,17 +51,26 @@ class Service:
         self.work = threading.Lock()
         self.stop = threading.Event()
 
-    def embedder(self):
-        if not self.emb_tried:
-            self.emb_tried = True
-            self.emb = embed.make(log=self.log)
-        return self.emb
+    def embedder(self, wait: float | None = None):
+        """The model, loading it on first use. wait None = until it is loaded; a number = at most that long (then None: keywords)."""
+        if self.emb is not None:
+            return self.emb
+        if not self._emb_lock.acquire(timeout=-1 if wait is None else max(0.0, float(wait))):
+            return None
+        try:
+            if self.emb is None and (not self.emb_tried or (self._emb_at and time.time() - self._emb_at >= EMB_RETRY_S)):
+                self.emb_tried = True
+                self._emb_at = time.time()
+                self.emb = embed.make(log=self.log)
+            return self.emb
+        finally:
+            self._emb_lock.release()
 
     def extra(self) -> list:
         return sources.krew_indexes(self.home, lock_repo=self.lock_repo)
 
     def query(self, q: str, n: int = 5, source: str | None = None) -> list[dict]:
-        idx = ix.Index(self.home / "knowledge" / "index.db", self.embedder())
+        idx = ix.Index(self.home / "knowledge" / "index.db", self.embedder(wait=QUERY_WAIT_S))
         try:
             return idx.query(q, n, source=source or None, extra=self.extra())
         finally:

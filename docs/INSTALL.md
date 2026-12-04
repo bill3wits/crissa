@@ -38,13 +38,13 @@ In order, it:
 4. runs each module's own first-use step (`--install`): the face check, presence, Voice ID, the ear, the speech-to-text,
    the voices, the voice picker and the render module. Models are fetched on this computer from their own projects and
    checked by sha256;
-5. copies her phone loops to `~/.crissa/phone/packs` when the download carries them.
-
-In 1.0.23 it does not install her knowledge index (what her `recall` tool reads). To add it, run once
-`.venv/bin/python modules/knowledge/scripts/crissa-knowledge.py --install` (see `modules/knowledge/README.md`).
+5. installs her knowledge lane (what her `recall` reads: this kit's docs, the release's docs, and the folders you approve
+   in Setup): its own small environment from a hash lock (about 156 MB of packages) and one embedding model (about
+   487 MB, checked by sha256), fetched once. Without the model it runs on keywords;
+6. copies her phone loops to `~/.crissa/phone/packs` when the download carries them.
 
 It keeps no download cache (`PIP_NO_CACHE_DIR=1`, `UV_NO_CACHE=1`), so a second run downloads again. Nothing outside
-this folder, `~/.crissa` and `~/.local/bin` is written.
+this folder, `~/.crissa`, `~/.local/bin` and the shared model folder `~/.local/share/crissa-models` is written.
 
 ## 3. First start: Setup
 

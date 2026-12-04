@@ -52,7 +52,8 @@ def test_an_allowed_turn_offers_the_tool_runs_it_and_says_one_line(tmp_path, mon
     second = posted[1]
     assert second["tool_choice"] == "none"
     assert second["messages"][-2]["tool_calls"][0]["function"]["name"] == "display"
-    assert second["messages"][-1] == {"role": "tool", "tool_call_id": "c1", "content": "shown: Pancakes"}
+    # 2026-12-03 (ci-skip triage, STALE since 26b162593 10-16 round 27): a shown page's result carries the rule again
+    assert second["messages"][-1] == {"role": "tool", "tool_call_id": "c1", "content": "shown: Pancakes" + display_call.SHOWN_NOTE}
     assert "Putting it up." in out and "It's on the right." in out
 
 

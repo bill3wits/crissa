@@ -26,6 +26,11 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setitem(L._GLASS, "warm", None)
     monkeypatch.setitem(L._GLASS, "warm_at", 0.0)
     monkeypatch.setitem(L._GLASS, "live", None)
+    # 12-03 (hidden red, HARNESS): 62f07e3b4 (10-23) added the follow from her FIRST reading and the reading ring; a test
+    # that notes a glass left them set for the next one, so the listed order failed 41.667 == 0.0.
+    monkeypatch.setitem(L._GLASS, "first", None)
+    monkeypatch.setitem(L._GLASS, "ring", [])
+    monkeypatch.setitem(L._GLASS, "measure_from", None)
     return tmp_path
 
 

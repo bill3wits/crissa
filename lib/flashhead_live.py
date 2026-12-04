@@ -874,6 +874,8 @@ class Live:
             ended, self._ended = self._ended, []
             rows, self._pending = self._pending, []
             line, t0, sr, after = self._line, self._t0, self._sr, self._after
+        cancels: list = []
+        sent_cancels: list = []
         try:
             if now >= self._health_at:
                 self._ask_health(now)
@@ -887,6 +889,7 @@ class Live:
                     rows = []
             for old in cancels:
                 self._tx.post("/line/cancel", {"line": old})
+                sent_cancels.append(old)
             if self._let_go_tx:
                 with self._lock:
                     lets, self._let_go_tx = self._let_go_tx, []
@@ -931,6 +934,8 @@ class Live:
                 if rows and line is not None and line == self._line:
                     self._pending = rows + self._pending      # sent again once the service answers
                 self._ended = ended + self._ended
+                # (12-03 review) a cancel not yet told to the service is told at the next round, as rows and ends are
+                self._cancel = [c for c in cancels if c not in sent_cancels] + self._cancel
             self._went_down(now, e)
         self._prune(now)
 

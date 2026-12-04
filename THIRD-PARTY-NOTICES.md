@@ -54,6 +54,11 @@ images, audio, voices and characters). The full MIT, Apache-2.0 and BSD texts ar
   (`modules/oracle`) **installs it on first use**: the `mediapipe` package from PyPI and the
   `face_landmarker.task` model from Google's model store.
 - **Licence**: Apache License 2.0 (the package, and the BlazeFace, Face Mesh V2 and Blendshape V2 model cards).
+- **Carried in the kit (1.0.24)**: the kit carries the `mediapipe` 0.10.9 wheel for Python 3.11 on Linux x86-64
+  (`config/flashhead-locks/wheels/`, sha256 in `SHA256SUMS` beside it). The drawn face's environment pins that version for
+  one face box (the crop of her start still), and PyPI removed it on 2026-12-03. It is a re-pack, with the standard wheel
+  tool, of an unpacked copy of the PyPI wheel, every file checked against the wheel's own RECORD. Its own LICENSE is inside
+  the wheel. Apache-2.0.
 - **Copyright**: Copyright 2019 The MediaPipe Authors.
 - **Source**: https://github.com/google-ai-edge/mediapipe · licence: https://www.apache.org/licenses/LICENSE-2.0
 

@@ -15,6 +15,7 @@ from test_stall_play_20261129 import (ANCHORS, COND, FADE, N, PLATE, ROOT, SN, S
 
 import tool_work_down as T  # noqa: E402
 
+STALL_LAST = "0c1ad3a62"                     # the stall builder's last player commit (the land road), 2026-11-29
 BASE = "233be9150"                           # build23-wait-bridge-20261129 as this job started
 
 
@@ -205,7 +206,10 @@ def test_off_a_need_s_stall_is_played_as_before_with_nothing_reserved():
 
 @pytest.mark.parametrize("path", ["scripts/house-conductor.py", "lib/conductor.py"])
 def test_off_the_player_diff_only_adds_lines(path):
-    r = subprocess.run(["git", "-C", str(ROOT), "diff", "--numstat", BASE, "--", path], capture_output=True, text=True)
+    # 2026-12-03 (STALE: 389384500, 11-30, the Wall's head-region repaint, removed 5 player lines after this job): the
+    # guard is the stall builder's own diff, BASE to its last commit 0c1ad3a62, not every later change to the player
+    r = subprocess.run(["git", "-C", str(ROOT), "diff", "--numstat", BASE, STALL_LAST, "--", path], capture_output=True,
+                       text=True)
     if r.returncode != 0:
         pytest.skip("the base commit is not in this checkout")
     if not r.stdout.strip():

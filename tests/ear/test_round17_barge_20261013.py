@@ -614,7 +614,12 @@ def test_the_switch_off_is_the_old_path(monkeypatch, tmp_path):
 
 # ── the bridge: the resume is "go on" at the cut turn's level, with no tools and no voice ─────────────────────────────
 
-def test_a_resume_reuses_the_level_and_grants_nothing(monkeypatch, tmp_path):
+@pytest.mark.parametrize("no_tools", ["1", "0"])
+def test_a_resume_reuses_the_level_and_grants_nothing(monkeypatch, tmp_path, no_tools):
+    """2026-12-03 (ci-skip triage, STALE BY RULING): 3dea44f95 (10-26) let a resume keep the tools of the turn it goes on
+    with (tools_ok from the carried stamp), and that is build 23 and his Wall; round 17's 'no tools on a resume' is kept
+    as EAR_BRIDGE_RESUME_NO_TOOLS=1 (default 0). Both arms: no new auth, no voice published, no request, no memory."""
+    monkeypatch.setenv("EAR_BRIDGE_RESUME_NO_TOOLS", no_tools)
     calls = {"reply": None, "posts": [], "requests": [], "memory": []}
 
     def reply(text, **kw):
@@ -636,7 +641,8 @@ def test_a_resume_reuses_the_level_and_grants_nothing(monkeypatch, tmp_path):
     eb.dispatch(BB.RESUME_TEXT, {"person_id": "o", "stamp": {"voice_emb_sim": 0.9}, "barge_resume": True,
                                  "resume_level": "bau"})
     text, kw = calls["reply"]
-    assert text == BB.RESUME_TEXT and kw["level"] == "bau" and kw["user_voice"] is False     # tool lock: no voice
+    assert text == BB.RESUME_TEXT and kw["level"] == "bau"
+    assert kw["user_voice"] is (no_tools != "1")       # the reply's tool flag: the switch on = round 17's tool lock
     assert BB.RESUME_NOTE in kw["system_note"]
     assert calls["posts"] == [] and calls["requests"] == [] and calls["memory"] == []
     assert BB.STATE._turn is None                                     # a resume is not a new turn to go on with

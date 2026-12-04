@@ -142,6 +142,7 @@ def _spawn_ns(house: bool, env_on: str | None = None) -> tuple[dict, list]:
             return {}
     ns = {"os": os, "sys": sys, "ROOT": ROOT, "time": time, "subprocess": _Sub, "crissa_talk": _Talk,
           "speak_timing_env": lambda: {}, "reap_wedged_speakers": lambda: None,
+          "sheet_tag_env": lambda: {},   # 436bff8c5 (11-15) the library's sheet-tag lines (2026-12-03, ci-skip HARNESS)
           "_speak_log_open": lambda: (subprocess.DEVNULL, -1), "_SPEAKERS": [], "_SPEAK_AT": {}, "_SPEAK_LOG_AT": {},
           "IS_HOUSE": house}
     tree = ast.parse(CONDUCTOR)

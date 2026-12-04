@@ -590,8 +590,15 @@ def test_2_the_real_dispatch_prints_her_words_before_her_voice_and_marks_the_cut
     script that sleeps and prints its status line), a stop in the middle of her second piece (abort_mouth, the cancel
     record). Her row has words on the log before her voice gets its first piece, grows as the stream comes, and after
     the stop says what she never said."""
+    # 2026-12-03 (ci-skip triage, STALE since 06c8f5a51 11-10 cut 6): a reading ask answered in under 600 characters is
+    # held and asked once more, so this answer is a reading's length (the streamed road this test is about)
     answer = ("Sure, here it is. " + TEXT + " Whenever I find myself growing grim about the mouth, I account it high "
-              "time to get to sea as soon as I can. ")
+              "time to get to sea as soon as I can. This is my substitute for pistol and ball. With a philosophical "
+              "flourish Cato throws himself upon his sword; I quietly take to the ship. There is nothing surprising in "
+              "this. If they but knew it, almost all men in their degree, some time or other, cherish very nearly the "
+              "same feelings towards the ocean with me. There now is your insular city of the Manhattoes, belted round "
+              "by wharves as Indian isles by coral reefs. ")
+    assert len(answer) > 600
     H = type("H", (_Stream,), {"text": answer})
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -661,8 +668,12 @@ def test_2_the_real_dispatch_prints_her_words_before_her_voice_and_marks_the_cut
 
 # ---- 3: the house --------------------------------------------------------------------------------------------------
 
-def test_3_the_house_roll_draws_its_rows_as_before(tmp_path):
+def test_3_the_house_roll_draws_its_rows_as_before(tmp_path, monkeypatch):
     """The house's rows carry no rid, guess or "*": its roll draws them byte for byte as at the base commit."""
+    # 2026-12-03 (ci-skip triage, HARNESS): with no slide up. Since 55bfd4bca (10-23) a document slide on the state
+    # home's crissa-render-shift.json narrows the roll to the left third; a leftover file there made this test red.
+    monkeypatch.setattr(R, "render_shift", lambda *a, **k: None)
+    monkeypatch.setitem(R._SHIFT_SEEN, "at", 0.0)
     git = shutil.which("git")
     if not git:
         pytest.skip("no git")

@@ -72,6 +72,17 @@ def listener_only(user: str) -> bool:
     return bool(words) and all(w in _LISTENER for w in words)
 
 
+# THE DECISION WITHOUT CONTINUE (2026-12-03, way (b) after the record test of f53416b1; foreman 02). "What time is it?"
+# said over her reading came back CONTINUE: her model's greedy choice flips on how far into a sentence she is and on
+# one punctuation mark. Measured off the air on her brain (30 phrases, 19 cells, 3 tries; share
+# RESULT-20261203-over-line-matrix.md): the text below 0 red cells, every cell unanimous, 0 made-up answers; the old text
+# 10 red cells and 40 made-up clock times. It withdraws CONTINUE: a request or question over her is STOP, a hold or a
+# bare rejection is PAUSE, side talk and "keep going" are IGNORE. Only the system text changes; the user turn, parse()
+# and decide() do not. Switch EAR_BRIDGE_OVER_LINE_NO_CONTINUE: 1 = this text (on in the shipped defaults); anything
+# else = the text before it, byte for byte. Read per call.
+NO_CONTINUE_SYSTEM = 'You are speaking aloud right now. The person you are talking to has just said something over you. Decide what happens to your speech.\n\nThe first line is one word: PAUSE, STOP, CONTINUE, or IGNORE. Do not write CONTINUE. There is no choice that means keep speaking and answer him afterwards. For PAUSE or STOP, a second line may be one very short sentence as you stop, such as "Okay." It is not the answer. No second line after IGNORE.\n\nHow far you are into your line, and whether the cut ends with a period or a colon, do not matter.\n\nIGNORE if it was not said to you: listener\'s words (yes, okay, uh huh, right), remarks and exclamations ("oh wow look at that", "that\'s funny", "what a long chapter"), talk to someone else ("did you feed the cat?", "honey, can you grab the door?"). IGNORE also if he only tells you to keep this same speech going ("keep going", "go on", "finish it"). You are already doing that.\n\nPAUSE if he asks you, in any words, to wait, hold on, or let him speak ("wait", "hold on", "one second", "let me finish", "no, listen"), or if he only rejects the current thing ("that\'s the wrong one", "that\'s not what I asked").\n\nSTOP if he asks you a question or for a task other than the speech you are giving, or corrects you by naming what he wants instead ("what time is it?", "what is on my calendar", "look up the weather in Denver", "put that on the screen", "I need the weather in Denver", "no I dont want that report I want another"). STOP at every position in your line.'
+
+
 def messages(user: str, where: dict[str, Any], request: str = "") -> list[dict[str, str]]:
     said = str(where.get("said") or "")[-400:]
     nxt = str(where.get("next_sentence") or "")
@@ -87,6 +98,8 @@ def messages(user: str, where: dict[str, Any], request: str = "") -> list[dict[s
            "\"honey, can you grab the door?\"). A request or question to you that changes what you should be doing now "
            "(\"print it up\", \"what model are you?\") is STOP. On the second "
            "line, optionally, one very short sentence to say right after you stop; nothing for CONTINUE or IGNORE.")
+    if os.environ.get("EAR_BRIDGE_OVER_LINE_NO_CONTINUE", "").strip() == "1":
+        sys = NO_CONTINUE_SYSTEM
     ctx = []
     if request:
         ctx.append('You were answering: "%s".' % request[:200])

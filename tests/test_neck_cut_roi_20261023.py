@@ -14,7 +14,8 @@ def _chin_keep():
     body = SRC.split("    def _chin_keep(", 1)[1].split("\n    def ", 1)[0]
     lines = ("def _chin_keep(" + body).splitlines()
     code = "\n".join(l[4:] if l.startswith("    ") else l for l in lines)
-    ns = {"np": np, "paint_wh": lambda: (320, 180), "PROFILE_NO_CHIN_CUT": True, "TURN_FRONT_MAX": 22.5}
+    # FRONT3D_JAW: c89684f8c (11-15) MF paste jaw, a dark library line (2026-12-03, ci-skip triage HARNESS)
+    ns = {"np": np, "paint_wh": lambda: (320, 180), "PROFILE_NO_CHIN_CUT": True, "TURN_FRONT_MAX": 22.5, "FRONT3D_JAW": False}
     exec(code, ns)
     return ns["_chin_keep"]
 

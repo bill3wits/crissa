@@ -70,7 +70,10 @@
   "HOUSE_SPEAK_STALL_MIN_S": "2.0",
   "EAR_BRIDGE_SAY_KEEPS": "1",
   "EAR_BRIDGE_NEVER_EMPTIED": "1",
-  "HOUSE_WALL_HEAD_REGION": "1"
+  "HOUSE_WALL_HEAD_REGION": "1",
+  "EAR_BRIDGE_RUNAWAY_GUARD": "1",
+  "EAR_BRIDGE_OVER_LINE_SAY_DISPATCH": "0",
+  "EAR_BRIDGE_OVER_LINE_NO_CONTINUE": "1"
  },
  "why": {
   "HOUSE_FLASHHEAD_SLOT_AT_BOOT": "parity row 7: build 23, the first line after a restart is drawn",
@@ -142,6 +145,9 @@
   "HOUSE_SPEAK_STALL_MIN_S": "A wait under two seconds is a plain pause: the two fades would leave no clip. (house-speak)",
   "EAR_BRIDGE_SAY_KEEPS": "When he asks her to say or repeat something, she says it. (ear bridge)",
   "EAR_BRIDGE_NEVER_EMPTIED": "A short answer that begins with 'I will' or 'Let me' is spoken; only a lead-in before a tool, or a first sentence with more after it, is dropped. (ear bridge)",
-  "HOUSE_WALL_HEAD_REGION": "While she speaks with the drawn head, the desk Wall repaints only her drawn square from the cached loop frame, the same way a mouth tile is patched. Off, every speaking frame is drawn whole. (the User 2026-12-01: the cached ASCII is what makes build 23 keep up; stages 2 and the one glyph lookup follow this switch)"
+  "HOUSE_WALL_HEAD_REGION": "While she speaks with the drawn head, the desk Wall repaints only her drawn square from the cached loop frame, the same way a mouth tile is patched. Off, every speaking frame is drawn whole. (the User 2026-12-01: the cached ASCII is what makes build 23 keep up; stages 2 and the one glyph lookup follow this switch)",
+  "EAR_BRIDGE_RUNAWAY_GUARD": "New in 24 (2026-12-03: a reply wrote one sentence 343 times, made no tool call and was spoken until stopped): a reply that repeats the same one to three sentences three times in a row, or writes a tool call as bracketed text, is ended and keeps its first copy; then she is asked once more for the same turn, and if that runs away or comes back empty she says one plain line that she could not get that answer (EAR_BRIDGE_RUNAWAY_RETRY=0: the cut alone). 0 = off.",
+  "EAR_BRIDGE_OVER_LINE_SAY_DISPATCH": "New in 24: when a new request is said over her line, she stops herself and the request runs as its own turn; the one quick line her model also writes is not spoken before that turn (asked the time, it gave a made-up clock time 5 times of 5), and is logged as over_line_say_dropped. It stays for a pause and for a plain stop. 1 = say it, as in 1.0.23.",
+  "EAR_BRIDGE_OVER_LINE_NO_CONTINUE": "New in 24 (after its first record test): her brain decides what words said over her line do with only three choices, stop, pause or ignore. A question or a request said over her stops her and runs as its own turn, wherever she is in a sentence; a hold or \"that's not what I asked\" pauses her; talk in the room and \"keep going\" let her go on. Measured on her brain: 0 wrong of 30 phrases at 19 places in two readings; the old wording let \"What time is it?\" through early in a sentence. 0 = the 1.0.23 wording, with its fourth choice, answer after the line."
  }
 }

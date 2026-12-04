@@ -15,7 +15,7 @@ once at install and checked by sha256) over her own documentation, the camera's 
 this install's files, krew's docs when krew is installed, and - after you approve a scan in Setup - the folders of yours
 you tick (nothing hidden, no secrets). Her `recall` tool reads it first and names the file. Nothing leaves this machine
 but fetches of public documentation (our repositories' files at your release, the camera vendor's pages), each through
-the egress switch. The install builds its own env from a hash lock (`scripts/crissa-knowledge.py --install`). It carries
+the egress switch. The install builds its own env from a hash lock (`modules/knowledge/scripts/crissa-knowledge.py --install`; ./install.sh runs it). It carries
 no index, no model and nothing of anyone's files.
 
-Built from ref `4c092984ccb341983d3204be5ecdf7d5de52e611` by `scripts/crissa-export.py`.
+Built from ref `e1641d97abdf532329e83f2f7d8e031138937daf` by `scripts/crissa-export.py`.

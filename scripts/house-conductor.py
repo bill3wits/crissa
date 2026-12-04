@@ -21059,8 +21059,7 @@ def mouth_patch_prefill_hold(on_air: bool) -> None:
     if p is None or bool(on_air) == _PATCH_PREFILL["held"]:
         return
     if p.poll() is not None:
-        _PATCH_PREFILL["proc"] = None
-        return
+        return                                          # (12-03 review) left for _prefill_watch: it starts a died build again (was set None here, and then never)
     _touch_last_air()                                   # LINE_FIRST: the sweep yields for SWEEP_YIELD_S after this
     if PREBAKE_LINES_ON_AIR and getattr(mouth_patch.disk, "dir", None) is not None:
         try:
@@ -21078,7 +21077,7 @@ def mouth_patch_prefill_hold(on_air: bool) -> None:
         os.kill(p.pid, signal.SIGSTOP if on_air else signal.SIGCONT)
         _PATCH_PREFILL["held"] = bool(on_air)
     except OSError:
-        _PATCH_PREFILL["proc"] = None
+        pass                                            # it died between the poll and the signal: _prefill_watch starts it again
 
 
 def mouth_patch_prefill_main() -> None:

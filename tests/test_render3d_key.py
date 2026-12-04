@@ -22,6 +22,8 @@ def _key_part(tmp, on, link_to=None):
             p.unlink()
         p.symlink_to(link_to)
     g = {"os": os, "Path": Path, "MESH_RENDER3D": on, "POSE_DIR": d, "_RENDER3D_ALWAYS": True, "_MESH_R3D_PROFILE": False, "_MESH_R3D_TONE": False,
+         # cb1136762 (11-19) the film's own light, a dark library line (2026-12-03, ci-skip triage HARNESS)
+         "_FILM_LIGHT": False, "_render3d_lightfree": lambda p: False,
          "_file_digest": lambda f: str(hash(Path(f).read_bytes()))}
     exec(_fn("render3d_key_part"), g)
     return g["render3d_key_part"]()

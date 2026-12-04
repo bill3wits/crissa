@@ -120,6 +120,30 @@ What this turn says:
    nothing more is drawn at a line's start. Setup makes them right after it settles on the drawn head (before her voice
    is chosen), so her first words start warm; if that step cannot finish, the drawing service makes them while idle
    after its first start. Off for one computer: `"warm_start": false` in `<state home>/flashhead/service.json`.
+17. **The quiet wait, and its dial.** Her mouth opens only after you have been quiet for the quiet wait (`turn.final_s`
+   in `config/crissa-talk.json`): 1.0 s as shipped, set between 1.0 and 3.0 s in the Control Panel (Ears and mouth), live
+   without a restart. Her agent already starts on your words during the wait; only her voice waits. The floor is 1.0 s
+   because the ear hears you start again 0.3 to 0.5 s late, so a comma or a breath inside your sentence is never answered;
+   if you pause longer to think, she may begin, and your first word stops her. Her first word is counted from the end of
+   this wait.
+18. **Where her lips start against her voice.** Her mouth is drawn 208.333 ms ahead of her sound
+   (`CRISSA_LIPSYNC_DEFAULT_MS`, five film frames) on a computer that has no `<state home>/lip-sync.json` of its own; the
+   menu's Lip sync item changes it for one computer. The lead stays where it is set for the whole reply: it no longer
+   follows the Wall's display lag (`CRISSA_LIPSYNC_GLASS_FOLLOW=0`), which under load had carried her lips well ahead of
+   her voice inside one reading.
+19. **The desk Wall repaints only her drawn square while she speaks** (`HOUSE_WALL_HEAD_REGION=1`). The Wall keeps the
+   letters of each loop frame it has drawn. When the drawn head speaks over a loop frame, the Wall reuses that frame's
+   letters and draws again only the cells her square can reach, the way a painted mouth tile is patched, and checks a
+   sample of those frames against a whole drawing (a difference turns the shortcut off). On the reference desktop the
+   Wall then drew about 24 frames a second while she spoke, where a whole fresh drawing of every frame gave 17 to 20.
+   Off (`0`), every speaking frame is drawn whole.
+20. **Spoken to while she speaks.** Her name or a stop word cuts her at once. Other words said over her line go to her
+   brain with what she has said so far, and it answers with one choice: stop (a new request or a question, which then
+   runs as your own turn with her tools), pause (a hold or a correction: she stops and asks), or ignore (talk in the
+   room, or "keep going"); a listener's "uh huh" is ignored without asking. The choice to finish her line and answer
+   after it is withdrawn (`EAR_BRIDGE_OVER_LINE_NO_CONTINUE=0` brings it back, as 1.0.23 had it). When she stops herself for a request,
+   the quick line her brain writes with that choice is not spoken: the request's own answer follows
+   (`EAR_BRIDGE_OVER_LINE_SAY_DISPATCH=0`; `1` says it first, as 1.0.23 did). A pause keeps its line.
 
 ## The two faces, and what each needs
 - **Painted**: any Linux x86-64 computer; no graphics card. It is her face wherever Setup's check does not pick

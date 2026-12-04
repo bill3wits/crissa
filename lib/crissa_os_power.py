@@ -5,9 +5,10 @@ tile, except the Control Panel itself so you can turn things back on. 'Turn On A
 was on before. No hidden exception list."
 
 So there is no list here to drift. Which units belong to the install is lib/crissa_units.py's answer (the panel's
-registry rules), read fresh from systemd at the moment of the click: the same rules the panel's tiles use. The ONE
-unit kept on is the panel itself (`self_unit` in the settings), and every report says so and why. A unit that would
-not stop or would not come back is named with the reason, never a silent red.
+registry rules), read fresh from systemd at the moment of the click: the same rules the panel's tiles use. Kept on:
+the panel itself when this is not a whole-install Off (`self_unit`), plus `os_power.keep` in the settings (the public
+site, its tunnel, and the store host: the same three the house keeps), plus a person's own `<state home>/power.local.json`.
+Every report says so and why. A unit that would not stop or would not come back is named with the reason, never a silent red.
 
 Off, in order:
   1. Snapshot every unit that is on (and the GPU mode, when a GPU step is configured) BEFORE touching anything, so
@@ -17,7 +18,7 @@ Off, in order:
   3. The GPU step, only when the settings name one (`gpu.cmd` + `gpu.park_args`): a machine whose GPU tenants
      must leave the card in a safe order parks them through its own command. Without one, every unit is stopped
      like any other (gpu policy "leave").
-  4. Stop everything else that was on except the panel, verify each one, name what did not go.
+  4. Stop everything else that was on except the panel and `os_power.keep`, verify each one, name what did not go.
 On:
   1. The GPU step back to the mode you were in (`gpu.modes[mode].args`), when one is configured.
   2. Start exactly the units in the snapshot (system first, then user, restarters last) and verify each. Units that
@@ -156,6 +157,21 @@ def local_keep_path(env=None) -> Path:
         return Path.home() / ".crissa" / "power.local.json"
 
 
+def keep_map(raw, where: str) -> "tuple[dict, str]":
+    """({unit: why}, error). Units All OS Off must leave running, each with the reason it prints under "Left on".
+    An empty map is no extra keep. A map that is not that shape, or a unit with no reason, fails closed."""
+    if raw in (None, {}):
+        return {}, ""
+    if not isinstance(raw, dict):
+        return {}, '%s must be {"<unit>": "<why>"}' % where
+    out = {}
+    for u, why in raw.items():
+        if not isinstance(u, str) or not u.strip() or not isinstance(why, str) or not why.strip():
+            return {}, "%s: every kept unit needs a name and a reason (bad entry %r)" % (where, u)
+        out[conf.full(u.strip())] = why.strip()
+    return out, ""
+
+
 def load_local_keep(env=None) -> "tuple[dict, str]":
     """({unit: why}, error). {"keep": {"<unit>": "<why>"}} is the file: units a person never wants All OS Off to stop (a store host,
     a tunnel), each with the reason Off prints under "Left on". Absent file = ({}, ""): Off exactly as before. A file that is there
@@ -171,15 +187,12 @@ def load_local_keep(env=None) -> "tuple[dict, str]":
         d = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError) as ex:
         return {}, f"{p} is not readable JSON ({ex})"
-    keep = d.get("keep") if isinstance(d, dict) else None
-    if not isinstance(keep, dict):
-        return {}, f'{p} must be {{"keep": {{"<unit>": "<why>"}}}}'
-    out = {}
-    for u, why in keep.items():
-        if not isinstance(u, str) or not u.strip() or not isinstance(why, str) or not why.strip():
-            return {}, f"{p}: every kept unit needs a name and a reason (bad entry {u!r})"
-        out[conf.full(u.strip())] = why.strip()
-    return out, ""
+    # A missing file is no extra keep. A file that is there must be the shape: [] or a keep
+    # that is not a map fails closed. keep_map treats None as empty, which is only for a
+    # settings key that was never written.
+    if not isinstance(d, dict) or not isinstance(d.get("keep"), dict):
+        return {}, '%s must be {"keep": {"<unit>": "<why>"}}' % p
+    return keep_map(d["keep"], str(p))
 
 
 class Power:
@@ -197,8 +210,13 @@ class Power:
         self.self_unit = conf.full(self.cfg.get("self_unit") or "crissa-panel.service")
         self.whole = whole_on()
         self.keep = {} if self.whole else {self.self_unit: "the Control Panel itself - the switch you turn everything back on with"}
+        shipped, shipped_err = keep_map(op.get("keep") or {}, "os_power.keep")
         self.local_keep, self.keep_error = load_local_keep()       # his own list (power.local.json); a bad file fails CLOSED in refused()
-        self.keep.update(self.local_keep)
+        if shipped_err:
+            self.keep_error = shipped_err
+        else:
+            self.keep.update(shipped)                              # the kit's own list (the public site, the tunnel, the store)
+        self.keep.update(self.local_keep)                          # his file wins on a unit both name
         self.panel_last_s = float(op.get("panel_last_s", 5.0))
         self.restore_guard_s = float(op.get("restore_guard_s", 600.0))
         self.restarters = tuple(conf.full(u) for u in self.cfg.get("restarters") or ())

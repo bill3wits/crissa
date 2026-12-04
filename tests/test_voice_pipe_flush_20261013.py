@@ -539,7 +539,11 @@ def test_every_pipe_her_voice_goes_into_is_flushed():
     assert "player.stdin.flush()" in chunks, "Audio8's stream already flushed every chunk"
     # every other write into a Popen pipe in the file: the three above, nothing else
     pipes = re.findall(r"stdin=subprocess\.PIPE", SPEAK)
-    assert len(pipes) == 3, "paplay (_pipe_player), the tempo stage, Audio8's chunks"
+    # 2026-12-03 (ci-skip triage, STALE since f48528b4a 11-29): a fourth pipe, her spoken stall film's sound. It hands the
+    # whole clip to paplay by communicate(), which writes all of it and closes the pipe, so nothing can sit unflushed.
+    assert len(pipes) == 4, "paplay (_pipe_player), the tempo stage, Audio8's chunks, the stall film's sound"
+    stall = SPEAK.split("def _stall_sound_play", 1)[1].split("\ndef ", 1)[0]
+    assert "p.communicate(pcm" in stall and ".write(" not in stall, "the stall sound is written whole and closed"
 
 
 def test_the_flushed_pipe_is_the_pipe_to_its_callers(tmp_path):
@@ -561,5 +565,9 @@ def test_the_ear_bridge_speaks_on_its_own_python(monkeypatch):
     assert "SPEAK_PYTHON = os.environ.get(\"EAR_BRIDGE_SPEAK_PYTHON\", \"\").strip() or sys.executable or \"python3\"" \
         in BRIDGE
     assert BRIDGE.count("[SPEAK_PYTHON, str(HOUSE_SPEAK), \"--pa-yield\"]") == 1
-    assert "                    SPEAK_PYTHON,\n                    str(HOUSE_SPEAK)," in BRIDGE
+    # 2026-12-03 (ci-skip triage, STALE since 0f626b234 10-16): the line spawn is one line now,
+    # [SPEAK_PYTHON, str(HOUSE_SPEAK), "--voice", pin]; what this guards is that every launch of house-speak is on her python
+    assert "cmd = [SPEAK_PYTHON, str(HOUSE_SPEAK), \"--voice\", pin]" in BRIDGE
+    heads = re.findall(r"\[\s*([A-Za-z_][A-Za-z_0-9.]*)\s*,\s*str\(HOUSE_SPEAK\)", BRIDGE)
+    assert heads and set(heads) == {"SPEAK_PYTHON"}, heads
     assert not re.search(r'"python3",\s*\n?\s*str\(HOUSE_SPEAK\)', BRIDGE), "no line of hers on the PATH's python3"

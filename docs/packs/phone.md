@@ -17,4 +17,4 @@ computer's speakers. Her phone loops are media in the library download (`<state 
 let the phone in and add her to the home screen: `modules/phone/README.md`. Standard library only; no login, never
 open the port to the internet.
 
-Built from ref `4c092984ccb341983d3204be5ecdf7d5de52e611` by `scripts/crissa-export.py`.
+Built from ref `e1641d97abdf532329e83f2f7d8e031138937daf` by `scripts/crissa-export.py`.

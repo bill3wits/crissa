@@ -183,7 +183,11 @@ def _real_path(monkeypatch, tmp_path, refuse=False, said=None):
                  "presence_facts_line": lambda *x, **kw: "", "_today_memory_bullets": lambda: "",
                  "claim_checked": lambda content, **kw: content, "_CONVO": mem, "HISTORY": True,
                  "READ_STREAM": True, "READ_CHUNK": 300, "READ_ENGAGE": 100, "READ_FIRST": 120,
-                 "_READING_STATE": {"closed_at": 0.0, "why": ""}, "_pending": None}.items():
+                 "_READING_STATE": {"closed_at": 0.0, "why": ""}, "_pending": None,
+                 # 2026-12-03 (ci-skip triage, STALE since bde1c50b9 11-10 'cut 7'): a go-on now says the rest of the STORED
+                 # reading with no model call; these tests guard the model path, the one that runs once the stored text is
+                 # spent, so the store is off here (bde1c50b9's own tests cover the store)
+                 "READ_RESUME_ON": False}.items():
         monkeypatch.setattr(eb, k, v)
     monkeypatch.setattr(eb.cancels, "path", lambda: tmp_path / "cancel.json")
     monkeypatch.setattr(eb.cancels, "log_path", lambda: tmp_path / "cancels.jsonl")

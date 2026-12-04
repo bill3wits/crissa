@@ -34,6 +34,10 @@ SECRET_NAMES = re.compile(
     r"(^|[/\\])([^/]*\.env(\.[^/]*)?|\.netrc|\.pgpass|\.git-credentials|credentials(\.[a-z]+)?|id_(rsa|dsa|ecdsa|ed25519)[^/]*|"
     r"known_hosts|authorized_keys|.*\.(pem|key|p12|pfx|kdbx?|asc|gpg|pgp|keychain|jks|keystore|crt|cer|der)|"
     r".*(secret|password|passwd|token|apikey|api_key|private[_-]?key|wallet)[^/]*)$", re.I)
+# (build 25) sign-in recovery: recovery / backup codes and anything named for MFA, 2FA, OTP or TOTP, file or folder, by its
+# own name (github-recovery-codes.txt, Backup-codes-x.txt, a folder named MFA). A folder whose name looks secret is not
+# walked and not listed in its parent's row.
+SECRET_WORDS = re.compile(r"(recovery|backup)[ _.-]?codes?|(?<![a-z0-9])(mfa|2fa|otp|totp)(?![a-z0-9])", re.I)
 SECRET_TEXT = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|\bsk-[A-Za-z0-9_-]{20,}|\bghp_[A-Za-z0-9]{30,}|"
     r"\bxox[abp]-[A-Za-z0-9-]{10,}|\bAIza[0-9A-Za-z_-]{30,}|\beyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.")
@@ -81,7 +85,8 @@ def approve(folders, every_days: int | None = None, *, approved: bool = True, ho
 
 
 def secret_name(path: str) -> bool:
-    return bool(SECRET_NAMES.search(str(path)))
+    base = re.split(r"[/\\]", str(path).rstrip("/\\"))[-1]
+    return bool(SECRET_NAMES.search(str(path)) or SECRET_WORDS.search(base))
 
 
 def secret_text(head: bytes) -> bool:
@@ -102,7 +107,7 @@ def hidden(p: Path, root: Path) -> bool:
 
 def folder_text(d: Path) -> str:
     try:
-        names = sorted(x.name for x in d.iterdir() if not x.name.startswith("."))
+        names = sorted(x.name for x in d.iterdir() if not x.name.startswith(".") and not secret_name(x.name))
     except OSError:
         names = []
     shown = names[:MAX_NAMES]
@@ -122,7 +127,9 @@ def iter_docs(folders, stats: dict | None = None):
             continue
         for dp, dns, fns in os.walk(root):
             d = Path(dp)
-            dns[:] = sorted(x for x in dns if x not in SKIP_DIRS and not x.startswith("."))
+            secret_dirs = [x for x in dns if x not in SKIP_DIRS and not x.startswith(".") and secret_name(x)]
+            st["skipped_secret"] += len(secret_dirs)
+            dns[:] = sorted(x for x in dns if x not in SKIP_DIRS and not x.startswith(".") and x not in secret_dirs)
             if st["folders"] < MAX_FOLDERS:
                 st["folders"] += 1
                 try:

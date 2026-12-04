@@ -7,6 +7,7 @@ says so.
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 from pathlib import Path
@@ -15,6 +16,15 @@ from . import embed, index as ix, paths, sources
 
 _LOCK = threading.Lock()
 HEADLINE_TAIL = "nothing leaves this machine but fetches of public documentation"
+
+
+def failed_retry_s() -> float:
+    """(12-03 review) a source whose last read FAILED is read again after this, not after its whole period (a daily release
+    fetch that failed at boot waited a day; the monthly camera pages a month). CRISSA_KNOWLEDGE_RETRY_S, 0 = the old way."""
+    try:
+        return max(0.0, float(os.environ.get("CRISSA_KNOWLEDGE_RETRY_S", "900")))
+    except ValueError:
+        return 900.0
 
 
 def _read(p: Path) -> dict:
@@ -48,6 +58,9 @@ def due(name: str, st: dict, now: float | None = None, home: Path | None = None,
         return True
     if name == "kit" and version is not None and str(st.get("version") or "") != str(version):
         return True
+    retry = failed_retry_s()
+    if rec.get("ok") is False and retry > 0:
+        every = min(every, retry)
     return (now - at) >= every
 
 
@@ -89,6 +102,8 @@ def run(names=None, *, force: bool = False, home: Path | None = None, pack: Path
                     note += " (" + "; ".join(ctx["notes"]["camera_pages"][:3]) + ")"
                 st["sources"][name] = {"at": now, "ok": ok, "why": why, "stats": stats, "note": note,
                                        "seconds": round(time.time() - t0, 1), "label": sources.LABELS.get(name, name)}
+                if (ctx.get("empty") or {}).get(name):
+                    st["sources"][name]["empty"] = ctx["empty"][name]        # 12-03: read nothing where it should
                 if log:
                     log("knowledge: %s: %s%s (%.1fs)" % (name, json.dumps(stats, sort_keys=True), (" - " + note) if note else "",
                                                         time.time() - t0))
@@ -106,18 +121,21 @@ def status_view(st: dict, idx_status: dict | None = None, home: Path | None = No
     """The Control Panel's tile: level, headline, and the sources' lines (lib/crissa_panel_addons status tile shape)."""
     srcs = st.get("sources") or {}
     bad = [n for n, r in srcs.items() if not r.get("ok")]
+    hollow = [n for n, r in srcs.items() if r.get("ok") and r.get("empty")]
     docs = int((idx_status or {}).get("docs") or 0)
     nsrc = sum(1 for n, r in srcs.items() if r.get("ok") and int((r.get("stats") or {}).get("seen") or 0))
     emb = str(st.get("model") or "")
     head = "%d document%s in %d source%s · %s · %s" % (docs, "" if docs == 1 else "s", nsrc, "" if nsrc == 1 else "s",
                                                       "vectors on" if emb and not emb.startswith("none") else "keywords only",
                                                       HEADLINE_TAIL)
+    if hollow:
+        head = "%s read nothing · " % ", ".join(str(srcs[n].get("label") or n) for n in hollow) + head
     if bad:
         head = "%s not refreshed · " % ", ".join(bad) + head
     krew = sources.krew_indexes(home)
-    return {"level": "warn" if bad else "ok", "headline": head, "at": st.get("updated"),
-            "sources": {n: {"ok": r.get("ok"), "note": r.get("note"), "why": r.get("why"), "at": r.get("at"),
-                            "label": r.get("label")} for n, r in srcs.items()},
+    return {"level": "warn" if (bad or hollow) else "ok", "headline": head, "at": st.get("updated"),
+            "sources": {n: {"ok": bool(r.get("ok")) and not r.get("empty"), "note": r.get("empty") or r.get("note"),
+                            "why": r.get("why"), "at": r.get("at"), "label": r.get("label")} for n, r in srcs.items()},
             "index": idx_status or {}, "krew_indexes": [l for l, _p, _v in krew], "version": st.get("version"),
             "model": emb}
 

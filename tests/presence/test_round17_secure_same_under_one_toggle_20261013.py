@@ -26,8 +26,13 @@ TOGGLE_SEEN: dict = {}
 @pytest.fixture(autouse=True, params=["round17", "one_toggle"])
 def as_a_pack_with_security_on(request, tmp_path_factory, monkeypatch):
     home = tmp_path_factory.mktemp("sec-home")
-    monkeypatch.setattr(H, "is_house", lambda manifest=None: False)
-    monkeypatch.setattr(H, "HOME", home)
+    # 2026-12-03 (ci-skip triage, HARNESS): in a pack, crissa_presence carries its own copy of crissa_home beside it and
+    # fixed_cam._zh() reads that copy, so patching lib's module alone left Security unread there ('Secure needs
+    # Security set to On'). Patch every copy in play; in the source tree both are the one module.
+    homes = {id(m): m for m in (H, fixed_cam._zh())}.values()
+    for m in homes:
+        monkeypatch.setattr(m, "is_house", lambda manifest=None: False)
+        monkeypatch.setattr(m, "HOME", home)
     monkeypatch.setattr(fixed_cam, "kind_path", lambda h=None: home / "camera-kind.json")
     (home / "camera-kind.json").write_text(json.dumps({"kind": "motor", "fixed": False}))
     (home / "security.json").write_text(json.dumps({"mode": "on"}))
@@ -37,9 +42,11 @@ def as_a_pack_with_security_on(request, tmp_path_factory, monkeypatch):
         monkeypatch.setenv("CRISSA_SECURITY_ONE_TOGGLE", "0")
     else:
         monkeypatch.delenv("CRISSA_SECURITY_ONE_TOGGLE", raising=False)
-    H._SEC_CACHE.clear()
+    for m in homes:
+        m._SEC_CACHE.clear()
     yield request.param
-    H._SEC_CACHE.clear()
+    for m in homes:
+        m._SEC_CACHE.clear()
     if request.param == "one_toggle":
         TOGGLE_SEEN[request.node.name] = H.security_record(home).get("mode")
 
@@ -47,5 +54,7 @@ def as_a_pack_with_security_on(request, tmp_path_factory, monkeypatch):
 def test_zz_the_toggle_followed_the_flag_somewhere():
     """The toggle moved with presence's flag in the runs above (a Secure test that raised it wrote secure or
     double_secure; a drop wrote on) - it was live, not dormant."""
+    if not TOGGLE_SEEN:     # 12-03 (hidden red, HARNESS): run alone (the public CI's listed ids) the runs it sums never ran
+        pytest.skip("the one_toggle runs this sums up did not run in this session")
     seen = {v for v in TOGGLE_SEEN.values() if v}
     assert seen & {"secure", "double_secure"}, seen

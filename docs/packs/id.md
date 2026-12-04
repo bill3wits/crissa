@@ -16,4 +16,4 @@ the coach page (`modules/id/README.md`). Faces are MediaPipe Face Landmarker + A
 oracle module's files), voices WeSpeaker on the CPU; the install builds its own env from a hash lock. The identity
 store is minted empty under `~/.crissa/identity`. It carries no model, no picture, no record and nobody's face or voice.
 
-Built from ref `4c092984ccb341983d3204be5ecdf7d5de52e611` by `scripts/crissa-export.py`.
+Built from ref `e1641d97abdf532329e83f2f7d8e031138937daf` by `scripts/crissa-export.py`.

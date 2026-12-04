@@ -317,7 +317,9 @@ def test_spawn_speak_keeps_dev_null_on_the_house(tmp_path):
         seen.update(kw)
         return _P()
     sp = types.SimpleNamespace(DEVNULL=-3, STDOUT=-2, Popen=popen)
-    g = dict(sys=sys, os=os, time=time, ROOT=ROOT, subprocess=sp, speak_timing_env=lambda: {},
+    # sheet_tag_env: 2026-12-03 (ci-skip triage, HARNESS since 436bff8c5 11-15: _spawn_speak adds the library's
+    # sheet-tag lines; {} = a library with them off)
+    g = dict(sys=sys, os=os, time=time, ROOT=ROOT, subprocess=sp, speak_timing_env=lambda: {}, sheet_tag_env=lambda: {},
              crissa_talk=types.SimpleNamespace(speak_env=lambda: {}),
              reap_wedged_speakers=lambda: None, _SPEAKERS=[], _SPEAK_AT={}, _SPEAK_LOG_AT={},
              _ALIGN_FIRST={})          # the lip-sync test line's marks (NN, 2026-10-11); none on the house

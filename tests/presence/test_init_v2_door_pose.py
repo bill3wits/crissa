@@ -59,9 +59,14 @@ def test_go_home_aims_at_the_door_watchs_pose(files):
 
 
 def test_kill_switch_restores_the_old_reader(files, monkeypatch):
+    # 2026-12-03 (ci-skip triage, STALE since 8fa84ae58 10-25 '1.0.1: no shipped file knows a room'): the old reader's
+    # `or` falls through to door_home_pose(), whose fallbacks were this office's (450000 / 150, and the +5 deg tilt);
+    # untaught it is now the camera's own forward. So the bug it brings back is shown with a geometry that differs from
+    # the stops: a stops tilt of 0 is dropped for the geometry's, the stops' pan and zoom are kept.
+    geom, stops = files
+    geom.write_text(json.dumps({"heading": {"door_home_pan": 400000, "door_home_tilt": -7200, "door_home_zoom": 120}}))
+    assert seat_shot.door_pose() == {"pan": 400000, "tilt": -7200, "zoom": 120}       # switch off: the door watch's
     monkeypatch.setenv("RAIL_SEAT_SHOT_OWN_DOOR", "1")
-    # the old reader's `or` fallbacks: tilt 0 -> 18000 (that is the bug it brings back)
-    assert seat_shot.door_pose() == {"pan": 432000, "tilt": 18000, "zoom": 100}
-    _, stops = files
+    assert seat_shot.door_pose() == {"pan": 432000, "tilt": -7200, "zoom": 100}       # the old reader, its tilt bug
     stops.write_text("{}")
-    assert seat_shot.door_pose() == {"pan": 450000, "tilt": 18000, "zoom": 150}
+    assert seat_shot.door_pose() == {"pan": 400000, "tilt": -7200, "zoom": 120}

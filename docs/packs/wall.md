@@ -124,7 +124,7 @@ Use Homebrew's Python, not `/usr/bin/python3`. `ffmpeg` brings `ffplay`, which p
 is made; without it a line is played whole with the built-in `afplay`. Sound goes to the Mac's
 default output. The audio switch (`CRISSA_AUDIO_SHIM`) defaults on for macOS.
 
-Built from ref `4c092984ccb341983d3204be5ecdf7d5de52e611` by `scripts/crissa-export.py`. Authoring is off in the
+Built from ref `e1641d97abdf532329e83f2f7d8e031138937daf` by `scripts/crissa-export.py`. Authoring is off in the
 player (`CRISSA_AUTHORING=0`); the audio shim switch (`CRISSA_AUDIO_SHIM`) is
 left unset, which is off. State (flags, prefs, locks, caches) lives in
 `~/.crissa`; `CRISSA_HOME` moves it.

@@ -184,6 +184,7 @@ TOOL_GLOSS = {
     "web_read": "web_read (read a web page by its address)",
     "web_search": "web_search (search the web when you do not hold a page's exact address, then read a result)",
     "web_read_deep": "web_read_deep (read a page a plain read could not)",
+    "team": "team (hand a longer job to your helper bots in the background; ask how it stands; get its result)",
 }
 EXPERT_LINE = (" You are the expert on yourself, on krew and its agent framework, on your camera, on this install and on "
                "the User's indexed files: for ANY question about those, call recall FIRST and answer from what it "
@@ -787,7 +788,7 @@ def _fetch(url: str) -> str:
     cs = re.search(r"charset=([\w-]+)", ctype)
     s = raw.decode(cs.group(1) if cs else "utf-8", errors="replace")
     if "html" in ctype or s.lstrip()[:15].lower().startswith(("<!doctype", "<html")):
-        results = bool(re.search(r"search|query|\?q=", u, re.I)) or "wikisource.org" in u        # a results page: keep each link's address (cut 9: the model guessed Gutenberg numbers because the search page showed none)
+        results = _results_page(u)        # a results page: keep each link's address (cut 9: the model guessed Gutenberg numbers because the search page showed none)
         title, text = _html_text(s, links=results)
         if results and "gutenberg.org" in u:
             ids = re.findall(r"\[/ebooks/(\d+)\]", text)
@@ -801,6 +802,24 @@ def _fetch(url: str) -> str:
                     pass
         return ("%s\n\n%s" % (title, text)).strip() if title else text
     return s
+
+
+_RESULT_KEYS = {"q", "query", "search", "s", "search_query", "searchterm", "keywords"}
+
+
+def _results_page(u: str) -> bool:
+    """A search results page (its links' addresses are kept for her): a path part named search (/search, /ebooks/search/,
+    search.php) or a query key that is a search term (?q=, ?query=), and Wikisource. (12-03 review: 'search' anywhere in the
+    address made /research/ and /searchlight-history/ pages keep every link address, and she read them aloud.)"""
+    try:
+        pr = urllib.parse.urlsplit(u)
+    except ValueError:
+        return False
+    if "wikisource.org" in (pr.netloc or "").lower():
+        return True
+    if any(re.fullmatch(r"(?:search|results)(?:\.\w+)?", seg, re.I) for seg in pr.path.split("/") if seg):
+        return True
+    return any(k.lower() in _RESULT_KEYS for k, _v in urllib.parse.parse_qsl(pr.query, keep_blank_values=True))
 
 
 def _gb_open(body: str) -> str:

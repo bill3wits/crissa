@@ -37,7 +37,9 @@ def test_a_tall_reading_is_dim_at_the_top_and_full_at_the_floor(monkeypatch):
     assert low >= 250 and high < 160                        # newest lines full, the oldest faded
     monkeypatch.setattr(R, "ROLL_SMOOTH", False)
     rows_old = _ink_rows(R.Roll.draw(roll, g, now=100.0))
-    assert max(rows_old.values()) < 60                      # round 26: the whole block dimmed by its top line
+    # round 26: the whole block dimmed by its top line. 2026-12-03 (ci-skip triage, STALE since round 38, the log wraps in
+    # the left third: a block this tall is now dimmed to nothing by its top, so the old path may draw no ink at all)
+    assert max(rows_old.values(), default=0) < 60
 
 
 def test_a_new_line_rises_in_rather_than_jumping(monkeypatch):

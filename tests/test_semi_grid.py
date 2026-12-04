@@ -2,6 +2,7 @@
 with 2 and 3")."""
 from __future__ import annotations
 
+import json
 import os
 import time
 from pathlib import Path
@@ -14,7 +15,10 @@ ROWS = [[100.0 + i * SEMI, 0.5, 3] for i in range(48)]
 
 def _ns():
     block = SRC.split("SEMI_COUNT_ON = ", 1)[1].split("SEMIS = SemiCount()", 1)[0]
-    ns = {"os": os, "time": time}
+    # 2026-12-03 (ci-skip triage, HARNESS; red on main since 11-21): the counter reads two names from outside the lifted
+    # block on these paths: STATE (the playhead's paint source, c5b968607 11-13), _SKIP_LOG (HOUSE_MOUTH_SKIPLOG, off,
+    # 4167fa0be 11-08) and PAINT_AHEAD (a592627f1 11-21, a dark build switch); json for the skip log's rows
+    ns = {"os": os, "time": time, "json": json, "STATE": {}, "PAINT_AHEAD": False, "_SKIP_LOG": ""}
     exec("from __future__ import annotations\nSEMI_COUNT_ON = " + block, ns)
     return ns
 

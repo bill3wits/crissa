@@ -9,6 +9,25 @@ release's own notes and its record test, before the release is cut: the docs che
 installing it will notice, in plain words, then what is known not to work; a number in it carries its date. Versions
 that were built but never published are named, not described one by one.
 
+## 1.0.24 (not released yet)
+
+- **The drawn face installs again.** PyPI removed a package version its installer pinned (mediapipe 0.10.9, used
+  for one face box); the kit now carries that wheel and installs it from the kit. New installs of 1.0.23 on a computer
+  with a card get the painted mouth until they update.
+- **A request said over her line stops her, and is answered once.** When you ask for something new while she speaks
+  ("what time is it", "look up the weather"), she stops herself and your request runs as your own turn, wherever she
+  is in a sentence. Her brain now chooses only stop, pause or ignore; in 1.0.23 it could also choose to finish the
+  line and answer after it, and early in a sentence it often did (`EAR_BRIDGE_OVER_LINE_NO_CONTINUE=0` brings that
+  back). The quick line her brain
+  used to say first is no longer spoken: asked the time, it could give a made-up clock time before the real answer.
+  A pause ("hang on") still gets its short reply. `EAR_BRIDGE_OVER_LINE_SAY_DISPATCH=1` brings the old line back.
+- **A reply that repeats itself is ended, and the turn still gets an answer.** A reply that says the same one to
+  three sentences three times in a row, or writes a tool call as bracketed text, is stopped at its first copy; she is
+  then asked once more for the same turn, and if that fails too she says one plain line that she could not get that
+  answer (`EAR_BRIDGE_RUNAWAY_GUARD=0` turns all of this off; `EAR_BRIDGE_RUNAWAY_RETRY=0` keeps only the stop).
+- **A reading cut early carries on.** When a reading is interrupted before her brain has sent all of it and she then
+  picks it back up, she reads the part that had arrived and carries on past it, instead of ending there.
+
 ## 1.0.23 (2026-12-02)
 
 The first public release since 1.0.7. Versions 1.0.8 to 1.0.22 were built and tested but not published; everything

@@ -82,8 +82,10 @@ KEEP_UP_WIDE = re.compile(
     % (_THING, _NOT, _THING, _NOT, _THING, _NOT, _THING), re.I)
 KEEP_BARE = re.compile(r"^\W*(?:(?:please|no|ok(?:ay)?|actually)\W+)?(?:leave|keep)\s+(?:it|that|this)"
                        r"(?:\s+(?:please|thanks|thank\s+you))?\W*$", re.I)
-NEGATED_DOWN = re.compile(r"\b%s\s+(?:\w+\s+){0,2}(?:take|put|bring|pull|remove|close|hide|clear|dismiss|get\s+rid)\b"
-                          % _NOT, re.I)
+# (12-03) "never mind take it down", "don't worry just close it" (the ear often drops the comma) ask FOR the take-down: a
+# negation that is "never mind" / "don't worry" / "no need to bother" is not a negation of the action after it
+NEGATED_DOWN = re.compile(r"\b%s(?!\s+(?:mind|worry|bother)\b)\s+(?:\w+\s+){0,2}(?:take|put|bring|pull|remove|close|hide|clear|dismiss"
+                          r"|get\s+rid)\b" % _NOT, re.I)
 
 
 def wide_keep_on(env=None) -> bool:
@@ -136,7 +138,8 @@ def tools(url: str = "") -> list:
     from . import own_tools                             # cut 15: her own tools beside display (own_tools.py)
     if own_tools.web_read_show_on():
         out = [_show_display(t) for t in out]           # 2026-11-29 (EAR_BRIDGE_WEB_READ_SHOW): the sheet is read for her
-    return out + own_tools.tools()
+    from . import team                                  # 12-03 (CRISSA_TEAM=1, dark): her team for background jobs
+    return out + own_tools.tools() + team.tools()
 
 
 # EAR_BRIDGE_WEB_READ_SHOW=1 (2026-11-29, own_tools.py): the display tool's closing rule. "never read the whole page
@@ -340,7 +343,7 @@ class Calls:
 
 def run(calls: Calls, conductor_url: str, *, timeout: float = 20.0, post=None) -> list[dict]:
     """Run each call at the conductor; [{id, name, args, result}]. A failure is a NOT DONE result, never raised."""
-    from . import own_tools
+    from . import own_tools, team
     out = []
     for c in calls.done():
         try:
@@ -349,6 +352,9 @@ def run(calls: Calls, conductor_url: str, *, timeout: float = 20.0, post=None) -
             args = {}
         if own_tools.wants_show(c["name"], args):      # 2026-11-29 (EAR_BRIDGE_WEB_READ_SHOW): the kit shows what it read
             out.append(_web_read_show(c, args, conductor_url, timeout=timeout, post=post))
+            continue
+        if team.handles(c["name"]):                    # 12-03: filed and answered at once; the job runs on its own
+            out.append(dict(c, result=str(team.run(c["name"], args if isinstance(args, dict) else {}))[:4000]))
             continue
         if own_tools.handles(c["name"]):               # cut 15: her own tools run here, not at the conductor
             out.append(dict(c, result=str(own_tools.run(c["name"], args if isinstance(args, dict) else {}))[:8000]))

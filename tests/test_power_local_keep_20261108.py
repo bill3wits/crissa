@@ -14,8 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 import crissa_os_power as P  # noqa: E402
 
-SITE = {"crissa-site.service": "the public site (crissa.ai, zoeyos.dev) - the landing on :8204",
-        "cloudflared-crissa.service": "the tunnel that carries the public site and the store to the internet",
+SITE = {"zoeyos-site.service": "the public site (crissa.ai, zoeyos.dev) - the landing on :8204",
+        "cloudflared-zoeyos.service": "the tunnel that carries the public site and the store to the internet",
         "house-clip-doctor.service": "the store host (store.zoeyos.dev: packs, the interest form, privacy) - also the Composer"}
 
 
@@ -38,7 +38,7 @@ def power(tmp_path, monkeypatch, keepfile=None, text=None, env=None):
     return P.Power(cfg=cfg, rules=object())
 
 
-ROWS = [row("crissa-panel.service"), row("crissa-site.service"), row("cloudflared-crissa.service"), row("house-clip-doctor.service"),
+ROWS = [row("crissa-panel.service"), row("zoeyos-site.service"), row("cloudflared-zoeyos.service"), row("house-clip-doctor.service"),
         row("crissa-wall.service"), row("krew-gateway.service")]
 
 
@@ -51,6 +51,24 @@ def test_the_file_keeps_his_units_and_prints_why_in_plan_status_and_off(tmp_path
            {r["unit"] for r in p["stop"]} >= {"crissa-wall.service", "krew-gateway.service"}
     assert not any(r["unit"] in SITE for r in p["stop"])
     assert {k["unit"]: k["why"] for k in pw.panel_view()["keep"]}["house-clip-doctor.service"] == SITE["house-clip-doctor.service"]
+
+
+def test_the_shipped_keep_holds_the_site_when_no_local_file_exists(tmp_path, monkeypatch):
+    monkeypatch.setenv("CRISSA_POWER_LOCAL", str(tmp_path / "missing.json"))
+    monkeypatch.delenv(P.LOCAL_KEEP_SWITCH, raising=False)
+    monkeypatch.setenv(P.HOUSE_SWITCH, "1")
+    cfg = {"_state": str(tmp_path), "self_unit": "crissa-panel.service", "os_power": {"keep": SITE}}
+    pw = P.Power(cfg=cfg, rules=object())
+    assert pw.keep_error == ""
+    plan = pw.plan(rows=ROWS)
+    assert set(SITE) <= {r["unit"] for r in plan["keep"]}
+    assert not any(r["unit"] in SITE for r in plan["stop"])
+
+
+def test_the_panel_file_names_the_same_three_units_the_house_keeps():
+    import house_os_power as hop
+    panel = json.loads((ROOT / "config" / "crissa-panel.json").read_text(encoding="utf-8"))
+    assert panel["os_power"]["keep"] == hop.SITE_KEEP
 
 
 def test_no_file_changes_nothing(tmp_path, monkeypatch):

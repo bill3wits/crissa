@@ -64,8 +64,11 @@ from .user_mode import (
 from .occupancy_llm import chat as occupancy_chat
 from .wake import barge_match, stop_only, user_near_wake, wake_match
 from .wake import _NAME as _HER_NAME
+from . import team                            # 12-03: her team for background jobs (team.py, CRISSA_TEAM=1)
 from . import speculate                       # round 17: her turn before his is final, her mouth after (speculate.py)
 from . import her_words                       # round 18: her reply on the Wall's log as it streams (her_words.py)
+from . import runaway                         # 12-03: a reply that repeats one sentence is cut at its first copy (dark)
+from . import self_tools                      # 12-03: a question about her own tools answered from her tool table (dark)
 from . import pace                            # way 2 A (11-28, dark): her brain written in bursts kept ahead of her voice
 from . import display_call                    # round 26: her display tool on a spoken turn (display_call.py)
 from . import tool_work                       # 2026-11-29: heads down while a tool round runs (HOUSE_TOOL_WORK_DOWN, dark)
@@ -1703,7 +1706,9 @@ def _stream_chat_text_raw(
             return acc
         buf = b""
         tool_data_next = False  # L: the data line after a tool event carries {tool, label, status}
-        while True:
+        _guard = runaway.on()
+        _ran = False
+        while not _ran:
             if stop is not None and stop():
                 if meta is not None:
                     meta["abandoned"] = True
@@ -1738,8 +1743,21 @@ def _stream_chat_text_raw(
                 if piece == "":
                     break
                 acc += piece
+                if _guard and re.search(r"[.!?\n\[\]:]", piece):            # a sentence end, or a bracket line
+                    _rc = runaway.check(acc)
+                    if _rc is not None:
+                        _c, _why = _rc
+                        _log({"event": "runaway_cut", "why": _why, "chars": len(acc), "kept": _c, "copy": acc[:_c][-120:],
+                              "line": acc[_c:_c + 120] if _why == "written_tool" else ""})
+                        acc = acc[:_c].rstrip()
+                        if meta is not None:
+                            meta["runaway"] = True
+                        _ran = True
                 if on_delta:
-                    on_delta(tool_markup.speakable_prefix(acc) if tool_markup.on() else acc)
+                    _spk = tool_markup.speakable_prefix(acc) if tool_markup.on() else acc
+                    on_delta(runaway.speakable_prefix(_spk) if _guard else _spk)
+                if _ran:
+                    break
     if tool_markup.on():
         _held = tool_markup.speakable_prefix(acc) != acc     # the last on_delta left a trailing '<...' waiting
         acc, _marked = tool_markup.clip(acc)
@@ -1748,6 +1766,8 @@ def _stream_chat_text_raw(
                 meta["tool_markup"] = True
         elif _held and on_delta and acc:
             on_delta(acc)                                   # it was not a tag: it is spoken now
+    if _guard and not _ran and on_delta and acc and runaway.speakable_prefix(acc) != acc:
+        on_delta(acc)                                       # a held '[...' line was not a tool call: it is spoken now
     return acc
 
 
@@ -1770,6 +1790,50 @@ def _markup_reask(payload: dict, msgs: list, head: str, gw: dict, session_id, me
     meta.pop("tool_markup", None)                              # asked once: never twice
     return out
 
+
+def _runaway_finish(payload: dict, head: str, gw: dict, session_id, meta: dict, stop, on_delta) -> str:
+    """Her ask ran away (runaway.py: one sentence over and over, or a tool call written as text) and was cut; `head` is what
+    it kept, already on the air. The turn is FINISHED (foreman 02, 2026-12-03, his 'that has looped on me twice'): asked
+    ONCE more, the kept text as her words (the repeated sentence once, never its copies) and runaway.NOTE, or NOTE_LEAD when
+    the kept text only promised a look-up, with her tools. The second ask is HELD, not spoken as it streams, so a second
+    run-away is never on the air: its words go out whole once it ended well (a tool call goes on to its round, which
+    speaks as usual). A second run-away, an empty answer or an error: she says runaway.GIVE_UP. Returns her whole reply.
+    Kill: EAR_BRIDGE_RUNAWAY_RETRY=0."""
+    meta.pop("runaway", None)
+    head = (head or "").strip()
+    lead = runaway.lead_in_only(head)
+    again = dict(payload, messages=list(payload["messages"]) + ([{"role": "assistant", "content": head}] if head else [])
+                 + [{"role": "user", "content": runaway.NOTE_LEAD if lead else runaway.NOTE}])
+    _log({"event": "runaway_retry", "profile": gw["profile"], "kept": len(head), "lead_in": lead})
+
+    def _say(more: str) -> None:
+        on_delta((head + " " + more).strip() if head else more)
+    c2 = display_call.Calls() if again.get("tools") else None
+    why, more = "", ""
+    try:
+        more = _stream_chat_text(gw["url"], again, key=gw["key"], timeout=_env_http_timeout("EAR_BRIDGE_CRISSA_TIMEOUT", 0.0),
+                                 session_id=session_id, on_delta=None, meta=meta, stop=stop, calls=c2)
+        if meta.pop("runaway", None):
+            why = "ran_away"
+        elif c2:
+            if more.strip():
+                _say(more)
+            more = _display_round(again, more, c2, gw, session_id, meta, stop, _say)
+        elif tool_markup.on() and meta.get("tool_markup"):
+            more = (more + " " + _markup_reask(again, again["messages"], more, gw, session_id, meta, stop, _say)).strip()
+        elif more.strip():
+            _say(more)
+        if not why and not more.strip():
+            why = "empty"
+    except Exception as e:  # noqa: BLE001 - the turn still ends in a line of hers
+        why = "error"
+        _log({"event": "runaway_retry_error", "profile": gw["profile"], "error": str(e)[:200]})
+    if why and not (stop is not None and stop()):
+        _log({"event": "runaway_give_up", "profile": gw["profile"], "why": why})
+        _say(runaway.GIVE_UP)
+        return (head + " " + runaway.GIVE_UP).strip()
+    _log({"event": "runaway_retry_done", "profile": gw["profile"], "why": why or "ok", "chars": len(more)})
+    return (head + " " + more).strip() if head else more.strip()
 
 def _display_round(payload: dict, said: str, calls, gw: dict, session_id, meta: dict, stop, on_delta, pace_ahead=None) -> str:
     """Round 26: run her display tool's calls at the conductor, then ask once more with the results for her short line
@@ -2996,6 +3060,12 @@ def crissa_reply(
         payload["messages"][0]["content"] += display_call.SCREEN_HABIT_LINE
     elif _d_tools:
         payload["messages"][0]["content"] += display_call.NO_SCREEN_LINE
+    if self_tools.on() and self_tools.asks_about_own_tools(user_text):
+        # 12-03 (CRISSA_SELF_TOOLS_ANSWER, dark): 'what are your tools?' is answered from THIS turn's own tool table, not
+        # from recall (12-02 12:41: recall found a docs page with no tool list and she read it out)
+        payload["messages"][0]["content"] += self_tools.note(payload.get("tools") or [], own_tools.TOOL_GLOSS)
+        _log({"event": "self_tools_note", "tools": [((x or {}).get("function") or {}).get("name") for x in payload.get("tools") or []],
+              "user": user_text[:80]})
     _d_calls = {"c": None}
     _d_offered = bool(payload.get("tools"))
     t0 = time.time()
@@ -3186,6 +3256,10 @@ def crissa_reply(
                 content = intro["text"]                  # 11-25: her words before the sheet are the head of her reply
             content = _display_round(payload, content, _d_calls["c"], gw, session_id, rm, stop,
                                      tool_work.on_answer(_delta), pace_ahead=pace_ahead)   # its first words: she comes up
+        elif rm.get("runaway") and runaway.on() and runaway.retry_on() and not (stop is not None and stop()):
+            # 12-03 (his 'that has looped on me twice'): her first ask ran away and was cut: the turn is finished, asked once
+            # more with her kept words, else one plain line (_runaway_finish). Kill EAR_BRIDGE_RUNAWAY_RETRY=0.
+            content = _runaway_finish(payload, content, gw, session_id, rm, stop, _delta)
         elif tool_markup.on() and rm.get("tool_markup"):
             # cut 6: the first ask wrote its tool call as text and ran none; asked once more for words
             content = (content + " " + _markup_reask(payload, payload["messages"], content, gw, session_id, rm, stop, _delta)).strip()
@@ -4136,6 +4210,12 @@ class _AbortHandler(BaseHTTPRequestHandler):
             self._send(200, {"ok": True, "comms_hold": on})
             return
         self._send(404, {"ok": False, "error": "not found"})
+
+
+def _team_idle() -> bool:
+    """A team job's line may be said: a session is open, she is not speaking or answering, he is not talking."""
+    return (hear_session_open() and not _speaking and _speak_proc is None and not _speak_lock.locked()
+            and not _dispatch_busy and not user_speaking_now())
 
 
 def start_abort_listener(port: int | None = None) -> bool:
@@ -5709,7 +5789,7 @@ READ_RETRY_NOTE = ("Read it aloud now, from its first line, word for word. If yo
 # the shown page was never read from the sheet and her brain wrote two verses instead. On: a tool round's `asked` is the
 # last user message that is not one of the bridge's own asks. Off = today.
 ASKED_HIS_WORDS = os.environ.get("EAR_BRIDGE_ASKED_HIS_WORDS", "0").strip().lower() in ("1", "true", "yes", "on")
-_BRIDGE_ASKS = (READ_RETRY_NOTE, tool_markup.FINAL_NOTE)
+_BRIDGE_ASKS = (READ_RETRY_NOTE, tool_markup.FINAL_NOTE, runaway.NOTE, runaway.NOTE_LEAD)
 
 
 def reading_turn(text: str, mem: "ConvoMemory | None" = None) -> tuple[bool, str]:
@@ -5828,15 +5908,37 @@ def resume_rest(store: dict | None = None, now: float | None = None) -> str:
     return rest if len(rest) >= 40 else ""
 
 
-def note_reading_store(reply: str, said: str, *, det: bool, length: bool, now: float | None = None) -> None:
-    """Keep this reading for the next go-on: a fresh reading (or a model-made continuation) replaces the store; a continuation made from the store adds what it said."""
+# A STORE CUT SHORT BY THE CUT (2026-12-03, foreman 02; found by the ci-skip triage's resume test): a cut stops her
+# brain's stream, so a typed reading cut early keeps only what had arrived (about 350 characters in the test); the go-on
+# said that and the reading just ended. Such a store (the stream stopped with no finish_reason of its own) is marked
+# `short` and read as a budget cut: the stored rest is said, then go_on_by_herself queues one more go-on, which finds the
+# store spent and continues by the model path with the quoted tail (the 11-10 design), under the same go-on limit.
+# A shown page (finish_reason "stop": the whole page is stored) and a finished reply are never short.
+# Kill: EAR_BRIDGE_READ_SHORT_GOON=0.
+READ_SHORT_GOON = os.environ.get("EAR_BRIDGE_READ_SHORT_GOON", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def cut_short(stopped: bool, finish_reason, det: bool) -> bool:
+    """Was this reading's stored text cut short by the cut (its stream stopped before her brain finished)?"""
+    return bool(READ_SHORT_GOON and stopped and not det and finish_reason not in ("stop", "length"))
+
+
+def note_reading_store(reply: str, said: str, *, det: bool, length: bool, now: float | None = None,
+                       short: bool = False) -> None:
+    """Keep this reading for the next go-on: a fresh reading (or a model-made continuation) replaces the store; a continuation made from the store adds what it said (and keeps the store's `short`)."""
     if not READ_RESUME_ON or not str(said or "").strip():
         return
     t = time.time() if now is None else now
     if det and _READ_STORE.get("reply"):
         _READ_STORE.update(said=(str(_READ_STORE.get("said") or "") + " " + str(said)).strip(), at=t, length=bool(length))
     else:
-        _READ_STORE.update(reply=str(reply or said), said=str(said), at=t, length=bool(length))
+        reply = str(reply or said)
+        if short and not re.search(r"[.!?][\"')\]]*\s*$", reply):
+            # the stream stopped mid-sentence: the store ends at its last whole sentence, so the stored rest ends clean
+            # and the model path, not a fragment, picks up after it
+            ends = list(_SENT_END.finditer(reply))
+            reply = reply[:ends[-1].end()].rstrip() if ends else reply
+        _READ_STORE.update(reply=reply, said=str(said), at=t, length=bool(length), short=bool(short))
 
 
 def quoted_tail_note() -> str:
@@ -5846,6 +5948,13 @@ def quoted_tail_note() -> str:
         return ""
     return (" Already read aloud: <<<%s>>> Your answer must begin with the very next sentence of the same text, the one right after the passage above. "
             "Never start over and never repeat any of it." % said[-400:])
+
+
+def resume_no_tools(env=None) -> bool:
+    """EAR_BRIDGE_RESUME_NO_TOOLS=1: round 17's rule, a resume she makes by herself carries no tools (and no note naming
+    one). Default 0 = build 23: the resume keeps the tools of the turn it goes on with. Read per turn."""
+    e = os.environ if env is None else env
+    return str(e.get("EAR_BRIDGE_RESUME_NO_TOOLS", "0")).strip().lower() in ("1", "true", "yes", "on")
 
 
 def go_on_by_herself(spoken_user: str, meta: dict, level: str, token: int, said: str) -> bool:
@@ -6330,7 +6439,11 @@ def dispatch(user: str, meta: dict) -> None:
     pid = meta.get("person_id")
     stamp = meta.get("stamp") if isinstance(meta.get("stamp"), dict) else {}
     # round 17 (asr_barge): she goes on by herself after a cut that gave her no turn - the "go on" of the turn she was
-    # answering, at that turn's level, with no tools and no voice published (nobody spoke this turn)
+    # answering, at that turn's level, with no voice published (nobody spoke this turn). Her TOOLS on that turn: since
+    # 3dea44f95 (10-26) the reply's tool flag is user_voice OR tools_ok, and tools_ok comes from the stamp the resume
+    # carries over from the turn it goes on with, so a resume keeps that turn's tools (build 23, his Wall: the live rule;
+    # its text is fixed, 'Go on.' + RESUME_NOTE, so nothing said over her line reaches her brain). Round 17's own rule,
+    # no tools on a resume, is the switch EAR_BRIDGE_RESUME_NO_TOOLS=1 (default 0; not in the shipped defaults).
     resume = bool(meta.get("barge_resume")) and asr_barge.on()
     level = (str(meta.get("resume_level") or "") if resume else "") or authorize(
         {"person_id": pid, "stamp": stamp}, presence
@@ -6342,7 +6455,7 @@ def dispatch(user: str, meta: dict) -> None:
         look_pending=_look_pending(presence),
     )
     if resume:
-        ev = dict(ev, user_voice=False)
+        ev = dict(ev, user_voice=False, **({"tools_ok": False} if resume_no_tools() else {}))
     else:
         asr_barge.STATE.note_turn(meta, level)
     gw, addressed = _target_from_meta(meta)
@@ -6417,7 +6530,8 @@ def dispatch(user: str, meta: dict) -> None:
     read_note = (read_note + quoted_tail_note()) if (read_note and READ_RESUME_ON) else read_note      # cut 7: the model path quotes what was said
     turn_note = read_note or (no_resume_note() if (owner and HISTORY and READING_CLOSE
                                                  and (open_reading or _CONVO.has_reading())) else "")
-    if read_note and own_tools.web_read_show_on() and not resume_rest():
+    if (read_note and own_tools.web_read_show_on() and not resume_rest()
+            and not (meta.get("barge_resume") and asr_barge.on() and resume_no_tools())):   # no note names a tool she lacks
         # 2026-11-29 (EAR_BRIDGE_WEB_READ_SHOW): "keep reading" after a text read to its END (a reading cut part-way goes
         # on from the stored text with no ask of her brain): its next part is one short web_read show=true call
         turn_note += KIT_NEXT_NOTE
@@ -6596,7 +6710,8 @@ def dispatch(user: str, meta: dict) -> None:
             if _clause:
                 _kick_clause(_clause)
             _more(_det_rest, False)
-            rmeta["finish_reason"] = "length" if _READ_STORE.get("length") else "stop"
+            rmeta["finish_reason"] = ("length" if (_READ_STORE.get("length") or (READ_SHORT_GOON and _READ_STORE.get("short")))
+                                      else "stop")
             first["reply_done"] = True
             return _det_rest
         try:
@@ -6707,7 +6822,8 @@ def dispatch(user: str, meta: dict) -> None:
             # its title from what the reply says first (even when the stop came before the reading was heard)
             _CONVO.add(spoken_user, said, reading=True, stopped=stopped,
                        opening=cont_opening or _opening(str(reply or said)))
-            note_reading_store(str(reply or said), said, det=det["used"], length=budget_cut)
+            note_reading_store(str(reply or said), said, det=det["used"], length=budget_cut,
+                               short=cut_short(stopped, rmeta.get("finish_reason"), det["used"]))
             if READING_CLOSE and float(_READING_STATE.get("closed_at") or 0) >= t_turn:
                 _CONVO.close_reading()            # round 16: he ended it during this very reading ("for good")
         globals()["_session_extend_until"] = time.time() + after_reply_sec(said or reply,
@@ -6836,7 +6952,8 @@ def dispatch(user: str, meta: dict) -> None:
         _CONVO.add(spoken_user, said, reading=read_turn or len(said) > READ_CHUNK > 0, stopped=stopped,
                    opening=cont_opening or _opening(str(reply or said)))
         if read_turn or len(said) > READ_CHUNK > 0:
-            note_reading_store(str(reply or said), said, det=det["used"], length=budget_cut)
+            note_reading_store(str(reply or said), said, det=det["used"], length=budget_cut,
+                               short=cut_short(stopped, rmeta.get("finish_reason"), det["used"]))
         if READING_CLOSE and float(_READING_STATE.get("closed_at") or 0) >= t_turn:
             _CONVO.close_reading()                # round 16: he ended it during this turn ("for good")
     # 15s idle gap after HER reply as well as his (the User 2026-08-30).
@@ -7054,6 +7171,14 @@ def _over_line_ask(msgs: list) -> str | None:
 OVER_LINE_ONCE = os.environ.get("EAR_BRIDGE_OVER_LINE_ONCE", "1").strip().lower() not in ("0", "false", "no", "off")
 
 
+def over_line_say_dispatch(env=None) -> bool:
+    """Is her model's one line said when a STOP's request is then dispatched? 1 (default) = build 23: yes. 0 = DARK rule
+    (foreman 02, 2026-12-03; his word owed): no, the dispatched turn is the answer; the line stays for PAUSE and for a
+    stop-only STOP, and a dropped line is logged (over_line_say_dropped) with what she would have said."""
+    e = os.environ if env is None else env
+    return str(e.get("EAR_BRIDGE_OVER_LINE_SAY_DISPATCH", "1")).strip().lower() not in ("0", "false", "no", "off")
+
+
 def _over_line_run(user: str, meta: dict) -> None:
     """Said over her line: her model decides PAUSE / STOP / CONTINUE (over_line.decide); CONTINUE queues his words
     behind her line, as before."""
@@ -7075,7 +7200,12 @@ def _over_line_run(user: str, meta: dict) -> None:
             note_stop_words(user)                    # round 16: "stop for good" closes the reading
         heard_roll.note(who, user, "said over her line: she %s" % ("paused" if got["action"] == "PAUSE" else "stopped"))
         if got.get("say"):
-            speak_blocking(got["say"], skip_quiet=True)
+            if got.get("action") == "STOP" and not stop_only(user) and not over_line_say_dispatch():
+                # the request is dispatched next and is the answer (its own lead-in, stall or heads-down): her model's
+                # one line is not said (measured 12-03: 'what time is it' -> 'It's 3:42 PM.', made up, 5 of 5)
+                _log({"event": "over_line_say_dropped", "say": str(got["say"])[:200], "user": user[:100]})
+            else:
+                speak_blocking(got["say"], skip_quiet=True)
         if got.get("action") == "STOP" and not stop_only(user):
             # .101 round 28: a request that replaces her line ("put that on the screen") is done once she has stopped,
             # never dropped with the rest of her line
@@ -7624,6 +7754,9 @@ def main() -> int:
     if session_clear_on():                          # 11-28: a page left up before this start is cleared like a pause's
         threading.Thread(target=clear_left_board_at_start, daemon=True, name="board-left-up").start()
     start_abort_listener()
+    if team.on():                                 # 12-03 (CRISSA_TEAM=1, dark): a finished job's one line, when idle
+        threading.Thread(target=team.announcer, args=(_team_idle, lambda line: speak_blocking(line, skip_quiet=True)),
+                         kwargs={"log": _log}, name="team-lines", daemon=True).start()
 
     _log(
         {
