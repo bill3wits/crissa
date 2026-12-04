@@ -9,7 +9,7 @@ release's own notes and its record test, before the release is cut: the docs che
 installing it will notice, in plain words, then what is known not to work; a number in it carries its date. Versions
 that were built but never published are named, not described one by one.
 
-## 1.0.24 (not released yet)
+## 1.0.24 (2026-12-04)
 
 - **The drawn face installs again.** PyPI removed a package version its installer pinned (mediapipe 0.10.9, used
   for one face box); the kit now carries that wheel and installs it from the kit. New installs of 1.0.23 on a computer
@@ -40,8 +40,8 @@ they added is here.
   draws her face. Chatterbox-Turbo is her voice only with the painted mouth on an NVIDIA card.
 - **Her looks.** The pack carries the desk Crissa and Crissa Mobile; the older office library is no longer shipped.
 - **Warm starts, made at Setup.** Right after the machine check picks the drawn head, Setup draws the first moments
-  of every start picture once and keeps them (66 pictures in 50 s on the reference desktop). The first picture of
-  each line is ready sooner; how soon her brain answers is unchanged.
+  of every start picture once and keeps them (66 pictures in 50 s on the reference desktop). They change how the
+  first second of a line looks; they do not make her first word come sooner (measured 2026-12-03).
 - **The quiet wait is a dial.** She answers after one second of quiet once you stop (it was two). The Control
   Panel's Ears and mouth lane has a dial from 1 to 3 seconds for people who pause longer as they speak.
 - **Long answers and readings, piece by piece.** Each piece of a reply is named before its sound exists; the next is

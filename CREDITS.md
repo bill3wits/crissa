@@ -2,8 +2,7 @@
 
 ## Created with Grok
 
-Crissa was created with Grok Imagine, the image and video generator made by SpaceXAI (xAI), the makers
-of Grok.
+Crissa was created with Grok Imagine, the image and video generator from the makers of Grok.
 
 - Her appearance: Crissa's face, look and style were designed in Grok Imagine.
 - Her films: every film of her in Crissa was generated with Grok Imagine, and so were the stills,
@@ -27,8 +26,7 @@ of Grok.
 
 Without Grok Imagine there would be no Crissa. Thank you to the Grok and Grok Imagine teams.
 
-Grok and Grok Imagine are trademarks of SpaceXAI. This project is not affiliated with or endorsed by
-SpaceXAI.
+Grok and Grok Imagine are trademarks of their owner. This project is not affiliated with or endorsed by it.
 
 ## Made with Nano Banana and Veo (Google)
 
