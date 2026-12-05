@@ -22,10 +22,11 @@ Conditions: a stranger's fresh install of this release by the README's route; th
 | what | measured | how |
 |---|---|---|
 | Time to her brain's first token | 0.182 s | every model round of the cases (median; worst 0.336 s); 2026-12-03, ear-bridge.jsonl |
-| Time to her first word heard, from the end of your speech (the wait dial at its minimum) | keep-warm on: 4.05 s | keep-warm on: from the end of your speech to her first word heard, the quiet wait at its minimum (1.0 s) included; median of 'tell me a story' and her wake; 2026-12-03, case.json |
+| Time to her first word heard after you stop speaking: an answer from her brain ('tell me a story'), the pause dial at its 1.0 s minimum | 4.60 s | 1 line of the record test; 2026-12-03, case.json |
+| The same with the pause at zero (her raw response time) | median 4.69 s | 6 lines over three starts of the kit, measured report-only on 2026-12-03 on the first 1.0.24 build (f53416b1); the release differs from that build only in the wording of one decision she makes when spoken over, in the drawn face's install (it carries one package PyPI removed), and in docs |
+| Time to her answer to a bare "Hey Crissa" (a fixed reply, no brain), the pause dial at its minimum | 3.50 s | 1 line of the record test; 2026-12-03, case.json |
 | Time to her first word heard, from her turn reaching her brain | not measured in this release |  |
-| Drawing one 1.12 s chunk of her face, card quiet | 0.611 s | median of 3 chunks while her brain was not writing; worst 0.814 s; 2026-12-03, flashhead.log |
-| Drawing one chunk while her brain writes | 0.85 s | median of 956 chunks while her brain wrote on the same card; worst 1.05 s; 2026-12-03, flashhead.log |
+| Drawing one 1.12 s chunk of her face | 0.850 s | median of all 959 chunks of the cases; worst 1.050 s; 2026-12-03, flashhead.log. Not split by whether her brain was writing until that is measured from her brain server's own log |
 | Her drawn face's frame rate | 25.0 fps | 28 new pictures for each 1.12 s chunk; 2026-12-03, flashhead.log |
 | The drawn square | 448 px | the drawn square, as shipped; 2026-12-03, flashhead.log |
 | Her voice's first sound | not measured in this release |  |
@@ -33,6 +34,8 @@ Conditions: a stranger's fresh install of this release by the README's route; th
 | The painted mouth's frame rate on a laptop | not measured in this release |  |
 | The wait for the end of your turn (a setting) | 1.0 s | the wait after your last word before she answers, a Control Panel dial (1.0-3.0 s), here at its minimum; 2026-12-03, run.log |
 | Keep-warm, one time at Setup | 49.5 s (66 start pictures) | 2026-12-03, RECORD-TEST-5cdfbe49.txt |
+
+Corrections to the 1.0.23 table: its two chunk rows split the chunks by a rule that did not match when her brain was really writing (the medians were right), and its first-word figure, 4.075 s, was the middle of a story answer (4.6 s) and a bare wake (3.55 s).
 
 A smaller card or a laptop wears the painted mouth: no numbers for those are measured in this release.
 <!-- SPECS:end -->
