@@ -645,7 +645,51 @@ def fullscreen_wanted(a=None, env=None, plat: str | None = None) -> bool:
     return plat == "darwin"
 
 
-def desk_wall(py: str, plat: str | None = None, fullscreen: bool | None = None) -> tuple[list[str], str]:
+def _env_on(e, key: str) -> bool:
+    return str(e.get(key) or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def qt_glass_wanted(env=None, plat: str | None = None, available: bool | None = None, drawn: bool | None = None) -> bool:
+    """Does the desk Wall start as the Qt glass? Linux only; HOUSE_WALL_QT=1, or "auto" (the kit default) where Setup chose
+    the drawn head (kill HOUSE_WALL_QT=0); and PySide6 importable. With no PySide6 the Wall is the Tk glass and says so
+    in its log (lib/house_wall_ascii.py)."""
+    plat = sys.platform if plat is None else plat
+    e = os.environ if env is None else env
+    if not plat.startswith("linux"):
+        return False
+    raw = str(e.get("HOUSE_WALL_QT") or "").strip().lower()
+    if raw == "auto":
+        if drawn is None:
+            try:
+                import crissa_mouth_tiers
+                drawn = str((crissa_mouth_tiers.read() or {}).get("tier") or "").startswith("flashhead")
+            except Exception:  # noqa: BLE001
+                drawn = False
+        if not drawn:
+            return False
+    elif raw not in ("1", "true", "yes", "on"):
+        return False
+    if available is None:
+        import importlib.util
+        try:
+            available = importlib.util.find_spec("PySide6") is not None
+        except (ImportError, ValueError):
+            available = False
+    return bool(available)
+
+
+def _setup_done(env=None) -> bool:
+    """Setup's plates are Tk (the Wall keeps its Tk glass until Setup has finished), so a first start stays the
+    desktop-background Tk Wall; only a finished Setup lets the launcher ask for the full-screen Qt glass."""
+    try:
+        import crissa_init
+        return bool(crissa_init.marker_path().is_file() and crissa_init.marker().get("done"))
+    except Exception:  # noqa: BLE001 - no Init module: nothing to wait for
+        return True
+
+
+def desk_wall(py: str, plat: str | None = None, fullscreen: bool | None = None, env=None,
+              qt_available: bool | None = None, drawn: bool | None = None) -> tuple[list[str], str]:
     """The ASCII Wall as the desk, on every machine, including a weak one. Nothing here reads RAM or the voice tier.
 
     Linux: the Wall's own default, a desktop-background window below every other window: the dock, the top bar and
@@ -656,6 +700,11 @@ def desk_wall(py: str, plat: str | None = None, fullscreen: bool | None = None) 
     """
     plat = sys.platform if plat is None else plat
     fs = (plat == "darwin") if fullscreen is None else bool(fullscreen)
+    qt = qt_glass_wanted(env, plat, qt_available, drawn)
+    if qt and not fs and _setup_done(env) and not _env_on(os.environ if env is None else env, "HOUSE_WALL_QT_BACKGROUND"):
+        # The Qt glass in wallpaper mode with no background switch is click-through (no input boxes): its menu and dials
+        # would be dead, so it runs full screen (what the glass ran before the background switch). BACKGROUND=1: no flag.
+        fs = True
     argv = [py, str(ROOT / "scripts" / "house-wall-ascii")] + (["--fullscreen"] if fs else [])
     if fs and plat == "darwin":
         note = ("On a Mac the desk is a full-screen window. F11 leaves full screen; the Crissa key at the bottom left "
@@ -1067,7 +1116,7 @@ def plan(a, env_in: dict | None = None, feed_script: Path | None = None) -> dict
         # wins. Kill CRISSA_WALL_THINKING_PULSE=0. The browser Wall's pulse is not this switch.
         if str(env_in.get("CRISSA_WALL_THINKING_PULSE", "1")).strip().lower() not in ("0", "off", "false", "no"):
             wall_env["HOUSE_WALL_THINKING_PULSE"] = str(env_in.get("HOUSE_WALL_THINKING_PULSE") or "1")
-        kids.append({"name": "wall", "port": None, "argv": desk_wall(py, fullscreen=fullscreen_wanted(a, env_in))[0],
+        kids.append({"name": "wall", "port": None, "argv": desk_wall(py, fullscreen=fullscreen_wanted(a, env_in), env=env_in)[0],
                      "env": wall_env})
     for k in kids:                                   # the voice choice above reaches every child, the player first
         for key in ("CRISSA_TTS", "CRISSA_TTS_URL"):
@@ -1718,6 +1767,12 @@ def desk_wall_on(home=None, now: float | None = None, pid_alive=None) -> bool:
     try:
         import crissa_home
         home = crissa_home.HOME if home is None else home
+        try:
+            import wall_qt_ctl
+            if wall_qt_ctl.active(home):             # the Qt glass is the desk Wall
+                return True
+        except Exception:  # noqa: BLE001
+            pass
         tab = crissa_procs.load(home)
         if not tab or not crissa_procs.launcher_alive(tab, now)[0]:
             return False
@@ -1784,6 +1839,14 @@ def window_cmd(a, env=None, show=None, run=None, popen=None, sleep=time.sleep, w
     except Exception as e:  # noqa: BLE001  the window still opens
         _log("window  Open Agent: %s: %s" % (type(e).__name__, e), error=True)
     due = setup_due(player)
+    if not due:                                      # the Qt glass is the Wall: her icon brings it fullscreen, no window
+        try:
+            import wall_qt_ctl
+            if wall_qt_ctl.send("home"):
+                _log("window  the Qt glass is the Wall: her icon brings it to the full view")
+                return 0
+        except Exception:  # noqa: BLE001
+            pass
     url = player + ("/init" if due else "/wall")
     panel = "http://127.0.0.1:%d/" % crissa_ports.port("panel", off)
     to_panel = not due and dock_panel_on(env) and desk_wall_on()
@@ -2896,7 +2959,7 @@ def _run(a, crissa_home, why: dict) -> int:
                 stopping["why"] = said
                 return 1
         panel_url = ("http://127.0.0.1:%d/" % p["ports"]["panel"]) if "panel" in g.procs else "not in this pack"
-        note = desk_wall(sys.executable, fullscreen=fullscreen_wanted(a))[1]
+        note = desk_wall(sys.executable, fullscreen=fullscreen_wanted(a), env=os.environ)[1]
         _log("ready: the Wall is the screen; the Control Panel is %s (voice plays on the %s)"
              % (panel_url, "page" if a.audio_at == "page" else "computer"), plain=note)
         closed = _has_wall(p) and "wall" not in g.procs and wall_closed_words(crissa_home.HOME, p["player"])

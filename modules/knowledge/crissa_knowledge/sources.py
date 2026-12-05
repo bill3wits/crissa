@@ -86,7 +86,7 @@ def _doc(p: Path, title: str, ref: str | None = None) -> dict | None:
 def collect_kit(ctx: dict, stats: dict):
     pack = Path(ctx.get("pack") or paths.PACK)
     files: list[Path] = []
-    for name in ("README.md", "CREDITS.md", "THIRD-PARTY-NOTICES.md", "MEDIA-LICENSE.md", "VERSION"):
+    for name in ("README.md", "CREDITS.md", "THIRD-PARTY-NOTICES.md", "MEDIA-LICENSE.md", "CHANGELOG.md", "VERSION"):
         if (pack / name).is_file():
             files.append(pack / name)
     for sub in ("docs", "modules"):
@@ -138,8 +138,19 @@ def collect_release(ctx: dict, stats: dict):
         have = marker.read_text(encoding="utf-8").strip() if marker.is_file() else ""
         if tag and tag != have:
             try:
-                raw = fetch.github_tarball(str(url), tag, "the files of %s at %s" % (name, tag))
-                fetch.extract_text(raw, dest / "files")
+                what = "the files of %s at %s" % (name, tag)
+                done = False
+                # 12-04: only the documents of a tag (a repo that carries libraries is past the tarball cap);
+                # CRISSA_KNOWLEDGE_RELEASE_DOCS_ONLY=0 is the old whole-tarball read
+                if str(os.environ.get("CRISSA_KNOWLEDGE_RELEASE_DOCS_ONLY", "1")).strip() != "0":
+                    try:
+                        fetch.write_files(fetch.github_docs(str(url), tag, what), dest / "files")
+                        done = True
+                    except fetch.Refused as e:
+                        notes[name] = "documents: %s; trying the tarball" % e
+                if not done:
+                    raw = fetch.github_tarball(str(url), tag, what)
+                    fetch.extract_text(raw, dest / "files")
                 marker.write_text(tag + "\n", encoding="utf-8")
                 have = tag
                 notes[name] = "tag %s fetched" % tag

@@ -1540,7 +1540,7 @@ def _plate(st: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
         p.update(title=view["title"], body=view["body"], hint=view["hint"], keys=view["keys"],
                  room={k: view.get(k) for k in ("state", "marks", "now", "order", "labels", "asks", "changed",
                                                 "picture", "camera", "camera_url", "defaults", "computer",
-                                                "door_unreachable")})
+                                                "door_unreachable", "weather")})
         if view.get("internal"):
             p["room"]["internal"] = view["internal"]        # the speakers' Internal tick (round 17), only while on
     elif kind == "knowledge":
@@ -6767,6 +6767,90 @@ def room_saved() -> dict[str, Any]:
     return {"marks": marks, "picture": pic if pic in PICTURE_WORDS else ""}
 
 
+# HER OUTDOOR WEATHER'S PLACE, ASKED WITH THE ROOM (the User 2026-12-04: "need to add to init. manual fixes cannot work
+# systemically. put it with room setup."). The Wall's OUT row and the weather glance (scripts/face-shell-server.py) read
+# <state home>/weather.json {"location"} and ask wttr.in for that text, so Setup asks a town or postcode, checks it with
+# the same source (no key, no new service: wttr.in takes the words, so no coordinates are kept) and writes that file.
+# A failed look-up says so and lets the person retype or skip; Skip leaves today's behaviour. Add/Edit IDs and room (the
+# menu) opens this question again on an install that finished Setup. Kill CRISSA_SETUP_WEATHER=0.
+def weather_on() -> bool:
+    return os.environ.get("CRISSA_SETUP_WEATHER", "1").strip().lower() not in ("0", "off", "false", "no")
+
+
+def weather_path() -> Path:
+    return _home() / "weather.json"
+
+
+def weather_saved() -> str:
+    return str(_load_json(weather_path()).get("location") or "").strip()
+
+
+def weather_wanted() -> bool:
+    """The room card has the place question to ask: on, and no place is saved."""
+    return weather_on() and not crissa_home.is_house() and not weather_saved() \
+        and not _load_json(weather_path()).get("skipped")      # asked once: a Skip is remembered
+
+
+def weather_lookup(place: str, fetch: Optional[Callable[[str], str]] = None) -> tuple[bool, str]:
+    """(ok, reading or the plain reason). The same wttr.in read the face shell's glance makes, through the one egress."""
+    from urllib.parse import quote
+    place = re.sub(r"\s+", " ", str(place or "")).strip()
+    if len(place) < 2 or len(place) > 80 or "<" in place or ">" in place:
+        return False, "Type a town or a postcode."
+    try:
+        if fetch is not None:
+            raw = fetch(place)
+        else:
+            req = urllib.request.Request("https://wttr.in/%s?format=%%C+%%t" % quote(place),
+                                         headers={"User-Agent": "crissa-init/1.0"})
+            with crissa_egress.urlopen(req, 5.0, what="init: the weather's place") as r:
+                raw = r.read().decode("utf-8", errors="replace")
+    except Exception:  # noqa: BLE001  offline or refused: said plainly, never a crash
+        return False, "The weather service did not answer. Check the connection and try again, or skip this."
+    text = " ".join(str(raw or "").split()).replace("+", "")
+    if not text or "<" in text or "unknown location" in text.lower() or "sorry" in text.lower():
+        return False, "I could not find \"%s\". Try the town with its state or country, or a postcode, or skip this." % place
+    return True, text[:120]
+
+
+def weather_save(place: str) -> None:
+    _write_json(weather_path(), {"location": place, "by": "setup", "at": round(time.time(), 1)})
+
+
+def weather_act(io: CardIO, verb: str, body: dict[str, Any]) -> dict[str, Any]:
+    """The place question's two verbs, on the room card (the clock stays as it is): place (typed) and place_skip."""
+    if not weather_on():
+        return {"ok": False, "error": "the weather's place is off here (CRISSA_SETUP_WEATHER=0)"}
+    if verb == "place_skip":
+        io.put(weather_state="skipped", weather_error="")
+        if not weather_saved():
+            _write_json(weather_path(), {"location": "", "by": "setup", "skipped": True, "at": round(time.time(), 1)})
+        return {"ok": True, "verb": verb}
+    place = re.sub(r"\s+", " ", str(body.get("place") or "")).strip()
+    ok, got = weather_lookup(place)
+    if not ok:
+        io.put(weather_state="ask", weather_error=got)
+        return {"ok": False, "verb": verb, "error": got}
+    try:
+        weather_save(place)
+    except OSError as e:
+        io.put(weather_state="ask", weather_error="Your place could not be saved: %s" % e)
+        return {"ok": False, "verb": verb, "error": str(e)}
+    io.put(weather_state="saved", weather_place=place, weather_text=got, weather_error="")
+    print("[init] Your room: the weather's place saved (%s)" % place, flush=True)
+    return {"ok": True, "verb": verb, "place": place, "text": got}
+
+
+def weather_view(m: dict[str, Any]) -> dict[str, Any]:
+    if not weather_on() or crissa_home.is_house():
+        return {"on": False}
+    saved = weather_saved()
+    state = str(m.get("weather_state") or ("saved" if saved else "ask"))
+    return {"on": True, "state": state, "place": str(m.get("weather_place") or saved), "text": str(m.get("weather_text") or ""),
+            "error": str(m.get("weather_error") or ""),
+            "ask": "Where is the weather for? Type your town or a postcode. Skip leaves the Wall's outdoor row empty."}
+
+
 def room_cfg() -> dict[str, Any]:
     cfg = step_cfg("room")
     lines = cfg.get("lines") if isinstance(cfg.get("lines"), dict) else {}
@@ -6856,7 +6940,8 @@ def room_enter(io: CardIO) -> None:
         # ONE-PAGE SETUP: only the sound and the door are asked (the User 2026-10-15, the mock), whatever the camera.
         # A camera that turns is then shown the door (THE DOOR IS SHOWN, NOT GUESSED, below).
         kind, order, one = "fixed", list(room_order("fixed")), True
-        if all(m in saved["marks"] for m in order) and not ids_redo_wants("room") and not (turns and door_aim_wanted()):
+        if all(m in saved["marks"] for m in order) and not ids_redo_wants("room") and not (turns and door_aim_wanted()) \
+                and not weather_wanted():
             print("[init] Your room: already saved (%s)" % ", ".join(order), flush=True)
             io.put(state="saved", marks=marks, order=order, kind=kind, already=True, one_line=True)
             io.done()
@@ -6946,6 +7031,8 @@ def room_act(io: CardIO, verb: str, body: dict[str, Any] | None = None) -> dict[
         io.put(state="skipped")
         io.done()
         return {"ok": True, "verb": verb}
+    if verb in ("place", "place_skip") and state in ("marks", "wave", "wave_again"):
+        return weather_act(io, verb, body)
     if state == "aim":
         return door_aim_act(io, m, verb)
     if verb in ("skip", "continue") and state == "mouths":
@@ -7494,6 +7581,7 @@ def room_view(m: dict[str, Any], cfg: dict[str, Any] | None = None) -> dict[str,
     internal = room_internal(m, marks) if state == "marks" else None
     if internal is not None:
         v["internal"] = internal
+    v["weather"] = weather_view(m)
     if not camera_off():
         v["camera_url"] = camera_url() + "/snapshot"
     if state == "marks":

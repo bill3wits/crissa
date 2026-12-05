@@ -309,7 +309,10 @@ def test_the_hold_password_is_a_crissa_pop_up_in_a_pack_and_zenity_on_the_house(
     d = WALL_SRC[WALL_SRC.index("    def secure_double(at=None):"):WALL_SRC.index("    def rail_key(name):")]
     assert d.index("if not crissa_home.is_house():") < d.index("crissa_wall_key.password_popup(") < d.index(
         'log("secure double-click -> hold dialog")')
-    assert '"zenity", "--password"' in d
+    assert "password_dialog(" in d
+    backend = (ROOT / "lib" / "wall_backend.py").read_text(encoding="utf-8")
+    ask = backend.split("def password_dialog")[1].split("\ndef ")[0]
+    assert '"zenity", "--password"' in ask
 
 
 def test_the_hold_pop_up_switch(monkeypatch):

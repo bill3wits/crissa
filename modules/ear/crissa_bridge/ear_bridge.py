@@ -67,8 +67,12 @@ from .wake import _NAME as _HER_NAME
 from . import team                            # 12-03: her team for background jobs (team.py, CRISSA_TEAM=1)
 from . import speculate                       # round 17: her turn before his is final, her mouth after (speculate.py)
 from . import her_words                       # round 18: her reply on the Wall's log as it streams (her_words.py)
+from . import rehearsal_fixes                  # build 25 item 24: lead-in rest, unbacked save claim, serving name
 from . import runaway                         # 12-03: a reply that repeats one sentence is cut at its first copy (dark)
+from . import think_tail                      # build 25: an answer written twice around a stray </think> is said once
+from . import wake_answer                     # build 25 (A1): her short answer to her name, at once ('Hey.' / 'Hang on.')
 from . import self_tools                      # 12-03: a question about her own tools answered from her tool table (dark)
+from . import skills                          # build 25: her written skills in her turn; never read aloud (CRISSA_SKILLS=1)
 from . import pace                            # way 2 A (11-28, dark): her brain written in bursts kept ahead of her voice
 from . import display_call                    # round 26: her display tool on a spoken turn (display_call.py)
 from . import tool_work                       # 2026-11-29: heads down while a tool round runs (HOUSE_TOOL_WORK_DOWN, dark)
@@ -1632,6 +1636,16 @@ def _stream_chat_text(url: str, payload: dict, **kw) -> str:
             pass                                    # a dump never stops her answer
 
 
+def _think_tail_cut(acc: str, m: int, meta, session_id) -> str:
+    """(build 25, EAR_BRIDGE_THINK_TAIL_DOUBLE) the reply ends at the stray mark; the copy after it is logged, not said."""
+    _log({"event": "think_tail_cut", "seq": _DUMP_SEQ["n"] if _debug_dump_dir() else None, "session": session_id,
+          "chars": len(acc), "kept": m, "dropped": acc[m:m + 160]})
+    if meta is not None:
+        meta["think_tail_cut"] = True
+        meta["think_tail_dropped_chars"] = len(acc) - m
+    return acc[:m].rstrip()
+
+
 def _stream_chat_text_raw(
     url: str,
     payload: dict,
@@ -1701,12 +1715,18 @@ def _stream_chat_text_raw(
                 acc, _marked = tool_markup.clip(acc)
                 if _marked and meta is not None:
                     meta["tool_markup"] = True
+            if think_tail.on():
+                _r = think_tail.check(acc, done=True)
+                if _r is not None and _r[0] == "cut":
+                    acc = _think_tail_cut(acc, _r[1], meta, session_id)
             if on_delta and acc:
                 on_delta(acc)
             return acc
         buf = b""
         tool_data_next = False  # L: the data line after a tool event carries {tool, label, status}
         _guard = runaway.on()
+        _tt = think_tail.on()
+        _tt_open = _tt                            # build 25: still watching for a stray </think> seam
         _ran = False
         while not _ran:
             if stop is not None and stop():
@@ -1753,8 +1773,18 @@ def _stream_chat_text_raw(
                         if meta is not None:
                             meta["runaway"] = True
                         _ran = True
+                if _tt_open and not _ran and "</think>" in acc.lower():
+                    _r = think_tail.check(acc)
+                    if _r is None:
+                        _tt_open = False                                # new words after the mark: spoken as before
+                    elif _r[0] == "cut":
+                        acc = _think_tail_cut(acc, _r[1], meta, session_id)
+                        _tt_open = False
+                        _ran = True
                 if on_delta:
                     _spk = tool_markup.speakable_prefix(acc) if tool_markup.on() else acc
+                    if _tt_open:
+                        _spk = think_tail.speakable_prefix(_spk)        # a tail after the mark waits for its verdict
                     on_delta(runaway.speakable_prefix(_spk) if _guard else _spk)
                 if _ran:
                     break
@@ -1766,6 +1796,12 @@ def _stream_chat_text_raw(
                 meta["tool_markup"] = True
         elif _held and on_delta and acc:
             on_delta(acc)                                   # it was not a tag: it is spoken now
+    if _tt_open and not _ran and acc:
+        _r = think_tail.check(acc, done=True)
+        if _r is not None and _r[0] == "cut":
+            acc = _think_tail_cut(acc, _r[1], meta, session_id)
+        elif think_tail.speakable_prefix(acc) != acc and on_delta:
+            on_delta(acc)                                   # a held tail was new words after all: spoken now
     if _guard and not _ran and on_delta and acc and runaway.speakable_prefix(acc) != acc:
         on_delta(acc)                                       # a held '[...' line was not a tool call: it is spoken now
     return acc
@@ -1859,6 +1895,13 @@ def _display_round(payload: dict, said: str, calls, gw: dict, session_id, meta: 
         rounds += 1
         all_ran += ran
         own_tools.note_ran(ran)
+        meta.setdefault("tools_ran", []).extend(str(c.get("name") or "") for c in ran)   # build 25 item 24 (c)
+        if skills.on():                            # build 25: a skill she looked up is a procedure, never a reading
+            if display_call.shown(ran):
+                meta["page_shown"] = True
+            if skills.read_a_skill(ran):
+                meta["skill_read"] = True
+                _log({"event": "skill_read", "profile": gw["profile"], "round": rounds})
         for c in ran:
             if c.get("name") == "display":
                 board_pin_new_page(str(c.get("args") or ""))   # a new page or a clear: the keep was for what was up before
@@ -3066,6 +3109,18 @@ def crissa_reply(
         payload["messages"][0]["content"] += self_tools.note(payload.get("tools") or [], own_tools.TOOL_GLOSS)
         _log({"event": "self_tools_note", "tools": [((x or {}).get("function") or {}).get("name") for x in payload.get("tools") or []],
               "user": user_text[:80]})
+    if skills.on():
+        # build 25 (CRISSA_SKILLS, dark): one line naming her skills on a turn that offers tools, and the body of the one
+        # his words ask for (skills.py). Off: nothing here runs, her turn byte for byte as before.
+        skills.turn_start()
+        if payload.get("tools"):
+            _sk_text, _sk_hit = skills.turn_text(user_text, [((x or {}).get("function") or {}).get("name")
+                                                             for x in payload.get("tools") or []])
+            if _sk_text:
+                payload["messages"][0]["content"] += _sk_text
+                _log({"event": "skills_line", "skill": _sk_hit, "chars": len(_sk_text)})
+            if _sk_hit and reply_meta is not None:
+                reply_meta["skill_note"] = _sk_hit         # this turn's answer is never read at length (skills.one_line)
     _d_calls = {"c": None}
     _d_offered = bool(payload.get("tools"))
     t0 = time.time()
@@ -3077,6 +3132,9 @@ def crissa_reply(
         clause = first_speakable_clause(buf)
         if not clause:
             return
+        if (rehearsal_fixes.save_claim_on() and rehearsal_fixes.has_save_claim(clause)
+                and not rehearsal_fixes.saved_in(rm.get("tools_ran"))):
+            return        # build 25 item 24 (c): a "noted" clause waits; the finished reply decides (claim_checked)
         kicked["v"] = True
         kicked["clause"] = clause
         if TOOL_MIDTEXT_DROP:
@@ -3114,6 +3172,7 @@ def crissa_reply(
                 if intro["text"] or kicked["v"] or intro["closed"] or not line:
                     return
                 intro.update(text=line, how=how)
+            rm["intro_clause"] = line         # build 25 item 24 (b): the clause on the air is scripted, not her model's
             _log({"event": "display_intro", "profile": gw["profile"], "how": how,
                   "ms": int((time.time() - t0) * 1000), "line": line[:80]})
             _delta(line)
@@ -3226,6 +3285,7 @@ def crissa_reply(
                 if SPEC_TOOL_KEEP and _names and all(n in READ_ONLY_TOOLS for n in _names):
                     _w = speculate.wait_tools_final()          # C: her line stays the draft's; the calls wait for final
                     _log({"event": "spec_tool_kept", "tools": _names, "result": _w})
+                    rm.setdefault("tools_ran", []).extend(_names)      # build 25 item 24 (c): her speculated call counts
                     if _w == "cancelled":
                         raise speculate.SpecTool("cancelled")   # he went on: dropped, the whole turn is already queued
                 speculate.tool_guard(id_gate.tool_guard(lambda n: None, lambda: _get(PRESENCE, timeout=1.0),
@@ -3278,18 +3338,38 @@ def crissa_reply(
                        + [{"role": "user", "content": READ_RETRY_NOTE}])
             _log({"event": "read_short_retry", "profile": gw["profile"], "chars": len(content)})
             _c2 = display_call.Calls() if _p2.get("tools") else None
+            _forced_done = False
+            if (READ_ASK_FORCE_TOOL and _p2.get("tools") and not _d_calls.get("c") and not tool_mark.get("seen")
+                    and any(((t or {}).get("function") or {}).get("name") == "web_read" for t in _p2["tools"])):
+                # EAR_BRIDGE_READ_ASK_FORCE_TOOL (12-04, record test 25): a read ask whose first answer had NO tool call is asked
+                # once with web_read forced, before the plain-words retry (which turns "no tool" into a recitation from memory).
+                _pf = dict(_p2, tool_choice={"type": "function", "function": {"name": "web_read"}})
+                _cf = display_call.Calls()
 
-            def _d2(acc2: str) -> None:
-                _delta((_head + " " + acc2).strip() if _head else acc2)
-            _more2 = _stream_chat_text(gw["url"], _p2, key=gw["key"], timeout=_env_http_timeout("EAR_BRIDGE_CRISSA_TIMEOUT", 0.0),
-                                       session_id=session_id, on_delta=_d2, meta=rm, stop=stop, calls=_c2)
-            if _c2:
-                _more2 = _display_round(_p2, _more2, _c2, gw, session_id, rm, stop, _d2)
-            elif tool_markup.on() and rm.get("tool_markup"):
-                _more2 = (_more2 + " " + _markup_reask(_p2, _p2["messages"], _more2, gw, session_id, rm, stop, _d2)).strip()
-            content = (_head + " " + _more2).strip() if _head else _more2.strip()
-            if reading_ask:
-                content = clean_reading(content, final=True).strip()
+                def _df(acc2: str) -> None:
+                    _delta((_head + " " + acc2).strip() if _head else acc2)
+                _morf = _stream_chat_text(gw["url"], _pf, key=gw["key"], timeout=_env_http_timeout("EAR_BRIDGE_CRISSA_TIMEOUT", 0.0),
+                                          session_id=session_id, on_delta=_df, meta=rm, stop=stop, calls=_cf)
+                _log({"event": "read_ask_forced_tool", "profile": gw["profile"], "called": bool(_cf), "chars_first": len(content)})
+                if _cf:
+                    _morf = _display_round(_pf, _morf, _cf, gw, session_id, rm, stop, _df)
+                    content = (_head + " " + _morf).strip() if _head else _morf.strip()
+                    if reading_ask:
+                        content = clean_reading(content, final=True).strip()
+                    _forced_done = True
+
+            if not _forced_done:
+                def _d2(acc2: str) -> None:
+                    _delta((_head + " " + acc2).strip() if _head else acc2)
+                _more2 = _stream_chat_text(gw["url"], _p2, key=gw["key"], timeout=_env_http_timeout("EAR_BRIDGE_CRISSA_TIMEOUT", 0.0),
+                                           session_id=session_id, on_delta=_d2, meta=rm, stop=stop, calls=_c2)
+                if _c2:
+                    _more2 = _display_round(_p2, _more2, _c2, gw, session_id, rm, stop, _d2)
+                elif tool_markup.on() and rm.get("tool_markup"):
+                    _more2 = (_more2 + " " + _markup_reask(_p2, _p2["messages"], _more2, gw, session_id, rm, stop, _d2)).strip()
+                content = (_head + " " + _more2).strip() if _head else _more2.strip()
+                if reading_ask:
+                    content = clean_reading(content, final=True).strip()
     except Exception as e:
         if isinstance(e, speculate.SpecTool):     # round 17: a tool before his turn was final - the read stopped, no tool
             _spec_tool_restart(str(e), user_text)
@@ -3384,6 +3464,10 @@ def crissa_reply(
     if not content:
         return "I heard you, but I have nothing useful to say."
     content = claim_checked(content, session_id=session_id, profile=gw["profile"], after_tool=after_tool)
+    content, _sc = rehearsal_fixes.check_save_claim(content, rm.get("tools_ran"))
+    if _sc:
+        _log({"event": "save_claim_unbacked", "profile": gw["profile"], "tools": list(rm.get("tools_ran") or []),
+              "spoken": content[:160]})
     return AfterTool(content) if after_tool else content
 
 
@@ -5062,6 +5146,20 @@ def pick_wake_ack(raw: str, fallback: str, name: str = "") -> str:
     return random.choice(opts).replace("{name}", name)
 
 
+def _wake_cue_beside() -> None:
+    """The close-up cue beside the short line (EAR_BRIDGE_WAKE_CUE_ASYNC); a taken cue cancels the conductor's greet."""
+    try:
+        if cue_user_talk(named=False, out={}):
+            view_close_opened()
+            try:
+                _post_json(CONDUCTOR_GREET_CANCEL, {"by": "ear"}, timeout=1.0)
+            except Exception:  # noqa: BLE001  an older player: its greet stands
+                pass
+            _log({"event": "wake_cue_beside", "greet_cancelled": True})
+    except Exception as e:  # noqa: BLE001
+        _log({"event": "wake_cue_beside", "error": str(e)[:120]})
+
+
 def bare_wake_ack(meta: dict) -> None:
     """Museum pattern: bare name → fixed short ack, NO LLM; session stays open.
 
@@ -5073,7 +5171,8 @@ def bare_wake_ack(meta: dict) -> None:
     EAR_BRIDGE_WAKE_ACK_HOLD_SEC restores a closeup wait (0–8 s).
     """
     gw, addressed = _target_from_meta(meta)
-    who = wake_ack_name(meta)      # resolve ONCE: the log must match the mouth
+    short = wake_answer.on() and not addressed      # build 25 (A1): the short line; nothing below waits on who is speaking
+    who = "" if short else wake_ack_name(meta)      # resolve ONCE: the log must match the mouth (short: no identity read at all)
     if addressed:
         text = f"{addressed.capitalize()} — one moment."
         pin = CRISSA_VOICE
@@ -5081,7 +5180,7 @@ def bare_wake_ack(meta: dict) -> None:
     else:
         # Do not use "I'm here." — Cosy has collapsed I'm to a near-silent
         # clip (measured 2026-07-31). Bare wake must be audible.
-        text = pick_wake_ack(os.environ.get("EAR_BRIDGE_BARE_WAKE_TEXT", WAKE_ACK_BARE), "Yeah?")
+        text = wake_answer.pick() if short else pick_wake_ack(os.environ.get("EAR_BRIDGE_BARE_WAKE_TEXT", WAKE_ACK_BARE), "Yeah?")
         # Once the face check has a best guess, she uses his name — she recognised
         # who called her, the way a person in the room would. No name, no
         # guess: the generic ack stands.
@@ -5102,6 +5201,8 @@ def bare_wake_ack(meta: dict) -> None:
             "addressed": addressed,
             "named": who or None,
             "ack": text,
+            "short_line": short,
+            "has_ask": bool(meta.get("has_ask")),
         }
     )
     cue = {}
@@ -5109,6 +5210,11 @@ def bare_wake_ack(meta: dict) -> None:
         # round 20: this call is already on the multitasking view - she answers where she is, no new close-up
         cued = False
         _log({"event": "view_keeps_multitask", "session_id": meta.get("session_id")})
+    elif short and wake_answer.cue_async_on():
+        # A1b: the cue (a post to the conductor, up to 8 s) runs BESIDE the short line: the line never waits on it. If the
+        # cue lands, the conductor's greet is cancelled at once (one mouth) - the short line is the answer.
+        cued = False
+        threading.Thread(target=_wake_cue_beside, args=(), name="wake-cue", daemon=True).start()
     else:
         cued = cue_user_talk(named=bool(who), out=cue)
         if cued:
@@ -5127,12 +5233,17 @@ def bare_wake_ack(meta: dict) -> None:
             except Exception:  # noqa: BLE001  an older player: its greet stands
                 pass
             _log({"event": "wake_ack_skipped", "why": "asked", "to": "conductor", "session_id": meta.get("session_id"),
-                  "wait": _aw.get("why"), "waited_s": _aw.get("waited_s")})
-        return
+                  "wait": _aw.get("why"), "waited_s": _aw.get("waited_s"), "short_line": bool(short and meta.get("has_ask"))})
+            if not (short and meta.get("has_ask")):
+                return
+            # A1: her name WITH a request in one breath still gets the short line - ours alone: the conductor's greet is
+            # cancelled above (one mouth), the request goes on as its own turn
+        else:
+            return
     # .101 round 28 (the User 14:59, "Hey, Crissa! Help me plan dinner." in one breath: "Yeah?" landed inside her answer):
     # the ask came with the name, so there is nothing to wait for - no "Yeah?".
     _aw = {}
-    if not addressed and (meta.get("has_ask") or asked_after_wake(ack_wait_s(), out=_aw)):   # round 28: no "Yeah?" over his ask
+    if not addressed and ((meta.get("has_ask") and not short) or (not meta.get("has_ask") and asked_after_wake(ack_wait_s(), out=_aw))):   # round 28: no "Yeah?" over his ask (A1: the short line is said over it)
         _log({"event": "wake_ack_skipped", "why": "asked", "session_id": meta.get("session_id"),
               "wait": _aw.get("why"), "waited_s": _aw.get("waited_s")})
         globals()["_session_extend_until"] = time.time() + idle_sec(bool(globals().get("_comms_hold")))
@@ -5141,16 +5252,24 @@ def bare_wake_ack(meta: dict) -> None:
         # 11-27: the ear was busy after the wake but no words came - she answers the bare name, late
         _log({"event": "wake_ack_late", "why": _aw.get("why"), "waited_s": _aw.get("waited_s"),
               "session_id": meta.get("session_id"), "ack": text})
-    hold = vocative_ack_hold_sec(cued, auth_held=_presence_auth_held())
+    # A1: the short line reads no presence (the call could wait up to 0.45 s on the identity side): hold 0 unless the
+    # kit's own EAR_BRIDGE_WAKE_ACK_HOLD_SEC asks for a wait
+    hold = vocative_ack_hold_sec(cued, auth_held=True if short else _presence_auth_held())
     not_before = (time.time() + hold) if hold > 0 else None
-    speak_blocking(
-        text,
-        post_cooldown=1.0,
-        voice=pin,
-        chalk_title=title,
-        skip_quiet=True,
-        not_before=not_before,
-    )
+    if short:
+        wake_answer.ACK.begin()                 # his words while it is on the air are his turn (schedule_dispatch)
+    try:
+        speak_blocking(
+            text,
+            post_cooldown=1.0,
+            voice=pin,
+            chalk_title=title,
+            skip_quiet=True,
+            not_before=not_before,
+        )
+    finally:
+        if short:
+            wake_answer.ACK.end()
     globals()["_session_extend_until"] = time.time() + idle_sec(bool(globals().get("_comms_hold")))
 
 
@@ -5451,6 +5570,8 @@ def model_line(gw: dict) -> str:
         who = "an engine on this computer or its own network"
     else:
         who = next((name for dom, name in _PROVIDERS if host == dom or host.endswith("." + dom)), host or "your provider")
+    if rehearsal_fixes.serving_name_on() and rehearsal_fixes.is_serving_name(model):
+        return rehearsal_fixes.serving_line(who)      # build 25 item 24 (d): 'ops' is a serving label, never her name
     said = spoken_model(model) if MODEL_SPOKEN else ""
     if said and said.lower() != model.lower():
         return (' You run on the language model "%s" from %s; said aloud, its name is "%s". If they ask which model or '
@@ -5777,6 +5898,7 @@ def clean_reading(text: str, final: bool = False) -> str:
 
 
 READ_RETRY_ON = os.environ.get("EAR_BRIDGE_READ_RETRY", "1").strip().lower() not in ("0", "false", "no", "off")
+READ_ASK_FORCE_TOOL = os.environ.get("EAR_BRIDGE_READ_ASK_FORCE_TOOL", "0").strip().lower() in ("1", "true", "yes", "on")
 READ_SHORT_CHARS = int(os.environ.get("EAR_BRIDGE_READ_SHORT_CHARS", "600") or 600)
 READ_REFUSED = re.compile(r"^\s*(?:i'?m sorry|sorry|unfortunately|i (?:don'?t|do not|can'?t|cannot|am unable|'m unable|couldn'?t)\b"
                           r"|(?:understood|okay|ok|sure|alright)\b[.,!]?\s+(?:i'?ll|i will|let me|i need|i'?m going)"
@@ -5975,6 +6097,33 @@ def go_on_by_herself(spoken_user: str, meta: dict, level: str, token: int, said:
     return True
 
 
+def skill_one_line(reply, meta: dict, show=None, clause: str = ""):
+    """(build 25, CRISSA_SKILLS; Grok's review fix 8) an answer on a turn that carried a skill's steps, or that looked a
+    skill up, is never read out at length: her first sentence is said and the rest goes on her sheet (unless this turn
+    already put a page up: then it is only dropped from speech). Keeps the answer's kind (after a tool or not)."""
+    text = str(reply or "")
+    dropped = False
+    if clause:
+        # demo cases 12-04: her model opened its answer with a repeat of the lead-in already on the air, so the first
+        # sentence (the one spoken) was the lead-in and the facts went to the sheet. That sentence is dropped first.
+        _head, _tail = skills.one_line(text)
+        _f = lambda t: re.sub(r"[^a-z0-9]+", " ", (t or "").lower()).strip()     # noqa: E731
+        if _tail and _f(_head) == _f(clause):
+            text, dropped = _tail, True
+    line, rest = skills.one_line(text)
+    if not rest:
+        if not dropped:
+            return reply
+        return AfterTool(line) if getattr(reply, "after_tool", False) else line
+    res = ""
+    if not meta.get("page_shown"):
+        title = ("Skill: %s" % meta["skill_note"]) if meta.get("skill_note") else "From her skills"
+        res = (show or (lambda t, x: display_call.show_document(DISPLAY_TOOL_URL, t, x)))(title, rest)
+    _log({"event": "skill_one_line", "skill": meta.get("skill_note") or "", "looked_up": bool(meta.get("skill_read")),
+          "said": line[:120], "rest_chars": len(rest), "shown": str(res)[:80]})
+    return AfterTool(line) if getattr(reply, "after_tool", False) else line
+
+
 class StreamReader:
     """Reads a long answer aloud while the rest of it is still arriving (round 14). One per turn.
 
@@ -6009,6 +6158,7 @@ class StreamReader:
         self._thread: threading.Thread | None = None
         self.title_cb = None                  # round 15: the reading's title for the ear's cancel record
         self._pace_at = None                  # (way 2 A, EAR_BRIDGE_PACE) (start, end, t) of the piece on the air, in rest offsets
+        self.blocked = None                   # (build 25, CRISSA_SKILLS) a callable: True = this answer is never read as it streams
 
     def feed(self, buf: str, tool_seen: bool = False) -> None:
         with self._cv:
@@ -6061,6 +6211,8 @@ class StreamReader:
         if (self.engaged or self._closed or self._tool or not self._said_clause or not READ_STREAM
                 or self.chunk <= 0 or len(_reading_rest(self._buf, self._clause)) < self.engage_at):
             return
+        if self.blocked is not None and self.blocked():
+            return                            # build 25: a skill's turn says one line and shows the rest
         self.engaged = True
         _log({"event": "reading_start", "chars_so_far": len(self._buf), "chunk": self.chunk})
         if self.title_cb is not None:
@@ -6591,6 +6743,8 @@ def dispatch(user: str, meta: dict) -> None:
         )
         if not read_note:
             r.title_cb = lambda buf: _name_reading(buf)
+        if skills.on():
+            r.blocked = lambda: bool(rmeta.get("skill_note") or rmeta.get("skill_read"))
         return r
 
     def _name_reading(buf: str) -> None:
@@ -6752,6 +6906,8 @@ def dispatch(user: str, meta: dict) -> None:
     for rev in range(2):
         held["rev"] = rev
         reply = _one_reply(spoken_user)
+        if skills.on() and (rmeta.get("skill_note") or rmeta.get("skill_read")) and _cancel_token == token:
+            reply = skill_one_line(reply, rmeta, clause=first["clause"] or "")  # build 25: one spoken line, the rest on her sheet
         if (first["clause"] and not first_done.is_set() and not getattr(reply, "after_tool", False)
                 and not _pending_text() and _cancel_token == token):
             pre = prespeak_rest(rest_after_clause(reply, first["clause"]), gw["voice"], token,
@@ -6892,6 +7048,10 @@ def dispatch(user: str, meta: dict) -> None:
         # matching it as one fails, and a failed match is silence (the 07:58 answer).
         rest = (str(reply) if getattr(reply, "after_tool", False)
                 else rest_after_clause(reply, first["clause"]))
+        _r_in = rehearsal_fixes.rest_after_lead_in(str(reply), first["clause"] or "", rmeta.get("intro_clause") or "", rest)
+        if _r_in != rest:
+            _log({"event": "lead_in_rest_kept", "clause": (first["clause"] or "")[:80], "chars": len(_r_in)})
+            rest = _r_in
         # NEVER THE WHOLE REPLY AGAIN (the User 2026-09-28, "Crissa speaks full replies
         # twice"): the match is punctuation-blind now (ttfs.rest_after_clause); when it
         # still fails she has said the clause and says nothing more.
@@ -7277,6 +7437,7 @@ def schedule_dispatch(user: str, meta: dict) -> None:
     # SAID OVER HER LINE (round 15 (b'), over_line.py): not queued behind her line, and not a house command while she
     # speaks; her model decides at once. Her name + a stop word never gets here (the name-interrupt stopped her).
     if ((_speaking or _speak_proc is not None) and over_line.mode() != "off"
+            and not wake_answer.ACK.active()      # A1: her short 'Hey.' / 'Hang on.' is not an answer: his words are his turn
             and not (OVER_LINE_ONCE and meta.get("over_line_done"))
             and not wake_match(user).get("hit") and _over_line_owner(presence, stamp, meta)):
         if _in_her_tail():

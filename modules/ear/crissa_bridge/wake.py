@@ -46,6 +46,12 @@ CRISSA_HEARD: tuple[str, ...] = (
     "kissa",        # 1
     "vikissa",      # 1  ("Hi Crissa" run together)
     "kokrissa",     # 1  ("Okay Crissa" run together)
+    # Heard from HIS voice on his Wall, 2026-12-04 12:53 (his words: "she appears to do her typing but no replies" /
+    # "i had to split the wake word with the command"): "Hey, Cressa, can you read from?" and "Hey, Krissa! Can you read
+    # from Genesis again for me?" were skipped. Neither is an ordinary word or a common name (carissa / clarissa /
+    # corissa stay NOT_HER); the fixture's his_voice rows hold the two sentences.
+    "cressa",
+    "krissa",
 )
 # Never her, wherever they stand: ordinary words and common names near her name. The ear also wrote "Chris" (6),
 # "Krista" (4) and "Person" (1) for her name; those stay out (someone in the room may be a Chris), so those 11 of 352

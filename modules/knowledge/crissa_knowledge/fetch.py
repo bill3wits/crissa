@@ -78,6 +78,90 @@ def github_tarball(repo_url: str, tag: str, what: str = "the release files") -> 
                max_bytes=MAX_TAR)
 
 
+MAX_DOC_FILES = 400
+MAX_DOCS_TOTAL = 20 * 1024 * 1024
+
+
+def doc_path(rel: str) -> bool:
+    """The documents of a tag: README*, CHANGELOG* at the top, and text under docs/."""
+    parts = Path(rel).parts
+    if not parts or any(p in ("..", "") for p in parts) or Path(rel).is_absolute():
+        return False
+    if len(parts) == 1:
+        low = parts[0].lower()
+        return low.startswith(("readme", "changelog")) and low.endswith(TEXT_EXT)
+    return parts[0] == "docs" and rel.lower().endswith(TEXT_EXT) and not any(k in rel + "/" for k in SKIP_PARTS)
+
+
+def github_docs(repo_url: str, tag: str, what: str = "the release documents") -> dict[str, bytes]:
+    """Only the documents of a tag (doc_path) plus the release notes, never the whole tarball (a repo that carries
+    libraries is far past MAX_TAR): the tag's tree by the API, then each matching blob from raw.githubusercontent.com.
+    Per-file, count and total caps. Raises Refused when the tree cannot be listed."""
+    import urllib.parse
+    o = github_repo(repo_url)
+    if not o:
+        raise Refused("%s is not a github repository address" % repo_url)
+    q = urllib.parse.quote(tag, safe="")
+    raw = get("https://api.github.com/repos/%s/%s/git/trees/%s?recursive=1" % (o[0], o[1], q), what, timeout=30.0,
+              max_bytes=MAX_PAGE * 4, headers={"Accept": "application/vnd.github+json"})
+    try:
+        tree = json.loads(raw.decode("utf-8", "replace"))
+    except ValueError:
+        raise Refused("the tree answer is not JSON") from None
+    if not isinstance(tree, dict) or not isinstance(tree.get("tree"), list):
+        raise Refused("the tree answer has no tree")
+    out: dict[str, bytes] = {}
+    total = 0
+    for e in tree["tree"]:
+        if not isinstance(e, dict) or e.get("type") != "blob":
+            continue
+        rel = str(e.get("path") or "")
+        size = int(e.get("size") or 0)
+        if not doc_path(rel) or size <= 0 or size > MAX_MEMBER:
+            continue
+        if len(out) >= MAX_DOC_FILES or total + size > MAX_DOCS_TOTAL:
+            break
+        try:
+            data = get("https://raw.githubusercontent.com/%s/%s/%s/%s" % (o[0], o[1], q, urllib.parse.quote(rel)),
+                       what, timeout=30.0, max_bytes=MAX_MEMBER)
+        except Refused:
+            continue
+        total += len(data)
+        out[rel] = data
+    try:
+        rel_raw = get("https://api.github.com/repos/%s/%s/releases/tags/%s" % (o[0], o[1], q), what, timeout=20.0,
+                      headers={"Accept": "application/vnd.github+json"})
+        body = str((json.loads(rel_raw.decode("utf-8", "replace")) or {}).get("body") or "").strip()
+        if body:
+            out["RELEASE-NOTES.md"] = ("# Release notes %s\n\n%s\n" % (tag, body)).encode("utf-8")[:MAX_MEMBER]
+    except (Refused, ValueError, AttributeError):
+        pass
+    if not out:
+        raise Refused("no documents found at %s" % tag)
+    return out
+
+
+def write_files(files: dict[str, bytes], dest: Path) -> list[Path]:
+    """Empty dest, then write the given relative paths under it (inside dest only)."""
+    dest = Path(dest)
+    if dest.exists():
+        for p in sorted(dest.rglob("*"), reverse=True):
+            if p.is_file() or p.is_symlink():
+                p.unlink()
+            elif p.is_dir():
+                p.rmdir()
+    dest.mkdir(parents=True, exist_ok=True)
+    out = []
+    for rel, data in files.items():
+        t = (dest / rel).resolve()
+        if dest.resolve() not in t.parents:
+            continue
+        t.parent.mkdir(parents=True, exist_ok=True)
+        t.write_bytes(data)
+        out.append(t)
+    return out
+
+
 def safe_member(m: tarfile.TarInfo) -> bool:
     if not m.isfile() or m.size > MAX_MEMBER or m.size == 0:
         return False

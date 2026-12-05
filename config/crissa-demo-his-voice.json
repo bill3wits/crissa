@@ -1,0 +1,20 @@
+{
+  "doc": "Demo mode v2 (build 25): only his recorded voice, one request per beat, delivered to her ear. No announcer, no narration, no glass notes. A recording is <lines dir>/his-voice/<id>.wav (or the beat's own 'recording' path). A beat with no recording is skipped. Edit the asks to match what you record. expect: display (a display call), read_shown (shown before read), tools (all of), tools_any (one of), events.",
+  "reply_limit_s": 90,
+  "idle_wait_s": 120,
+  "gap_s": 1.0,
+  "beats": [
+    {"id": "show-genesis", "ask": "Show me Genesis chapter one on the screen and read it to me.",
+     "expect": {"display": true, "read_shown": true}, "limit_s": 120},
+    {"id": "lease-rent", "ask": "What is the monthly rent in my lease?",
+     "expect": {"tools_any": ["recall", "read_source"]}},
+    {"id": "remember-demo", "ask": "Remember that the demo is on Friday.",
+     "expect": {"tools": ["remember"]}},
+    {"id": "recall-demo", "ask": "What did I ask you to remember?",
+     "expect": {"tools_any": ["recall"]}},
+    {"id": "whats-new", "ask": "What is new in this version?",
+     "expect": {"tools_any": ["recall", "read_source"]}},
+    {"id": "file-brief", "ask": "Brief me on the lease file.",
+     "expect": {"tools_any": ["recall", "read_source"]}}
+  ]
+}

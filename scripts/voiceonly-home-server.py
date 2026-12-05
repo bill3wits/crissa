@@ -809,6 +809,7 @@ def panel_page_html() -> bytes:
         for a, b in PACK_CROWN:
             raw = raw.replace(a, b, 1)
     raw = raw.replace(b"__VO_PLAYER__", page_addresses()["__VO_PLAYER__"].encode())
+    raw = rail_dressed(raw)
     # THE OFF KEY BY EDITION (the fold, 2026-10-28): the house's key is All OS Off (the GPU park, or every service under
     # HOUSE_OS_POWER=1); a pack's is Park GPU, a toggle, with the whole-house switch apart (lib/crissa_os_power)
     for k, v in (PANEL_OFF_HOUSE if crissa_home.is_house() else PANEL_OFF_PACK).items():
@@ -893,12 +894,35 @@ def pack_running() -> dict:
         return {}
 
 
+_RAIL_KREW_RE = re.compile(rb'[ \t]*<a [^>]*id="rbKrew"[^>]*>.*?</a>[ \t]*\r?\n?', re.S)
+_RAIL_COMPOSER_RE = re.compile(rb'(<a [^>]*?)href="[^"]*"([^>]*id="rbComposer")')
+
+
+def rail_dressed(raw: bytes) -> bytes:
+    """THE TOP RAIL OF EVERY BRAVE PAGE, BUILD 25 (the User 2026-12-04: "Brave Wall will need the same button corrections"):
+    the key that left for the store reads Website and opens crissa.ai (here the /composer route, which 302s to the
+    install's key address; the house keeps its Composer); Krew is on the rail only when krew has a page of its own.
+    Kill CRISSA_MENU_WEBSITE=0 (the rail as before)."""
+    if not crissa_home.website_on():
+        return raw
+    if not crissa_home.is_house():
+        raw = _RAIL_COMPOSER_RE.sub(rb'\1href="/composer"\2', raw, count=1)
+        label, tip = composer_key()
+        raw = (raw.replace(b'aria-label="Composer"', b'aria-label="' + label.encode("utf-8") + b'"')
+                  .replace("Composer \u2014 the cue rack for __HER_NAME__'s body: queue, seams, freelance".encode("utf-8"),
+                           tip.encode("utf-8")))
+    if not _board_url():
+        raw = _RAIL_KREW_RE.sub(b"", raw, count=1)
+    return raw
+
+
 def page_html() -> bytes:
     raw = PAGE.read_bytes()
     for mark, val in page_addresses().items():
         raw = raw.replace(mark.encode(), val.encode())
     label, tip = composer_key()
     raw = raw.replace(b"__COMPOSER_LABEL__", label.encode("utf-8")).replace(b"__COMPOSER_TIP__", tip.encode("utf-8"))
+    raw = rail_dressed(raw)
     raw = raw.replace(b"__VO_ROOM__", json.dumps(wall_room(), separators=(",", ":")).encode("utf-8"))
     # the speaker row names her while she talks in a pack (2026-10-12); the house's row holds (the User 09-07)
     raw = raw.replace(b"__SPEAKER_NAMES_HER__", b"" if crissa_home.is_house() else b"__HER_NAME__")
@@ -1010,7 +1034,7 @@ FRAMED = {
 # its own zoom bucket on the house: Chromium keys zoom by host, not port (2026-09-16). A pack's /composer goes where its
 # Crissa key's Composer item goes (lib/crissa_home.composer_url: the store), never the house's host (2026-10-10).
 COMPOSER_URL = ("https://store.zoeyos.dev/store/" if crissa_home.is_house()
-                else crissa_home.composer_url().rstrip("/") + "/")
+                else (crissa_home.leave_url() if crissa_home.leave_label() == "Store" else crissa_home.composer_url()).rstrip("/") + "/")
 
 
 def frame_html(route: str) -> bytes:
@@ -1024,6 +1048,7 @@ def frame_html(route: str) -> bytes:
     # every other surface uses), so the board carried an extra CSS rule to make up
     # the difference by eye. Now its keys block is byte-identical to the CP's.
     html = html.replace(f'id="{btn}"', f'id="{btn}" aria-current="page"', 1)
+    html = rail_dressed(html.encode("utf-8")).decode("utf-8")
     return her_named(html.replace("__FRAME_NAME__", name)
                      .replace("__FRAME_SRC__", src)).encode("utf-8")
 
@@ -1047,6 +1072,8 @@ def composer_key() -> tuple[str, str]:
     2026-10-07). Her name is filled after (her_named)."""
     if crissa_home.is_house():
         return "Composer", "Composer \u2014 the cue rack for __HER_NAME__'s body: queue, seams, freelance"
+    if crissa_home.website_on():       # build 25: the key opens the website's home page (CRISSA_MENU_WEBSITE=0 = Store)
+        return "Website", "Website \u2014 crissa.ai"
     return "Store", "Store \u2014 packs of new loops for __HER_NAME__"
 
 

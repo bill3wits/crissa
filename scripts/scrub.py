@@ -56,7 +56,8 @@ WORDS = {
 ALLOW_LINES = [
     "\"krew_url\": \"https://github.com/bill3wits/krew\",",
     "- Hermes Agent, by Nous Research, the agent framework Crissa grew up alongside: https://github.com/NousResearch/hermes-agent",
-    "Crissa works with any agent that speaks the OpenAI chat API, local or cloud. krew is a Hermes Agent plugin: it runs on its own as an operational crew, or plugs into Crissa."
+    "Crissa works with any agent that speaks the OpenAI chat API, local or cloud. krew is a Hermes Agent plugin: it runs on its own as an operational crew, or plugs into Crissa.",
+    "{\"repos\": {\"crissa\": \"https://github.com/bill3wits/crissa\", \"krew\": \"https://github.com/bill3wits/krew\"}}"
 ]
 ALLOW_TEXT = [
     "crissa@crissa.ai",
@@ -171,8 +172,13 @@ def main(argv: list[str]) -> int:
                 continue
             local, remote = parts[1], parts[3]
             scan_tree_at(local, report)
-            rng = local if remote == zero else "%s..%s" % (remote, local)
-            for rec in git("log", "--format=%H%x01%an%x01%ae%x01%cn%x01%ce%x01%B%x00", rng).split("\x00"):
+            if remote == zero and parts[2].startswith("refs/tags/"):
+                # a NEW TAG (2026-12-04, build 25 item 9c): only the commits GitHub does not have yet, i.e. rev-list
+                # <remote-tip>..<tag>, not the whole history; the remote-tracking refs are the remote's tips after a fetch
+                rng = [local, "--not", "--remotes"]
+            else:
+                rng = [local] if remote == zero else ["%s..%s" % (remote, local)]
+            for rec in git("log", "--format=%H%x01%an%x01%ae%x01%cn%x01%ce%x01%B%x00", *rng).split("\x00"):
                 if not rec.strip():
                     continue
                 sha, an, ae, cn, ce, msg = rec.strip("\n").split("\x01", 5)

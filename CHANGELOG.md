@@ -9,10 +9,35 @@ release's own notes and its record test, before the release is cut: the docs che
 installing it will notice, in plain words, then what is known not to work; a number in it carries its date. Versions
 that were built but never published are named, not described one by one.
 
+## 1.0.25 (not released yet)
+
+<!-- TODO: add two items when they land: the glass as a desktop background, and the same controls on her opened render. -->
+
+- **She answers her name at once.** Say her name and she answers with a short "Hey" or "Hang on" (chosen at random)
+  within about a second, before she has worked out who is speaking; a name said with a request gets the same short
+  answer and then the request. The only wait left is the dial you set. Who is speaking is checked alongside and only
+  limits what she does, never when she answers. Her own "Hang on" never cuts her off.
+- **Her tools are easier to find.** The skills loader is on: a short list of her skills is known on every turn and a
+  matching skill is read when needed. Things you ask her to remember can be recalled straight away, and her own
+  changelog is part of what she can look up, so "what is new in this version" is answered from this file. The
+  release-docs reader takes a tagged release's documents only. The to-do tool ships switched off.
+- **Fewer repeats and drops after a tool.** A reply is no longer spoken twice after a tool call, her scripted lead-in
+  no longer swallows the rest of the answer, and a claim that something was saved with no save made is replaced by an
+  honest line.
+- **The Wayland glass.** The menu's rows act when clicked (they did nothing before), the Store row reads Website and
+  opens crissa.ai, and Krew is listed only where it has a page of its own. The glass has an all-black mode and a Face
+  only mode with her face in one small window (keys appear on hover, four looks, sizes, a frame, lower-left anchor). The Brave Wall page's Wall chip and
+  menu line up with the same controls.
+- **Setup asks your town** so her weather row shows your weather.
+- **A smaller install.** The mediapipe package is gone (the drawn face never ran it), and krew's source no longer
+  carries machine paths.
+- **Off by default:** the stop-dissolve of the drawn square, demo mode in your own voice, the to-do tool, the card pop
+  on the opened render, and the door team.
+
 ## 1.0.24 (2026-12-04)
 
-- **The drawn face installs again.** PyPI removed a package version its installer pinned (mediapipe 0.10.9, used
-  for one face box); the kit now carries that wheel and installs it from the kit. New installs of 1.0.23 on a computer
+- **The drawn face installs again.** PyPI removed a package version its installer pinned (mediapipe 0.10.9; the drawn
+  face's code loads that package but does not run it while she speaks); the kit now carries that wheel and installs it from the kit. New installs of 1.0.23 on a computer
   with a card get the painted mouth until they update.
 - **A request said over her line stops her, and is answered once.** When you ask for something new while she speaks
   ("what time is it", "look up the weather"), she stops herself and your request runs as your own turn, wherever she

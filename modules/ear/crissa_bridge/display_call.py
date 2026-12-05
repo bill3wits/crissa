@@ -139,7 +139,9 @@ def tools(url: str = "") -> list:
     if own_tools.web_read_show_on():
         out = [_show_display(t) for t in out]           # 2026-11-29 (EAR_BRIDGE_WEB_READ_SHOW): the sheet is read for her
     from . import team                                  # 12-03 (CRISSA_TEAM=1, dark): her team for background jobs
-    return out + own_tools.tools() + team.tools()
+    from . import todo                                  # build 25 (CRISSA_TODO=1, dark): her own to-do list
+    from . import skills                                # build 25 (CRISSA_SKILLS=1, dark): her written skills
+    return out + own_tools.tools() + team.tools() + todo.tools() + skills.tools()
 
 
 # EAR_BRIDGE_WEB_READ_SHOW=1 (2026-11-29, own_tools.py): the display tool's closing rule. "never read the whole page
@@ -343,9 +345,11 @@ class Calls:
 
 def run(calls: Calls, conductor_url: str, *, timeout: float = 20.0, post=None) -> list[dict]:
     """Run each call at the conductor; [{id, name, args, result}]. A failure is a NOT DONE result, never raised."""
-    from . import own_tools, team
+    from . import own_tools, skills, team, todo
     out = []
     for c in calls.done():
+        if skills.on():
+            skills.note_call(c["name"])                # build 25: a web read in this turn refuses a skill save after it
         try:
             args = json.loads(c["args"] or "{}")
         except ValueError:
@@ -355,6 +359,13 @@ def run(calls: Calls, conductor_url: str, *, timeout: float = 20.0, post=None) -
             continue
         if team.handles(c["name"]):                    # 12-03: filed and answered at once; the job runs on its own
             out.append(dict(c, result=str(team.run(c["name"], args if isinstance(args, dict) else {}))[:4000]))
+            continue
+        if skills.handles(c["name"]):                  # build 25: her skills; a saved or shown one goes on her sheet
+            out.append(dict(c, result=str(skills.run(c["name"], args if isinstance(args, dict) else {}, show=lambda t, x:
+                                                     show_document(conductor_url, t, x, timeout=timeout, post=post)))[:4000]))
+            continue
+        if todo.handles(c["name"]):                    # build 25: her own list, a plain file in her state home
+            out.append(dict(c, result=str(todo.run(c["name"], args if isinstance(args, dict) else {}))[:4000]))
             continue
         if own_tools.handles(c["name"]):               # cut 15: her own tools run here, not at the conductor
             out.append(dict(c, result=str(own_tools.run(c["name"], args if isinstance(args, dict) else {}))[:8000]))
@@ -377,6 +388,16 @@ def _post_tool(conductor_url: str, body: dict, *, timeout: float, post=None) -> 
         return str((r or {}).get("result") or (r or {}).get("error") or "NOT DONE: no answer")
     except Exception as exc:  # noqa: BLE001
         return "NOT DONE: %s" % type(exc).__name__
+
+
+def show_document(conductor_url: str, title: str, text: str, *, timeout: float = 5.0, post=None) -> str:
+    """(build 25) put one text on her sheet by the display tool's own document call; its result line ('shown ...' or why
+    not). Never raises."""
+    try:
+        return _post_tool(conductor_url, {"name": "display", "arguments": {"what": "document", "title": str(title)[:120],
+                                                                           "text": str(text)}}, timeout=timeout, post=post)
+    except Exception as e:  # noqa: BLE001
+        return "NOT DONE: %s" % type(e).__name__
 
 
 def _web_read_show(c: dict, args: dict, conductor_url: str, *, timeout: float, post=None) -> dict:

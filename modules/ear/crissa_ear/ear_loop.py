@@ -13,6 +13,7 @@ History (the User / Fable 2026-07-31 → 2026-08-01):
 
 from __future__ import annotations
 
+from . import drop_log as _drop_log
 from .settings import url as _url  # this install's addresses (the shared port table, 2026-10-10)
 
 import os
@@ -349,6 +350,7 @@ class EarLoop:
 
     def _barge_dropped(self, meta: dict[str, Any] | None, why: str) -> None:
         """An utterance that will not be decoded: if its episode cut her, the bridge hears that no turn comes."""
+        _drop_log.note(why, barge=bool((meta or {}).get("barge_episode")))   # build 25 item 24 (a)
         eid = (meta or {}).get("barge_episode")
         probe = self._probe
         if not eid or probe is None:

@@ -54,11 +54,6 @@ images, audio, voices and characters). The full MIT, Apache-2.0 and BSD texts ar
   (`modules/oracle`) **installs it on first use**: the `mediapipe` package from PyPI and the
   `face_landmarker.task` model from Google's model store.
 - **Licence**: Apache License 2.0 (the package, and the BlazeFace, Face Mesh V2 and Blendshape V2 model cards).
-- **Carried in the kit (1.0.24)**: the kit carries the `mediapipe` 0.10.9 wheel for Python 3.11 on Linux x86-64
-  (`config/flashhead-locks/wheels/`, sha256 in `SHA256SUMS` beside it). The drawn face's environment pins that version for
-  one face box (the crop of her start still), and PyPI removed it on 2026-12-03. It is a re-pack, with the standard wheel
-  tool, of an unpacked copy of the PyPI wheel, every file checked against the wheel's own RECORD. Its own LICENSE is inside
-  the wheel. Apache-2.0.
 - **Copyright**: Copyright 2019 The MediaPipe Authors.
 - **Source**: https://github.com/google-ai-edge/mediapipe · licence: https://www.apache.org/licenses/LICENSE-2.0
 
@@ -389,6 +384,11 @@ BSD-2-Clause and BSL-1.0 parts) and torchaudio (BSD); mediapipe (Apache-2.0, abo
 which the presence module uses to check your own login password on your machine. The voice module makes each
 engine's private environment with micromamba (BSD-3-Clause, the mamba-org project), fetched at a pinned version
 and checked by sha256, and Python 3.12 from conda-forge (Python Software Foundation License).
+
+With `./install.sh` on Linux (the Wall's Qt glass; `--no-qt` leaves it out, `HOUSE_WALL_QT=0` turns it off): PySide6 Essentials and
+Shiboken6 6.12.1 (The Qt Company; `LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only`, used under the LGPL-3.0), put in
+your own `.venv` from PyPI unmodified and loaded as shared libraries, so you can replace them with your own build. The
+Qt source: https://download.qt.io and https://code.qt.io/pyside/pyside-setup.
 
 
 ## Programs Crissa calls if they are there (never shipped, never installed)

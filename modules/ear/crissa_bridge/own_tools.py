@@ -185,6 +185,8 @@ TOOL_GLOSS = {
     "web_search": "web_search (search the web when you do not hold a page's exact address, then read a result)",
     "web_read_deep": "web_read_deep (read a page a plain read could not)",
     "team": "team (hand a longer job to your helper bots in the background; ask how it stands; get its result)",
+    "todo": "todo (your own to-do list: add an item, list them, mark one done, see what is due)",
+    "skill": "skill (your written skills: save one he asks for, list them, show one on the sheet, delete one)",
 }
 EXPERT_LINE = (" You are the expert on yourself, on krew and its agent framework, on your camera, on this install and on "
                "the User's indexed files: for ANY question about those, call recall FIRST and answer from what it "
@@ -600,12 +602,45 @@ def read_source(ref: str, part=None, opener=None) -> str:
     return "%s has %s parts: %s" % (ref, got.get("parts"), rows[:READ_CHARS])
 
 
+MEM_FILE_ENV = "CRISSA_RECALL_MEMORY_FILE"
+_MEM_STOP = frozenset(("what", "which", "that", "this", "with", "from", "have", "does", "your", "about", "tell", "number",
+                       "please", "remember", "there", "their", "where", "when", "much", "many"))
+
+
+def saved_notes(query: str, limit: int = 3) -> list[str]:
+    """Build 25 (CRISSA_RECALL_MEMORY_FILE): the newest notes in memories.jsonl that share a content word with the query.
+    The lane reads that file only every ten minutes, so a note she saved a moment ago (or before a history clear) was not
+    found by recall; these are read straight from the file."""
+    words = {w for w in re.findall(r"[a-z0-9]+", (query or "").lower()) if len(w) >= 4 and w not in _MEM_STOP}
+    if not words:
+        return []
+    out = []
+    try:
+        lines = MEMORIES.read_text(encoding="utf-8").splitlines()[-300:]
+    except OSError:
+        return []
+    for ln in reversed(lines):
+        try:
+            note = str(json.loads(ln).get("note") or "")
+        except ValueError:
+            continue
+        if words & set(re.findall(r"[a-z0-9]+", note.lower())):
+            out.append(note)
+            if len(out) >= limit:
+                break
+    return out
+
+
 def recall(query: str) -> str:
     q = _match(query)
     if not q:
         return "NOT DONE: say what to look for"
     lane = recall_lane(query)
     if lane is not None:
+        if str(os.environ.get(MEM_FILE_ENV, "0")).strip().lower() in ("1", "true", "yes", "on"):
+            got = [n for n in saved_notes(query) if n not in lane]
+            if got:
+                lane = "you saved these notes (name them as what you remembered):\n" + "\n".join("[memory: saved note] " + n for n in got) + "\n" + lane
         return lane
     refresh()
     with _LOCK:

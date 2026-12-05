@@ -1,4 +1,3 @@
-import mediapipe as mp
 import numpy as np
 from typing import Tuple, List
 
@@ -13,6 +12,9 @@ class CPUFaceHandler:
 
     def __init__(self, model_selection: int = 1, min_detection_confidence: float = 0.0):
         """Initialize the face detection handler."""
+        # Imported here, not at the top: the kit never runs the face crop
+        # (use_face_crop=False), so the package is needed only if a caller builds a handler.
+        import mediapipe as mp  # noqa: PLC0415
         self.detector = mp.solutions.face_detection.FaceDetection(
             model_selection=model_selection,
             min_detection_confidence=min_detection_confidence,

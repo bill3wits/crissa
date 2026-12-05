@@ -16,4 +16,4 @@ Secure and Guest, the door watch, visitors, Register's camera token, the room sw
 Faces are MediaPipe Face Landmarker + AuraFace (both Apache-2.0), fetched on first use; the install builds its own
 env from a hash lock. It carries no model, no picture, no record and nobody's face.
 
-Built from ref `e1641d97abdf532329e83f2f7d8e031138937daf` by `scripts/crissa-export.py`.
+Built from ref `91e3d200bdb38f141ca430a1dc76a7c222b44dd1` by `scripts/crissa-export.py`.

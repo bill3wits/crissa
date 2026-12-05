@@ -843,6 +843,17 @@ function roomPlate(p) {
     chips.appendChild(el("button", { type: "button", id: "rm-computer", text: "Speakers: this computer",
       on: { click: () => act("room", { verb: "computer", mark: "speakers" }) } }));
     const d = r.defaults || {};
+    const wx = r.weather || {};
+    const wxBox = !wx.on ? null : el("div", { class: "row", id: "rm-weather" },
+      el("p", { class: "hint", id: "rm-weather-ask", text: wx.state === "saved" && wx.place
+        ? "Weather for " + wx.place + (wx.text ? ": " + wx.text : "") + ". Type another town to change it."
+        : (wx.ask || "") }),
+      el("input", { type: "text", id: "rm-weather-in", placeholder: "Town or postcode", maxlength: "80", value: wx.place || "" }),
+      el("button", { type: "button", id: "rm-weather-save", text: "Save place",
+        on: { click: () => act("room", { verb: "place", place: ($("rm-weather-in") || {}).value || "" }) } }),
+      el("button", { type: "button", class: "quiet", id: "rm-weather-skip", text: "Skip",
+        on: { click: () => act("room", { verb: "place_skip" }) } }),
+      wx.error ? el("p", { class: "hint", id: "rm-weather-err", text: wx.error }) : el("span"));
     return [
       el("h2", { id: "p-title", text: p.title || "Your room" }),
       el("p", { id: "p-body", text: p.body || "" }),
@@ -851,6 +862,7 @@ function roomPlate(p) {
       chips,
       el("p", { class: "small", id: "rm-defaults", text: "Defaults: your seat " + d.seat + ", speakers " +
         (d.speakers ? d.speakers : "this computer") + ", door: tap its hour." }),
+      wxBox || el("span"),
       keysRow(p.keys, "room"),
     ];
   }

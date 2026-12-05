@@ -1,0 +1,1849 @@
+"""Qt glass. The Tk wall stays the start unless HOUSE_WALL_QT=1.
+
+This runner paints the player's frames. On that picture it draws the
+headline, the oracle, her render tile, and the dials and toggles under
+the camera and under that tile. A click hides a corner the same way the
+Tk wall's fold carets do. Listening, Hold, Secure, and the Board, ROOM,
+and Tools chips take a click. The floater, the hot strip, Init
+and Register stay on the Tk glass. The log is on this picture, in
+front of the oracle and the clock. It wraps at a quarter of the
+width, fades out just under the data box, and paints her line in
+the screen's pale green and the User's line in the gold amber.
+The Menu key is on this picture.
+The upper edge drops the Ubuntu bar. The picture returns to fullscreen
+when the pointer comes back down.
+It does not claim the wallpaper and it does not change the dock.
+
+HOUSE_WALL_QT_CORNER=1 is a small on-top window. It does not force the X11
+plugin and it does not pin. A wallpaper start sets QT_QPA_PLATFORM=xcb
+(unless HOUSE_WALL_QT_XCB is 0) so the desktop type can be set before map.
+
+A failure before the window is shown returns None. The caller then starts
+the Tk glass, unless HOUSE_WALL_QT_ONLY=1.
+"""
+from __future__ import annotations
+
+import json
+import os
+import queue
+import signal
+import sys
+import threading
+import time
+
+
+def _on(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def black_modes_on() -> bool:
+    """HOME / BLACK / FACE (2026-12-04, his redesign). OFF unless HOUSE_WALL_QT_BLACK_MODES=1. When on, tile mode is
+    ignored: never both."""
+    return _on("HOUSE_WALL_QT_BLACK_MODES")
+
+
+def next_state(state: str, press: str) -> str:
+    """The glass's state after one press. state: home | black | face. press: wall (the WALL chip/key), face (the menu's
+    Face only), home (Open the Wall, or any way back). WALL toggles HOME <-> BLACK and leaves FACE for HOME."""
+    state = state if state in ("home", "black", "face") else "home"
+    if press == "wall":
+        return "black" if state == "home" else "home"
+    if press == "face":
+        return "face"
+    return "home"
+
+
+def uniform_on() -> bool:
+    """Her OPENED render on the Wall wears her face window's panel (the same five hover keys, frame, lower-left corner and
+    drag). OFF unless HOUSE_WALL_QT_UNIFORM=1, and only with the black modes (the panel is theirs). Off = the opened
+    render is the big tile it was."""
+    return _on("HOUSE_WALL_QT_UNIFORM") and black_modes_on()
+
+
+def uniform_open(chrome, pref=None) -> bool:
+    """True while her opened render (HOME, a click on the corner tile or a display call's pop) is the uniform panel."""
+    if chrome is None or not uniform_on():
+        return False
+    if getattr(chrome, "state", "home") != "home" or getattr(chrome, "which", None) != "ft":
+        return False
+    if pref is None:
+        try:
+            import house_wall_ascii as wall
+            pref = wall._prefs()
+        except Exception:  # noqa: BLE001
+            pref = {}
+    return not bool((pref or {}).get("ft_bar"))
+
+
+def ft_tag(state, which) -> str:
+    """The state a film packet's 'ft' picture was rendered for. The pump drops it when the glass has since moved: FACE stays
+    'face'; her OPENED render in HOME (the uniform panel's picture, much larger than the corner tile) is 'home+open';
+    the corner tile is the state ('home')."""
+    if state == "face":
+        return "face"
+    if state == "home" and which == "ft" and uniform_on():
+        return "home+open"
+    return state
+
+
+def face_look(chrome) -> tuple:
+    """(full, fill) of her face window in the black modes: the full-colour look and the whole-glass size."""
+    host = getattr(chrome, "black", None) if chrome is not None else None
+    try:
+        return tuple(host.look_sig()) if host is not None else (False, False)
+    except Exception:  # noqa: BLE001
+        return (False, False)
+
+
+def background_on() -> bool:
+    """THE BACKGROUND GLASS (2026-12-04, his words: clicking the desktop must not front the glass). OFF unless
+    HOUSE_WALL_QT_BACKGROUND=1 and the start is --wallpaper: an X11 desktop-type window that takes clicks everywhere,
+    is never fullscreen, has no upper-edge bump and no 'Full screen' row."""
+    return _on("HOUSE_WALL_QT_BACKGROUND")
+
+
+def float_on() -> bool:
+    """THE FLOATING PANELS (2026-12-04, his words: the menu and her window must front everything while the glass stays
+    the background). With the background glass on, her window and the opened menu are their own top-level, frameless,
+    always-on-top windows that never take focus (the menu takes it only where a field is typed in).
+    HOUSE_WALL_QT_FLOAT=0 puts them back on the glass as children."""
+    return background_on() and not _off("HOUSE_WALL_QT_FLOAT")
+
+
+def make_float(widget, focus: bool = False) -> None:
+    """Turn a widget made with no parent into a frameless, always-on-top, no-taskbar window. focus=False: a click or a
+    drag on it leaves the keyboard focus where it was (WM_HINTS input false)."""
+    from PySide6.QtCore import Qt
+    flags = (Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.Tool)
+    if not focus:
+        flags |= Qt.WindowType.WindowDoesNotAcceptFocus
+    widget.setWindowFlags(flags)
+    widget.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, not focus)
+
+
+def tile_mode_on() -> bool:
+    """The Wall chip makes her render a small window. OFF unless HOUSE_WALL_QT_TILE_MODE=1; off is the 12-02 wallpaper-only toggle."""
+    return _on("HOUSE_WALL_QT_TILE_MODE")
+
+
+def _off(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in ("0", "false", "no", "off")
+
+
+def soften_glyph_rows(im):
+    """Lift the dark row each glyph starts on. Vertical only.
+
+    The integer sheet is shorter than this glass, so those rows line up and
+    some of them are drawn twice. A one-column blur mixes a row with the
+    rows above and below it. A left/right edge and a flat field stay as they
+    are. HOUSE_WALL_QT_ROW_SOFT=0 leaves the picture as the renderer made it.
+    The shared renderer and its cache are not touched.
+    """
+    if im is None or _off("HOUSE_WALL_QT_ROW_SOFT"):
+        return im
+    try:
+        import cv2
+        import numpy as np
+        from PIL import Image
+        cv2.setNumThreads(1)
+        src = im if getattr(im, "mode", "") == "RGB" else im.convert("RGB")
+        arr = np.ascontiguousarray(np.asarray(src))
+        out = cv2.GaussianBlur(arr, (1, 5), 0, sigmaY=1.2)
+        return Image.fromarray(out, "RGB")
+    except Exception:  # noqa: BLE001
+        return im
+
+
+def _arm_xcb() -> str:
+    """Set the X11 plugin before Qt is imported. Returns a short reason."""
+    if sys.platform == "darwin":
+        return "left unset on darwin"
+    if _off("HOUSE_WALL_QT_XCB"):
+        return "left unset (HOUSE_WALL_QT_XCB=0)"
+    already = os.environ.get("QT_QPA_PLATFORM", "").strip()
+    if already and not _on("HOUSE_WALL_QT_XCB"):
+        return "left as %s" % already
+    os.environ["QT_QPA_PLATFORM"] = "xcb"
+    return "set to xcb so the wallpaper pin is the X11 desktop type"
+
+
+def _offer(q: queue.Queue, pkt: dict) -> None:
+    try:
+        q.put_nowait(pkt)
+    except queue.Full:
+        try:
+            q.get_nowait()
+        except queue.Empty:
+            pass
+        try:
+            q.put_nowait(pkt)
+        except queue.Full:
+            pass
+
+
+# The frame the painter was asked for, so the mark can say whole or kiosk.
+_FRAME = {"name": ""}
+
+
+def corner_size(screen_w: int, screen_h: int, height: int = 540) -> tuple[int, int]:
+    """A small window with the glass's own aspect.
+
+    960x540 is 16:9, so a 16:9 film fills it and the window is a crop of the
+    3440x1440 glass. The same height at the glass's aspect leaves the spare
+    on the left, which is the full view.
+    """
+    screen_w = max(1, int(screen_w))
+    screen_h = max(1, int(screen_h))
+    height = max(120, int(height))
+    width = max(1, int(round(height * screen_w / float(screen_h))))
+    return width, height
+
+
+def picture_frame(pref, env=None):
+    """The frame this glass asks the painter for.
+
+    Same switch as the Tk wall (lib/wall_frame.py). ``whole`` is the full
+    film at one scale, so a 16:9 film in a 16:9 window is not cropped and
+    not stretched. ``kiosk`` stays the crop that fills the glass.
+    """
+    import wall_frame
+    zoom = 1.0
+    if isinstance(pref, dict):
+        try:
+            zoom = float(pref.get("frame_zoom", 1.0))
+        except (TypeError, ValueError):
+            zoom = 1.0
+    return wall_frame.frame_for(True, zoom, None, env=env)
+
+
+def card_pop_wanted(wall, env):
+    """Whether her render opens with her page. Needs a glass that reads her page: the house with
+    HOUSE_WALL_PLAYER_CARD=1 (opening on, as his live glass), or a kit (PLAYER_CARD), where the opening stays OFF until
+    his eye on it (HOUSE_WALL_CARD_POP=1 turns it on). HOUSE_WALL_CARD_POP=0 turns only the opening off."""
+    reads = bool(getattr(wall, "PLAYER_CARD", False)) or bool(getattr(wall, "HOUSE_PLAYER_CARD", False))
+    if not reads:
+        return False
+    v = str(env.get("HOUSE_WALL_CARD_POP", "")).strip().lower()
+    if v in ("0", "false", "no", "off"):
+        return False
+    if bool(getattr(wall, "HOUSE_PLAYER_CARD", False)):
+        return True
+    return v in ("1", "true", "yes", "on")
+
+
+def card_pop(chrome, scr, on, log=None):
+    """Her render opens when her page goes up and goes home when it comes down.
+
+    His word 2026-12-04: "the render frame did not popup when she used display
+    tool". It acts on the two edges only. A click in between is his and holds
+    until the next page. HOUSE_WALL_CARD_POP=0 turns this part off alone.
+    """
+    if not on:
+        return
+    up = bool(isinstance(scr, dict) and scr.get("notes"))
+    was = bool(getattr(chrome, "card_up", False))
+    if up and not was:
+        with chrome.lock:
+            chrome.card_prev = chrome.which
+            chrome.which = "ft"
+            chrome.card_popped = True
+        if log:
+            log("qt glass: her page is up, her render opens")
+    elif was and not up:
+        with chrome.lock:
+            if getattr(chrome, "card_popped", False) and chrome.which == "ft":
+                chrome.which = getattr(chrome, "card_prev", None)
+            chrome.card_popped = False
+        if log:
+            log("qt glass: her page is down, her render goes home")
+    chrome.card_up = up
+
+
+def opened_ft_prefs(pref, which):
+    """Prefs for her render tile, with the opened window marked.
+
+    The film draws the large window from this. The headline painter uses the
+    same mark for the click target. Without it the target stays the corner
+    thumbnail while the picture sits in the centre, and the click that should
+    send the window back down misses.
+    """
+    show = dict(pref or {})
+    show["ft_big"] = which == "ft" and not bool(show.get("ft_bar")) and not uniform_on()
+    return show
+
+
+def ft_click_box(pref, which, size):
+    """(x0, y0, x1, y1) of the render tile as it is drawn now. None when the
+    tile is folded to its bar."""
+    import house_wall_ascii_render as R
+
+    if not size or bool((pref or {}).get("ft_bar")):
+        return None
+    width, height = int(size[0]), int(size[1])
+    try:
+        density = float((pref or {}).get("density") or 1.0)
+    except (TypeError, ValueError):
+        density = 1.0
+    x, y, w, h = R.ft_box(
+        R.Geom(width, height, density=density), opened_ft_prefs(pref, which),
+    )
+    return (float(x), float(y), float(x + w), float(y + h))
+
+
+def chrome_view(pref, house, presence, *, ptr, which, on_zoom_frame, wallpaper=True):
+    """The corner row the Tk wall hands render_chrome. No dock, no rail keys.
+
+    dock_ubuntu leaves the rail keys undrawn. The dials, the joystick, the
+    fold carets and the collapsed bars still paint while chrome is on.
+    """
+    import house_wall_ascii_render as R
+
+    p = dict(pref or {})
+    scr = {}
+    if isinstance(house, dict):
+        got = house.get("screen") or {}
+        if isinstance(got, dict):
+            scr = got
+    p["hole_ar"] = bool(scr.get("crissa_hole"))
+    try:
+        z = float(scr.get("fov_zoom_crissa") or 1.0)
+    except (TypeError, ValueError):
+        z = 1.0
+    p["hole_zoom"] = z if z > 0 else 1.0
+    if on_zoom_frame:
+        try:
+            p["hole_zoom"] = float(p.get("frame_zoom") or 1.0)
+        except (TypeError, ValueError):
+            p["hole_zoom"] = 1.0
+        p["zoom_is_frame"] = True
+    folded_cam = bool(p.get("pip_bar"))
+    folded_ft = bool(p.get("ft_bar"))
+    p["cam_big"] = which == "camera" and not folded_cam
+    p["ft_big"] = which == "ft" and not folded_ft and not uniform_on()
+    p["dock"] = ()
+    p["dock_ubuntu"] = True
+    # The WALL chip sits on her tile's row, after Blur. Lit is the wallpaper.
+    # Off leaves the render tile and clears the wallpaper.
+    p["wall_key"] = True
+    p["wallpaper_off"] = not wallpaper
+    p["ptr"] = ptr
+    try:
+        p["cam_authed"] = bool(R.camera_authed(presence))
+    except Exception:  # noqa: BLE001
+        p["cam_authed"] = False
+    return p
+
+
+# The HUD keeps these after the dial row hides. A click on one still acts.
+BAND_CLICKS = ("mode", "secure", "comms_hold", "log_board", "log_room", "log_tools")
+LIVE_CLICKS = ("camera", "ft") + BAND_CLICKS
+# A FaceFinder can take about 90 s. The Tk wall waits 95.
+ACTION_SLOW = 95.0
+
+
+def secure_is_double(prev_ms, now_ms) -> bool:
+    """True when two Secure presses are one hold. The Tk wall uses 450 ms."""
+    try:
+        gap = int(now_ms) - int(prev_ms or 0)
+    except (TypeError, ValueError):
+        return False
+    return 0 < gap < 450
+
+
+def note_without_secret(text, secret) -> str:
+    """A toast line. A note that contains the password is dropped."""
+    msg = str(text or "").strip()
+    if not msg:
+        return ""
+    if secret and str(secret) in msg:
+        return ""
+    return msg[:80]
+
+
+def listen_plan(house):
+    """LISTENING <-> PAUSED. Voice off stays Away or Alert and does not post."""
+    import house_wall_ascii_render as R
+
+    house = house if isinstance(house, dict) else {}
+    mood = R.mood_of(house)
+    if mood not in ("attending", "speaking", "paused"):
+        return {"kind": "skip", "log": "mode: not armed (%s)" % mood}
+    sess = bool((house.get("hear") or {}).get("session_open"))
+    return {
+        "kind": "hear",
+        "action": "voice_pause" if sess else "voice_listen",
+        "hear": {"session_open": (not sess), "paused": bool(sess)},
+        "log": "mode: %s" % ("Paused" if sess else "Listening"),
+    }
+
+
+def hold_plan(house):
+    """HOLD under Listening. Arming it with no session does nothing."""
+    house = house if isinstance(house, dict) else {}
+    hear = house.get("hear") or {}
+    cur = bool(hear.get("comms_hold"))
+    sess = bool(hear.get("session_open"))
+    if not cur and not sess:
+        return {"kind": "skip", "log": "comms_hold: ignored (no session)"}
+    on = not cur
+    return {
+        "kind": "hear",
+        "action": "voice_hold_on" if on else "voice_hold_off",
+        "hear": {"comms_hold": on},
+        "log": "comms_hold: %s" % ("on" if on else "off"),
+    }
+
+
+def secure_plan(house, presence, on_house):
+    """The Tk Secure click, as a plan. No password, no note file, no lamp post.
+
+    The house always visits. A pack whose camera cannot turn does not.
+    """
+    import house_wall_ascii_render as R
+
+    offer = R.secure_offer(house, presence)
+    lamp = R.secure_state(house, presence)
+    if offer and offer.get("ok") is False and not on_house and lamp != "sage":
+        if offer.get("hide"):
+            return {
+                "kind": "security",
+                "log": "secure: no Secure on this camera - the Security toggle",
+            }
+        why = str(offer.get("why") or "Secure needs a camera that can turn to the door.")
+        return {
+            "kind": "note",
+            "why": why,
+            "log": "secure: not offered on this camera (%s)" % (offer.get("kind") or "?"),
+        }
+    plan = {
+        "kind": "visit",
+        "action": "visit_click",
+        "log": "secure click -> visit_click",
+    }
+    if not on_house and lamp == "sage":
+        sec = (house or {}).get("security") if isinstance((house or {}).get("security"), dict) else {}
+        if sec.get("lock"):
+            plan["ask"] = str(sec.get("ask") or "Look at the camera for a moment.")
+    return plan
+
+
+def decide_click(name, pref, which, frame_mode):
+    """What one chrome click changes. The Tk on_click is nested; this is the
+    same pref write for the corner dials and the clicks that hide a corner.
+    """
+    import house_wall_ascii as wall
+
+    pref = pref or {}
+    if not name or name in wall.HIT_SURFACES:
+        return {"kind": "skip"}
+    folds = {
+        "pip_fold": "pip_bar",
+        "ft_fold": "ft_bar",
+        "oracle_fold": "oracle_dot",
+        "vitals_fold": "vitals_folded",
+    }
+    if name in folds:
+        key = folds[name]
+        return {"kind": "pref", "partial": {key: not bool(pref.get(key))}}
+    if name == "blur":
+        blur, fade = wall.ft_veil_next(bool(pref.get("blur")), bool(pref.get("ft_fade")))
+        return {"kind": "pref", "partial": {"blur": blur, "ft_fade": fade}}
+    if name == "ft_mode":
+        mode = "room" if pref.get("ft_mode") != "room" else "ft"
+        return {"kind": "pref", "partial": {"ft_mode": mode}}
+    if name in ("ar_zoom_lo", "ar_zoom_hi") and frame_mode == "whole":
+        import wall_frame
+        step = wall_frame.ZOOM_STEP if name == "ar_zoom_hi" else -wall_frame.ZOOM_STEP
+        try:
+            cur = float(pref.get("frame_zoom", 1.0))
+        except (TypeError, ValueError):
+            cur = 1.0
+        return {"kind": "pref", "partial": {"frame_zoom": wall_frame.clamp_zoom(cur + step)}}
+    if name in ("ar_zoom_lo", "ar_zoom_hi", "ar"):
+        return {"kind": "action", "name": name}
+    if name == "wall_off":
+        return {"kind": "wallpaper"}
+    if name in ("camera", "ft"):
+        return {"kind": "big", "which": None if which == name else name}
+    if name in ("cam_l", "cam_r", "cam_u", "cam_d", "cam_home"):
+        return {"kind": "aim", "name": name}
+    if name.endswith("_lo") or name.endswith("_hi"):
+        key = name[:-3]
+        if key.startswith("adv_"):
+            key = key[4:]
+        if key in ("density", "brightness", "ft_size"):
+            return {"kind": "dial", "key": key, "direction": -1 if name.endswith("_lo") else 1}
+    if name in ("log_board", "log_room", "log_tools"):
+        return {"kind": "pref", "partial": {name: not bool(pref.get(name, True))}}
+    if name in ("mode", "comms_hold"):
+        return {"kind": "hear", "name": name}
+    if name == "secure":
+        return {"kind": "secure"}
+    return {"kind": "skip"}
+
+
+def post_glass(partial: dict, optimistic: bool = True) -> None:
+    """Shared-key write, then the house record. Same end as the Tk wall's
+    poster. The house poll lays the record back over the file.
+
+    The veil is not painted ahead of that record. Blur and Fade were drawn
+    the moment of the click, the post did not land, and the next poll put
+    the solid picture back, so the render flashed into Fade.
+    """
+    import house_wall_ascii as wall
+    import crissa_egress
+
+    if optimistic:
+        wall._glass_merge(partial)
+
+    def _go():
+        try:
+            req = urllib_request(wall.HOUSE, partial)
+            with crissa_egress.urlopen(req, 4.0, "glass prefs") as r:
+                rec = json.loads(r.read().decode() or "{}")
+            if isinstance(rec, dict) and rec.get("rev"):
+                wall._glass_swap(rec, newer_only=True)
+        except Exception as e:  # noqa: BLE001
+            wall.log("qt glass: prefs post failed: %s" % type(e).__name__)
+            if not optimistic:
+                wall.log("qt glass: veil left as the record has it")
+        finally:
+            if optimistic:
+                wall._glass_done()
+
+    threading.Thread(target=_go, daemon=True).start()
+
+
+def urllib_request(url, body, path="/v1/glass-prefs"):
+    import urllib.request
+    return urllib.request.Request(
+        "%s%s" % (url, path),
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+
+
+def post_action(name, payload=None, top=None, timeout=8.0, on_done=None) -> None:
+    import house_wall_ascii as wall
+    import crissa_egress
+
+    body = {"action": name}
+    if payload:
+        body["payload"] = payload
+    if top:
+        body.update(top)
+
+    def _go():
+        out = None
+        try:
+            req = urllib_request(wall.HOUSE, body, path="/v1/action")
+            with crissa_egress.urlopen(req, float(timeout), "the Wall") as r:
+                raw = r.read()
+            if on_done is not None:
+                try:
+                    parsed = json.loads(raw.decode() or "{}")
+                except Exception:  # noqa: BLE001
+                    parsed = None
+                out = parsed if isinstance(parsed, dict) else None
+        except Exception as e:  # noqa: BLE001
+            wall.log("qt glass: action %s failed: %s" % (name, type(e).__name__))
+            out = None
+        if on_done is None:
+            return
+        try:
+            on_done(out)
+        except Exception as e:  # noqa: BLE001
+            wall.log("qt glass: action %s failed: %s" % (name, type(e).__name__))
+
+    threading.Thread(target=_go, daemon=True).start()
+
+
+class Corner:
+    """Pointer, enlarge, and the hit boxes for this glass. Qt only."""
+
+    def __init__(self):
+        self.ptr = None
+        self.ptr_at = 0.0
+        self.until = time.time() + 8.0
+        self.which = None
+        self.hits = {}
+        self.picture_hits = {}
+        self.size = None
+        self.wallpaper = True
+        self.tile = None                # the small render window's host (wall_qt_tile), set at attach
+        self.state = "home"             # HOME | BLACK | FACE (wall_qt_black), only moved when black_modes_on()
+        self.black = None               # the black modes' host (wall_qt_black), set at attach
+        self.lock = threading.Lock()
+        self.gate_name = None
+        self.gate_t = 0.0
+        self.secure_xt = 0
+        self.secure_hold_xt = 0
+
+    def pointer(self):
+        import house_wall_ascii as wall
+        if self.ptr is not None and (time.time() - self.ptr_at) < wall.PTR_HOLD_S:
+            return self.ptr
+        return None
+
+    def showing(self, now=None):
+        now = time.time() if now is None else now
+        return now < self.until
+
+    def wake(self, x, y):
+        import house_wall_ascii as wall
+        self.ptr = (float(x), float(y))
+        self.ptr_at = time.time()
+        self.until = self.ptr_at + wall.CHROME_IDLE_S
+
+    def clear_ptr(self):
+        self.ptr = None
+
+    def hold_if_hover(self, now):
+        """A pointer resting on a control keeps the row up, as the Tk wall does."""
+        import house_wall_ascii as wall
+        import house_wall_ascii_render as R
+        ptr = self.pointer()
+        if ptr is None or now < self.until:
+            return
+        with self.lock:
+            boxes = list(self.hits.values())
+        if any(R._inside(ptr, box) for box in boxes):
+            self.until = now + wall.CHROME_IDLE_S
+
+    def press(self, st, x, y, ts=None):
+        import house_wall_ascii as wall
+        import house_wall_prefs as prefs
+        import wall_frame
+        import crissa_home
+
+        now = time.time()
+        showing = self.showing(now)
+        try:
+            with self.lock:
+                hits = dict(self.hits)
+                tiles = dict(self.picture_hits)
+            pref = wall._prefs()
+            # The dial map can still name the corner thumbnail. The opened
+            # window is the box on the glass, and a click there closes it.
+            box = ft_click_box(pref, self.which, self.size)
+            if box is not None:
+                hits["ft"] = box
+                tiles["ft"] = box
+            if not showing:
+                name = wall.pick_hit(tiles, float(x), float(y))
+                if name not in LIVE_CLICKS:
+                    self.wake(x, y)
+                    wall.log("qt glass: click woke the dials")
+                    return
+                self.wake(x, y)
+            else:
+                self.wake(x, y)
+                # The chip is on the picture before this dial layer has a box.
+                boxes = dict(tiles)
+                boxes.update(hits)
+                name = wall.pick_hit(boxes, float(x), float(y))
+            if not name or name in wall.HIT_SURFACES:
+                return
+            if name == "ft" and uniform_open(self, pref):
+                return                  # her opened render is the uniform panel: its CORNER key is the way back
+            # Secure's second press is the hold. The 450 ms gate would eat it.
+            if name == "secure":
+                self._secure_click(st, x, y, ts)
+                return
+            if name != "secure" and name == self.gate_name and (now - self.gate_t) < 0.45:
+                return
+            self.gate_name = name
+            self.gate_t = now
+            self.run_click(st, name, pref)
+        except Exception as e:  # noqa: BLE001
+            wall.log(("qt glass: click failed (%s: %s)" % (type(e).__name__, e))[:160])
+
+    def run_click(self, st, name, pref=None):
+        """What a named click does. The glass's own press and the small window's strip both end here."""
+        import house_wall_ascii as wall
+        import house_wall_prefs as prefs
+        import wall_frame
+        import crissa_home
+
+        if pref is None:
+            pref = wall._prefs()
+        decision = decide_click(name, pref, self.which, wall_frame.mode())
+        kind = decision.get("kind")
+        wall.log("qt glass: click -> %s" % name)
+        picture = False
+        if kind == "pref":
+            partial = decision["partial"]
+            # Fade paints only when the record keeps it. Saving it first
+            # flashed the render, then the poll restored the old record.
+            if "blur" in partial or "ft_fade" in partial:
+                post_glass(partial, optimistic=False)
+            else:
+                merged = dict(pref)
+                merged.update(partial)
+                prefs.save(merged)
+                post_glass(partial)
+                picture = True
+        elif kind == "dial":
+            step = {
+                "density": prefs.DENSITY_STEP,
+                "brightness": prefs.BRIGHT_STEP,
+                "ft_size": prefs.SIZE_STEP,
+            }[decision["key"]]
+            delta = -step if decision["direction"] < 0 else step
+            out = prefs.nudge(
+                decision["key"], delta,
+                base=None if crissa_home.is_house() else pref,
+            )
+            post_glass({decision["key"]: out[decision["key"]]})
+            picture = True
+        elif kind == "big":
+            self.which = decision.get("which")
+            picture = True
+            wall.log("qt glass: %s %s" % (name, "open" if self.which else "closed"))
+        elif kind == "wallpaper":
+            if self.black is not None and black_modes_on():
+                self.black.press("wall")
+                picture = True
+            elif self.tile is not None and tile_mode_on():
+                self.tile.toggle()
+                picture = True
+            else:
+                self.wallpaper = not self.wallpaper
+                picture = True
+                wall.log("qt glass: %s" % (
+                    "wallpaper on" if self.wallpaper else "render only, no wallpaper"))
+        elif kind == "action":
+            self._action(st, name)
+        elif kind == "aim":
+            self._aim(name)
+        elif kind == "hear":
+            self._hear_click(st, name)
+        if picture and st is not None:
+            st.frame_event.set()
+
+    def _action(self, st, name):
+        if name == "ar" and st is not None:
+            with st.lock:
+                house = st.house if isinstance(st.house, dict) else None
+                scr = (house or {}).get("screen") or {}
+                on = not bool(scr.get("crissa_hole")) if isinstance(scr, dict) else True
+                if isinstance(house, dict):
+                    house.setdefault("screen", {})["crissa_hole"] = on
+            post_action("crissa_hole_on" if on else "crissa_hole_off")
+            return
+        if name in ("ar_zoom_lo", "ar_zoom_hi") and st is not None:
+            with st.lock:
+                scr = ((st.house or {}).get("screen") or {}) if isinstance(st.house, dict) else {}
+                try:
+                    z = float(scr.get("fov_zoom_crissa") or 1.0) if isinstance(scr, dict) else 1.0
+                except (TypeError, ValueError):
+                    z = 1.0
+            z = z + (0.25 if name == "ar_zoom_hi" else -0.25)
+            z = max(0.25, min(4.0, round(z * 100) / 100.0))
+            post_action("fov_zoom", top={"value": z})
+
+    def _aim(self, name):
+        step = 3.0
+        moves = {"cam_l": (-step, 0.0), "cam_r": (step, 0.0), "cam_u": (0.0, step), "cam_d": (0.0, -step)}
+        if name == "cam_home":
+            post_action("camera_aim", {"op": "home"})
+            return
+        dx, dy = moves.get(name, (0.0, 0.0))
+        post_action("camera_aim", {"op": "nudge", "dx": dx, "dy": dy})
+
+    def _toast(self, st, text, ttl=5.0):
+        msg = str(text or "").strip()[:80]
+        if not msg or st is None:
+            return
+        with st.lock:
+            st.toast_text = msg
+            st.toast_until = time.time() + max(0.4, float(ttl))
+        try:
+            st.frame_event.set()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _hear_click(self, st, name):
+        import house_wall_ascii as wall
+
+        house = {}
+        if st is not None:
+            with st.lock:
+                src = st.house if isinstance(getattr(st, "house", None), dict) else {}
+                house = {
+                    "voice": dict(src.get("voice") or {}),
+                    "hear": dict(src.get("hear") or {}),
+                    "screen": dict(src.get("screen") or {}),
+                }
+        plan = listen_plan(house) if name == "mode" else hold_plan(house)
+        if plan.get("kind") != "hear":
+            if plan.get("log"):
+                wall.log(plan["log"])
+            return
+        action = plan["action"]
+        hear = dict(plan.get("hear") or {})
+        log_line = plan.get("log") or ""
+
+        def done(out):
+            if isinstance(out, dict) and out.get("ok"):
+                if st is not None and hear:
+                    with st.lock:
+                        if isinstance(st.house, dict):
+                            st.house.setdefault("hear", {}).update(hear)
+                    try:
+                        st.frame_event.set()
+                    except Exception:  # noqa: BLE001
+                        pass
+                if log_line:
+                    wall.log(log_line)
+                return
+            wall.log("qt glass: %s refused" % action)
+            note = ""
+            if isinstance(out, dict):
+                note = note_without_secret(
+                    out.get("note") or out.get("error") or out.get("msg") or "",
+                    None,
+                )
+            if not note and out is None:
+                note = "Could not %s" % action.replace("_", " ")
+            if note:
+                self._toast(st, note)
+
+        post_action(action, timeout=ACTION_SLOW, on_done=done)
+
+    def secure_second(self, st, x, y, ts):
+        """Qt sends the second press of a double as its own event."""
+        import house_wall_ascii as wall
+
+        showing = self.showing()
+        with self.lock:
+            hits = dict(self.hits)
+            tiles = dict(self.picture_hits)
+        box = ft_click_box(wall._prefs(), self.which, self.size)
+        if box is not None:
+            hits["ft"] = box
+            tiles["ft"] = box
+        boxes = dict(tiles)
+        if showing:
+            boxes.update(hits)
+        name = wall.pick_hit(boxes, float(x), float(y))
+        if name != "secure":
+            return
+        self._secure_click(st, x, y, ts, force_double=True)
+
+    def _secure_click(self, st, x, y, ts, force_double=False):
+        import house_wall_ascii as wall
+        import crissa_home
+
+        try:
+            now_ms = int(ts if ts is not None else time.time() * 1000)
+        except (TypeError, ValueError):
+            now_ms = int(time.time() * 1000)
+        prev = int(self.secure_xt or 0)
+        self.secure_xt = now_ms
+        double = bool(force_double) or secure_is_double(prev, now_ms)
+        if double:
+            if secure_is_double(self.secure_hold_xt, now_ms):
+                return
+            self.secure_hold_xt = now_ms
+            wall.log("secure: double (%s ms)" % (now_ms - prev))
+            self._secure_hold(st)
+            return
+        house = {}
+        presence = {}
+        if st is not None:
+            with st.lock:
+                src = st.house if isinstance(getattr(st, "house", None), dict) else {}
+                pres = st.presence if isinstance(getattr(st, "presence", None), dict) else {}
+                house = dict(src)
+                presence = dict(pres)
+        plan = secure_plan(house, presence, crissa_home.is_house())
+        if plan.get("log"):
+            wall.log(plan["log"])
+        if plan.get("kind") == "note":
+            self._toast(st, plan.get("why") or "")
+            return
+        if plan.get("kind") != "visit":
+            return
+        if plan.get("ask"):
+            self._toast(st, plan["ask"])
+
+        def done(out):
+            self._visit_done(st, out, None, held=False)
+
+        post_action("visit_click", timeout=ACTION_SLOW, on_done=done)
+
+    def _secure_hold(self, st):
+        import house_wall_ascii as wall
+        import wall_backend as B
+
+        wall.log("secure double-click -> hold dialog")
+
+        def ask():
+            pw = B.password_dialog(
+                "Hold Secure",
+                "Account password — holds Secure until the next click",
+            )
+            if not pw:
+                wall.log("hold dialog cancelled")
+                return
+
+            def done(out, secret=pw):
+                self._visit_done(st, out, secret, held=True)
+
+            post_action(
+                "visit_hold",
+                {"op": "hold", "password": pw},
+                timeout=ACTION_SLOW,
+                on_done=done,
+            )
+
+        threading.Thread(target=ask, daemon=True).start()
+
+    def _visit_done(self, st, out, secret, held=False):
+        import house_wall_ascii as wall
+
+        if not isinstance(out, dict):
+            wall.log("qt glass: no answer")
+            self._toast(st, "Could not reach the house")
+            return
+        if out.get("ok") is False:
+            note = note_without_secret(
+                out.get("note") or out.get("error") or out.get("msg") or "",
+                secret,
+            )
+            if note:
+                self._toast(st, note)
+            wall.log("qt glass: refused")
+            return
+        result = out.get("result") if isinstance(out.get("result"), dict) else {}
+        if result.get("face") == "refused":
+            err = note_without_secret(
+                result.get("error") or "I couldn't see your face at the camera, so nothing changed.",
+                secret,
+            )
+            self._toast(st, err or "I couldn't see your face at the camera, so nothing changed.")
+        if held:
+            if result.get("held"):
+                wall.log("secure HELD (keyboard)")
+            else:
+                err = note_without_secret(result.get("error") or "", secret)
+                wall.log("hold refused")
+                if err:
+                    self._toast(st, err)
+            return
+        lamp = result.get("visit_lamp") or result.get("color")
+        wall.log("visit_click -> %s" % (lamp if lamp else "answered"))
+
+
+def _write_mark(win, painted: bool) -> None:
+    path = os.environ.get("HOUSE_WALL_QT_MARK", "").strip()
+    if not path:
+        return
+    body = {
+        "painted": bool(painted),
+        "platform": getattr(win, "platform", ""),
+        "pin": getattr(win, "_ewmh_type", ""),
+        "mode": getattr(win, "mode", ""),
+        "w": int(getattr(win, "W", 0) or 0),
+        "h": int(getattr(win, "H", 0) or 0),
+        "frame": _FRAME.get("name") or "",
+    }
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(body, f)
+    os.replace(tmp, path)
+
+
+def _idle_marks(st, period: float = 0.5) -> None:
+    """Input anywhere on this desktop marks the glass watched (the Tk glass's idle monitor, wall_backend.idle_ms)."""
+    import house_wall_ascii as wall
+    import wall_backend as B
+    last = None
+    while not st.stop.is_set():
+        try:
+            ms = B.idle_ms()
+        except Exception:  # noqa: BLE001
+            ms = None
+        if ms is None:
+            return                              # no idle monitor here: only this window's own events mark input
+        if last is not None and ms < last:
+            wall.mark_input()
+        last = ms
+        st.stop.wait(period)
+
+
+class _Speed:
+    """HOUSE_WALL_QT_SPEED_LOG (default on; 0 = no line): one 'qt glass speed' line every 8 s, the Tk glass's 'speed'
+    line for this glass: pictures painted a second, the time to make each (film child + soften + tile), and the canary's
+    lag. Read by the scratch-Wall bench (her drawn rate while she speaks)."""
+
+    def __init__(self, period: float = 8.0):
+        self.period = period
+        self.lock = threading.Lock()
+        self.made: list = []
+        self.parts: dict = {}
+        self.painted = 0
+        self.lags: list = []
+        self.t0 = time.time()
+        self.on = not _off("HOUSE_WALL_QT_SPEED_LOG")
+        # the Tk glass's heartbeat line, same shape, so the record test's reader works on this glass: 'ok frames=N (x/s)
+        # frame_no=F stale=B' every 60 s. Kill HOUSE_WALL_QT_OK_LOG=0.
+        self.ok_on = not _off("HOUSE_WALL_QT_OK_LOG")
+        self.ok_frames = 0
+        self.ok_t0 = time.time()
+
+    def make(self, ms: float, **parts) -> None:
+        if self.on:
+            with self.lock:
+                self.made.append(ms)
+                for k, v in parts.items():
+                    self.parts.setdefault(k, []).append(v)
+
+    def ok_line(self, st, now: float, every: float = 60.0) -> None:
+        """The Tk glass's 'ok frames=... (x/s) frame_no=... stale=...' line, written from this glass's paints."""
+        if not self.ok_on:
+            return
+        self.ok_frames += 1
+        if now - self.ok_t0 < every:
+            return
+        import house_wall_ascii as wall
+        try:
+            with st.lock:
+                fno = st.frame_no
+            stale = st.stale()
+        except Exception:  # noqa: BLE001
+            fno, stale = 0, False
+        n, dt = self.ok_frames, now - self.ok_t0
+        self.ok_frames, self.ok_t0 = 0, now
+        wall.log("ok frames=%d (%.1f/s) frame_no=%s stale=%s" % (n, n / dt, fno, stale))
+
+    def paint(self, lag, st=None, now=None) -> None:
+        if st is not None:
+            self.ok_line(st, time.time() if now is None else now)
+        if not self.on:
+            return
+        import house_wall_ascii as wall
+        now = time.time()
+        with self.lock:
+            self.painted += 1
+            if lag is not None:
+                self.lags.append(lag)
+            if now - self.t0 < self.period:
+                return
+            dt, made, n, lags = now - self.t0, sorted(self.made), self.painted, sorted(self.lags)
+            parts = {k: sorted(v) for k, v in self.parts.items()}
+            self.made, self.parts, self.painted, self.lags, self.t0 = [], {}, 0, [], now
+
+        def q(v, f):
+            return v[min(len(v) - 1, int(f * len(v)))] if v else 0.0
+        wall.log("qt glass speed: drawn=%.1f/s made=%d make=%.1fms p90=%.1fms lag=%.0fms in %.0fs%s"
+                 % (n / dt, len(made), q(made, 0.5), q(made, 0.9), q(lags, 0.5), dt,
+                    "".join(" %s=%.1fms" % (k, q(v, 0.5)) for k, v in sorted(parts.items()))))
+
+
+SPEED = _Speed()
+
+
+def finish_thread_on() -> bool:
+    """HOUSE_WALL_QT_FINISH_THREAD (12-03, build 25; default on; 0 = soften and tile on the film thread, as the glass he
+    passed): the glyph-row soften (~7.5 ms) and her render tile (~5 ms) run on a thread of their own while the film child
+    makes the next picture. Measured on a scratch Wall at 3440x1440 while she speaks: the film alone 29.5 ms, the whole
+    serial make 42.7 ms (23.0 drawn a second against Tk's 27.9)."""
+    return not _off("HOUSE_WALL_QT_FINISH_THREAD")
+
+
+def kit_feed_on() -> bool:
+    """HOUSE_WALL_QT_KIT_FEED (build 24, default on; 0 = the 12-02 house glass's film call byte for byte): the Qt film
+    thread asks the film child what the Tk glass asks (her drawn square, the mouth box, the clip, the exposure rule, the
+    quiet test, the agent dim, the cache's fallback), drains the reader's queue oldest first ('the glass must show every
+    semiframe'), counts the ASCII cache's laps, stamps each picture for the glass canary, and runs the idle rest."""
+    return not _off("HOUSE_WALL_QT_KIT_FEED")
+
+
+def _take(st, kit: bool):
+    """(jpeg, stamp, mouth, clip, head, distinct, more): the next picture. Kit feed + the reader's queue on: the oldest
+    picture not drawn yet (too late ones dropped, as Tk does); else the newest."""
+    import house_wall_ascii as wall
+    with st.lock:
+        distinct = list(st.distinct_at)
+        if kit and wall._film_queue_on() and st.fifo:
+            now = time.time()
+            while wall.FILM_QUEUE_LAG_S and len(st.fifo) > 1 and now - st.fifo[0][2] > wall.FILM_QUEUE_LAG_S:
+                st.fifo.popleft()
+            jpeg, stamp, _at, mouth, clip, head = st.fifo.popleft()
+            return jpeg, stamp, mouth, clip, head, distinct, bool(st.fifo)
+        if kit and not wall._film_queue_on():
+            st.fifo.clear()
+        return st.frame, st.frame_stamp, st.frame_mouth, st.frame_clip, st.frame_head, distinct, False
+
+
+def _render(st, q: queue.Queue, W: int, H: int, chrome=None) -> None:
+    """One whole ASCII frame per new picture. The Tk worker stays where it is.
+
+    A dial or a hide click changes the tile without a new JPEG. That key is
+    read before the equal-picture skip, and the enlarged render tile is the
+    same frame with ft_big set.
+    """
+    import house_wall_ascii as wall
+    import house_wall_ascii_render as R
+    import wall_film_proc
+
+    film = None
+    if wall_film_proc.enabled():
+        try:
+            film = wall_film_proc.FilmProcess(W, H, log=wall.log, feed=wall.FEED)
+        except Exception as e:  # noqa: BLE001
+            wall.log("qt glass: film process off (%s)" % type(e).__name__)
+    geom = None
+    last_pref = None
+    last_jpeg = None
+    last_key = None
+    present_period = 1.0 / 24.0
+    last_present = 0.0
+    logged_frame = False
+    kit = kit_feed_on()
+    more = False
+    ac = {"engaged": False}
+    lap = {"clip": None, "last": -1, "n": 0, "t0": 0.0, "mem": 0, "disk": 0, "fresh": 0}
+    logged = {"soft": False, "tile": False}
+
+    def _finish(job: dict) -> None:
+        """The glyph-row soften and her render tile for one made picture, then the offer to the glass."""
+        im = job["im"]
+        if job["soften"]:
+            im = soften_glyph_rows(im)
+            if not logged["soft"] and not _off("HOUSE_WALL_QT_ROW_SOFT"):
+                logged["soft"] = True
+                wall.log("qt glass: glyph-row soften on")
+        t_soft = time.time()
+        pkt = {"bg": im}
+        if job["stamp"]:
+            pkt["stamp"] = job["stamp"]         # X-Frame-T: the glass canary's lag, measured at the blit
+        pref = job["pref"]
+        try:
+            # Her portrait on the picture, the same tile the Tk wall paints
+            # from this frame. The page calls that tile the render window.
+            if black_modes_on() and job.get("state") == "black":
+                pkt["ft_hide"] = True           # ALL BLACK: no render tile
+            elif not bool(pref.get("ft_bar")):
+                src = job.get("src") or R._open(job["jpeg"])     # the fallback path's decode is reused (one decode)
+                if src is not None and black_modes_on() and (
+                        job.get("state") == "face"
+                        or (uniform_on() and job.get("state") == "home" and job.get("which") == "ft")):
+                    # FACE, or her opened render in HOME (uniform): her window's own picture, sized by the dial
+                    # (up to the whole glass), in its look
+                    import wall_qt_black
+                    pkt["ft"] = wall_qt_black.face_picture(R, src, W, H, pref, *job.get("face_look", (False, False)))
+                elif src is not None:
+                    show = opened_ft_prefs(pref, job["which"])
+                    pkt["ft"] = R.render_ft(src, job["geom"], show)
+                    if not logged["tile"]:
+                        logged["tile"] = True
+                        wall.log("qt glass: her render tile is on the picture")
+            else:
+                pkt["ft_hide"] = True
+        except Exception as e:  # noqa: BLE001
+            wall.log("qt glass: render tile skipped (%s)" % type(e).__name__)
+        if "ft" in pkt and black_modes_on():
+            pkt["ft_for"] = ft_tag(job.get("state"), job.get("which"))   # the pump drops it if the glass has since changed state
+        t_end = time.time()
+        SPEED.make((t_end - job["t0"]) * 1000.0, film=(job["t_film"] - job["t0"]) * 1000.0,
+                   finish=(t_end - job["t_film"]) * 1000.0, soften=(t_soft - job["t_film"]) * 1000.0,
+                   tile=(t_end - t_soft) * 1000.0)
+        _offer(q, pkt)
+
+    fin = None
+    if finish_thread_on():
+        fin = queue.Queue(maxsize=1)            # one picture waits at most: order kept, the film thread is held back
+
+        def _finisher() -> None:
+            while True:
+                job = fin.get()
+                if job is None:
+                    return
+                try:
+                    _finish(job)
+                except Exception as e:  # noqa: BLE001
+                    wall.log("qt glass: finish skipped (%s)" % type(e).__name__)
+        threading.Thread(target=_finisher, daemon=True, name="qt-finish").start()
+    if kit:
+        wall.log("qt glass: the kit's film feed (her drawn square, mouth box, clip, the queue, laps, canary)")
+    try:
+        while not st.stop.is_set():
+            if not more:
+                st.frame_event.wait(0.5)
+                st.frame_event.clear()
+            if st.stop.is_set():
+                break
+            t0 = time.time()
+            src_img = None                      # this frame's decoded picture, when this process decoded it (fallback)
+            if kit:
+                jpeg, stamp, f_mouth, f_clip, f_head, distinct, more = _take(st, True)
+                with st.lock:
+                    quiet_now = not (st.on_air or st.zlevel > 0.02)
+            else:
+                with st.lock:
+                    jpeg = st.frame
+                    distinct = list(st.distinct_at)
+            if len(distinct) >= 12 and t0 - distinct[-1] < 2.0:
+                span = distinct[-1] - distinct[0]
+                if span > 0:
+                    present_period = max(1.0 / 60.0, min(1.0 / 12.0, span / (len(distinct) - 1)))
+            which = chrome.which if chrome is not None else None
+            wallpaper = True if chrome is None else bool(chrome.wallpaper)
+            try:
+                pref = wall._prefs()
+            except Exception:  # noqa: BLE001
+                pref = {}
+            film_key = (
+                which,
+                pref.get("density"),
+                pref.get("brightness"),
+                pref.get("frame_zoom"),
+                bool(pref.get("ft_bar")),
+                pref.get("ft_mode"),
+                bool(pref.get("blur")),
+                bool(pref.get("ft_fade")),
+                pref.get("ft_size"),
+                wallpaper,
+                getattr(chrome, "state", "home") if chrome is not None else "home",
+                face_look(chrome),
+            )
+            if not jpeg and wallpaper:
+                continue
+            if jpeg == last_jpeg and film_key == last_key:
+                continue
+            last_jpeg = jpeg
+            last_key = film_key
+            if not wallpaper:
+                from PIL import Image
+                im = Image.new("RGBA", (W, H), (0, 0, 0, 255 if black_modes_on() else 0))
+                if geom is None or pref != last_pref:
+                    last_pref = pref
+                    geom = R.Geom(W, H, density=float(pref.get("density") or 1.0))
+            else:
+                try:
+                    frame = picture_frame(pref)
+                    if not logged_frame:
+                        logged_frame = True
+                        if frame is not None and frame[0] == "whole":
+                            _FRAME["name"] = "whole"
+                            wall.log(
+                                "qt glass: whole frame, zoom %.3f, the film keeps its aspect"
+                                % frame[1]
+                            )
+                        else:
+                            _FRAME["name"] = "kiosk"
+                            wall.log("qt glass: kiosk crop")
+                    if geom is None or pref != last_pref:
+                        last_pref = pref
+                        geom = R.Geom(W, H, density=float(pref.get("density") or 1.0))
+                    bright = float(pref.get("brightness") or 0.75)
+                    ac_mode = wall._ascii_cache_mode()
+                    cache_on = ac_mode == "on"
+                    im = None
+                    if film is not None and kit:
+                        import wall_frame
+                        norm = wall._norm_mouth_on()
+                        got = film.render_patch(
+                            jpeg, geom.density, True, t0,
+                            hole_zoom=wall.film_hole_zoom(None, True),
+                            brightness=bright * wall.agent_dim(),
+                            shift=None,
+                            patch_max=0.0,
+                            cache=cache_on or (ac_mode == "fallback" and ac["engaged"]),
+                            mouth=f_mouth if norm else None,
+                            clip=f_clip,
+                            quiet=quiet_now,
+                            norm=norm,
+                            frame=frame,
+                            head=f_head if (f_head is not None and wall_frame.head_region_on()) else None,
+                        )
+                        src_l = wall.LAP_SRC.get(film.how or "today", "fresh") if got is not None else "fresh"
+                        wall._lap_count(lap, f_clip, src_l, time.time())
+                        if got is not None and got[0] is not None:
+                            im = got[0]
+                    elif film is not None:
+                        got = film.render_patch(
+                            jpeg, geom.density, True, t0,
+                            hole_zoom=wall.film_hole_zoom(None, True),
+                            brightness=bright,
+                            shift=None,
+                            patch_max=0.0,
+                            cache=cache_on,
+                            mouth=None,
+                            clip=None,
+                            quiet=True,
+                            norm=None,
+                            frame=frame,
+                        )
+                        if got is not None and got[0] is not None:
+                            im = got[0]
+                    if im is None:
+                        src_img = R._open(jpeg)
+                        im = R.render_background(
+                            src_img, geom, True, t0,
+                            hole_zoom=wall.film_hole_zoom(None, True),
+                            brightness=bright,
+                            frame=frame,
+                        )
+                except Exception as e:  # noqa: BLE001
+                    wall.log("qt glass: frame skipped (%s)" % type(e).__name__)
+                    continue
+                if im is None:
+                    continue
+            job = {"im": im, "soften": bool(wallpaper), "jpeg": jpeg, "src": src_img, "pref": pref, "which": which, "geom": geom,
+                   "state": getattr(chrome, "state", "home") if chrome is not None else "home",
+                   "face_look": face_look(chrome),
+                   "stamp": stamp if (kit and wallpaper) else None, "t0": t0, "t_film": time.time()}
+            if fin is not None:
+                fin.put(job)                    # the finisher softens and draws the tile while the next film frame is made
+            else:
+                _finish(job)
+            tick = last_present + present_period
+            now = time.time()
+            if more:
+                last_present = now              # a backlog in the reader's queue: no pacing sleep (Tk's rule)
+            elif last_present and tick > now and (tick - now) < present_period * 2:
+                time.sleep(tick - now)
+                last_present = tick
+            else:
+                last_present = time.time()
+    finally:
+        if fin is not None:
+            fin.put(None)
+        if film is not None:
+            film.close()
+
+
+def _dump_hits(chrome) -> None:
+    """The real-click drive (scripts/wall-qt-drive.py) reads the hit boxes from here. Off unless
+    HOUSE_WALL_QT_HITS names a file; never set on a live glass."""
+    path = os.environ.get("HOUSE_WALL_QT_HITS", "").strip()
+    if not path:
+        return
+    try:
+        with chrome.lock:
+            d = {"hits": {k: list(v) for k, v in chrome.hits.items()},
+                 "picture": {k: list(v) for k, v in chrome.picture_hits.items()},
+                 "which": chrome.which, "wallpaper": bool(chrome.wallpaper)}
+            try:
+                import house_wall_ascii as _w
+                big = ft_click_box(_w._prefs(), chrome.which, chrome.size)
+                d["ft_big"] = list(big) if big else None
+            except Exception:  # noqa: BLE001
+                d["ft_big"] = None
+        tmp = path + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(d, f)
+        os.replace(tmp, path)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _chrome(st, q: queue.Queue, W: int, H: int, chrome) -> None:
+    """Headline, oracle, lamps, and the corner dials, from the same painters.
+
+    The film thread keeps the picture. This one posts the band about once a
+    second, and the dials when the pointer, a pref, or a hide state changes.
+    Chrome idle posts an empty layer so the old dials leave the glass.
+    """
+    import math
+    import house_wall_ascii as wall
+    import house_wall_ascii_render as R
+    import wall_frame
+
+    last_hud = 0.0
+    gh = None
+    last_pref = None
+    last_sig = None
+    said = False
+    said_dials = False
+    said_wall = False
+    said_veil = False
+    said_cam = False
+    said_cam_miss = False
+    said_who = False
+    blacked = False
+    t_chrome = time.time()
+    was_on = False
+    empty = None
+    field_off = False
+    shown = {"lobe": False, "beam": False, "door": False}
+    # Speech already past the crossing window stays off the tape. A line still
+    # crossing can appear. The roll does not load the older history.
+    roll = R.Roll(since=time.time() - R.ROLL_CROSS_S)
+    last_roll = 0.0
+    said_log = False
+    roll_shown = False
+
+    def _paint_roll(house, gh, pref, t0):
+        nonlocal last_roll, said_log, roll_shown
+        chat = house.get("chat") if isinstance(house, dict) else None
+        roll.feed(chat, t0)
+        due = (t0 - last_roll) >= (1.0 / 6.0)
+        if roll.lines and due:
+            im = roll.draw(gh, t0, pref, gradual=True, wrap_frac=0.25, tones=True)
+            _offer(q, {"roll": im})
+            last_roll = t0
+            roll_shown = True
+            if not said_log and roll.placed:
+                said_log = True
+                wall.log("qt glass: the log is on the picture, in front of the oracle")
+        elif (not roll.lines) and roll_shown:
+            im = roll.draw(gh, t0, pref, gradual=True, wrap_frac=0.25, tones=True)
+            _offer(q, {"roll": im})
+            roll_shown = False
+            last_roll = 0.0
+
+    while not st.stop.is_set():
+        t0 = time.time()
+        try:
+            chrome.hold_if_hover(t0)
+            on = chrome.showing(t0)
+            pref = wall._prefs()
+            if gh is None or pref != last_pref:
+                last_pref = pref
+                gh = R.Geom(W, H, density=float(pref.get("density") or 1.0))
+                last_hud = 0.0
+                last_sig = None
+            with st.lock:
+                house = dict(st.house or {})
+                pres = st.presence or {}
+                spk = st.speaker or {}
+                snd = st.sound or None
+                crissa = st.sound_crissa or {}
+                level = st.zlevel
+                cam = st.camera
+                live = st.frame is not None
+                toast = ""
+                if getattr(st, "toast_until", 0) > t0:
+                    toast = str(getattr(st, "toast_text", "") or "")
+            if toast:
+                house["_wall_toast"] = toast
+            if not on and was_on:
+                if empty is None:
+                    from PIL import Image
+                    empty = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+                _offer(q, {"chrome": empty})
+                with chrome.lock:
+                    chrome.hits = {}
+                chrome.clear_ptr()
+                was_on = False
+                last_sig = None
+                last_hud = 0.0
+            ptr = chrome.pointer()
+            qptr = (int(ptr[0]) // 8, int(ptr[1]) // 8) if ptr is not None else None
+            scr = house.get("screen") or {}
+            card_pop(chrome, scr, card_pop_wanted(wall, os.environ), wall.log)
+            which = chrome.which
+            wallpaper = bool(chrome.wallpaper)
+            cam_big = which == "camera" and not bool(pref.get("pip_bar"))
+            sig = (
+                on, which, wallpaper, qptr,
+                bool(scr.get("crissa_hole")),
+                scr.get("fov_zoom_crissa"),
+                scr.get("rev"),
+                bool(pref.get("pip_bar")),
+                bool(pref.get("ft_bar")),
+                bool(pref.get("oracle_dot")),
+                bool(pref.get("vitals_folded")),
+                bool(pref.get("mode_bar")),
+                pref.get("density"),
+                pref.get("brightness"),
+                pref.get("frame_zoom"),
+                pref.get("ft_size"),
+                pref.get("ft_mode"),
+                bool(pref.get("blur")),
+                bool(pref.get("ft_fade")),
+                bool((house.get("hear") or {}).get("session_open")),
+                bool((house.get("hear") or {}).get("paused")),
+                bool((house.get("hear") or {}).get("comms_hold")),
+                bool((house.get("hear") or {}).get("speaking")),
+                R.secure_state(house, pres),
+                toast,
+            )
+            scale = 0.05 if pref.get("oracle_dot") else 1.0
+            if black_modes_on() and not wallpaper:
+                # BLACK and FACE: the glass is black and the Qt keys and panel are all there is. No dials, no HUD.
+                if not blacked:
+                    if empty is None:
+                        from PIL import Image
+                        empty = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+                    _offer(q, {"hud": empty, "lobe": None, "beam": None, "door": None, "roll": empty, "chrome": empty})
+                    with chrome.lock:
+                        chrome.hits = {}
+                        chrome.picture_hits = {}
+                    was_on = False
+                    last_sig = None
+                    roll_shown = False
+                    blacked = True
+                time.sleep(0.2)
+                continue
+            blacked = False
+            if not wallpaper:
+                if not field_off:
+                    if empty is None:
+                        from PIL import Image
+                        empty = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+                    _offer(q, {"hud": empty, "lobe": None, "beam": None, "door": None})
+                    with chrome.lock:
+                        chrome.picture_hits = {
+                            key: box for key, box in chrome.picture_hits.items()
+                            if key in ("camera", "ft")
+                        }
+                    shown["lobe"] = shown["beam"] = shown["door"] = False
+                    field_off = True
+                    last_hud = t0
+            elif (t0 - last_hud) >= 1.0 or sig != last_sig or last_hud == 0.0 or field_off:
+                field_off = False
+                camim = R._open(cam) if cam else None
+                if camim is not None and not said_cam:
+                    said_cam = True
+                    wall.log("qt glass: the door camera is on the picture")
+                elif (
+                    camim is None
+                    and not said_cam
+                    and not said_cam_miss
+                    and (t0 - t_chrome) >= 3.0
+                ):
+                    said_cam_miss = True
+                    wall.log("qt glass: the door camera has no picture yet")
+                show = opened_ft_prefs(pref, which)
+                im = R.render_hud(
+                    house, pres, camim, gh, t0, live, st.stale(),
+                    oracle_scale=scale,
+                    vitals_folded=bool(pref.get("vitals_folded")),
+                    pip_bar=bool(pref.get("pip_bar")),
+                    mode_bar=bool(pref.get("mode_bar")),
+                    speaker=spk or None,
+                    ft_prefs=show,
+                    big="camera" if cam_big else None,
+                    ptr=ptr,
+                    big_k=1.0 if cam_big else 0.0,
+                )
+                if not said_who:
+                    lamp = house.get("visit_lamp") if isinstance(house, dict) else None
+                    head_now = ((house.get("screen") or {}).get("headline") or "").strip() if isinstance(house, dict) else ""
+                    if lamp or head_now:
+                        said_who = True
+                        who, _lit = R.who_label(house, pres if isinstance(pres, dict) else {})
+                        sec = R.secure_state(house, pres if isinstance(pres, dict) else {})
+                        ear_open = bool((house.get("facts") or {}).get("ear_open"))
+                        wall.log("qt glass: the who-word is %s, secure %s, lamp %s, ear %s" % (
+                            who, sec, lamp or "absent", "open" if ear_open else "quiet"))
+                pic = {}
+                for hit_name in ("camera", "ft") + BAND_CLICKS:
+                    hit_box = R.HOTSPOTS.get(hit_name)
+                    if hit_box:
+                        pic[hit_name] = tuple(float(v) for v in hit_box)
+                with chrome.lock:
+                    chrome.picture_hits = pic
+                _dump_hits(chrome)
+                _offer(q, {"hud": im})
+                last_hud = t0
+                if not said:
+                    said = True
+                    head = (scr.get("headline") or "").strip()
+                    wall.log("qt glass: headline and oracle on the picture%s" % (
+                        (": " + head[:80]) if head else ""))
+            if on and sig != last_sig:
+                view = chrome_view(
+                    pref, house, pres, ptr=ptr, which=which,
+                    on_zoom_frame=(wall_frame.mode() == "whole"),
+                    wallpaper=wallpaper,
+                )
+                ora = tuple(R.ANCHORS.get("oracle") or ())
+                if (ptr and ora and len(ora) >= 3 and not pref.get("oracle_dot")
+                        and math.hypot(ptr[0] - ora[0], ptr[1] - ora[1]) <= float(ora[2]) / 2.0):
+                    view["dial_hover"] = True
+                layer = R.render_chrome(gh, view, on=True, menu=False)
+                with chrome.lock:
+                    chrome.hits = dict(R.CHROME_HITS)
+                _dump_hits(chrome)
+                _offer(q, {"chrome": layer})
+                was_on = True
+                if not said_dials:
+                    said_dials = True
+                    wall.log("qt glass: dials and hide clicks are on the picture")
+                if not said_wall:
+                    said_wall = True
+                    wall.log("qt glass: Wall toggle is under the render window")
+                if not said_veil:
+                    said_veil = True
+                    wall.log("qt glass: Fade paints only when the record keeps it")
+            last_sig = sig
+            if wallpaper and gh is not None:
+                _paint_roll(house, gh, pref, t0)
+            elif roll_shown:
+                if empty is None:
+                    from PIL import Image
+                    empty = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+                _offer(q, {"roll": empty})
+                roll_shown = False
+                last_roll = 0.0
+            if not wallpaper:
+                time.sleep(0.2)
+                continue
+            ear = (house.get("voice") or {}).get("ear")
+            ear = ear if isinstance(ear, dict) else {}
+            lobe = R.render_lobe(
+                snd, ear, t0, oracle_scale=scale,
+                collapsed=bool(pref.get("oracle_dot")), crissa=crissa, level=level,
+            )
+            door = R.render_door_globe(
+                house, t0, oracle_scale=scale, collapsed=bool(pref.get("oracle_dot")),
+            )
+            beam = R.render_beam_cell(snd, gh) if not pref.get("vitals_folded") else None
+            pkt = {}
+            if lobe is not None or shown["lobe"]:
+                pkt["lobe"] = lobe
+                shown["lobe"] = lobe is not None
+            if beam is not None or shown["beam"]:
+                pkt["beam"] = beam
+                shown["beam"] = beam is not None
+            if door is not None or shown["door"]:
+                pkt["door"] = door
+                shown["door"] = door is not None
+            if pkt:
+                _offer(q, pkt)
+        except Exception as e:  # noqa: BLE001
+            wall.log(("qt glass: chrome skipped (%s: %s)" % (type(e).__name__, e))[:160])
+            time.sleep(0.5)
+            continue
+        time.sleep(0.2)
+
+
+def run(mode: str, fps: float, size: tuple[int, int] | None) -> int | None:
+    """Run until the Qt loop ends. None means the window never mapped."""
+    import wall_backend as B
+
+    corner = _on("HOUSE_WALL_QT_CORNER")
+    if corner:
+        mode = "window"
+        plugin = "corner leaves the Qt plugin alone"
+    elif mode == "wallpaper":
+        plugin = _arm_xcb()
+    else:
+        plugin = "fullscreen leaves the Qt plugin alone"
+
+    if not B.qt_available():
+        return None
+    if plugin.startswith("set to xcb") and B.xcb_cursor_missing():
+        import house_wall_ascii as _w
+        _w.log("qt glass: libxcb-cursor0 is missing (Qt's X11 plugin needs it); this is the Tk Wall. "
+               "Install it (sudo apt install libxcb-cursor0) and restart her; see docs/TROUBLESHOOTING.md")
+        return None
+
+    shown = False
+    wall = None
+    painter = None
+    st = None
+    try:
+        import house_wall_ascii as wall
+
+        wall.log("qt glass: %s" % plugin)
+        wall.log(
+            "qt glass: the picture draws the headline, the oracle, her render tile, "
+            "the corner dials and the hide clicks. "
+            "The floater, the hot strip, Init and Register stay on the Tk glass. "
+            "The log is on this picture, in front of the oracle and the clock"
+        )
+        wall.log("qt glass: this start does not claim the wallpaper and does not change the dock")
+
+        st = wall.State()
+        ui = Corner()
+        # Room for one picture and the chrome packets. A full queue still
+        # drops the oldest picture; the headline is posted again each second.
+        out_q: queue.Queue = queue.Queue(maxsize=8)
+        wdog = {"at": time.time()}
+        seen = {"n": 0}
+        from PySide6.QtWidgets import QApplication
+
+        app = QApplication.instance() or QApplication([])
+        screen = app.primaryScreen()
+        geo = screen.geometry() if screen is not None else None
+        if corner and size is None:
+            if geo is not None and geo.height() > 0:
+                size = corner_size(geo.width(), geo.height())
+            else:
+                size = corner_size(3440, 1440)
+        win_box: dict = {}
+        ctl: dict = {"on": False, "host": None, "want": None}
+
+        def on_tick() -> None:
+            want, ctl["want"] = ctl["want"], None
+            if want and ctl["host"] is not None:
+                if want == "tile":
+                    ctl["host"].enter()
+                else:
+                    ctl["host"].leave()
+                    if win_box["win"].isHidden():
+                        win_box["win"].show()
+            if wall._watchdog_due(wdog, time.time()):
+                wall._sd_watchdog()
+
+        def on_bg(_pkt: dict) -> None:
+            seen["n"] += 1
+            lag = None
+            if _pkt.get("stamp"):
+                lag = (time.time() - float(_pkt["stamp"])) * 1000.0
+                if not 0.0 <= lag < 5000.0:
+                    lag = None
+                else:
+                    with st.lock:
+                        st.lags.append(lag)
+                        del st.lags[:-600]
+            SPEED.paint(lag, st)
+            if seen["n"] == 1:
+                wall.log("qt glass: painted")
+            if seen["n"] <= 2:
+                _write_mark(win_box["win"], True)
+            grab = os.environ.get("HOUSE_WALL_QT_GRAB", "").strip()
+            if seen["n"] == 2 and grab:
+                win_box["win"].grab().save(grab)
+                wall.log("qt glass: wrote a grab")
+
+        # A corner with no size takes the glass's aspect. Wallpaper with no
+        # size uses the screen.
+        handlers = {
+            "motion": ui.wake,
+            "b1_motion": ui.wake,
+            "leave": ui.clear_ptr,
+            "click": lambda x, y, ts: ui.press(st, x, y, ts),
+            "double_click": lambda x, y, ts: ui.secure_second(st, x, y, ts),
+        }
+        if kit_feed_on():
+            def _marked(fn):
+                def go(*a):
+                    wall.mark_input()           # REST: someone is at this glass
+                    return fn(*a)
+                return go
+            handlers = {k: _marked(v) for k, v in handlers.items()}
+        win = B.GlassWindow(mode, size, out_q, handlers, on_pump_tick=on_tick, on_pkt_bg=on_bg)
+        win_box["win"] = win
+        ui.size = (win.W, win.H)
+        if size is None:
+            size = (win.W, win.H)
+        if corner:
+            avail = screen.availableGeometry() if screen is not None else None
+            if avail is not None:
+                x = avail.x() + max(0, avail.width() - win.W - 24)
+                y = avail.y() + max(0, avail.height() - win.H - 24)
+            else:
+                x, y = 24, 24
+            win.setGeometry(x, y, win.W, win.H)
+            glass = "%dx%d" % (geo.width(), geo.height()) if geo is not None else "the glass"
+            wall.log(
+                "qt glass: corner %dx%d keeps %s; not the desktop type"
+                % (win.W, win.H, glass)
+            )
+            win.set_ontop(True)
+        else:
+            win.show()
+        shown = True
+        try:
+            import wall_qt_menu
+            menu = wall_qt_menu.attach(win, ui, wall.FEED, wall.log, wall.open_url)
+        except Exception as e:  # noqa: BLE001
+            menu = None
+            wall.log("qt glass: Menu did not come up (%s)" % type(e).__name__)
+        if menu is not None:
+            wall.log("qt glass: Menu is on the picture")
+        try:
+            import wall_qt_black
+            host = wall_qt_black.attach(win, ui, st, wall.log, menu)
+            if host is None and not black_modes_on():
+                import wall_qt_tile
+                host = wall_qt_tile.attach(win, ui, st, wall.log)
+            if host is not None:
+                import wall_qt_ctl
+                wall_qt_ctl.register(True)
+                ctl["on"] = True
+                ctl["host"] = host
+        except Exception as e:  # noqa: BLE001
+            wall.log("qt glass: the render window mode did not come up (%s)" % type(e).__name__)
+        try:
+            import wall_qt_top
+            strip = wall_qt_top.attach(win, wall.log)
+        except Exception as e:  # noqa: BLE001
+            strip = None
+            wall.log("qt glass: the upper edge did not come up (%s)" % type(e).__name__)
+        if strip is not None:
+            wall.log("qt glass: the upper edge drops the Ubuntu bar")
+        wall.log(
+            "qt glass: Listening, Hold, and Secure take a click, and Board, ROOM, and Tools"
+        )
+        try:                         # the Wall draws on its own cores, as the Tk glass does (lib/paint_cores; off on the
+            import paint_cores       # house until set). Pinned before its threads start, so they inherit it.
+            paint_cores.pin_thread("wall", log=wall.log)
+        except Exception:  # noqa: BLE001
+            pass
+        reader = threading.Thread(
+            target=wall.t_frames, args=(st, fps), daemon=True, name="qt-frames",
+        )
+        painter = threading.Thread(
+            target=_render, args=(st, out_q, win.W, win.H, ui),
+            daemon=True, name="qt-film",
+        )
+        reader.start()
+        painter.start()
+        for target, name in (
+            (wall.t_house, "qt-house"),
+            (wall.t_sound, "qt-sound"),
+            (wall.t_state, "qt-state"),
+            (wall.t_camera, "qt-camera"),
+        ):
+            threading.Thread(target=target, args=(st,), daemon=True, name=name).start()
+        threading.Thread(
+            target=_chrome, args=(st, out_q, win.W, win.H, ui),
+            daemon=True, name="qt-chrome",
+        ).start()
+        if kit_feed_on():
+            # the glass canary (the player's glass_lag) and the idle rest (the player draws at REST_FPS while nobody
+            # is here), as on the Tk glass; input anywhere on the desktop ends a rest (the idle monitor)
+            for target, name in ((wall.t_glass, "qt-glass-canary"), (wall.t_rest, "qt-rest")):
+                threading.Thread(target=target, args=(st,), daemon=True, name=name).start()
+            threading.Thread(target=_idle_marks, args=(st,), daemon=True, name="qt-idle").start()
+            wall.log("qt glass: the glass canary and the idle rest are on")
+
+        raw = os.environ.get("HOUSE_WALL_QT_SECONDS", "").strip()
+        if raw:
+            try:
+                win.schedule(max(1, int(float(raw) * 1000)), app.quit)
+            except ValueError:
+                pass
+
+        def _quit(_sig=None, _frm=None):
+            # A real stop (systemd's SIGTERM, Ctrl+C). Qt's quit() first sends every window a close, and the black
+            # modes' guard ignores a close on purpose (Alt+F4 goes HOME): without this mark the glass ignored its own
+            # stop and systemd waited 90 s and killed it (found 12-04 09:38-09:40 on his glass).
+            win._quitting = True
+            app.quit()
+
+        if ctl["on"]:                       # the player's paths ask for one picture: SIGUSR1 full Wall, SIGUSR2 small window
+            signal.signal(signal.SIGUSR1, lambda *_a: ctl.__setitem__("want", "home"))
+            signal.signal(signal.SIGUSR2, lambda *_a: ctl.__setitem__("want", "tile"))
+        signal.signal(signal.SIGTERM, _quit)
+        signal.signal(signal.SIGINT, _quit)
+        code = int(app.exec() or 0)
+        return code
+    except Exception as e:  # noqa: BLE001
+        line = "qt glass: %s: %s" % (type(e).__name__, e)
+        if wall is not None:
+            wall.log(line)
+        else:
+            sys.stderr.write(line + "\n")
+        return 1 if shown else None
+    finally:
+        try:
+            import wall_qt_ctl
+            wall_qt_ctl.unregister()
+        except Exception:  # noqa: BLE001
+            pass
+        if st is not None:
+            st.stop.set()
+        if painter is not None and painter.ident is not None:
+            painter.join(timeout=3.0)

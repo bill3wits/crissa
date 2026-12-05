@@ -33,6 +33,12 @@ pictures are ready; a line that still cannot be drawn is painted instead (and ke
 
 ## Common questions
 
+**The Wall is the plain Tk picture, not the Qt glass.** Hover the Wall button in the Control Panel: it ends with "Drawing now: Qt glass" or "Tk Wall" and the reason. The Wall log (`~/.crissa/logs/wall.log`) says the same in one line: PySide6
+is not installed (`./install.sh` without `--no-qt` installs it into `.venv`), or `libxcb-cursor0` is missing (Qt's X11
+plugin needs it: `sudo apt install libxcb-cursor0`, then restart her). A tiles install (a computer with no card) keeps the Tk
+Wall by default; `HOUSE_WALL_QT=1` turns the Qt glass on there. Setup's first start is always the Tk Wall. She works the same
+either way. `HOUSE_WALL_QT=0` goes back to the Tk Wall.
+
 **She does not answer.** Open Connect (the Wall's menu, or Setup) and press Test. The address must be the chat
 endpoint's base (`.../v1`) or the full `.../chat/completions`; the model name must be one the server serves. Then see
 `~/.crissa/logs/bridge.log`.

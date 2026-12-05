@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import io
 import math
+import os
 import time
 from functools import lru_cache
 
@@ -45,6 +46,15 @@ HAIR = (0x24, 0x2A, 0x37)
 INK = (0xE9, 0xE5, 0xDB)
 INK2 = (0x8B, 0x93, 0xA6)
 INK3 = (0x4A, 0x51, 0x63)
+
+# THE OUTDOOR ROW WITH NO PLACE (the User 2026-12-04): the weather glance's own mark says no location is set; the row then
+# reads this in the dim ink instead of a dash. Setup's room step asks the place. Kill HOUSE_WALL_WEATHER_UNSET=0.
+WEATHER_UNSET_WORDS = "set your town in Setup"
+
+
+def weather_unset_on() -> bool:
+    return os.environ.get("HOUSE_WALL_WEATHER_UNSET", "1").strip().lower() not in ("0", "off", "false", "no")
+
 EMBER = (0xD9, 0xA0, 0x5B)
 EMBER2 = (0xF0, 0xC4, 0x89)
 EMBER_DEEP = (0x7A, 0x52, 0x23)
@@ -612,7 +622,11 @@ def render_hud(house: dict, presence: dict, cam: Image.Image | None, g: Geom,
         y += max(f_v.size * 1.25, h_used) + rows_gap
 
     def v_out(x, yy):
-        d.text((x, yy), wx.get("text") or "—", font=f_v, fill=INK)
+        txt = wx.get("text")
+        if not txt and weather_unset_on() and "no location" in str(wx.get("mark") or "").lower():
+            d.text((x, yy), WEATHER_UNSET_WORDS, font=f_v, fill=INK2)     # no place yet: say where to set it, dim
+            return f_v.size
+        d.text((x, yy), txt or "—", font=f_v, fill=INK)
         return f_v.size
     row("Out", v_out)
 

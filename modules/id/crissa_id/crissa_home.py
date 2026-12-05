@@ -208,6 +208,16 @@ def leave_label(env: dict | None = None, paths: Path | None = None) -> str:
     return "Store" if store_link_on(env) and is_store(composer_url(env, paths)) else "Composer"
 
 
+# BUILD 25 (the User 2026-12-04: "relabel that linkout from Store to Website"): the key that left for the store opens the
+# website's home page (the store host redirected there already). Kill CRISSA_MENU_WEBSITE=0 (the store's catalog, Store).
+WEBSITE_URL = "https://crissa.ai/"
+
+
+def website_on(env: dict | None = None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_MENU_WEBSITE", "1")).strip().lower() not in ("0", "false", "no", "off")
+
+
 def leave_url(wall_from: str = "", env: dict | None = None, paths: Path | None = None) -> str:
     """composer_url(), and when that is the store, its catalog named with the Wall to come back to (`from`: the
     store's "Try this loop on your wall" and its way back use it; the store takes a loopback or private origin only,
@@ -215,6 +225,8 @@ def leave_url(wall_from: str = "", env: dict | None = None, paths: Path | None =
     url = composer_url(env, paths)
     if not (store_link_on(env) and is_store(url)):
         return url
+    if website_on(env):
+        return WEBSITE_URL
     origin = str(wall_from or "").strip()
     if not origin:
         try:

@@ -851,14 +851,102 @@ def prewarm() -> int:
     return 0 if not bad else 1
 
 
+def hv_recordings(hv) -> int:
+    miss = hv.missing()
+    for m in miss:
+        print(f"missing: {m['id']}: \"{m['ask']}\" -> {m['path']}")
+    print(f"{len(miss)} of {len(hv.settings().get('beats') or [])} recordings missing "
+          f"(also looked for in {', '.join(str(d) for d in hv.search_dirs())})")
+    return 0
+
+
+def _stt_file(path: str) -> dict:
+    """The STT's offline file route (no turn is made)."""
+    req = urllib.request.Request(STT.replace("/stt", "/v1/file"), data=json.dumps({"path": path}).encode(),
+                                 method="POST", headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        return json.loads(r.read() or b"{}")
+
+
+def hv_check(hv, transcribe=None) -> int:
+    transcribe = transcribe or _stt_file
+    bad = 0
+    for beat in hv.settings().get("beats") or []:
+        row = hv.check_take(beat, transcribe)
+        bad += not row["ok"]
+        print(json.dumps(row))
+    return 1 if bad else 0
+
+
+def _ear_idle() -> str:
+    """'' when nothing of hers is on the air and no turn runs: the ear's own health, then house-speak."""
+    base = os.environ.get("CRISSA_EAR_URL", os.environ.get("EAR_BRIDGE_HEALTH", "http://127.0.0.1:8194")).rstrip("/")
+    try:
+        with urllib.request.urlopen(f"{base}/health", timeout=2) as r:
+            h = json.loads(r.read() or b"{}")
+        if h.get("speaking"):
+            return "she is speaking"
+        if h.get("dispatch_busy"):
+            return "a turn is running"
+    except Exception:  # noqa: BLE001 - an unreadable health says she is not idle: the beat waits
+        return "ear health unreadable"
+    if restart_window and restart_window.proc_running("house-speak", "house-speak.py"):
+        return "house-speak is on the air"
+    return ""
+
+
+def hv_main(hv, args) -> int:
+    cfg = hv.settings()
+    miss = hv.missing(cfg)
+    if len(miss) == len(cfg.get("beats") or []):
+        print("demo mode: nothing to play. No recording of your voice is in place, so no lap was started "
+              "(run with --recordings to see where each file goes).")
+        return 4
+    if PID_FILE.is_file():
+        try:
+            old = int(PID_FILE.read_text().strip() or "0")
+        except ValueError:
+            old = 0
+        if old and _pid_alive(old):
+            print(f"already running as pid {old}")
+            return 2
+    PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
+    tail = hv.EarLogTail(EAR_LOG)
+    room = hv.Room(open_session=open_session, close_session=close_session, post=post_stt, idle=_ear_idle,
+                   poll=tail.poll, killed=lambda: live.OFF_FILE.exists() or not live.enabled(),
+                   log=lambda *a: print(*a, flush=True))
+    try:
+        n = 0
+        while True:
+            res = hv.run_lap(cfg, room)
+            n += 1
+            print(f"lap {res.get('stamp')} stop={res.get('stop')} ledger={res.get('ledger')}", flush=True)
+            if res.get("stop") != "complete" or args.once or (args.laps and n >= args.laps):
+                break
+            time.sleep(2.0)
+    finally:
+        PID_FILE.unlink(missing_ok=True)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--once", action="store_true", help="one lap, then stop")
     ap.add_argument("--laps", type=int, default=0, help="stop after N laps (0 = until the kill file)")
+    ap.add_argument("--recordings", action="store_true",
+                    help="demo v2: list the beats with no recording of his voice and where each file goes, then exit")
+    ap.add_argument("--check", action="store_true",
+                    help="demo v2: for each take, what the STT hears and whether voice ID passes (offline file route; "
+                         "makes no turn and plays nothing), then exit")
     ap.add_argument("--prewarm", action="store_true", help="synthesise every known announcer line into the cache, then exit")
     ap.add_argument("--prescore", action="store_true",
                     help="score every render take the lap can draw (off air) and keep the verdicts, then exit")
     args = ap.parse_args(argv)
+    import demo_his_voice as hv  # noqa: E402
+    if args.recordings:
+        return hv_recordings(hv)
+    if args.check:
+        return hv_check(hv)
     if args.prewarm:
         return prewarm()
     if args.prescore:
@@ -872,6 +960,8 @@ def main(argv: list[str] | None = None) -> int:
     if not live.enabled():
         print(f"off: set CRISSA_DEMO=1 and remove {live.OFF_FILE}")
         return 2
+    if hv.on():
+        return hv_main(hv, args)
     if PID_FILE.is_file():
         try:
             old = int(PID_FILE.read_text().strip() or "0")

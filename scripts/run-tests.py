@@ -20,6 +20,23 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
+_SUMMARY = re.compile(r"^[= ]*(?:\d+ \w+(?:, )?)+(?: \([^)]*\))? in [\d.]+s\b")
+
+
+def summary_line(out: str) -> str:
+    """pytest's summary line ('3 passed, 1 skipped in 0.5s'), wherever it sits in the output: a green file that
+    prints after its summary must still count (1.0.24: 6284 counted against 6302 passed)."""
+    found = ""
+    for line in out.splitlines():
+        if _SUMMARY.match(line.strip()):
+            found = line
+    return found
+
+
+def count(out: str, kind: str) -> int:
+    m = re.search(r"(\d+) %s" % ("error" if kind == "errors" else kind), summary_line(out))
+    return int(m.group(1)) if m else 0
+
 
 def main(argv: list[str]) -> int:
     jobs = os.cpu_count() or 2
@@ -45,8 +62,7 @@ def main(argv: list[str]) -> int:
 
     for f, rc, out in results():
         for k in totals:
-            m = re.search(r"(\d+) %s" % ("error" if k == "errors" else k), out.splitlines()[-1] if out.strip() else "")
-            totals[k] += int(m.group(1)) if m else 0
+            totals[k] += count(out, k)
         if rc not in (0, 5):
             bad.append(f)
             print(out, end="")

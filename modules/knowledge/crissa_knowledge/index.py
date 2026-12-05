@@ -10,6 +10,7 @@ Without an embedder the index still builds and answers, BM25 only, and status() 
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import sqlite3
 import time
@@ -23,6 +24,9 @@ CHUNK = 1200          # chars; a heading's prose, not a paragraph and not a file
 OVERLAP = 150
 MAX_FILE = 2_000_000  # bytes; a larger file is skipped and counted as `too_big`
 K_RRF = 60
+KIT_BOOST = 1.6
+_VERSION_Q = re.compile(r"\b(this version|this release|what'?s new|what is new|new in|changelog|change log|release notes)\b",
+                        re.I)
 TOP = 60
 
 SCHEMA = """
@@ -257,6 +261,11 @@ class Index:
                 pass
             finally:
                 con.close()
+        if _VERSION_Q.search(q or "") and os.environ.get("CRISSA_KNOWLEDGE_KIT_FIRST", "1") != "0":
+            # 12-04: 'what is new in this version' means THIS install's kit, not another repo's changelog
+            for h in out:
+                if h["source"] == "kit":
+                    h["score"] = round(h["score"] * KIT_BOOST, 5)
         out.sort(key=lambda h: -h["score"])
         return out[:n]
 

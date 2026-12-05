@@ -127,11 +127,33 @@ def first_bounds(screen: tuple | None) -> dict:
     return {"x": max(0, int(sw) - w - 32), "y": max(0, (int(sh) - h) // 2), "w": w, "h": h}
 
 
+def qt_takes_face(player_url: str, home: Path | None = None) -> bool:
+    """The Qt glass is the Wall: it takes the FACE state (her face in its own panel on black), and a Brave /face window
+    that is already open is closed (a close of ours: nothing reopens it). True when the glass took it."""
+    try:
+        import wall_qt_ctl
+        if not wall_qt_ctl.send("tile", home):
+            return False
+    except Exception:  # noqa: BLE001
+        return False
+    try:
+        import threading
+        import crissa_window
+        note_closed()
+        threading.Thread(target=crissa_window.close_face, args=(str(player_url).rstrip("/") + "/face",), daemon=True,
+                         name="face-window-close").start()
+    except Exception:  # noqa: BLE001
+        pass
+    return True
+
+
 def open_window(player_url: str, home: Path | None = None, above: bool = False) -> bool:
     """Open (or bring forward) the face window, on a thread: its kept place and size, else a first one. `above` keeps
     it over every other window (the Wall off)."""
     if not on():
         return False
+    if qt_takes_face(player_url, home):             # the Qt glass is the Wall: no second picture of her
+        return True
     import threading
     import crissa_window
     b = bounds(home) or first_bounds(crissa_window.screen_size())

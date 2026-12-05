@@ -107,6 +107,7 @@ LABELS = {
     "panel": "Control Panel",
     "composer": "Composer",
     "store": "Store",
+    "website": "Website",
     "voice_id": "Voice ID again",
     "voice_id_one": "Voice ID / add a person",
     "who_ask": "Is this you, or someone new?",
@@ -591,8 +592,33 @@ def face_again(body: dict) -> dict:
             "note": "Face photos: look at the camera, then a quarter turn each way." if got.get("ok") else ""}
 
 
+_CLOSEUP_MARKS = ("down_close", "laptop-closeup")
+_CLOSEUP_SEEN: dict = {}
+
+
+def worn_has_closeup(home: Path | None = None) -> bool:
+    """Does the worn library have a close-up / FaceTime station to be taken out of? Read from its inventory.json
+    (a close-up hub `down_close*` or the loop `laptop-closeup-*`). The desk Crissa library has none; Crissa Mobile has.
+    Unreadable or unknown: True (the row stays, as before)."""
+    try:
+        import crissa_avatar
+        d = Path(crissa_avatar.pose_dir(home=home)[1]) / "inventory.json"
+        key = (str(d), d.stat().st_mtime)
+        if key not in _CLOSEUP_SEEN:
+            text = d.read_text(encoding="utf-8")
+            _CLOSEUP_SEEN.clear()
+            _CLOSEUP_SEEN[key] = any(m in text for m in _CLOSEUP_MARKS)
+        return _CLOSEUP_SEEN[key]
+    except Exception:  # noqa: BLE001
+        return True
+
+
 def desk_view() -> dict | None:
-    return {"label": LABELS["desk"], "action": "desk"} if desk_item_on() else None
+    """Back to her desk: offered only where there is a close-up to leave (the phone room walks her back in when its
+    session ends). CRISSA_MENU_DESK=0 removes it everywhere."""
+    if not desk_item_on() or not worn_has_closeup():
+        return None
+    return {"label": LABELS["desk"], "action": "desk"}
 
 
 def to_desk(by: str = "the Crissa menu", post=None) -> dict:
@@ -631,7 +657,31 @@ def _presence() -> dict:
 
 def view(home: Path | None = None, *, ear_up=None, presence=None, lead_base_ms: float | None = None) -> dict:
     """The menu's view with the worn agent's name and pronouns in its lines (crissa_home.agent_tree: untouched with no agent)."""
-    return crissa_home.agent_tree(_view_raw(home, ear_up=ear_up, presence=presence, lead_base_ms=lead_base_ms))
+    return crissa_home.agent_tree(one_picture_view(
+        _view_raw(home, ear_up=ear_up, presence=presence, lead_base_ms=lead_base_ms), home))
+
+
+# ONE PICTURE OF HER, ONE BUTTON PER ACTION (build 25, the User 2026-12-04: "Brave Wall will need the same button
+# corrections"; "no one needs a third face"): while the Qt glass runs it IS the Wall, so every menu copy (the Tk key, the
+# browser Wall pages) drops Face only (a second face window), Agent only and Open the Wall (the Tk Wall behind the
+# glass). The glass's own WALL chip is the one control. Kill HOUSE_WALL_MENU_ONE_BUTTON=0.
+def one_picture_view(v: dict, home: Path | None = None, env: dict | None = None) -> dict:
+    e = os.environ if env is None else env
+    if str(e.get("HOUSE_WALL_MENU_ONE_BUTTON", "1")).strip().lower() in ("0", "false", "no", "off"):
+        return v
+    try:
+        import wall_qt_ctl
+        if not wall_qt_ctl.running(home):
+            return v
+    except Exception:  # noqa: BLE001
+        return v
+    out = dict(v)
+    out["face"] = {}
+    out["agent_only"] = None
+    w = dict(out.get("wall") or {})
+    w.update({"closed": False, "action": "", "label": ""})
+    out["wall"] = w
+    return out
 
 
 def _view_raw(home: Path | None = None, *, ear_up=None, presence=None, lead_base_ms: float | None = None) -> dict:
@@ -675,8 +725,7 @@ def _view_raw(home: Path | None = None, *, ear_up=None, presence=None, lead_base
             "look": look_view(home, panel),
             # Store when it opens the Crissa store (its catalog, named with this Wall to come back to), Composer when
             # it opens one (2026-10-12)
-            "composer": {"url": crissa_home.leave_url(player),
-                         "label": LABELS["store"] if crissa_home.leave_label() == "Store" else LABELS["composer"]},
+            "composer": composer_place(player),
             "lip_sync": lip_sync_view(home, lead_base_ms),
             # FACE ONLY (2026-10-16, lib/crissa_face): her face in a window of its own; a pack only
             "face": face_view(),
@@ -1193,18 +1242,66 @@ def agent_only_view(home: Path | None = None) -> dict | None:
     return {"label": LABELS["agent_only"], "action": "wall_close", "ok": True, "ask": AGENT_ONLY_ASK}
 
 
-def krew_view(panel_url: str, cap: dict | None = None) -> dict:
+# THE PLACES ROW, BUILD 25 (the User 2026-12-04: "let's relabel that linkout from Store to Website I guess. Drop Krew as
+# it also links to CP"): the Store place opens the website's home page and says Website; the Krew place is offered only
+# when krew has a page of its own (not absent, not the Control Panel's address). Every menu copy (the Tk key, the Qt
+# glass, the browser Wall page) reads this view. Kill CRISSA_MENU_WEBSITE=0 (Store and its old link, Krew as before).
+website_on = crissa_home.website_on
+
+
+def composer_place(player: str, env: dict | None = None) -> dict:
+    """The first place key: Website (the site's home page) where it was Store; Composer where it opens one."""
+    if crissa_home.leave_label() == "Store":
+        return {"url": crissa_home.leave_url(player, env),
+                "label": LABELS["website" if website_on(env) else "store"]}
+    return {"url": crissa_home.leave_url(player), "label": LABELS["composer"]}
+
+
+def krew_board_url() -> str:
+    """krew's own page when its add-on manifest names one (<state>/panel.d/krew.json, the dashboard tile: the same page
+    the Tk Wall's rail key opens, house_wall_ascii.krew_key_board_url); "" = none."""
+    try:
+        import urllib.parse
+        import crissa_panel_addons as addons
+        import crissa_panel_conf as conf
+        tiles = [t for t in (addons.view(conf.load(), []).get("tiles") or []) if t.get("href")]
+        for t in sorted(tiles, key=lambda t: 0 if "krew-dashboard" in str(t.get("unit") or "") else 1):
+            if str(t.get("unit") or "").endswith("dashboard.service"):
+                return urllib.parse.urljoin(str(t["href"]), str(t.get("board_path") or ""))
+    except Exception:  # noqa: BLE001  no add-on = no page of its own
+        pass
+    return ""
+
+
+def krew_view(panel_url: str, cap: dict | None = None, env: dict | None = None) -> dict:
     """The places row's Krew key: krew's tiles (or its placeholder) live in the Control Panel's add-on slot, so the key
     opens the panel; with krew not installed it stands greyed with the capability's reason."""
     na = {str(x.get("id") or ""): x for x in ((cap or {}).get("unavailable") or []) if isinstance(x, dict)}
+    hide = {"hide": True} if website_on(env) else {}
     if "krew" in na:
-        return {"label": LABELS["krew"], "url": "", "why": str(na["krew"].get("why") or "krew is not installed")}
-    return {"label": LABELS["krew"], "url": panel_url or "", "why": ""}
+        return {"label": LABELS["krew"], "url": "", "why": str(na["krew"].get("why") or "krew is not installed"), **hide}
+    own = krew_board_url() if website_on(env) else ""
+    if own and own != (panel_url or ""):
+        return {"label": LABELS["krew"], "url": own, "why": ""}
+    # the key's address is the panel's add-on slot, so with no page of its own it is left out (hide); the key stays in a
+    # view with CRISSA_MENU_WEBSITE=0
+    return {"label": LABELS["krew"], "url": panel_url or "", "why": "", **hide}
+
+
+def _qt_wall(home) -> bool:
+    """True when the Qt glass runs as the desk Wall with tile mode on (lib/wall_qt_ctl)."""
+    try:
+        import wall_qt_ctl
+        return bool(wall_qt_ctl.active(home))
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def wall_state(home: Path | None = None) -> dict:
     """{"closed", "by", "label", "action"}: the desk Wall closed on purpose stays closed (lib/crissa_watch CLOSED)."""
     home = Path(home or crissa_home.HOME)
+    if _qt_wall(home):                               # the Qt glass is the Wall: it is up, one picture
+        return {"closed": False, "by": "", "present": True, "action": "wall_close", "label": LABELS["wall_close"]}
     try:
         import crissa_watch
         rec = crissa_watch.closed(home, "wall")
@@ -1226,6 +1323,11 @@ def wall_close(home: Path | None = None, by: str = "the Crissa menu") -> dict:
     """Close the desk Wall on purpose: recorded first (so the watch never starts it again), then the launcher stops
     its lane (process mode: the process; service mode: its unit)."""
     home = Path(home or crissa_home.HOME)
+    if _qt_wall(home):                               # Qt glass: her render becomes the one small window, no face window
+        import crissa_face
+        crissa_face.qt_takes_face(crissa_ports.url("player"), home)
+        return {"ok": True, "closed": False, "note": "Her face is in its own panel on the glass. WALL brings the Wall back.",
+                "face_on_top": False}
     import crissa_watch
     crissa_watch.set_closed("wall", True, by=by, home=home)
     try:
@@ -1248,6 +1350,10 @@ def wall_open(home: Path | None = None) -> dict:
     """Open the desk Wall again: the close is cleared and the launcher starts its lane (a Wall it never started this
     run, because it was closed, too)."""
     home = Path(home or crissa_home.HOME)
+    if _qt_wall(home):                               # never crissa-wall beside the glass: the glass goes full
+        import wall_qt_ctl
+        wall_qt_ctl.send("home", home)
+        return {"ok": True, "closed": False, "note": "The Wall is open."}
     import crissa_watch
     crissa_watch.set_closed("wall", False, home=home)
     try:                                   # the face window the Wall off opened goes (lib/crissa_face)
@@ -1670,6 +1776,10 @@ def _act_raw(action: str, body: dict | None = None, home: Path | None = None, le
         # should"; "we make menu button match is all"): where there is a desk Wall, Face only closes it and her face
         # stays on top, exactly as her tile's WALL key; its WALL key brings the Wall back. No desk Wall (--no-desk):
         # her face window, as before. Kill: CRISSA_FACE_ONLY_CLOSES_WALL=0.
+        if _qt_wall(home):                           # no third face: the glass goes to its one small render window
+            import crissa_face
+            crissa_face.qt_takes_face(crissa_ports.url("player"), home)
+            return {"ok": True, "note": "Her face is in its own panel on the glass. WALL brings the Wall back."}
         if (str(os.environ.get("CRISSA_FACE_ONLY_CLOSES_WALL", "1")).strip().lower() not in ("0", "off", "false", "no")
                 and wall_state(home).get("present")):
             return wall_close(home, by=str(body.get("by") or "Face only")[:40])

@@ -78,6 +78,7 @@ import urllib.request
 from pathlib import Path
 
 import crissa_home  # the state directory, resolved once (2026-09-26)
+import wall_backend as B  # speech sink, idle time, the house password dialog
 import crissa_egress  # LAN-only when kill-search is on (ultra wall)
 
 import glass_mode
@@ -1851,6 +1852,14 @@ def t_init(st: State):
 PLAYER_CARD = (not crissa_home.is_house()
                and os.environ.get("CRISSA_WALL_PLAYER_CARD", "1").strip().lower() not in ("0", "false", "no", "off"))
 
+# HER PAGE ON THE HOUSE GLASS (2026-12-04, his first test of build 24: "the render frame did not popup when she used
+# display tool"). On the house PLAYER_CARD is off, because the glass server (:8099) sends its own screen record, so the
+# page her display tool puts up on the player's card (:8100 /v1/screen) never reached this glass. With
+# HOUSE_WALL_PLAYER_CARD=1 the house's record keeps every key of its own, and WHILE HER CARD IS UP its notes and
+# notes_title are the card's. Unset = the old lines byte for byte. In a kit PLAYER_CARD already reads the card.
+HOUSE_PLAYER_CARD = (crissa_home.is_house()
+                     and os.environ.get("HOUSE_WALL_PLAYER_CARD", "").strip().lower() in ("1", "true", "yes", "on"))
+
 
 def player_card_screen(got) -> dict:
     """GET /v1/screen's card as the house's `screen` record: {notes, notes_title} while it is up, else empty."""
@@ -1862,6 +1871,33 @@ def player_card_screen(got) -> dict:
     if not body:
         body = title or str(c.get("url") or c.get("art_label") or "").strip()
     return {"notes": body or None, "notes_title": (title or None)}
+
+
+def house_screen_with_card(screen, got):
+    """The house's own screen record with the player's card laid in while that card is up; untouched otherwise."""
+    card = player_card_screen(got)
+    if not card.get("notes"):
+        return screen
+    # notes_from_card marks the page as the PLAYER's card (her display call), which her own page window also shows:
+    # the painter may leave that one off the glass (HOUSE_WALL_LETTER_PAINT=0) so the page is seen once.
+    return dict(screen if isinstance(screen, dict) else {}, notes=card["notes"], notes_title=card["notes_title"],
+                **card_marks(got))
+
+
+def card_marks(got) -> dict:
+    """What marks a page as the PLAYER's card (her display call): notes_from_card, and sheet_open False when the player
+    says her sheet window did not open (then the letter on the glass is the only copy and it paints)."""
+    c = (got or {}).get("screen") if isinstance(got, dict) else None
+    out = {"notes_from_card": True}
+    if isinstance(c, dict) and c.get("sheet_open") is False:
+        out["sheet_open"] = False
+    return out
+
+
+def player_card_screen_marked(got) -> dict:
+    """player_card_screen plus the marks, for the kit Wall's own reading of the card."""
+    scr = player_card_screen(got)
+    return dict(scr, **card_marks(got)) if scr.get("notes") else scr
 
 
 # HER RENDER BESIDE THE CARD ON THE TK WALL (round 34, .101 round 33 on the full desk Wall: "render did not move window"):
@@ -2065,7 +2101,9 @@ def t_house(st: State):
     while not st.stop.is_set():
         h = http_json(f"{HOUSE}/v1/house", timeout=3.0)
         if isinstance(h, dict) and h.get("ok", True) and PLAYER_CARD and not isinstance(h.get("screen"), dict):
-            h["screen"] = player_card_screen(http_json(f"{FEED}/v1/screen", timeout=2.0))
+            h["screen"] = player_card_screen_marked(http_json(f"{FEED}/v1/screen", timeout=2.0))
+        if isinstance(h, dict) and h.get("ok", True) and HOUSE_PLAYER_CARD:
+            h["screen"] = house_screen_with_card(h.get("screen"), http_json(f"{FEED}/v1/screen", timeout=2.0))
         if isinstance(h, dict) and h.get("ok", True):
             with st.lock:
                 st.house = h
@@ -2075,7 +2113,7 @@ def t_house(st: State):
         elif PLAYER_CARD:
             # round 35: no house feed answering (.101 round 34) - the player's card still reaches the house's own
             # "a page is up" paths (doc_placement.doc_up, the letter's clearance) through st.house's screen
-            scr = player_card_screen(http_json(f"{FEED}/v1/screen", timeout=2.0))
+            scr = player_card_screen_marked(http_json(f"{FEED}/v1/screen", timeout=2.0))
             with st.lock:
                 st.house = dict(st.house or {}, screen=scr)
         if render_beside_card_on():
@@ -2568,16 +2606,7 @@ def _portrait_preload(into: dict, cache_dir) -> None:
 
 def _play_speech_wav(wav) -> None:
     """Crissa's intro line on the house speech sink at full volume (the Init players' rule)."""
-    if not wav:
-        return
-    try:
-        import subprocess as _sp
-        from audio_sink import speak_sink, boost_paplay
-        sink = speak_sink()
-        _sp.Popen(["paplay", f"--device={sink}", str(wav)], stdout=_sp.DEVNULL, stderr=_sp.DEVNULL, start_new_session=True)
-        threading.Thread(target=boost_paplay, args=(sink,), kwargs={"pct": 100, "wait_s": 2.0}, daemon=True).start()
-    except Exception as e:  # noqa: BLE001
-        log(f"portrait intro audio: {type(e).__name__}: {e}"[:120])
+    B.play_speech_wav(wav, log=log)
 
 
 def run_glass(mode: str, fps: float, size: tuple[int, int] | None) -> int:
@@ -5229,16 +5258,12 @@ def run_glass(mode: str, fps: float, size: tuple[int, int] | None) -> int:
             log("secure HELD (keyboard)" if r.get("held") else f"hold refused: {r.get('error') or (res or {}).get('error') or '?'}")
 
         def ask():
-            try:
-                out = subprocess.run(
-                    ["zenity", "--password", "--title=Hold Secure",
-                     "--text=Account password — holds Secure until the next click"],
-                    capture_output=True, text=True, timeout=120)
-            except Exception as e:  # noqa: BLE001
-                log(f"hold dialog failed: {type(e).__name__}")
-                return
-            pw = (out.stdout or "").rstrip("\n")
-            if out.returncode != 0 or not pw:
+            # The house password dialog. A pack tries the Crissa pop-up above this and falls through here.
+            pw = B.password_dialog(
+                "Hold Secure",
+                "Account password — holds Secure until the next click",
+            )
+            if not pw:
                 log("hold dialog cancelled")
                 return
             hold(pw)
@@ -6602,7 +6627,7 @@ def run_glass(mode: str, fps: float, size: tuple[int, int] | None) -> int:
                 time.sleep(0.15)
                 continue
             if idle_ok:
-                ms = mutter_idle_ms()
+                ms = B.idle_ms()
                 if ms is None:
                     idle_ok = False
                     log("idle monitor unavailable — falling back to XQueryPointer")
@@ -6840,6 +6865,88 @@ def run_glass(mode: str, fps: float, size: tuple[int, int] | None) -> int:
     return 0
 
 
+def _qt_wanted() -> bool:
+    """HOUSE_WALL_QT=1 draws with Qt. Unset stays the Tk glass. "auto" (the kit default): Qt on a Linux desktop whose Setup
+    chose the drawn head; a tiles install stays Tk."""
+    import wall_backend
+    return wall_backend.qt_glass_wanted()
+
+
+def _qt_only() -> bool:
+    """HOUSE_WALL_QT_ONLY=1 does not open the Tk glass when Qt does not map."""
+    return os.environ.get("HOUSE_WALL_QT_ONLY", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _qt_setup_first() -> str:
+    """Why the Tk glass keeps the screen although HOUSE_WALL_QT=1, or "": Setup's plates (Init, Register) are drawn by the
+    Tk glass only, so in a pack a start before Setup has finished is a Tk start (a stranger would otherwise see no
+    Setup). The next start after Setup is a Qt start. Never on the house. Kill HOUSE_WALL_QT_SETUP_ON_TK=0."""
+    if crissa_home.is_house() or os.environ.get("HOUSE_WALL_QT_SETUP_ON_TK", "1").strip().lower() in (
+            "0", "off", "false", "no"):
+        return ""
+    try:
+        import crissa_init
+        if not crissa_init.marker_path().is_file():
+            return "Setup has not run on this machine"
+        if not crissa_init.marker().get("done"):
+            return "Setup never finished"
+    except Exception:  # noqa: BLE001 - no Init module: nothing to wait for
+        return ""
+    return ""
+
+
+def _try_qt_glass(mode: str, fps: float, size) -> int | None:
+    """Start the Qt glass. None means it never mapped, so Tk may still start."""
+    try:
+        import wall_qt_glass
+        rc = wall_qt_glass.run(mode, fps, size)
+    except Exception as e:  # noqa: BLE001
+        log("qt glass: %s: %s" % (type(e).__name__, e))
+        rc = None
+    if rc is None and _qt_only():
+        log("qt glass: stopped before a window; the Tk glass was not started")
+        return 4
+    if rc is None:
+        log("qt glass: not started; the Tk glass is the way back")
+    return rc
+
+
+def _write_glass_state(kind: str, why: str) -> None:
+    """<crissa home>/wall-glass.json: which Wall is drawing and why, for the Control Panel's read-only line. Never fatal."""
+    if crissa_home.is_house():
+        return
+    try:
+        import json
+        p = crissa_home.HOME / "wall-glass.json"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_name(p.name + ".tmp")
+        tmp.write_text(json.dumps({"glass": kind, "why": why, "pid": os.getpid(), "at": time.time()}), encoding="utf-8")
+        os.replace(tmp, p)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _tk_why() -> str:
+    """Why this start is the Tk glass, in the Control Panel's words."""
+    raw = os.environ.get("HOUSE_WALL_QT", "").strip().lower()
+    if raw == "auto":
+        try:
+            import wall_backend
+            if not wall_backend.drawn_head_tier():
+                return "tiles tier"
+        except Exception:  # noqa: BLE001
+            pass
+    elif raw not in ("1", "true", "yes", "on"):
+        return "switch off"
+    try:
+        import wall_backend
+        if not wall_backend.qt_available():
+            return "PySide6 missing"
+    except Exception:  # noqa: BLE001
+        return "PySide6 missing"
+    return "Qt did not start (see wall.log)"
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="house-wall-ascii — the wall without a browser")
     ap.add_argument("--wallpaper", action="store_true", help="desktop-type window below everything (default)")
@@ -6862,6 +6969,26 @@ def main(argv=None) -> int:
         log("--fullscreen and --wallpaper are exclusive")
         return 2
     mode = "fullscreen" if a.fullscreen else "wallpaper"
+    why_tk = _qt_setup_first() if _qt_wanted() else ""
+    if why_tk:
+        log("qt glass: %s; Setup draws on the Tk glass, so this start is Tk (the next start after Setup is Qt)" % why_tk)
+    if not _qt_wanted():
+        _write_glass_state("tk", _tk_why())
+    elif why_tk:
+        _write_glass_state("tk", "Setup not finished")
+    if _qt_wanted() and not why_tk:
+        try:
+            import wall_backend
+            if not wall_backend.qt_available():
+                log("qt glass: PySide6 is not installed in this Python (install.sh puts it in .venv); this is the Tk glass. "
+                    "Kill HOUSE_WALL_QT=0 to stop this line.")
+        except Exception:  # noqa: BLE001
+            pass
+        _write_glass_state("qt", "")
+        rc = _try_qt_glass(mode, a.fps, size)
+        if rc is not None:
+            return rc
+        _write_glass_state("tk", _tk_why())
     return run_glass(mode, a.fps, size)
 
 

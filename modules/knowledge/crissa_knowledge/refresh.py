@@ -100,8 +100,12 @@ def run(names=None, *, force: bool = False, home: Path | None = None, pack: Path
                     note = "; ".join("%s: %s" % kv for kv in extra.items())
                 if name == "camera" and ctx["notes"].get("camera_pages"):
                     note += " (" + "; ".join(ctx["notes"]["camera_pages"][:3]) + ")"
+                _prev = (st["sources"].get(name) or {})
+                _before = (_prev.get("stats") or {}).get("seen")
                 st["sources"][name] = {"at": now, "ok": ok, "why": why, "stats": stats, "note": note,
                                        "seconds": round(time.time() - t0, 1), "label": sources.LABELS.get(name, name)}
+                if _before is not None:
+                    st["sources"][name]["docs_before"] = _before             # build 25: the freshness row's 'held, now none'
                 if (ctx.get("empty") or {}).get(name):
                     st["sources"][name]["empty"] = ctx["empty"][name]        # 12-03: read nothing where it should
                 if log:
@@ -137,12 +141,66 @@ def status_view(st: dict, idx_status: dict | None = None, home: Path | None = No
             "sources": {n: {"ok": bool(r.get("ok")) and not r.get("empty"), "note": r.get("empty") or r.get("note"),
                             "why": r.get("why"), "at": r.get("at"), "label": r.get("label")} for n, r in srcs.items()},
             "index": idx_status or {}, "krew_indexes": [l for l, _p, _v in krew], "version": st.get("version"),
-            "model": emb}
+            "model": emb, "freshness": freshness(st, home)}
+
+
+def _age(at, now: float) -> str:
+    if not at:
+        return "never"
+    d = max(0.0, now - float(at))
+    return ("%d min" % (d // 60)) if d < 7200 else ("%d h" % (d // 3600)) if d < 172800 else ("%d days" % (d // 86400))
+
+
+def freshness(st: dict, home: Path | None = None, now: float | None = None) -> list:
+    """(build 25) one row per source and per knowledge pack: when it was last read, its documents, how many changed, its
+    period and a verdict. warn when it held documents and now holds none, when it is older than twice its period, when
+    it names a folder or page that does not exist (a source's own `empty` line, a pack's `missing`, an add-on folder
+    that is gone), or when its last read failed. Only adds fields: the tile's level and headline are as before."""
+    now = time.time() if now is None else now
+    rows = []
+    for n, r in sorted((st.get("sources") or {}).items()):
+        stt = r.get("stats") or {}
+        docs = int(stt.get("seen") or 0)
+        every = sources.EVERY_S.get(n)
+        why = []
+        if not r.get("ok"):
+            why.append("its last read failed: %s" % (r.get("why") or "no reason given"))
+        if r.get("empty"):
+            why.append(str(r["empty"]))
+        if r.get("docs_before") and not docs:
+            why.append("it held %d documents and now holds none" % int(r["docs_before"]))
+        if every and r.get("at") and now - float(r["at"]) > 2 * every:
+            why.append("older than twice its period")
+        if n == "krew":
+            for m in sources.friends(home):
+                for f in (m.get("folders") or {}).values():
+                    if not Path(os.path.expanduser(str(f))).is_dir():
+                        why.append("%s names a folder that does not exist (%s)" % (m.get("id"), f))
+        rows.append({"source": n, "label": r.get("label") or n, "last_read": r.get("at"), "age": _age(r.get("at"), now),
+                     "documents": docs, "changed": int(stt.get("new") or 0) + int(stt.get("updated") or 0)
+                     + int(stt.get("pruned") or 0), "every_s": every, "verdict": "warn" if why else "ok", "why": why})
+    for m in sources.friends(home):
+        if not m.get("pack"):
+            continue
+        every = float(m.get("every_s") or 0) or None
+        docs = int(m.get("docs") or 0)
+        why = ["it names %d thing%s that do%s not exist here: %s" % (
+            len(m["missing"]), "" if len(m["missing"]) == 1 else "s", "es" if len(m["missing"]) == 1 else "",
+            "; ".join(str(x) for x in m["missing"][:3]))] if m.get("missing") else []
+        if m.get("docs_before") and not docs:
+            why.append("it held %d documents and now holds none" % int(m["docs_before"]))
+        if every and m.get("built_at") and now - float(m["built_at"]) > 2 * every:
+            why.append("older than twice its period")
+        rows.append({"source": "pack:%s" % m["pack"], "label": m.get("title") or m["pack"], "last_read": m.get("built_at"),
+                     "age": _age(m.get("built_at"), now), "documents": docs, "changed": None, "every_s": every,
+                     "verdict": "warn" if why else "ok", "why": why})
+    return rows
 
 
 def status(home: Path | None = None) -> dict:
     home = Path(home) if home else paths.home()
     d = _read(home / "knowledge" / "status.json")
     if d:
+        d["freshness"] = freshness(state(home), home)   # build 25: ages are read now, not at the last refresh
         return d
     return {"level": "off", "headline": "not built yet · " + HEADLINE_TAIL, "sources": {}, "index": {}}

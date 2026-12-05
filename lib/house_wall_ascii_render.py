@@ -46,6 +46,15 @@ HAIR = (0x24, 0x2A, 0x37)
 INK = (0xE9, 0xE5, 0xDB)
 INK2 = (0x8B, 0x93, 0xA6)
 INK3 = (0x4A, 0x51, 0x63)
+
+# THE OUTDOOR ROW WITH NO PLACE (the User 2026-12-04): the weather glance's own mark says no location is set; the row then
+# reads this in the dim ink instead of a dash. Setup's room step asks the place. Kill HOUSE_WALL_WEATHER_UNSET=0.
+WEATHER_UNSET_WORDS = "set your town in Setup"
+
+
+def weather_unset_on() -> bool:
+    return os.environ.get("HOUSE_WALL_WEATHER_UNSET", "1").strip().lower() not in ("0", "off", "false", "no")
+
 EMBER = (0xD9, 0xA0, 0x5B)
 EMBER2 = (0xF0, 0xC4, 0x89)
 EMBER_DEEP = (0x7A, 0x52, 0x23)
@@ -114,11 +123,19 @@ class Geom:
         # dial and the roll across it): the body font-size is the page's W/88 up to a 16:9 screen's (H * 16/9 / 88);
         # on a wider screen it is that, and the camera, FT and oracle tiles are sized to that 16:9 width too, so a 21:9
         # Wall stacks like a 16:9 one and the film fills the rest. 16:9 and taller: unchanged. The film's character grid
-        # keeps W/88 (u_film), so the film looks and costs what it did. HOUSE_WALL_U_FIT=0: all of it W-based again.
+        # keeps W/88 (u_film), so the film looks and costs what it did. HOUSE_WALL_U_FIT=0: the tiles stay W-based.
+        # OPEN STACK (2026-12-03, his glass, the rows open through the circle): with the pack fit off, a wide screen
+        # still caps the body type at that 16:9 unit and sizes the oracle to the room above the camera. The camera
+        # tile stays 0.16 of the full width. HOUSE_WALL_OPEN_STACK=0 restores the wide type and the wide circle.
         self.u_film = W / 88.0
-        # a pack's fit (2026-10-10); the house's glass keeps its own layout on any screen (the Crissa merge, 2026-10-11)
+        # a pack's fit (2026-10-10); the house leaves the camera tile on the full width (the Crissa merge, 2026-10-11)
         fit = os.environ.get("HOUSE_WALL_U_FIT", "0" if crissa_home.is_house() else "1").strip() != "0"
         self.u = min(self.u_film, H * 16.0 / 9.0 / 88.0) if fit else self.u_film      # body font-size
+        wide = W * 9 > H * 16
+        stack = os.environ.get("HOUSE_WALL_OPEN_STACK", "1").strip() != "0"
+        self.open_stack = (not fit) and wide and stack
+        if self.open_stack:
+            self.u = min(self.u, H * 16.0 / 9.0 / 88.0)
         self.page_left = 0.378 * self.u
         wf = min(float(W), H * 16.0 / 9.0) if fit else float(W)   # the tiles too: a 16:9 screen's width at most
         self.pip_w = 0.16 * wf
@@ -140,8 +157,20 @@ class Geom:
         .clockwrap — width --pip-w, bottom = --pip-edge + the camera tile +
         .45em. The .90 / 1.35u shrink of 2026-09-07 morning was a workaround
         for a bloom drawn twice as wide as the page's (see _ember_bloom);
-        with the page's shadow the dial sits where the page puts it."""
-        return int(self.pip_w), self.H - (self.pip_edge + self.pip_h + 0.45 * self.u)
+        with the page's shadow the dial sits where the page puts it.
+
+        On a wide glass with the pack fit off (open_stack), the camera tile
+        stays full width and would push a matching circle up through the open
+        rows. The circle then takes the room left above that tile, after a
+        3-line headline, the note, the five rows and the caret. Measured
+        2026-12-03: that block is 23.2u + 22px, and 24px of air keeps the
+        caret off the circle."""
+        room = self.H - (self.pip_edge + self.pip_h + 0.45 * self.u)
+        span = self.pip_w
+        if self.open_stack:
+            budget = 23.2 * self.u + 22.0 + 24.0
+            span = min(self.pip_w, max(1.0, room - budget))
+        return int(span), room
 
     def oracle_center(self) -> tuple[float, float]:
         """Centre of the oracle, same box render_hud uses."""
@@ -1780,15 +1809,52 @@ def face_decides() -> bool:
     return str("1" if v is None else v).strip().lower() in ("1", "on", "true", "yes")
 
 
+def hud_1203_on() -> bool:
+    """The three 12-03 glass fixes (Secure shows User, the speaker row reads /v1/speaker's stack, the WALL chip lights by
+    its pref) came with the Qt glass. HOUSE_WALL_HUD_1203=1/0 forces them; unset = on with the Qt glass
+    (HOUSE_WALL_QT=1) and off on the Tk glass, so a kit's Tk glass draws what 1.0.24 drew (build 25 parity)."""
+    v = os.environ.get("HOUSE_WALL_HUD_1203", "").strip().lower()
+    if v:
+        return v in ("1", "true", "yes", "on")
+    return os.environ.get("HOUSE_WALL_QT", "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def who_label(house: dict | None, presence: dict | None) -> tuple[str, bool]:
-    """(the HUD's word for who is here, lit as the User?): "User" on presence's AUTH (the house's rule, unchanged);
-    when only his named face holds (face_named_alone), "User (face; next turn full)" - or, with the face rule off,
-    "User (face; voice decides)"; else "Guest"."""
+    """(the HUD's word for who is here, lit as the User?).
+
+    Secure locks the word to User. A sage lamp, or presence.user.secure, is
+    the page's isAuthed rule: Secure holds the User while the visor watches
+    the door, so the row does not read Guest. The joystick still reads
+    presence only (camera_authed). A house echo of user_auth with an amber
+    lamp stays Guest (2026-09-09).
+
+    Otherwise: "User" on presence's AUTH; when only his named face holds,
+    the face phrase; else "Guest".
+    """
+    if hud_1203_on() and secure_state(house, presence) == "sage":
+        return "User", True
     if user_authed(house, presence):
         return "User", True
     if face_named_alone(presence) is not None:
         return ("User (face; next turn full)" if face_decides() else "User (face; voice decides)"), True
     return "Guest", False
+
+
+def speaker_meters(speaker, house=None, presence=None) -> dict:
+    """Face and voice readings for the speaker row.
+
+    /v1/speaker keeps them on stack: face, voice, embeds, camera, stack, beam.
+    The page reads that stack. The row reads it first, then a speaker object
+    on the house or on presence. An empty stack falls through.
+    """
+    sp = speaker if isinstance(speaker, dict) else {}
+    stack = sp.get("stack") if isinstance(sp.get("stack"), dict) else None
+    if stack:
+        return stack
+    for src in (house, presence):
+        if isinstance(src, dict) and isinstance(src.get("speaker"), dict):
+            return src["speaker"]
+    return sp
 
 
 def camera_authed(presence: dict | None) -> bool:
@@ -2333,13 +2399,18 @@ def render_hud(house: dict, presence: dict, cam: Image.Image | None, g: Geom,
         y += max(f_v.size * 1.25, h_used) + rows_gap
 
     def v_out(x, yy):
-        d.text((x, yy), wx.get("text") or "—", font=f_v, fill=INK)
+        txt = wx.get("text")
+        if not txt and weather_unset_on() and "no location" in str(wx.get("mark") or "").lower():
+            d.text((x, yy), WEATHER_UNSET_WORDS, font=f_v, fill=INK2)     # no place yet: say where to set it, dim
+            return f_v.size
+        d.text((x, yy), txt or "—", font=f_v, fill=INK)
         return f_v.size
     row("Out", v_out)
 
     if not vitals_folded:
         def v_spk(x, yy):
-            spk = (house.get("speaker") or (presence.get("speaker") or {}))
+            spk = (speaker_meters(speaker, house, presence) if hud_1203_on()
+                   else (house.get("speaker") or (presence.get("speaker") or {})))
             who = ((house.get("auth") or {}).get("speaker")) or "None"
             if speaker_names_her() and she_is_speaking(house):
                 who = crissa_home.her_name()       # while she talks the row names her (2026-10-12)
@@ -2676,11 +2747,26 @@ def _letter_marks(lines: list[tuple[str, bool]]) -> list[bool]:
     return out
 
 
+def card_letter_hidden(scr, env=None) -> bool:
+    """ONE COPY OF HER PAGE (2026-12-04, his words on a shot of Genesis 1 shown twice: "two docs i found one under the
+    other"): her display call opens her own page window AND the glass painted the same page as a letter under it. With
+    CRISSA_WALL_LETTER_PAINT=0 (the kit default; HOUSE_WALL_LETTER_PAINT on the house) the glass leaves the PLAYER's card
+    off the picture: the window is the page (it moves, scrolls and closes). The house's own notes still paint, and so
+    does the letter when the player says her sheet window did not open (sheet_open False). Unset = both, as before."""
+    e = os.environ if env is None else env
+    if not (isinstance(scr, dict) and scr.get("notes_from_card")):
+        return False
+    if scr.get("sheet_open") is False:
+        return False
+    v = e.get("CRISSA_WALL_LETTER_PAINT", e.get("CRISSA_WALL_LETTER_PAINT", e.get("HOUSE_WALL_LETTER_PAINT", "1")))
+    return str(v).strip().lower() in ("0", "false", "no", "off")
+
+
 def _paint_notes_sheet(wall: Image.Image, d: ImageDraw.ImageDraw, g: Geom, scr: dict) -> None:
     """Brave's 8.5×11 letter on the right. HUD layer — stays through idle. `_letter_line` (the wall's scroll, the
     User 2026-10-09) is the first wrapped line shown; a mark says there is more above / below."""
     title, body = letter_body(scr)
-    if not body:
+    if not body or card_letter_hidden(scr):
         LETTER.clear()
         return
     u = g.u
@@ -3820,7 +3906,8 @@ def render_chrome(g: Geom, p: dict, *, on: bool, menu: bool, rail_top: int = 0) 
         quiet_chip(cx0 + sw + gap2 + mw + gap2, ly, "Fade" if p.get("ft_fade") else "Blur", "blur",
                    lit=bool(p.get("blur") or p.get("ft_fade")), min_w=min_chip)
         if ww:
-            quiet_chip(cx0 + sw + gap2 + mw + gap2 + bw + gap2, ly, "WALL", "wall_off", lit=True, min_w=min_chip)
+            quiet_chip(cx0 + sw + gap2 + mw + gap2 + bw + gap2, ly, "WALL", "wall_off",
+                       lit=(not p.get("wallpaper_off")) if hud_1203_on() else True, min_w=min_chip)
 
     # dock_ubuntu (the User 2026-09-16 "make ubuntu our dock"): the row still
     # PLACES the rail above (dock_row sets BAND.rail_x, so the keys sit where
@@ -5395,6 +5482,24 @@ def roll_label(who: str) -> str:
     return _her_label() if w in ROLL_HER_KEYS else w.upper()
 
 
+def roll_tone(ln: dict):
+    """The screen's pale green for her line, its gold amber for the User.
+
+    SAGE is --sage and EMBER is --ember on the glass. None keeps the default
+    ink. A note stays a note. The Qt tape asks; a draw that does not ask
+    keeps the colours the house roll already had.
+    """
+    who = str((ln or {}).get("who") or "").lower()
+    cls = str((ln or {}).get("cls") or "")
+    if cls == "note":
+        return None
+    if cls == "her" or who in ROLL_HER_KEYS or who == "crissa":
+        return SAGE
+    if cls == "user" or who in ("the user", "user"):
+        return EMBER
+    return None
+
+
 # THE ROLL SCROLLS AND FADES LINE BY LINE (round 27, .101 2026-10-16, asked in round 25 and again: "scroll smoothly up from
 # the bottom, fade toward the top"). A pack's default; the house keeps its roll until the User says (=1 turns it on there).
 # Kill: HOUSE_WALL_ROLL_SMOOTH=0 (a block fades by its top and grows a line at once).
@@ -5553,7 +5658,9 @@ class Roll:
             return bool(prefs.get("log_room", True))
         return True
 
-    def draw(self, g: Geom, now: float | None = None, prefs: dict | None = None) -> Image.Image:
+    def draw(self, g: Geom, now: float | None = None, prefs: dict | None = None,
+             gradual: bool = False, wrap_frac: float | None = None,
+             tones: bool = False) -> Image.Image:
         now = time.time() if now is None else now
         W, H, u = g.W, g.H, g.u
         layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
@@ -5574,7 +5681,16 @@ class Roll:
         if roll_third_on() or roll_clear_of_face():
             right = min(right, g.W / 3.0)          # round 38: her log wraps in the left third of the glass
         who_col = 5.4 * u + 1.0 * u
+        if wrap_frac:
+            try:
+                frac = float(wrap_frac)
+            except (TypeError, ValueError):
+                frac = 0.0
+            if frac > 0.0:
+                right = min(right, g.W * frac)
         maxw = right - (left + who_col)
+        if maxw < 1.0:
+            maxw = 1.0
         speed = H / ROLL_CROSS_S
         floor = self.floor(g)
         gap = 0.5 * u
@@ -5583,12 +5699,25 @@ class Roll:
         dt = max(0.0, min(0.5, now - float(getattr(self, "_drawn_at", now) or now)))
         self._drawn_at = now
         vt = ANCHORS.get("vitals_tog")
-        end_y = (float(vt[1]) + float(vt[3]) + 0.6 * u) if vt else 0.22 * H
+        box = ANCHORS.get("vitals_box") if gradual else None
+        if box and len(box) >= 4:
+            end_y = float(box[1]) + float(box[3]) + 0.35 * u
+        else:
+            end_y = (float(vt[1]) + float(vt[3]) + 0.6 * u) if vt else 0.22 * H
 
         def fade(y_top: float) -> float:
             # the ribbon's mask, floor to just under the LOGS row: opaque for the first 18 % of the climb, .55 at 45 %,
             # ZERO at the caret under LOGS (the User 2026-09-06). Without the vitals anchor the end is 22 % from the top.
+            # gradual is the Qt tape: a smooth step, full at the floor and gone just under the data box, each line
+            # on its own height. The house block-fade above stays when gradual is left off.
             fr = (floor - y_top) / max(1.0, floor - end_y)
+            if gradual:
+                if fr <= 0.0:
+                    return 1.0
+                if fr >= 1.0:
+                    return 0.0
+                s = fr * fr * (3.0 - 2.0 * fr)
+                return 1.0 - s
             if fr <= 0.18:
                 return 1.0
             if fr <= 0.45:
@@ -5621,7 +5750,9 @@ class Roll:
             a = fade(top)
             # ROUND 27: each wrapped line fades by its own height (a tall reading's first lines go dim toward the top
             # while its newest stay full), not the whole block by its top. Kill: HOUSE_WALL_ROLL_SMOOTH=0.
-            a_last = fade(bottom - f_said.size * 1.32) if smooth else a
+            # gradual uses that per-line dissolve and skips the rise-in, so the house default stays a block fade.
+            per_line = smooth or gradual
+            a_last = fade(bottom - f_said.size * 1.32) if per_line else a
             self.placed.append((ln, top, bottom, a))
             if max(a, a_last) <= 0.01:
                 continue
@@ -5630,6 +5761,9 @@ class Roll:
             whocol = EMBER if who not in ("stranger", "unknown", "") else INK3
             if who == "oracle":
                 whocol = INK2
+            tone = roll_tone(ln) if tones else None
+            if tone is not None and not ln.get("guess"):
+                whocol = tone
             lx = left
             note = ln.get("cls") == "note"
             if note:
@@ -5644,20 +5778,27 @@ class Roll:
                 _text(d, (lx, top + (f_said.size - f_who.size)), roll_label(who), f_who, whocol + (a8,), 0.16)
             ly = top
             for t_ in lines:
-                if smooth:
+                if per_line:
                     lh = f_said.size * 1.32
-                    rise = max(0.0, min(1.0, (floor - ly) / lh))          # a line still rising from the floor fades in
-                    a8 = int(255 * fade(ly) * rise)
+                    if gradual:
+                        a8 = int(255 * fade(ly))
+                    else:
+                        rise = max(0.0, min(1.0, (floor - ly) / lh))      # a line still rising from the floor fades in
+                        a8 = int(255 * fade(ly) * rise)
                     if a8 <= 2:
-                        ly += f_said.size * 1.32
+                        ly += lh
                         continue
                 if styled is None:
-                    d.text((lx + who_col, ly), t_, font=f_said, fill=(INK2 if note else INK) + (a8,))
+                    body = tone if tone is not None else (INK2 if note else INK)
+                    d.text((lx + who_col, ly), t_, font=f_said, fill=body + (a8,))
                 else:
                     x_ = lx + who_col
                     sp_ = d.textlength(" ", font=f_said)
                     for w_, st in t_:
-                        col = INK2 if st == "ahead" else (INK3 if st in ("unsaid", "mark") else INK)
+                        if tone is not None and st not in ("ahead", "unsaid", "mark"):
+                            col = tone
+                        else:
+                            col = INK2 if st == "ahead" else (INK3 if st in ("unsaid", "mark") else INK)
                         d.text((x_, ly), w_, font=f_said, fill=col + (a8,))
                         ww = d.textlength(w_, font=f_said)
                         if st == "unsaid":     # never said: struck through

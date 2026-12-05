@@ -23,7 +23,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import embed, index as ix, paths, refresh, scan, sources
+from . import embed, index as ix, packs, paths, refresh, scan, sources
 from ._shared import shared
 
 TICK_S = 60.0
@@ -107,12 +107,16 @@ class Service:
 
     def tick(self) -> None:
         """The refresh thread: what is due, every TICK_S; at start the quick sources first so the lane answers soon."""
+        if packs.on():                             # build 25 (CRISSA_KNOWLEDGE_PACKS=1, dark): this computer's sheet at start
+            packs.build_due(self.home, at_start=True, log=self.log)
         try:
             self.refresh(["kit", "memory", "krew"])
         except Exception as e:  # noqa: BLE001
             self.log("knowledge: first refresh: %s: %s" % (type(e).__name__, e))
         while not self.stop.wait(1.0):
             try:
+                if packs.on():
+                    packs.build_due(self.home, log=self.log)
                 self.refresh(None)
             except Exception as e:  # noqa: BLE001
                 self.log("knowledge: refresh: %s: %s" % (type(e).__name__, e))

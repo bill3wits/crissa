@@ -1,0 +1,38 @@
+{
+  "_doc": "Knowledge packs (crissa_knowledge.packs, dark: CRISSA_KNOWLEDGE_PACKS=1). Each pack is built into <state home>/knowledge/packs/<name>/ and named to the index by <state home>/knowledge.d/pack-<name>.json. The kit ships these LISTS only: the text is read from this computer (manual pages, package docs) or fetched from the public pages named here, never bundled. every_s is how often a pack is built again.",
+  "this-computer": {
+    "title": "This computer",
+    "kind": "generated",
+    "every_s": 86400,
+    "_doc": "One generated sheet: processor, memory, card, drives and how full, displays, sound devices, network interfaces, this install's units and ports, the model files under the state home, and the dates of the last two crash dumps. No serial numbers, no hardware addresses, nothing that needs root."
+  },
+  "os-manual": {
+    "title": "The operating system's manual",
+    "kind": "local",
+    "every_s": 2592000,
+    "_doc": "Manual pages rendered by this computer's own man command, and the plain-text package docs already on its disk. An entry that is not installed here is listed as missing, never fetched.",
+    "man": [
+      "systemctl(1)", "journalctl(1)", "loginctl(1)", "systemd.unit(5)", "systemd.service(5)", "systemd.timer(5)",
+      "resolvectl(1)", "pipewire(1)", "pw-cli(1)", "pw-top(1)", "pactl(1)", "wpctl(1)", "gsettings(1)",
+      "gnome-shell(1)", "xrandr(1)", "nmcli(1)", "ip(8)", "ss(8)", "ping(8)", "lsblk(8)", "findmnt(8)", "mount(8)",
+      "fstab(5)", "df(1)", "du(1)", "free(1)", "lspci(8)", "lsusb(8)", "apt(8)", "ufw(8)"
+    ],
+    "docs": [
+      "/usr/share/doc/systemd", "/usr/share/doc/pipewire", "/usr/share/doc/wireplumber", "/usr/share/doc/gnome-shell",
+      "/usr/share/doc/network-manager", "/usr/share/doc/util-linux", "/usr/share/doc/ufw"
+    ]
+  },
+  "renderers": {
+    "title": "Renderers",
+    "kind": "fetch",
+    "every_s": 86400,
+    "_doc": "Public pages fetched on this computer through the egress switch, never bundled into a kit: ComfyUI's documentation is GPL-3.0. A page that does not answer is listed as missing.",
+    "urls": [
+      {"url": "https://docs.comfy.org/index.md", "title": "ComfyUI documentation: start", "licence": "GPL-3.0"},
+      {"url": "https://docs.comfy.org/llms.txt", "title": "ComfyUI documentation: the page list", "licence": "GPL-3.0"},
+      {"url": "https://raw.githubusercontent.com/comfyanonymous/ComfyUI/master/README.md", "title": "ComfyUI README", "licence": "GPL-3.0"},
+      {"url": "https://raw.githubusercontent.com/Wan-Video/Wan2.2/main/README.md", "title": "Wan 2.2 README", "licence": "Apache-2.0"},
+      {"url": "https://huggingface.co/Qwen/Qwen-Image-Edit-2511/raw/main/README.md", "title": "Qwen-Image-Edit-2511 model card", "licence": "Apache-2.0"}
+    ]
+  }
+}

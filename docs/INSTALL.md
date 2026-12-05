@@ -34,7 +34,8 @@ In order, it:
    shell files are left alone). With no network and no uv it stops and prints the link;
 2. checks her library is in place (`display/crissa-poses/inventory.json`);
 3. makes a Python 3.12 environment in `.venv` inside this folder and installs the requirements of the Wall and of the
-   voice, face-check and feed modules;
+   voice, face-check and feed modules. On Linux it also installs the Wall's Qt glass (PySide6, about 251 MB, from
+   PyPI unmodified, pinned with sha256; needs glibc 2.34 or newer, Ubuntu 22.04 or later; on Arm 2.39); `./install.sh --no-qt` leaves it out and the Wall is the Tk glass;
 4. runs each module's own first-use step (`--install`): the face check, presence, Voice ID, the ear, the speech-to-text,
    the voices, the voice picker and the render module. Models are fetched on this computer from their own projects and
    checked by sha256;

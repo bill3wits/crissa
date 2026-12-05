@@ -78,7 +78,7 @@ def test_agent_only_is_offered_only_while_the_wall_is_up_and_her_face_stays(tmp_
 
 
 def test_krew_place_reads_the_capability():
-    assert M.krew_view("http://127.0.0.1:8097/", {"unavailable": []}) == {"label": "Krew", "url": "http://127.0.0.1:8097/", "why": ""}
+    assert M.krew_view("http://127.0.0.1:8097/", {"unavailable": []}) == {"label": "Krew", "url": "http://127.0.0.1:8097/", "why": "", "hide": True}
     got = M.krew_view("http://127.0.0.1:8097/", {"unavailable": [{"id": "krew", "why": "krew is not installed"}]})
     assert got["url"] == "" and got["why"] == "krew is not installed"
 

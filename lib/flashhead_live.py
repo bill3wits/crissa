@@ -140,6 +140,16 @@ def loop_on() -> bool:
 DISSOLVE_S = float(os.environ.get("HOUSE_FLASHHEAD_DISSOLVE_MS", "320") or 320) / 1000.0
 
 
+def stop_dissolve_s() -> float:
+    """(BUILD 25 A4, 2026-12-04) HOUSE_FLASHHEAD_STOP_DISSOLVE_S: on a stop / barge her sound stops at once, but the drawn square's
+    last picture dissolves out over this many seconds (0.2-0.3) over the loop frame underneath, not in one frame. Unset / 0 /
+    junk = today's one-frame drop. Read per call so a drop-in needs no code."""
+    try:
+        return max(0.0, min(1.0, float(os.environ.get("HOUSE_FLASHHEAD_STOP_DISSOLVE_S", "0") or 0)))
+    except ValueError:
+        return 0.0
+
+
 def announce_on() -> bool:
     """(e4 2026-11-28, contract rows 6-9: "a line exists when it is ANNOUNCED, not when its sound happens to arrive")
     HOUSE_FLASHHEAD_ANNOUNCE=1: house-speak announces each piece by name and t0 (the player's POST /v1/flashhead/announce);
@@ -677,6 +687,17 @@ class Live:
         with self._lock:
             return self._line is not None and self._t0 <= float(now) < self._line_end()
 
+    def stop_dissolving(self, now: float) -> bool:
+        """The line was cut on the air, a drawn picture was painted before it, and `now` is inside the stop dissolve window
+        (HOUSE_FLASHHEAD_STOP_DISSOLVE_S): the conductor keeps asking paint() so the square fades instead of vanishing."""
+        d = stop_dissolve_s()
+        if d <= 0.0:
+            return False
+        with self._lock:
+            cut = self._cut_at
+            return (cut is not None and self._last_pic is not None and self._line is not None
+                    and cut <= float(now) < cut + d)
+
     def note_skip(self, reason: str) -> None:
         """The conductor kept her film on a frame the drawn head was eligible for (the head-motion guard): counted as a miss
         with its reason, so the counters tell the truth. Never raises."""
@@ -790,6 +811,15 @@ class Live:
             if pic is None and float(now) >= end:
                 return frame, "after the line's last sound"      # the line is over: today's paint, nothing to count
             if self._cut_at is not None and float(now) >= self._cut_at:
+                _sd = stop_dissolve_s()
+                if (_sd > 0.0 and box is not None and self._last_pic is not None
+                        and float(now) - self._cut_at < _sd):
+                    # (A4) the sound stopped at the cut; the square fades out over the loop frame under it, linearly, never back up
+                    _st = 1.0 - (float(now) - self._cut_at) / _sd
+                    out = paste_head(frame, self._last_pic, box, strength=_st)
+                    self.pasted_box = tuple(box)
+                    self.ms = (time.perf_counter() - t) * 1000.0
+                    return out, ""
                 return frame, "her line was cut: today's paint"   # never a drawn mouth after her voice stopped
             # THE TAKEOVER WINDOW COUNTS FROM THE PAINTER'S FIRST ASK, not from the line's first sound row (G2, 11-25: the
             # conductor first asks at her first VOICED frame, 0.39-0.46 s after the row that starts the line with the

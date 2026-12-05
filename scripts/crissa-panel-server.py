@@ -2480,12 +2480,30 @@ def wall_page() -> str:
         return ""
 
 
+def wall_glass() -> dict:
+    """Which Wall is in use and why, read only: {"glass": "qt"|"tk", "why", "label"} from <home>/wall-glass.json (written by
+    the Wall at its start; a record whose process is gone says nothing). {} when there is none."""
+    try:
+        import json
+        import crissa_home
+        d = json.loads((crissa_home.HOME / "wall-glass.json").read_text(encoding="utf-8"))
+        pid = int(d.get("pid") or 0)
+        if pid <= 0 or not os.path.exists("/proc/%d" % pid):
+            return {}
+        kind = "qt" if d.get("glass") == "qt" else "tk"
+        why = str(d.get("why") or "")[:80]
+        label = "Qt glass" if kind == "qt" else "Tk Wall" + (" (%s)" % why if why else "")
+        return {"glass": kind, "why": why, "label": label}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def wall_view() -> dict:
     """The desk Wall's Close / Open key (2026-10-10): closed on purpose stays closed (lib/crissa_menu, crissa_watch);
     `page`: her browser Wall's address (wall_page)."""
     try:
         import crissa_menu
-        return dict(crissa_menu.wall_state(), ok=True, page=wall_page())
+        return dict(crissa_menu.wall_state(), ok=True, page=wall_page(), glass=wall_glass())
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "present": False, "page": wall_page(), "error": f"{type(e).__name__}: {e}"[:160]}
 

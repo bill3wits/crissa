@@ -85,7 +85,7 @@ def test_both_ack_paths_ask_first():
     body = EAR[EAR.index("def bare_wake_ack"):EAR.index("# ---- round 14 (2026-10-12)")]
     assert body.count("asked_after_wake(ack_wait_s(), out=_aw)") == 2
     assert "_post_json(CONDUCTOR_GREET_CANCEL" in body
-    assert body.index("if not addressed and (meta.get(\"has_ask\") or asked_after_wake") < body.index("speak_blocking(")   # round 29: .101's has_ask
+    assert body.index("if not addressed and ((meta.get(\"has_ask\") and not short) or (not meta.get(\"has_ask\") and asked_after_wake") < body.index("speak_blocking(")   # round 29: .101's has_ask (build 25 A1: the short line is said over it, EAR_BRIDGE_WAKE_SHORT_LINE)
 
 
 def test_the_conductor_holds_its_greet_in_a_pack():

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from . import drop_log as _drop_log
 from . import settings as _S  # this install's addresses (the shared port table, 2026-10-10)
 
 import json
@@ -1148,6 +1149,7 @@ def make_handler(cfg: Config):
                         _held = veto_first.phone_floor_held(_fd)
                     if _held:
                         veto_first.record({"skip": True, "why": "phone_floor", "dur": round(_fd, 2)})
+                        _drop_log.note("phone_floor", _fd)
                         return {"text": "", "reason": "phone_floor", "duration_s": round(_fd, 2)}
                 except Exception:
                     pass                          # fail open: the desk hears as before
@@ -1168,6 +1170,7 @@ def make_handler(cfg: Config):
                         vd = veto_first.decide(gate=gate, dur=dur, emb=emb)
                         veto_first.record(vd)
                         if vd.get("skip"):
+                            _drop_log.note("tts_echo_veto_predecode", dur)
                             return {"text": "", "reason": "tts_echo_veto_predecode",
                                     "duration_s": round(dur, 2), "veto_first": vd}
                 except Exception as e:  # fail open: decode as before, but say so
@@ -1184,8 +1187,10 @@ def make_handler(cfg: Config):
             silent = (not text) or d.get("reason") == "silence_rms"
             # Continuous ear must not flood the ring with empty chunks (omni loses speech history).
             if via == "ear" and silent and not d.get("error") and not log_silence:
+                _drop_log.note("asr_silent", len(pcm16) / float(max(int(sr), 1)), reason=d.get("reason"))
                 return d
             if via == "ear" and silent and not d.get("error"):
+                _drop_log.note("asr_silent", len(pcm16) / float(max(int(sr), 1)), reason=d.get("reason"))
                 return d  # never log ear silence
             voice_emb = None
             if voice_fut is not None:
@@ -1225,6 +1230,7 @@ def make_handler(cfg: Config):
                     if _se.get("action") == "drop":
                         _row = {k: v for k, v in _se.items() if k != "action"}
                         self_echo.record({"text": text[:160], "dur": round(_dur, 2), **_row})
+                        _drop_log.note("self_echo", _dur, text=text[:160], rule=_row.get("rule"))
                         return {"text": "", "reason": "self_echo", "duration_s": round(_dur, 2),
                                 "self_echo": _row}
                     if _se.get("action") == "rewrite":

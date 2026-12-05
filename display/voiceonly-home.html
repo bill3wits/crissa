@@ -1472,6 +1472,31 @@ body.ft-room #ftPop:not(.big){width:var(--pip-w);height:calc(var(--pip-w) * 9 / 
   background:rgba(217,160,91,.12);outline:none;
 }
 #ftBlur.on{opacity:.7;color:var(--ember);border-color:var(--ember-deep)}
+/* WALL, after Blur, the same chip as the desk glass. Lit is the wallpaper.
+   Off clears the ASCII and the headline and leaves this render window. */
+#ftWall{
+  position:static;
+  min-width:4.6em;display:inline-flex;align-items:center;justify-content:center;
+  padding:.18em .42em;margin:0;
+  font-family:inherit;font-size:inherit;letter-spacing:.2em;text-transform:uppercase;
+  color:var(--ember);background:transparent;border:1px solid var(--ember-deep);border-radius:2px;
+  cursor:pointer;opacity:.7;pointer-events:auto;
+}
+#ftWall:hover,#ftWall:focus-visible{
+  opacity:1;color:var(--ember-2);border-color:var(--ember);
+  background:rgba(217,160,91,.12);outline:none;
+}
+#ftWall.off{opacity:.4;color:var(--ink-3);border-color:var(--hair)}
+body.wallpaper-off{background:transparent}
+body.wallpaper-off #ascii,
+body.wallpaper-off .vignette,
+body.wallpaper-off #renderGround,
+body.wallpaper-off .stage,
+body.wallpaper-off #pipwrap,
+body.wallpaper-off #arToggle,
+body.wallpaper-off #asciiRes,
+body.wallpaper-off #asciiBrt,
+body.wallpaper-off #arZoom{visibility:hidden}
 #ftZoom{
   position:static;
   /* Wide enough for ROOM with FT inside it, so the swap changes the word and
@@ -1550,7 +1575,7 @@ body.ft-room #ftPop:not(.big){width:var(--pip-w);height:calc(var(--pip-w) * 9 / 
 </div>
 <div class="vignette"></div>
 <div id="ftPop" aria-hidden="true" title="click to enlarge"><canvas id="ftCan"></canvas><button type="button" id="ftFold" aria-label="Contract the window to a bar" title="Contract to a bar">▼</button></div>
-<div id="ftCtl"><span id="ftStep"><button type="button" id="ftStepDown" aria-label="Smaller">&minus;</button><span id="ftStepVal">1.00</span><button type="button" id="ftStepUp" aria-label="Larger">+</button></span><button type="button" id="ftZoom" aria-pressed="true" aria-label="Conference view: the whole room, or her face">ROOM</button><button type="button" id="ftBlur" aria-pressed="false" aria-label="Blur the window">Blur</button></div>
+<div id="ftCtl"><span id="ftStep"><button type="button" id="ftStepDown" aria-label="Smaller">&minus;</button><span id="ftStepVal">1.00</span><button type="button" id="ftStepUp" aria-label="Larger">+</button></span><button type="button" id="ftZoom" aria-pressed="true" aria-label="Conference view: the whole room, or her face">ROOM</button><button type="button" id="ftBlur" aria-pressed="false" aria-label="Blur the window">Blur</button><button type="button" id="ftWall" aria-pressed="true" aria-label="Wallpaper. Click for the render window only">WALL</button></div>
 
 <div class="stage" id="stage">
   <div class="ribbon" id="ribbon"><div id="roll"></div>
@@ -5331,6 +5356,17 @@ function ftVeilCycle(){
   var b = document.getElementById("ftBlur");
   if(b) b.addEventListener("click", function(){ ftVeilCycle(); });
 })();
+(function wireWall(){
+  var b = document.getElementById("ftWall");
+  if(!b) return;
+  b.addEventListener("click", function(e){
+    if(e && e.stopPropagation) e.stopPropagation();
+    var on = document.body.classList.contains("wallpaper-off");
+    document.body.classList.toggle("wallpaper-off", !on);
+    b.classList.toggle("off", !on);
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+  });
+})();
 /* SECOND CONSUMER, ONE SOURCE. ASCII stays CLIP_W×CLIP_H 736×400 and this
    window samples THAT SAME live frame — one decode, two planes, no drift.
    It used to be able to read two static 1296×704 hub PNGs instead, which is
@@ -6814,7 +6850,8 @@ function paint(h){
   paintSheet(scr);
 
   document.getElementById("wx").innerHTML = wx.text
-    ? esc(wx.text).replace(/(\d+°F)/,'<span class="u">$1</span>') : "—";
+    ? esc(wx.text).replace(/(\d+°F)/,'<span class="u">$1</span>')
+    : (/no location/i.test(wx.mark || "") ? '<span class="u">set your town in Setup</span>' : "—");
 
 
   // ear.engine reports the CLIENT CLASS ("parakeet"), not the model. The live

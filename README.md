@@ -11,7 +11,7 @@ agent you connect, on your machine or anywhere else.
 
 Crissa works with any agent that speaks the OpenAI chat API, local or cloud. krew is a Hermes Agent plugin: it runs on its own as an operational crew, or plugs into Crissa.
 
-This is release 1.0.24. Linux x86-64. English.
+This is release 1.0.25. Linux x86-64. English.
 
 ## Specs, measured
 
@@ -22,11 +22,10 @@ Conditions: a stranger's fresh install of this release by the README's route; th
 | what | measured | how |
 |---|---|---|
 | Time to her brain's first token | 0.182 s | every model round of the cases (median; worst 0.336 s); 2026-12-03, ear-bridge.jsonl |
-| Time to her first word heard after you stop speaking: an answer from her brain ('tell me a story'), the pause dial at its 1.0 s minimum | 4.60 s | 1 line of the record test; 2026-12-03, case.json |
-| The same with the pause at zero (her raw response time) | median 4.69 s | 6 lines over three starts of the kit, measured report-only on 2026-12-03 on the first 1.0.24 build (f53416b1); the release differs from that build only in the wording of one decision she makes when spoken over, in the drawn face's install (it carries one package PyPI removed), and in docs |
-| Time to her answer to a bare "Hey Crissa" (a fixed reply, no brain), the pause dial at its minimum | 3.50 s | 1 line of the record test; 2026-12-03, case.json |
+| Time to her first word heard, from the end of your speech (the wait dial at its minimum) | keep-warm on: 4.05 s | keep-warm on: from the end of your speech to her first word heard, the quiet wait at its minimum (1.0 s) included; median of 'tell me a story' and her wake; 2026-12-03, case.json |
 | Time to her first word heard, from her turn reaching her brain | not measured in this release |  |
-| Drawing one 1.12 s chunk of her face | 0.850 s | median of all 959 chunks of the cases; worst 1.050 s; 2026-12-03, flashhead.log. Not split by whether her brain was writing until that is measured from her brain server's own log |
+| Drawing one 1.12 s chunk of her face, card quiet | 0.611 s | median of 3 chunks while her brain was not writing; worst 0.814 s; 2026-12-03, flashhead.log |
+| Drawing one chunk while her brain writes | 0.85 s | median of 956 chunks while her brain wrote on the same card; worst 1.05 s; 2026-12-03, flashhead.log |
 | Her drawn face's frame rate | 25.0 fps | 28 new pictures for each 1.12 s chunk; 2026-12-03, flashhead.log |
 | The drawn square | 448 px | the drawn square, as shipped; 2026-12-03, flashhead.log |
 | Her voice's first sound | not measured in this release |  |
@@ -35,19 +34,17 @@ Conditions: a stranger's fresh install of this release by the README's route; th
 | The wait for the end of your turn (a setting) | 1.0 s | the wait after your last word before she answers, a Control Panel dial (1.0-3.0 s), here at its minimum; 2026-12-03, run.log |
 | Keep-warm, one time at Setup | 49.5 s (66 start pictures) | 2026-12-03, RECORD-TEST-5cdfbe49.txt |
 
-Corrections to the 1.0.23 table: its two chunk rows split the chunks by a rule that did not match when her brain was really writing (the medians were right), and its first-word figure, 4.075 s, was the middle of a story answer (4.6 s) and a bare wake (3.55 s).
-
 A smaller card or a laptop wears the painted mouth: no numbers for those are measured in this release.
 <!-- SPECS:end -->
 
 ## Install
 
-On Linux x86-64, download `crissa-1.0.24-linux-x86_64.tar.gz` and its `.sha256` from this repository's Releases
+On Linux x86-64, download `crissa-1.0.25-linux-x86_64.tar.gz` and its `.sha256` from this repository's Releases
 page, then:
 
-    sha256sum -c crissa-1.0.24-linux-x86_64.tar.gz.sha256
-    tar -xzf crissa-1.0.24-linux-x86_64.tar.gz
-    cd crissa-1.0.24
+    sha256sum -c crissa-1.0.25-linux-x86_64.tar.gz.sha256
+    tar -xzf crissa-1.0.25-linux-x86_64.tar.gz
+    cd crissa-1.0.25
     ./install.sh
     .venv/bin/python scripts/crissa.py
 
@@ -179,6 +176,7 @@ The whole system, with its services and ports and one turn timed second by secon
     engines that instance asks);
   - the weather, from wttr.in (which sees your connection's address, and places you by it until you tell her your town);
   - the search link on her display, which opens DuckDuckGo.
+  - the Out (weather) row in Setup asks wttr.in for the town words you typed there, and sends nothing else.
 - Optional parts are fetched once, at first use, from their own projects, each checked by sha256 (the list is in
   `THIRD-PARTY-NOTICES.md`).
 
@@ -236,6 +234,8 @@ Created with Grok. Made by Rocks Cry Out Labs, LLC. With thanks to the teams who
 - **Thinking Machines Lab**: Inkling-2-Mini (Apache-2.0), measured beside our setup in the brain table above. It is on
   trial as her second local brain, on one toggle beside Qwen; Super mode, a long-context mode for big jobs she does alone,
   runs on Inkling. The toggle and Super mode are not shipped yet.
+- **The Qt Company**: PySide6 (Qt for Python) draws her Wall on a Linux desktop (LGPL-3.0, installed unmodified from PyPI into
+  your own `.venv`; `./install.sh --no-qt` leaves it out and the Tk Wall draws).
 - The ear: Audio8's speech-to-text, Silero VAD and WeSpeaker; MediaPipe for the face check. The full list, with every
   version and licence, is in `CREDITS.md` and `THIRD-PARTY-NOTICES.md`.
 

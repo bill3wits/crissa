@@ -9,6 +9,7 @@
     python3 modules/knowledge/scripts/crissa-knowledge.py read --ref <ref> [--part N]
     python3 modules/knowledge/scripts/crissa-knowledge.py scan --approve [--folders a,b] [--every-days 7] | --revoke
     python3 modules/knowledge/scripts/crissa-knowledge.py status
+    python3 modules/knowledge/scripts/crissa-knowledge.py packs [--name this-computer] [--force]   # CRISSA_KNOWLEDGE_PACKS=1
     python3 modules/knowledge/scripts/crissa-knowledge.py measure [--agent] [--only kit,camera] [--limit N]
 
 Loopback only. A taken port is one line, exit 3 (the launcher's PORT_TAKEN).
@@ -66,6 +67,9 @@ def main(argv=None) -> int:
     s.add_argument("--folders", default="")
     s.add_argument("--every-days", type=int, default=None)
     sub.add_parser("status")
+    pk = sub.add_parser("packs")
+    pk.add_argument("--name", default="")
+    pk.add_argument("--force", action="store_true")
     m = sub.add_parser("measure")
     m.add_argument("--agent", action="store_true", help="also ask the connected agent before and after (needs Connect)")
     m.add_argument("--only", default="")
@@ -88,6 +92,15 @@ def main(argv=None) -> int:
         out = {"install": setup.status(), "panel": refresh.status(home), "state": refresh.state(home),
                "on": paths.on(), "port": a.port or _port("knowledge"), "krew_indexes": sources.krew_indexes(home)}
         print(json.dumps(out, indent=1, default=str))
+        return 0
+    if a.cmd == "packs":
+        from crissa_knowledge import packs
+        if not packs.on():
+            print("knowledge packs are off (CRISSA_KNOWLEDGE_PACKS=1 turns them on)")
+            return 0
+        names = [a.name] if a.name else list(packs.lists())
+        out = {n: packs.build(n, home) for n in names if a.force or packs.due(home, n)}
+        print(json.dumps(out, indent=1))
         return 0
     if a.cmd == "scan":
         if a.revoke:

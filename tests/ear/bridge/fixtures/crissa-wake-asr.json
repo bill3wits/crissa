@@ -7158,5 +7158,19 @@
    "heard": "Chrysa, are you there?",
    "woke": true
   }
+ ],
+ "his_voice": [
+  {
+   "at": "2026-12-04 12:53:34",
+   "said": "Hey Crissa, can you read from Genesis again for me?",
+   "heard": "Hey, Cressa, can you read from?",
+   "request": "can you read from?"
+  },
+  {
+   "at": "2026-12-04 12:53:56",
+   "said": "Hey Crissa, can you read from Genesis again for me?",
+   "heard": "Hey, Krissa! Can you read from Genesis again for me?",
+   "request": "Can you read from Genesis again for me?"
+  }
  ]
 }

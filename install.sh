@@ -4,6 +4,10 @@
 # ~/.crissa, never here. Fetches uv (https://docs.astral.sh/uv/) into ~/.local/bin when this computer has none.
 set -euo pipefail
 cd "$(dirname "$0")"
+# The Wall's Qt glass (PySide6, about 251 MB, LGPL-3.0, from PyPI unmodified) is installed on Linux by default; --no-qt leaves
+# it out and the Wall is the Tk glass (--qt is still accepted: it installs it on any machine).
+DEFAULT_QT=0; [ "$(uname -s)" = Linux ] && DEFAULT_QT=1
+QT=$DEFAULT_QT; for a in "$@"; do case "$a" in --qt) QT=1;; --no-qt) QT=0;; *) echo "install.sh: unknown option $a (known: --qt, --no-qt)"; exit 2;; esac; done
 # No download caches left on your disk: pip and uv keep a copy of every wheel they fetch unless told not to
 # (measured 2026-10-24: 5.6 GB after a GPU install). A re-run after a failure downloads again; nothing of yours is touched.
 export PIP_NO_CACHE_DIR=1 UV_NO_CACHE=1
@@ -26,6 +30,17 @@ fi
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python -r requirements.txt
 for m in voice oracle feed; do uv pip install --python .venv/bin/python -r requirements/$m.txt; done
+if [ "$QT" = 1 ]; then
+  QTLOCK="config/locks/wall-qt-linux-$(uname -m)-py312.txt"
+  if [ -f "$QTLOCK" ]; then
+    # pinned with sha256; the wheels need glibc >= 2.34 (x86-64) or 2.39 (Arm). If they cannot be installed here the Wall stays the Tk glass.
+    uv pip install --python .venv/bin/python --require-hashes --no-deps -r "$QTLOCK" \
+      || echo "install.sh: the Qt glass could not be installed on this computer; the Wall will be the Tk glass (docs/TROUBLESHOOTING.md)."
+  else
+    echo "install.sh: no Qt lock for $(uname -m) in this folder; the Wall will be the Tk glass."
+  fi
+  echo "The Qt glass is installed and is her Wall. HOUSE_WALL_QT=0 in ~/.crissa goes back to the Tk glass (docs/CONFIGURATION.md)."
+fi
 for s in modules/oracle/scripts/crissa-oracle.py modules/presence/scripts/crissa-presence.py modules/id/scripts/crissa-id.py \
          modules/ear/scripts/crissa-stt.py modules/voice/scripts/crissa-asr.py modules/voice/scripts/crissa-tts.py \
          scripts/crissa-voice-tier.py modules/render/scripts/crissa-render.py; do

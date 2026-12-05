@@ -288,6 +288,10 @@ def room_plate(d, hits, W, H, u, plate, ptr=None):
         tw = pw - 3.2 * u - r * 2.7
         y = _lines(d, x, y + 0.4 * u, str(plate.get("body") or ""), f_n, R.INK2 + (255,), tw)
         y = _lines(d, x, y + 0.5 * u, str(plate.get("hint") or ""), f_b, R.EMBER + (255,), tw) + 0.4 * u
+        wx = rm.get("weather") or {}
+        if wx.get("on"):                    # the weather's place is typed on the Setup page (the glass has no keyboard)
+            say = ("Weather: %s" % wx["place"]) if wx.get("place") else "Weather: type your town on the Setup page"
+            y = _lines(d, x, y, say, f_n, R.INK2 + (255,), tw) + 0.4 * u
         labels = rm.get("labels") or {}
         for mk in rm.get("order") or ():
             v = (rm.get("marks") or {}).get(mk)

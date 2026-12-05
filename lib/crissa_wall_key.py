@@ -535,8 +535,9 @@ def place_items(view: dict) -> list:
     panel = v.get("panel") or {}
     krew = v.get("krew") or {}
     rows = [(str(comp.get("label") or "Composer"), "composer", bool(comp.get("url"))),
-            (str(panel.get("label") or "Control Panel"), "panel", bool(panel.get("url"))),
-            (str(krew.get("label") or "Krew"), "krew", bool(krew.get("url")) and "krew" not in na)]
+            (str(panel.get("label") or "Control Panel"), "panel", bool(panel.get("url")))]
+    if not krew.get("hide"):                # build 25: a Krew key with no page of its own is left out (CRISSA_MENU_WEBSITE)
+        rows.append((str(krew.get("label") or "Krew"), "krew", bool(krew.get("url")) and "krew" not in na))
     skin = v.get("skin") or {}
     look = v.get("look") or {}
     if look.get("action"):                  # THE AGENT LOOK POP-UP (2026-10-31): her looks, one tap each

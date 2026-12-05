@@ -1569,7 +1569,7 @@ function paintWall(){
   b.hidden=false;
   if(!WALL_BUSY){ b.innerHTML='Wall<span class="sv">'+(WALL.closed?"off":"on")+'</span>'; b.classList.remove("busy"); }
   b.setAttribute("data-wall", WALL.action||""); b.classList.toggle("sw-on", !WALL.closed); b.classList.remove("off");
-  b.title=WALL.closed?("Closed by you"+(WALL.by?(" ("+WALL.by+")"):"")+". Open it again."):"Close the desk Wall; it stays closed until you open it";
+  b.title=(WALL.closed?("Closed by you"+(WALL.by?(" ("+WALL.by+")"):"")+". Open it again."):"Close the desk Wall; it stays closed until you open it")+(WALL.glass&&WALL.glass.label?(". Drawing now: "+WALL.glass.label):"");
 }
 function readWall(){
   fetch("/v1/wall",{cache:"no-store"}).then(function(r){ return r.json(); }).then(function(d){ WALL=d||{}; paintWall(); })

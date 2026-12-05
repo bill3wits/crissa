@@ -1099,6 +1099,17 @@ def display_card(body: dict) -> tuple:
     return code, out
 
 
+SHEET_STATE: dict = {"at": None, "ok": None}      # did her sheet window open for the card now up (one copy of her page)
+
+
+def screen_view_marked() -> dict:
+    """SCREEN.view(), plus sheet_open False when her sheet window did not open for this very card."""
+    v = SCREEN.view()
+    if v.get("up") and SHEET_STATE.get("ok") is False and SHEET_STATE.get("at") == v.get("at"):
+        v["sheet_open"] = False
+    return v
+
+
 def display_tool(name: str, args: dict) -> str:
     """Run one call of her display tool: the card, then the letter window in her own browser on the right."""
     if name != crissa_display.NAME:
@@ -1108,6 +1119,7 @@ def display_tool(name: str, args: dict) -> str:
     def open_sheet(u):
         got = crissa_window.show_sheet("http://127.0.0.1:%d" % PORT, u,
                                        crissa_window.letter_rect(crissa_window.screen_size()))
+        SHEET_STATE.update(at=SCREEN.view().get("at"), ok=bool(got.get("ok")))
         if got.get("ok"):
             face_beside_card(True)                   # round 33: her face window comes beside the sheet, in view
         return got
@@ -6054,6 +6066,19 @@ _PATCH_NOT_DIALS = ("BOOT_T", "MOUTH_XFADE_MS", "MOUTH_FAST_TRACK", "XFADE_FOLLO
                     "PAINT_NEVER_WAITS", "PAINT_DEFER_RUN", "WARM_FRAMES", "WARM_YIELD",
                     # crissa-27 2026-11-19: the ROLE a played line's job is baked in is the front's own - which jobs paint, never which pixels
                     "LINE_ROLE")
+# 2026-12-03 (foreman 02 found it on .101): a diagnostic switch whose global joined every key re-keyed every store when it
+# was turned on, so the player asked for mouths the bake never wrote (HOUSE_CONDUCTOR_STALL_WATCH=1: every row a miss).
+# Such a name keeps its place in the key with its OFF value pinned: the key bytes of every existing store stay the same, and
+# the diagnostic never re-keys. tests/test_mouth_patch_key_names_20261203.py fails when any new global joins the key.
+_PATCH_KEY_PINNED = {"STALL_PASS_LOG": False}
+
+
+def _patch_dial_items(g=None) -> tuple:
+    """(name, value) of every key dial, with a pinned diagnostic read at its off value."""
+    g = globals() if g is None else g
+    return tuple((n, _PATCH_KEY_PINNED[n] if n in _PATCH_KEY_PINNED else g.get(n)) for n in _patch_dial_names())
+
+
 _SKIP_LOG = os.environ.get("HOUSE_MOUTH_SKIPLOG", "").strip()
 if _SKIP_LOG:                 # a python GC pause over 3 ms goes in the same file (is a 17-25 ms pass the collector?)
     import gc as _gc
@@ -6083,10 +6108,10 @@ def patch_dials_print() -> str:
     if os.environ.get("HOUSE_MOUTH_PATCH_DEBUG_DIR"):
         try:
             (Path(os.environ["HOUSE_MOUTH_PATCH_DEBUG_DIR"]) / ("%d.json" % os.getpid())).write_text(
-                json.dumps({n: repr(g.get(n)) for n in _patch_dial_names()}, indent=0))
+                json.dumps({n: repr(v) for n, v in _patch_dial_items(g)}, indent=0))
         except OSError:
             pass
-    return mouth_patch.digest(tuple((n, g.get(n)) for n in _patch_dial_names())).hex()[:12]
+    return mouth_patch.digest(_patch_dial_items(g)).hex()[:12]
 
 
 def _patch_dial_names() -> list:
@@ -10919,8 +10944,12 @@ class Playhead:
         if W2L_MODE != "flashhead":
             return None
         live = _w2l_live()
-        if live is None or not getattr(live, "is_flashhead", False) or not live.in_line(time.time()):
+        if live is None or not getattr(live, "is_flashhead", False):
             return None
+        if not live.in_line(time.time()):
+            # (BUILD 25 A4, HOUSE_FLASHHEAD_STOP_DISSOLVE_S) a cut line: the square dissolves out for a moment, then None as today
+            if not (hasattr(live, "stop_dissolving") and live.stop_dissolving(time.time())):
+                return None
         box = self.lib.box(self.key, self.i)
         if not usable:
             return self._flashhead_paint(base, box, dt, fail="the face track lost her on this frame (%s)" % where)
@@ -15137,7 +15166,7 @@ class Playhead:
         config and every plain setting of this module (the MOUTH_* dials with the rest)."""
         _K = [time.perf_counter()] if _STAGE_TIMES else None            # HOUSE_MOUTH_STAGE_TIMES: the key's parts, timed (a diagnostic)
         g = globals()
-        dials = tuple((n, g.get(n)) for n in _patch_dial_names())
+        dials = _patch_dial_items(g)
         if _K: _K.append(time.perf_counter())                          # noqa: E701
         # under PATCH_CONTENT_KEY the head track enters by its CONTENT in the epoch (<stem>.head.json is one of the clip's sidecars), not by its mtime
         parts = ("v2", mouth_patch.code_print(), self.key, int(self.i), ("content" if PATCH_CONTENT_KEY else self._loop_ver()), str(rel), tuple(tile.shape),
@@ -17248,7 +17277,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, dict(LANE.status(), ok=True))
         if head == "/v1/screen":
             # what a helper put beside her, read back so it can report the glass (lib/crissa_screen.py)
-            return self._json(200, {"ok": True, "screen": SCREEN.view()})
+            return self._json(200, {"ok": True, "screen": screen_view_marked()})
         if head == "/v1/layout":
             # where her render sits now: on the Oracle live tile while a card is up, home otherwise (2026-10-06)
             # round 36: the card's stamp too, so a Wall whose tile the User sent home knows the next card from this one

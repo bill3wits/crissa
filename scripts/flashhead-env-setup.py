@@ -32,10 +32,6 @@ LOCK = ROOT / "config" / "flashhead-locks" / "flashhead-linux-x86_64-cu130-py311
 PYTHON = "3.11"
 TORCH_INDEX = "https://download.pytorch.org/whl/cu130"
 PYPI = "https://pypi.org/simple"
-# THE KIT'S CARRIED WHEELS (2026-12-03): PyPI removed mediapipe 0.10.9, the version the lock pins (the drawn head uses it
-# for one face box, its start still's crop); the kit carries that wheel here (SHA256SUMS beside it) and the install takes it
-# as a --find-links source. No folder, no wheel, or a sum that does not match = the command of before, byte for byte.
-WHEELS = ROOT / "config" / "flashhead-locks" / "wheels"
 CHECK = ("torch", "torchao", "triton", "torchvision")
 CHECK_CODE = ("import json, torch, torchao, triton, torchvision; "
               "from torchao.prototype.mx_formats.inference_workflow import MXDynamicActivationMXWeightConfig; "
@@ -58,27 +54,6 @@ def lock_versions(text: str) -> dict:
 SAGE_PIN = "sageattention==1.0.6"
 
 
-def carried_wheels_problem() -> str:
-    """'' when WHEELS holds at least one wheel and every wheel there matches its line in SHA256SUMS; else why not
-    ('none' when there is no folder or no wheel: then no --find-links is added)."""
-    import hashlib  # noqa: PLC0415
-    wheels = sorted(WHEELS.glob("*.whl")) if WHEELS.is_dir() else []
-    if not wheels:
-        return "none"
-    sums = {}
-    try:
-        for line in (WHEELS / "SHA256SUMS").read_text().splitlines():
-            parts = line.split()
-            if len(parts) == 2:
-                sums[parts[1]] = parts[0]
-    except OSError:
-        return "no SHA256SUMS beside the carried wheels"
-    for w in wheels:
-        if sums.get(w.name) != hashlib.sha256(w.read_bytes()).hexdigest():
-            return "%s does not match its SHA256SUMS line" % w.name
-    return ""
-
-
 def commands(env_dir: pathlib.Path, offline: bool, uv: str = "uv", sage: bool = False) -> list:
     py = env_dir / "bin" / "python"
     venv = [uv, "venv", "--python", PYTHON, str(env_dir)]
@@ -87,8 +62,6 @@ def commands(env_dir: pathlib.Path, offline: bool, uv: str = "uv", sage: bool = 
     if offline:
         venv.append("--offline")
         inst.append("--offline")
-    if carried_wheels_problem() == "":
-        inst += ["--find-links", str(WHEELS)]
     out = [venv, inst]
     if sage:
         out.append([uv, "pip", "install", "--python", str(py), "--no-deps", SAGE_PIN, "--index-url", PYPI]
@@ -135,9 +108,6 @@ def main(argv=None) -> int:
     if not uv:
         print("refused: uv is not on this machine", file=sys.stderr)
         return 2
-    why = carried_wheels_problem()
-    if why not in ("", "none"):
-        print("note: the kit's carried wheels are not used: %s" % why, flush=True)
     cmds = commands(env_dir, a.offline, uv, sage=a.sage)
     for c in cmds:
         print("$ " + " ".join(c), flush=True)
