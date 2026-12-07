@@ -1,0 +1,7 @@
+#!/bin/sh
+# fake pactl for the ear's tests: one source, no echo canceller
+case "$*" in
+  "list short sources") printf '1\tfake_src\tmodule\ts16le 1ch 16000Hz\tRUNNING\n' ;;
+  "get-default-source") echo fake_src ;;
+  *) exit 0 ;;
+esac

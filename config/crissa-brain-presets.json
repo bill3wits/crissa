@@ -1,0 +1,29 @@
+{
+ "_note": "THE KIT'S BRAIN PRESETS (build 26, A27; the Control Panel's brain card). No machine path lives here: OPS_MODEL is a folder NAME that lib/brain_picker resolves against the model folders (CRISSA_PANEL_BRAIN_DIRS, else the Hugging Face cache hub folder, <crissa home>/models, and any folder Setup recorded as a local endpoint's model); a name nothing resolves stays a name (the card shows the choice 'not on this computer'). The house reads config/house-brains.json instead when that file exists. The house's crew lane is not here.",
+ "unit": "ops.service",
+ "default": "qwen38-27b",
+ "presets": {
+  "qwen38-27b": {
+   "label": "Qwen3.8 27B dense",
+   "short": "27B",
+   "env": {
+    "OPS_MODEL": "Qwen3.8-27B-NVFP4-nvidia"
+   },
+   "notes": "NVIDIA Qwen3.8-27B NVFP4 (modelopt), the STANDARD since 2026-11-30 (the User: 'make that one the standard'; 132.9 tok/s against Unsloth's 100.1 on the same lane): froggeric v22.1 chat template, MTP 3, KV the house pin (14 GiB). Dense, slower per token, the ops lane's brain since 08-21."
+  },
+  "inkling": {
+   "label": "Inkling-2-Mini (Thinking Machines)",
+   "short": "Thinking Machines",
+   "env": {
+    "OPS_MODEL": "inkling-2-mini-20261129",
+    "OPS_MAX_LEN": "131072",
+    "OPS_MAX_NUM_SEQS": "4",
+    "OPS_INKLING_MEM_FRACTION": "0.65",
+    "OPS_INKLING_MAX_TOTAL_TOKENS": "262144",
+    "OPS_INKLING_EFFORT": "0.0",
+    "OPS_INKLING_CUSTOM_LOGIT": "1"
+   },
+   "notes": "Inkling-2-Mini (thinkingmachines, 19 GB on disk) through scripts/inkling-lane.sh, served as ops on :8000; the SMALL recipe of branch inkling-presets-20261130 (131k context, 4 at once, pool cap 262144, effort 0.0) PLUS OPS_INKLING_CUSTOM_LOGIT=1, the server flag the reasoning-first brain choice's thinking budget needs (build 26 row 26-3). The Control Panel's brain card (lib/crissa_panel_brain.py) pins this preset and the agent file's reasoning-first choice TOGETHER, never one alone. As the only brain at 0.65 of free memory: NOT MEASURED."
+  }
+ }
+}

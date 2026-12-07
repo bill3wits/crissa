@@ -282,6 +282,18 @@ def numbers_to_words(text: str) -> str:
 
 
 
+# THE (rr) TEXT FIX (2026-12-05, his 14:07 reading: "for you.. In the beginning" and "God s Spirit" on the sheet and the
+# feed). CRISSA_SPEAKABLE_TEXT_FIX=1: (1) a paragraph break after text that already ends a sentence adds no second full
+# stop; (2) a curly apostrophe (U+2019, U+2018, U+02BC) between two letters becomes a straight ' and is kept (the straight
+# one was always kept, so every voice already says it). Quotes elsewhere strip as before. Read at each call; default 0 =
+# today, byte for byte.
+_RE_CURLY_APOS_IN_WORD = re.compile(r"(?<=[^\W\d_])[\u2019\u2018\u02bc](?=[^\W\d_])")
+
+
+def _text_fix_on() -> bool:
+    return os.environ.get("CRISSA_SPEAKABLE_TEXT_FIX", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
 def strip_unspeakable(text: str, *, spoken: bool = False) -> str:
     """Drop / rewrite structures a mouth cannot say cleanly.
 
@@ -358,6 +370,9 @@ def strip_unspeakable(text: str, *, spoken: bool = False) -> str:
     t = t.replace("\\", " ")
     t = re.sub(r"[{}\[\]<>]", " ", t)
     t = re.sub(r"[@$%^&=+]+", " ", t)
+    if _text_fix_on():
+        # (rr) a curly apostrophe inside a word is an apostrophe ("God’s" -> "God's"), not a quote to strip
+        t = _RE_CURLY_APOS_IN_WORD.sub("'", t)
     t = re.sub(r"[\"“”‘’]", " ", t)
     # colons as list glue ("Board: 34 tasks") → pause, not "colon"
     t = re.sub(r"\s*:\s*", ", ", t)
@@ -369,6 +384,9 @@ def strip_unspeakable(text: str, *, spoken: bool = False) -> str:
     t = re.sub(r"[^\w\s.,?!'%-]", " ", t)
 
     t = re.sub(r"[ \t]+", " ", t)
+    if _text_fix_on():
+        # (rr) a paragraph break after a sentence that already ended is a space ("for you.\n\nIn" -> "for you. In")
+        t = re.sub(r"(?<=[.!?])[ \t]*\n{2,}", " ", t)
     t = re.sub(r"\n{2,}", ". ", t)
     t = re.sub(r"\s+", " ", t).strip()
     # collapse ", ," and trailing commas before period

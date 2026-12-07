@@ -1,0 +1,17 @@
+{"t": 1796493368.636, "svc": "flashhead", "event": "line", "line": "prep-660919-1796493368634", "first_sound_heard_at": 0.0, "arrived_at": 1796493368.636, "ahead_s": -1796493368.636}
+{"t": 1796493368.636, "svc": "flashhead", "event": "loop_start", "line": "prep-660919-1796493368634", "frame": 238, "anchor": "ro236", "expected_at": 1796493370.19, "drawn_ready_at": 1796493369.445}
+{"t": 1796493368.637, "svc": "flashhead", "event": "warm_start_used", "line": "prep-660919-1796493368634", "anchor": "ro236", "route": "small"}
+{"t": 1796493368.883, "svc": "flashhead", "event": "light_head", "line": "prep-660919-1796493368634", "ci": 1, "chunks": 2, "brain_reqs": 1}
+{"t": 1796493370.69, "svc": "flashhead", "event": "sized_hold", "line": "prep-660919-1796493368634", "n": 2, "est_s": 13.64, "why": "its own first chunk took 1.80 s on the light decoder", "where": "its first chunk is drawn", "cap_s": 2.8}
+{"t": 1796493370.69, "svc": "flashhead", "event": "chunk_done", "line": "prep-660919-1796493368634", "ci": 1, "k_first": 0, "k_last": 27, "draw_s": 1.802, "unscheduled": true}
+{"t": 1796493372.471, "svc": "flashhead", "event": "chunk_done", "line": "prep-660919-1796493368634", "ci": 2, "k_first": 28, "k_last": 55, "draw_s": 1.78, "unscheduled": true}
+{"t": 1796493372.471, "svc": "flashhead", "event": "light_stay", "line": "prep-660919-1796493368634", "ci": 3, "last_light_s": 1.78, "why": "the light decoder is slow (her brain on the card): no hand-back to the full one"}
+{"t": 1796493373.5, "svc": "flashhead", "event": "held_for_pictures", "line": "prep-660919-1796493368634", "n": 2, "est_s": 13.76, "held_s": 2.81, "after_first_s": 2.803, "in_hand_s": 2.24, "why": "the cap (2.8 s)"}
+{"t": 1796493373.503, "svc": "flashhead", "event": "loop_start_error", "line": "prep-660919-1796493368634", "error_s": 3.917, "frames": 94.0, "bias_now_s": 0.458, "kind": "plain", "bias_kind_s": 3.917, "aimed_error_s": 3.459, "aimed_frames": 83.0}
+{"t": 1796493373.503, "svc": "flashhead", "event": "scheduled", "line": "prep-660919-1796493368634", "first_sound_heard_at": 1796493373.649, "ahead_s": 0.146, "drawn_s": 3.36}
+{"t": 1796493374.257, "svc": "flashhead", "event": "chunk_done", "line": "prep-660919-1796493368634", "ci": 3, "k_first": 56, "k_last": 83, "draw_s": 1.785, "unscheduled": false}
+{"t": 1796493376.049, "svc": "flashhead", "event": "chunk_done", "line": "prep-660919-1796493368634", "ci": 4, "k_first": 84, "k_last": 111, "draw_s": 1.791, "unscheduled": false}
+{"t": 1796493377.838, "svc": "flashhead", "event": "chunk_done", "line": "prep-660919-1796493368634", "ci": 5, "k_first": 112, "k_last": 139, "draw_s": 1.787, "unscheduled": false}
+{"t": 1796493379.606, "svc": "flashhead", "event": "line_done", "line": "prep-660919-1796493368634", "why": "let go by the player", "chunks": 5, "draw_s_median": 1.787, "draw_s_max": 1.802, "chunk_video_s": 1.12, "card": {"peak_reserved_gib": 10.01, "peak_allocated_gib": 7.62, "limit_gib": 14.0}}
+{"t": 1796493379.606, "svc": "flashhead", "event": "line_let_go", "line": "prep-660919-1796493368634", "chunks_drawn": 6, "next": null, "why": "the player let it go: nothing more is drawn for it"}
+{"t": 1796493379.641, "svc": "flashhead", "event": "chunk_dropped", "line": "prep-660919-1796493368634", "ci": 6, "why": "the line was cancelled or replaced while it was drawn"}

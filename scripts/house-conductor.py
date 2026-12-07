@@ -173,6 +173,7 @@ import crissa_aligner  # better mouths: the word aligner, downloaded on first us
 import crissa_import  # the import path: a returned loop pack adds to the library; OFF by default (2026-10-01)
 import crissa_init  # a pack's first-boot walk on /v1/init; OFF by default, never on the house (2026-10-05)
 import crissa_menu  # the Crissa key's menu on both Walls, /v1/menu; a pack only, never the house (2026-10-10)
+import crissa_render_page  # build 26: the Render page and its one-presence state (CRISSA_RENDER_PAGE, dark)
 import crissa_lipsync  # this machine's lip sync, <state home>/lip-sync.json (2026-10-11); no file adds nothing
 import wall_frame  # her film's frame on both glasses, kiosk | whole, and each clip's face point (2026-10-12)
 import crissa_library_sync  # the Wall pulls finished packs from the user's account; OFF by default (2026-10-01)
@@ -190,6 +191,8 @@ for _k, _v in crissa_talk.speak_env().items():
     if _k in ("HOUSE_SPEAK_TEMPO", "HOUSE_SPEAK_BUFFER"):
         os.environ.setdefault(_k, _v)
 import mouth_mailbox  # noqa: E402   (the viseme sheet store; a bench serves its own)
+import typed_up  # noqa: E402   she comes up for a voiced typed reply, HOUSE_TYPED_UP (build 26, R2)
+import work_return_beat  # noqa: E402   up on Hey, one full listen pass, down by the anchor, HOUSE_WORK_RETURN_FLOOR (build 26, pp)
 import tool_work_down  # noqa: E402   heads down while she works a tool, HOUSE_TOOL_WORK_DOWN (2026-11-29; dark)
 
 from conductor import (  # noqa: E402
@@ -741,6 +744,44 @@ TOOL_WORK_DOWN = tool_work_down.on()
 # loop and lands her back on the plate, the loop clock naming the landing (lib/tool_work_down.Stall). Dark: HOUSE_STALL_PLAY=1.
 # Off = no route, no tick, no change. The heads-down round's look_up / back_to_work roles: HOUSE_TOOL_WORK_ROLES=1 (dark).
 STALL_PLAY = tool_work_down.stall_on()
+# (b26 2026-12-05, (c) THE FADE FROM THE DRAWN PICTURE; share RESULT-20261205-eyes-3b-card-run.md, (iii)): today a 0.5 s fade
+# (a pause clip's entry after a drawn piece, the stall's) starts from a FROZEN FILM FRAME, so the glass CUTS from the last
+# drawn picture to that film frame (worst step 5.79) and only then dissolves into the clip. With this switch a fade whose
+# last painted picture carried the drawn head starts FROM THAT PICTURE (join steps under 1 on the 3b films). Dark:
+# HOUSE_FLASHHEAD_CLIP_FADE_FROM_DRAWN=1. Off = the fade from the film frame, as before; nothing is kept.
+CLIP_FADE_FROM_DRAWN = os.environ.get("HOUSE_FLASHHEAD_CLIP_FADE_FROM_DRAWN", "0").strip().lower() in ("1", "true", "yes", "on")
+# (c) SCOPED BY THE DESTINATION CLIP'S ROLE (foreman 12-05 20:2x: his complaint was the pause clips' ends; the looks he passed
+# as they are stay as they are): HOUSE_FLASHHEAD_CLIP_FADE_FROM_DRAWN_ROLES, a comma list of library roles, default
+# "stall,pause_short" plus the relief valve's hold clip (HOUSE_RELIEF_VALVE_HOLD_KEY, default v2-pause-hold); "all" = every fade.
+CLIP_FADE_FROM_DRAWN_ROLES = (os.environ.get("HOUSE_FLASHHEAD_CLIP_FADE_FROM_DRAWN_ROLES") or "stall,pause_short").strip().lower()
+CLIP_FADE_HOLD_KEY = (os.environ.get("HOUSE_RELIEF_VALVE_HOLD_KEY") or "v2-pause-hold").strip()
+
+
+def clip_fade_to_ok(graph, key) -> bool:
+    """(c) Is a fade INTO `key` one the switch acts on: its library role is in the ROLES list (or it is the valve's hold clip,
+    or ROLES is "all")? Unknown = no (the fade from the film frame, as today)."""
+    if CLIP_FADE_FROM_DRAWN_ROLES == "all":
+        return True
+    if key and key == CLIP_FADE_HOLD_KEY:
+        return True
+    roles = [r.strip() for r in CLIP_FADE_FROM_DRAWN_ROLES.split(",") if r.strip()]
+    try:
+        if graph is not None and graph.role(key) in roles:
+            return True
+        return any(key in graph.role_pool(r) for r in roles) if graph is not None else False
+    except Exception:  # noqa: BLE001 - never in a fade's way
+        return False
+
+
+def clip_fade_src(film_src, drawn, dest, to_ok=True):
+    """(c) The picture a 0.5 s fade starts from: the last drawn picture on the glass when the switch is on, one is held, the
+    destination is in scope (`to_ok`, clip_fade_to_ok) and it is the size of the clip's frame; else the film frame.
+    Returns (picture, from_drawn)."""
+    if not CLIP_FADE_FROM_DRAWN or drawn is None or not to_ok:
+        return film_src, False
+    if dest is not None and getattr(drawn, "shape", None) != getattr(dest, "shape", None):
+        return film_src, False
+    return drawn.copy(), True
 # THE PLANNED STALL (2026-11-29, the stored "Hang on for me." / "Okay, thanks." lines, share DESIGN-20261129-stored-lines.md):
 # /v1/stall {"op": "plan", "need_s"} reserves a pick for 6 s and plays nothing, {"op": "play", "pick", "line"} plays it,
 # {"op": "plate"} fades her to her plate's frame 0 with no stall, the loop clock naming the landing. Dark: HOUSE_STALL_PLAN=1
@@ -2137,6 +2178,154 @@ CONV_FROM_BRIDGE = os.environ.get("HOUSE_CONV_FROM_BRIDGE", "1").strip().lower()
 # A camp on her BOOT LOOP lifts at a quiet wrap (the User 2026-10-27; the wrap branch in Playhead._advance says why).
 BOOT_CAMP_LIFT = os.environ.get("CRISSA_BOOT_CAMP_LIFT", "1").strip().lower() not in ("0", "false", "no", "off")
 _BOOT_CAMP: dict = {"key": None}
+# ONE ROAD FOR A TURN (build 26, B3; 95's ruling 12-05): a line typed to her (/v1/ask: the glass's say bar) is sent to the
+# bridge's own turn path (POST <bridge>/v1/turn: her brain, tools, history and memory, as a heard turn) whenever a bridge
+# answers there; with no bridge (a Wall-only install, the Flexible Wall: no ear module) it stays on this player's Connect
+# road below, as before. HOUSE_ASK_TO_BRIDGE=0 = always the Connect road.
+_ASK_TO_BRIDGE = os.environ.get("HOUSE_ASK_TO_BRIDGE", "1").strip().lower() not in ("0", "false", "no", "off")
+_ASK_FIRST_S = 1.5          # a typed (voiced) turn: a refusal (look at the camera, busy) comes back in the ask's own answer
+
+
+def ask_to_bridge_by(by: str, env=None) -> bool:
+    """R1 (95, 12-05): only the desk's own text boxes go to her full road: an ALLOW-LIST (HOUSE_ASK_TO_BRIDGE_BY, comma
+    list, default 'glass'). Every other caller of /v1/ask (the demo lap, the phone, an agent's verb, connect, accept, the
+    ear, the egress audit, the browser Wall until its page shows the notes) stays on the Connect road byte for byte."""
+    e = os.environ if env is None else env
+    allow = {x.strip().lower() for x in str(e.get("HOUSE_ASK_TO_BRIDGE_BY", "glass")).split(",") if x.strip()}
+    return str(by or "").strip().lower() in allow
+
+
+_TYPED_UP = typed_up.TypedUp()
+
+
+def _typed_up_ask(ph) -> dict:
+    """R2: a voiced typed ask was accepted. With no conversation open: the hold starts and, if she is on a work loop,
+    her listen loop is queued for the seam (the anchor), so she is up before her first word. Never reopens Listening."""
+    if not typed_up.on() or ph is None:
+        return {"held": False, "why": "off" if not typed_up.on() else "no player"}
+    try:
+        if house_in_conversation():
+            return {"held": False, "why": "a conversation is open: its own rules"}
+        seq = ph.seq
+        _TYPED_UP.ask()
+        if not typed_up.camped(seq.graph, seq.here, ph.key):
+            return {"held": True, "up": "already up", "now": ph.key}
+        lk = typed_up.listen_loop(seq.graph, seq.here, getattr(seq.graph, "core_now", None))
+        if not lk:
+            return {"held": True, "up": None, "why": "no listen loop on %s" % seq.here}
+        rec = seq.insert(lk, time.time(), ttl=0, front=True, by="typed-up")
+        action("typed-up", "up at the seam: %s (%s)" % (lk, "queued" if rec.get("taken") else rec.get("why")), "ask")
+        return {"held": True, "up": lk, "queued": bool(rec.get("taken"))}
+    except Exception as exc:  # noqa: BLE001 - never in the ask's way
+        return {"held": False, "why": "%s: %s" % (type(exc).__name__, str(exc)[:80])}
+
+
+def _typed_up_fade(ph) -> None:
+    """R2 fallback: her voice is on the air before the seam came: a 0.5 s fade to her listen loop now."""
+    try:
+        seq = ph.seq
+        lk = typed_up.listen_loop(seq.graph, seq.here, getattr(seq.graph, "core_now", None))
+        if not lk:
+            return
+        rec = seq.insert(lk, time.time(), ttl=0, front=True, by="typed-up")
+        cued = seq.take_cue(time.time()) if rec.get("taken") else None
+        if cued == lk:
+            ph._arm_cam(lk, kind="fade")
+        action("typed-up", "fade up on air: %s (%s)" % (lk, "cued" if cued == lk else (cued or rec.get("why"))), "air")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+_WORK_BEAT = work_return_beat.Floor()
+
+
+def _work_beat_other_hold(ph, typed_held: bool) -> bool:
+    """(pp) something else owns her move now: R2's typed hold, a tool round's working film or landing (or the Go-to-text
+    hold), a camera fade under way. The floor's lift stands aside for it."""
+    if typed_held or getattr(ph, "_cam", None):
+        return True
+    try:
+        st = tool_work_down.STATE
+        return bool(st.film is not None or st.land is not None or getattr(st, "held", False) or st.want)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _work_beat_lift(ph) -> None:
+    """(pp) a wake, or her voice on the air, while she is on a work loop: up to her listen loop by the 0.5 s fade now (R2's
+    way up, e4eade203), not at the work loop's seam, so "Hey." and the forward face the drawn head paints sit on a forward
+    body and her line never ends on the bowed film."""
+    try:
+        seq = ph.seq
+        lk = typed_up.listen_loop(seq.graph, seq.here, getattr(seq.graph, "core_now", None))
+        if not lk:
+            return
+        if lk not in seq.queued():                # the wake's heads-up may already wait for the seam (VOCATIVE_AT_SEAM)
+            seq.insert(lk, time.time(), ttl=0, front=True, by="work-beat")
+        cued = seq.take_cue(time.time())
+        if cued and cued != ph.key and not typed_up.camped(seq.graph, seq.here, cued):
+            ph._arm_cam(cued, kind="fade")
+        action("work-beat", "fade up on air: %s (%s)" % (lk, cued or "not cued"), "air")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _work_beat_tail() -> bool:
+    """(pp) her drawn tail is shown now (HOUSE_FLASHHEAD_TAIL_SHOWN, fault nn): the floor holds through it. False when
+    that switch is off, no drawn head, or no tail."""
+    try:
+        live = _W2L_LIVE
+        if live is None or not getattr(live, "is_flashhead", False) or not hasattr(live, "in_tail"):
+            return False
+        t = time.time()
+        return bool(live.in_tail(t) or live.tail_dissolving(t))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _typed_up_drop(ph, why: str) -> None:
+    """R2: the ask was refused, no voice will come: the hold ends at once and her queued look-up is taken back."""
+    try:
+        if not _TYPED_UP.drop(why) or ph is None:
+            return
+        seq = ph.seq
+        for row in list(getattr(seq, "_q", []) or []):
+            if row.get("by") == "typed-up":
+                seq.drop_id(row["id"])
+        action("typed-up", "dropped: %s" % why, "ask")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def bridge_turn_url() -> str:
+    """The bridge's typed-turn address, from the address the launcher hands this child; '' = none."""
+    h = (os.environ.get("VO_HEAR_HEALTH_URL") or "").strip()
+    return (h.rsplit("/health", 1)[0].rstrip("/") + "/v1/turn") if (_ASK_TO_BRIDGE and h.startswith("http")) else ""
+
+
+def bridge_turn(text: str, by: str, speak: bool, timeout: float = 130.0):
+    """POST the typed line to the bridge: (code, body), or None when no bridge takes it (none, off, not answering)."""
+    url = bridge_turn_url()
+    if not url:
+        return None
+    import urllib.error
+    import urllib.request
+    req = urllib.request.Request(url, data=json.dumps({"text": text, "by": by, "speak": bool(speak)}).encode(),
+                                 headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return None                       # a bridge without the route (EAR_BRIDGE_TYPED_TURN=0, an older kit)
+        try:
+            return e.code, json.loads(e.read() or b"{}")
+        except Exception:  # noqa: BLE001
+            return e.code, {"ok": False, "error": "bridge %d" % e.code}
+    except Exception:  # noqa: BLE001 - no bridge answering: the Connect road
+        return None
+
+
 CONV_URL = HOUSE_URL or ((os.environ.get("VO_HEAR_HEALTH_URL") or "").strip()
                          if (CONV_HOLD and CONV_FROM_BRIDGE and not IS_HOUSE) else "")
 FPS = CLIP_FPS
@@ -2555,6 +2744,31 @@ BENCH_IGNORES_PAUSE = os.environ.get("HOUSE_BENCH_IGNORES_PAUSE", "1").strip().l
 
 
 _HOUSE_CONV = {"t": 0.0, "on": False}
+
+
+# CONVERSATION HOLD ON LOAD (12-06, build 26, DARK, HOUSE_CONVERSATION_HOLD_ON_LOAD=1): the seams of a LOADED reading are not
+# quiet. The relief valve (house-speak) writes <home>/logs/relief-valve-load.json {loaded, until} while the card is under load;
+# in those seams `conversation` was false between pieces, so the flourish roll started a hair tuck / stretch in the gap and the
+# hold the valve asked for was refused ("is not a loop"), costing the listener silence. While that file says loaded AND `until`
+# is ahead, the conversation counts as ON (new flourishes held; a playing one is never cut). Quiet (no file / loaded false /
+# until past / unreadable) = exactly today. Kill: HOUSE_CONVERSATION_HOLD_ON_LOAD=0 (the repo default).
+CONV_HOLD_ON_LOAD = os.environ.get("HOUSE_CONVERSATION_HOLD_ON_LOAD", "0").strip().lower() in ("1", "true", "on", "yes")
+_LOAD_HOLD = {"t": -9.0, "on": False}
+
+
+def load_holds_conversation(now: float | None = None, path: Path | None = None) -> bool:
+    now = time.time() if now is None else float(now)
+    if path is None and now - _LOAD_HOLD["t"] < 0.5:
+        return bool(_LOAD_HOLD["on"])
+    on = False
+    try:
+        j = json.loads((path or (crissa_home.HOME / "logs" / "relief-valve-load.json")).read_text())
+        on = bool(j.get("loaded")) and float(j.get("until") or 0.0) > now
+    except Exception:  # noqa: BLE001
+        on = False
+    if path is None:
+        _LOAD_HOLD["t"], _LOAD_HOLD["on"] = now, on
+    return on
 
 
 # THE PAINT NEVER WAITS ON :8099 (the User 2026-10-12, the house readings). house_in_conversation() and house_paused()
@@ -6954,6 +7168,20 @@ def _flashhead_feed(rows: list, sr: int) -> None:
         pass
 
 
+def _flashhead_tick() -> None:
+    """(b26 2026-12-05, E5, HOUSE_FLASHHEAD_OPEN_TICK) the player's clock to the drawn head's slot on every frame and every
+    poll of the mouth: a pending announced line opens at its t0 whether or not this frame can be painted (a flourish frame, a
+    bowed frame, a line in hand that has ended). Off = Live.tick does nothing. Never raises."""
+    try:
+        if W2L_MODE != "flashhead" or os.environ.get("HOUSE_FLASHHEAD_OPEN_TICK", "0") != "1":
+            return
+        live = _W2L_LIVE
+        if live is not None and getattr(live, "is_flashhead", False) and hasattr(live, "tick"):
+            live.tick(time.time())
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _flashhead_cut(cut_at) -> None:
     """HER LINE CUT ON THE AIR (G2, 2026-11-25: 0.2 s of drawn frames after "Crissa, stop", and the service drew the next
     clause nobody heard): the slot stops the drawn head at the cut and the service drops the line. FlashHead only; never
@@ -6962,6 +7190,17 @@ def _flashhead_cut(cut_at) -> None:
         live = _w2l_live() if _w2l_device() == "flashhead" else None
         if live is not None and getattr(live, "is_flashhead", False) and hasattr(live, "cut"):
             live.cut(float(cut_at))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _flashhead_tail_cut(why: str) -> None:
+    """(fault nn, HOUSE_FLASHHEAD_TAIL_SHOWN) a stop or a barge ends the drawn tail of the line before at once (the slot's
+    tail_cut; a no-op when the switch is off or no tail is shown). Never makes the slot, never raises."""
+    try:
+        live = _W2L_LIVE
+        if live is not None and getattr(live, "is_flashhead", False) and hasattr(live, "tail_cut"):
+            live.tail_cut(time.time(), why)
     except Exception:  # noqa: BLE001
         pass
 
@@ -6978,9 +7217,50 @@ def _flashhead_field() -> dict:
         answering = bool(ready()) if callable(ready) else False
     except Exception:  # noqa: BLE001
         answering = False
-    return {"flashhead": {"on": live is not None, "answering": answering,
+    held = (globals().get("_render_card_held") or (lambda: ""))()
+    if held:
+        # (CRISSA_RENDER_FACE_HOLD) house-speak reads this once a line: not answering = no prepared line, no wait for pictures
+        # (its existing "service not answering" road); the slot leaves the line to the tiles whole when it opens
+        answering = False
+    return {"flashhead": {"on": live is not None, "answering": answering, **({"card_held": held} if held else {}),
                           **({"service": live.url} if getattr(live, "url", None) else {}),   # house-speak's prepared lines
                           **_flashhead_loop_clock()}}
+
+
+def _render_card_held() -> str:
+    """(CRISSA_RENDER_FACE_HOLD, 95 12-05) '' or why the card is drawing a Render page picture; '' with the switch off."""
+    try:
+        return crissa_render_page.face_hold_reason() if crissa_render_page.face_hold_on() else ""
+    except Exception:  # noqa: BLE001 - a hold that cannot be read is no hold
+        return ""
+
+
+def _render_on_air() -> str:
+    """(CRISSA_RENDER_FACE_HOLD) the Render page's job asks this before it starts: '' = no line on the air or in hand, else
+    why. Her mouth's own answer (air, the prep window, the tail), a speaker this player spawned that is still alive
+    (making or waiting to play its line), and the drawn head's slot (a line in hand, or one announced and not yet open)."""
+    try:
+        m = STATE.get("mouth")
+        if m is not None and m.painting():
+            return "a line is on the air"
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        if say_pending():
+            return "a line is being made"
+    except Exception:  # noqa: BLE001
+        pass
+    live = _W2L_LIVE
+    try:
+        if live is not None and getattr(live, "is_flashhead", False):
+            if live.in_line(time.time()) or getattr(live, "_ann_pending", None) is not None:
+                return "a line is in the drawn head's hand"
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
+
+
+crissa_render_page.ON_AIR = _render_on_air
 
 
 def _prefill_no_slot() -> bool:
@@ -7153,12 +7433,32 @@ def _spoken_end(why: str) -> dict | None:
         return None
 
 
+def _stall_warm_pause_short_keys(g, hub) -> list:
+    """(build 26, E3 fix 2; HOUSE_STALL_WARM_PAUSE_SHORT, default off) the films the stall warm lists add: the role
+    pause_short on this hub (the silent-fill ladder's short rung) and the relief valve's plain hold
+    (HOUSE_RELIEF_VALVE_HOLD_KEY, default v2-pause-hold) when the library has it. Once the hold leaves roles.stall
+    (E3 fix 3, the role move) it would otherwise be decoded on its first use, inside a wait. [] when off."""
+    if str(os.environ.get("HOUSE_STALL_WARM_PAUSE_SHORT", "0")).strip().lower() not in ("1", "on", "true", "yes"):
+        return []
+    keys = [k for k in tool_work_down.role_clips(g, "pause_short", hub)]
+    try:
+        import relief_valve
+        hk = relief_valve.hold_key()
+    except Exception:  # noqa: BLE001 - no valve in this kit: its default key
+        hk = str(os.environ.get("HOUSE_RELIEF_VALVE_HOLD_KEY") or "v2-pause-hold").strip() or "v2-pause-hold"
+    if hk and hk not in keys and hk in (getattr(g, "clips", None) or {}):
+        keys.append(hk)
+    return keys
+
+
 def _stall_warm(ph) -> None:
     """Decode her stall films off the render thread, so the route's fade never waits on a film being read."""
     try:
         g = ph.seq.graph
         for k in tool_work_down.role_clips(g, tool_work_down.ROLE_STALL, g.start(ph.key)):
             ph.lib.frames(k)
+        for k in _stall_warm_pause_short_keys(g, g.start(ph.key)):
+            ph.lib.frames(k)                   # (E3 fix 2) the pause_short films and the valve's hold
         for r in (tool_work_down.SPOKEN_ROLES if STALL_SPOKEN else ()):
             for k in tool_work_down.role_clips(g, r, g.start(ph.key)):
                 ph.lib.frames(k)               # (2026-11-29) the spoken films too
@@ -7214,11 +7514,20 @@ def _stall_warm_at_start() -> None:
         g = ph.seq.graph
         hub = g.start(getattr(g, "listen_loop", None) or "") or g.start(ph.key or "") or "down"
         roles = [tool_work_down.ROLE_STALL] + (list(tool_work_down.SPOKEN_ROLES[1:]) if STALL_SPOKEN else [])
+        try:
+            import relief_valve as _rvw
+            if _rvw.breath_clips_on():
+                roles.append("breath")             # (b26 12-06) the breath's own clips are decoded at the start too: 3 min after a start one was cold
+        except Exception:  # noqa: BLE001
+            pass
         keys: list = []
         for r in roles:
             for k in tool_work_down.role_clips(g, r, hub):
                 if k not in keys:
                     keys.append(k)
+        for k in _stall_warm_pause_short_keys(g, hub):     # (E3 fix 2) the pause_short films and the valve's hold
+            if k not in keys:
+                keys.append(k)
     except Exception as e:  # noqa: BLE001 - a report, never costs the player
         print("[conductor] stall films warm: unreadable (%s)" % e, flush=True)
         return
@@ -7291,6 +7600,10 @@ def _w2l_live():
             import flashhead_live
             live = flashhead_live.Live(device=want, fps=W2L_FPS, library=POSE_DIR)
             live.loop_clock_fn = lambda: _flashhead_loop_clock().get("loop")     # (C) every line carries the loop clock
+            _rp = globals().get("crissa_render_page")
+            if _rp is not None and _rp.face_hold_on():
+                # (CRISSA_RENDER_FACE_HOLD, 95 12-05) a Render page picture on the card: each NEW line is tiles, whole
+                live.card_held_fn = _rp.face_hold_reason
         else:
             import w2l
             live = w2l.Live(device=want, fps=W2L_FPS)
@@ -9169,6 +9482,8 @@ class Mouth:
                 self.pcm_rows = (d.get("pcm") or []) if need_pcm else []
                 if W2L_MODE == "flashhead" and self.pcm_rows:
                     _flashhead_feed(self.pcm_rows, self.sr)     # her sound to the drawing service as it arrives (2026-11-24)
+                if W2L_MODE == "flashhead":
+                    _flashhead_tick()                           # (E5) a pending announced line opens at its t0, rows or none
                 if W2L_MODE == "flashhead" and d.get("cut_at") is not None:
                     _flashhead_cut(d.get("cut_at"))             # her line cut on the air: no drawn frame after it (G2, 11-25)
                 self.air_at = d.get("air_at")
@@ -9316,6 +9631,7 @@ class Playhead:
         self.frame_clip = None            # this frame's (key, frame, frames, role) (X-Clip), None = no header
         self.frame_head = None            # this frame's drawn square (x, y, w, h) (X-Head-Box), None = no drawn head
         self._head_box = None             # the square _flashhead_paint pasted on the frame being painted
+        self._last_drawn_pic = None       # (c) the last painted picture when it carried the drawn head (switch on only)
         self.started = time.time()
         self.last_box = None
         self._alpha_at: tuple | None = None
@@ -9637,10 +9953,19 @@ class Playhead:
         dest_arr = self.lib.frames(to_key)
         dest = None if dest_arr is None or not len(dest_arr) else dest_arr[0].copy()
         dur = USER_TALK_CUT_S if kind == "cut" else USER_TALK_FADE_S
+        from_drawn = False
+        if kind == "fade":
+            drawn = getattr(self, "_last_drawn_pic", None)
+            ok = drawn is not None and clip_fade_to_ok(getattr(getattr(self, "seq", None), "graph", None), to_key)
+            src, from_drawn = clip_fade_src(src, drawn, dest, ok)
+            if from_drawn:
+                print("[cam] fade from the drawn picture -> %s" % to_key, flush=True)
         self._cam = {
             "kind": kind, "to": to_key, "t0": time.time(), "dur": float(dur),
             "src": src, "dest": dest,
         }
+        if from_drawn:
+            self._cam["from_drawn"] = True
 
     def _cam_paint(self, now: float) -> np.ndarray | None:
         """Overlay frame, or None once the cut/fade has handed off."""
@@ -10946,7 +11271,8 @@ class Playhead:
         live = _w2l_live()
         if live is None or not getattr(live, "is_flashhead", False):
             return None
-        if not live.in_line(time.time()):
+        if not live.in_line(time.time()) and not (hasattr(live, "in_tail") and live.in_tail(time.time())):
+            # (fault nn, HOUSE_FLASHHEAD_TAIL_SHOWN) in the line's drawn tail the slot is asked too (in_tail is False when off)
             # (BUILD 25 A4, HOUSE_FLASHHEAD_STOP_DISSOLVE_S) a cut line: the square dissolves out for a moment, then None as today
             if not (hasattr(live, "stop_dissolving") and live.stop_dissolving(time.time())):
                 return None
@@ -10956,6 +11282,22 @@ class Playhead:
         if box is None:
             return self._flashhead_paint(base, None, dt, fail="no mouth box on this frame (%s)" % where)
         return self._flashhead_paint(base, box, dt)
+
+    def _flashhead_tail(self, base: np.ndarray, dt: float):
+        """(fault nn, 12-05, HOUSE_FLASHHEAD_TAIL_SHOWN) HER DRAWN TAIL AFTER HER MOUTH HAS STOPPED: past her sound + MOUTH_TAIL_S
+        the frame takes the idle branches, which never ask the slot (with HOUSE_MOUTH_IDLE_REST=0, as on his Wall, not even the
+        playlist path), so the 2.3-3.4 s of quiet pictures where her mouth closes and her face settles onto the loop frame were
+        never painted. While the slot says a tail is shown (or a cut tail dissolves), the drawn head paints here. None = today
+        (the slot's in_tail / tail_dissolving are False with the switch off; the slot is never made here)."""
+        if W2L_MODE != "flashhead":
+            return None
+        live = _W2L_LIVE
+        if live is None or not getattr(live, "is_flashhead", False) or not hasattr(live, "in_tail"):
+            return None
+        t = time.time()
+        if not (live.in_tail(t) or live.tail_dissolving(t)):
+            return None
+        return self._flashhead_through(base, dt, "her drawn tail")
 
     def _film_or_head(self, base: np.ndarray, dt: float, where: str, usable: bool = True) -> np.ndarray:
         """A playlist-path return that keeps her filmed mouth today: the drawn head inside a line (_flashhead_through),
@@ -15574,6 +15916,27 @@ class Playhead:
         if CONV_HOLD:
             was = self.seq.conversation
             self.seq.conversation = house_in_conversation()
+            if CONV_HOLD_ON_LOAD and not IS_BENCH and load_holds_conversation():
+                self.seq.conversation = True          # a loaded reading's seams are not quiet (relief-valve-load.json)
+            # R2 (build 26, lib/typed_up): a voiced typed reply holds her up (listen set) until a grace after her last piece
+            held = bool(typed_up.on() and _TYPED_UP.holding(time.time(), on_air))
+            if held and _TYPED_UP.take_fade(on_air, typed_up.camped(self.seq.graph, self.seq.here, self.key)):
+                _typed_up_fade(self)                  # her voice beat the seam: up by a 0.5 s fade, never drawn over work
+            if held:
+                self.seq.conversation = True
+            # (pp, build 26, lib/work_return_beat) UP ON HEY, ONE FULL LISTEN PASS, DOWN BY THE ANCHOR: her voice on a work
+            # loop brings her up by a fade; the listen set is held one full pass of her listen loop from her arrival (and
+            # through her line, its drawn tail and his speech), then the work set at the seam
+            if work_return_beat.on() and not IS_BENCH:
+                _wb_air = bool(self.mouth.painting() and getattr(self.mouth, "force", None) is None)
+                _wb_camped = typed_up.camped(self.seq.graph, self.seq.here, self.key)
+                if _WORK_BEAT.take_lift(her_air=_wb_air, camped=_wb_camped,
+                                        other_hold=_work_beat_other_hold(self, held)):
+                    _work_beat_lift(self)
+                _wb_n = len(self.lib.frames(self.key) or ())
+                if _WORK_BEAT.frame(time.time(), her_air=_wb_air, tail=_work_beat_tail(), camped=_wb_camped,
+                                    pos_s=float(self.i) / CLIP_FPS, pass_s=_wb_n / CLIP_FPS):
+                    self.seq.conversation = True
             if was and not self.seq.conversation:
                 n = wraps_before_fidget(self.seq.flourish_pct)
                 if n is not None:
@@ -15617,6 +15980,14 @@ class Playhead:
         _dbg = {"painting": bool(self.mouth.painting()), "role": role,
                 "paints_on": bool(mouth_paints_on(role)), "branch": None, "key": self.key}
         idle_rest_pick = False
+        if W2L_MODE == "flashhead":
+            _flashhead_tick()                              # (E5) every frame, painted or not: a pending announced line opens at its t0
+        if W2L_MODE == "flashhead" and not self.mouth.painting() and mouth_paints_on(role):
+            _fht = self._flashhead_tail(base, dt)          # (fault nn) her drawn tail after her sound: None = today
+            if _fht is not None:
+                _dbg["branch"] = "flashhead: her drawn tail"
+                self._branch_dbg = _dbg
+                return _fht
         # A TALKING PASS NEVER SHOWS THE FILMED MOUTH IN A GAP (the User 2026-09-24: "the
         # flicker before she starts"). Between one pass's tail and the next line's air
         # ~0.2 s paints nothing; that fell to her FILMED mouth (tile -> her own moving
@@ -16518,6 +16889,9 @@ class Playhead:
             else:
                 raw = None
                 frame = None
+            if CLIP_FADE_FROM_DRAWN and not reuse:
+                # (c) keep the picture just painted when the drawn head is on it (a fade's own frames never count)
+                self._last_drawn_pic = frame if (overlay is None and head_box is not None and frame is not None) else None
             if frame is not None:
                 if reuse:
                     ok, pip = False, None
@@ -16873,6 +17247,30 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(raw)
+
+    def _render_get(self, head: str) -> None:
+        """The Render page (build 26, lib/crissa_render_page): the page, its state, a version's picture."""
+        if head in ("/render", "/render/"):
+            return self._page("crissa-render.html", "text/html; charset=utf-8")
+        if not connect_origin_ok(self.headers):
+            return self._json(403, {"ok": False, "error": "only this machine's pages may do that"})
+        if head == "/v1/render":
+            return self._json(200, crissa_render_page.view())
+        if head == "/v1/render/presence":                # the Walls' small read (one picture of her)
+            return self._json(200, {"ok": True, "presence": crissa_render_page.menu_presence()})
+        if head.startswith("/v1/render/img/"):
+            blob = crissa_render_page.image_bytes(head.rsplit("/", 1)[1].split(".")[0])
+            if blob is None:
+                return self._json(404, {"ok": False, "error": "no such picture"})
+            self.send_response(200)
+            self._cors()
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(blob)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(blob)
+            return
+        return self._json(404, {"ok": False, "error": "no such render route"})
 
     def _page(self, name: str, ctype: str) -> None:
         path = ROOT / "display" / name
@@ -17311,6 +17709,8 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(blob)
             return
+        if crissa_render_page.on() and (head in ("/render", "/render/") or head.startswith("/v1/render")):
+            return self._render_get(head)
         if head == crissa_menu.ROUTE and not crissa_home.is_house():
             # THE CRISSA KEY'S MENU (the User 2026-10-10, .101): what both Walls' menu shows now
             try:
@@ -18093,6 +18493,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, crissa_init.action(body if isinstance(body, dict) else {}))
             except Exception as exc:  # noqa: BLE001
                 return self._json(500, {"ok": False, "error": "%s: %s" % (type(exc).__name__, str(exc)[:160])})
+        if crissa_render_page.on() and head in ("/v1/render", "/v1/render/presence"):
+            # THE RENDER PAGE (build 26, lib/crissa_render_page): its actions and its presence beat; this machine's pages
+            if not connect_origin_ok(self.headers):
+                return self._json(403, {"ok": False, "error": "only this machine's pages may do that"})
+            b = body if isinstance(body, dict) else {}
+            try:
+                if head == "/v1/render/presence":
+                    return self._json(200, crissa_render_page.set_presence(b))
+                return self._json(200, crissa_render_page.act(str(b.get("action") or ""), b,
+                                                              free=crissa_render_page.card_free_gib()))
+            except Exception as exc:  # noqa: BLE001
+                return self._json(500, {"ok": False, "error": "%s: %s" % (type(exc).__name__, str(exc)[:160])})
         if head == crissa_menu.ROUTE and not crissa_home.is_house():
             # the Crissa key's menu: her microphone, Voice ID again, Stop Crissa - this machine's own pages only
             if not connect_origin_ok(self.headers):
@@ -18235,6 +18647,7 @@ class Handler(BaseHTTPRequestHandler):
             if not connect_origin_ok(self.headers):
                 return self._json(403, {"ok": False, "error": "only this machine's pages may do that"})
             n = LANE.stop()
+            _flashhead_tail_cut("stop")                     # (fault nn) a stop / barge ends a drawn tail at once
             action("stop", "%d speaker%s" % (n, "" if n == 1 else "s"), str(body.get("by") or "stop"))
             return self._json(200, {"ok": True, "stopped": n, "say_pending": say_pending()})
         if head == "/v1/voice-install" and not crissa_home.is_house():
@@ -18389,6 +18802,34 @@ class Handler(BaseHTTPRequestHandler):
             if not text:
                 return self._json(400, {"ok": False, "error": "text required"})
             who = str(body.get("voice") or os.environ.get("HOUSE_SAY_VOICE") or _avatar_current_name() or "crissa")
+            if body.get("speak") is not False:
+                _typed_up_ask(ph)               # R2: a voiced reply: she comes up through the anchor while her brain thinks
+            if bridge_turn_url() and ask_to_bridge_by(str(body.get("by") or self.headers.get("X-House-Who") or "ask")):
+                # B3: her own road first (one road for a turn), for the desk's own text boxes only (R1)
+                by_b = str(body.get("by") or self.headers.get("X-House-Who") or "ask")
+                speak_b = body.get("speak") is not False
+                box: dict = {}
+                done = threading.Event()
+
+                def _bridge() -> None:
+                    got = bridge_turn(text, by_b, speak_b)
+                    box["got"] = got
+                    if got is not None and not (isinstance(got[1], dict) and got[1].get("sent")):
+                        _typed_up_drop(ph, "refused by her road (%s)" % got[0])
+                    if got is not None and isinstance(got[1], dict) and got[1].get("sent"):
+                        g = got[1]
+                        CONNECT["last"] = {"asked": text[:200], "by": by_b, "at": float(g.get("at") or time.time()),
+                                           "reply": str(g.get("reply") or ""), "error": "", "ms": g.get("ms"),
+                                           "road": "bridge"}
+                    done.set()
+                threading.Thread(target=_bridge, name="ask-to-bridge", daemon=True).start()
+                done.wait(None if not speak_b else _ASK_FIRST_S)
+                if not done.is_set():           # voiced and under way: the say bar reads her reply from /v1/agent
+                    return self._json(202, {"ok": True, "asked": text[:200], "voice": who, "road": "bridge"})
+                got = box.get("got")
+                if got is not None:
+                    return self._json(got[0], dict(got[1], road="bridge"))
+                # no bridge took it: the Connect road below, as before
             if not crissa_agent.configured(crissa_agent.load()):
                 # SET UP LATER (the User 2026-10-10): with no agent saved she says so, at most every 30 s, the way
                 # every reply is said (text on the glass, aloud when a voice is installed); never on the house
@@ -18397,6 +18838,7 @@ class Handler(BaseHTTPRequestHandler):
                     LANE.say(said, who)
                     CONNECT["last"] = {"asked": text[:200], "by": str(body.get("by") or "ask"), "at": time.time(),
                                        "reply": said, "error": "not connected", "ms": 0}
+                _typed_up_drop(ph, "no agent connected")
                 return self._json(409, {"ok": False, "connect": True, "said": said,
                                         "error": "no agent connected — open /connect"})
             by = str(body.get("by") or self.headers.get("X-House-Who") or "ask")
@@ -18507,9 +18949,14 @@ class Handler(BaseHTTPRequestHandler):
                 threading.Thread(target=_tool_work_warm, args=(ph,), name="tool-work-warm", daemon=True).start()
             elif op == "up":
                 out = tw.ask_up(ph, str(body.get("why") or "asked"), _tool_work_anchors())
+            elif op == "hold":                  # (build 26, HOUSE_TOOL_WORK_HOLD) Go to text: down until released
+                out = tw.ask_hold(str(body.get("by") or "hold"))
+                threading.Thread(target=_tool_work_warm, args=(ph,), name="tool-work-warm", daemon=True).start()
+            elif op == "release":
+                out = tw.ask_release(ph, str(body.get("why") or "released"), _tool_work_anchors())
             else:
                 out = tw.status()
-            if op in ("down", "up"):
+            if op in ("down", "up", "hold", "release"):
                 action("tool-work", "%s asked: %s" % (op, out.get("last") or out.get("why") or ""), str(body.get("by") or "bridge"))
             return self._json(200, out)
         if head == "/v1/stall":
@@ -18570,7 +19017,8 @@ class Handler(BaseHTTPRequestHandler):
             if op == "play":
                 out = st.ask(ph, body.get("need_s"), str(body.get("line") or ""), _tool_work_anchors(),
                              busy=bool(say_pending()), tool=tool_work_down.STATE if TOOL_WORK_DOWN else None,
-                             ready=lambda k: k in getattr(ph.lib, "_frames", {}))
+                             ready=lambda k: k in getattr(ph.lib, "_frames", {}),
+                             **({"chain": body["chain"]} if "chain" in body else {}))   # (INREPLY) house-speak's chain
                 threading.Thread(target=_stall_warm, args=(ph,), name="stall-warm", daemon=True).start()
                 action("stall", "%s: %s" % (out.get("played") or "none", out.get("why") or ""), str(body.get("by") or "speak"))
             elif STALL_PLAN and op == "end":
@@ -18620,6 +19068,13 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     rec["heads_up"] = bool(ph.play(str(rec["listen_now"]), force=True, audio=False))
                 action("vocative", "heads up: %s (%s)" % (rec["listen_now"], rec["heads_up"]), "wake")
+                if work_return_beat.on() and not IS_BENCH:
+                    # (pp) UP ON HEY: the floor starts at the wake, and she comes up by the 0.5 s fade now, not at the seam
+                    _WORK_BEAT.arm()
+                    if _WORK_BEAT.take_lift(camped=typed_up.camped(seq.graph, seq.here, ph.key),
+                                            other_hold=_work_beat_other_hold(ph, _TYPED_UP.active())):
+                        _work_beat_lift(ph)
+                        rec["heads_up"] = "up now (pp)"
             out = dict(rec)
             out["abort"] = abort
             out["now"] = ph.key

@@ -1,0 +1,62 @@
+{"event": "hear_gate", "to_her": true, "paused": false, "unpause": true, "guest_rails": false, "user_ready": true, "crissa_hears": true, "log_user": true, "log_room": false, "pid": "owner", "media": false, "no_print": false, "ts": "2026-12-05T13:57:35"}
+{"event": "heard", "text": "Hey, Crissa.", "pid": "owner", "via": "ear", "beam_angle": 89.0, "paused": false, "crissa_hears": true, "ts": "2026-12-05T13:57:35"}
+{"event": "stall_end", "why": "he speaks", "by": "bridge: heard", "playing": null, "last": "", "said": "no stall playing", "ts": "2026-12-05T13:57:35"}
+{"event": "wake", "kind": "hey_zoe", "text": "Hey, Crissa.", "pid": "owner", "residual": "", "session_id": "freeair-1796497055", "bare_ack": "immediate", "profile": "crissa", "route": "direct", "addressed": null, "ts": "2026-12-05T13:57:35"}
+{"event": "bare_wake_ack", "session_id": "freeair-1796497055", "pid": "owner", "guest_rails": false, "profile": "crissa", "route": "direct", "addressed": null, "named": null, "ack": "Hey.", "short_line": true, "has_ask": false, "ts": "2026-12-05T13:57:35"}
+{"event": "speak_stamps", "t_enter": 1796497055.077, "t_popen": 1796497055.077, "t_spawned": 1796497055.078, "enter_to_popen_ms": 0, "popen_ms": 0, "prespeak": false, "pid": 2626281, "chars": 4, "ts": "2026-12-05T13:57:35"}
+{"event": "cue_user_talk", "ok": false, "key": "wake", "why": "no close-up in this library: she answers where she is", "http": 409, "ts": "2026-12-05T13:57:35"}
+{"event": "session_look", "on": true, "pid": "owner", "hour": 6, "stop": "desk", "skipped": null, "error": null, "ts": "2026-12-05T13:57:35"}
+{"event": "speak", "rc": 0, "ms": 2792, "ok": true, "chars": 4, "out": "voice switches: class_prep=1 g2p=espeak split_to_next=1 tail_fade=none\nsheet lead 292 ms — the wall's live dial\ntune: the wall's live tune - blip_words=0.000 co", "ts": "2026-12-05T13:57:37"}
+{"event": "wake_ready_skipped", "why": "granted", "grant_ms": 1, "speech_begun": false, "stage": "after_hey", "session_id": "freeair-1796497055", "ts": "2026-12-05T13:57:37"}
+{"event": "hear_gate", "to_her": true, "paused": false, "unpause": false, "guest_rails": false, "user_ready": true, "crissa_hears": true, "log_user": true, "log_room": false, "pid": "owner", "media": false, "no_print": false, "ts": "2026-12-05T13:57:45"}
+{"event": "heard", "text": "Hey, can you pull up Genesis and read it?", "pid": "owner", "via": "ear", "beam_angle": 269.0, "paused": false, "crissa_hears": true, "ts": "2026-12-05T13:57:45"}
+{"event": "session_utt", "text": "Hey, can you pull up Genesis and read it?", "pid": "owner", "ts": "2026-12-05T13:57:45"}
+{"event": "stall_end", "why": "he speaks", "by": "bridge: heard", "playing": null, "last": "", "said": "no stall playing", "ts": "2026-12-05T13:57:45"}
+{"event": "dispatch", "user": "Hey, can you pull up Genesis and read it?", "level": "bau", "pid": "owner", "hc": 0, "user_auth": {"mode": "user_auth_only", "user_id": "owner", "user_present": true, "user_face_ok": true, "host_unlocked": true, "user_face_sim": 0.62, "user_voice": true, "user_voice_sim": 0.552, "auth": true, "auth_reason": "ok", "level": "bau", "guest_policy": "polite", "bau": true, "tools_ok": true, "secure_held": false, "lights_out": false, "session_held": true, "strong_voice_age_s": 0.0, "tier1_ok": true, "tier2_ok": true, "force_reprove": false, "auth_tier": "fresh", "auth_age_s": 0.0, "oracle_face": true, "face_age_s": 1.21, "face_source": "visor", "face_fixed": false, "face_why": "decided: face 0.62, 1.2 s old (visor)", "stamp_source": "face_speaker", "stamp_certain": true, "top_sim": null}, "mode": null, "profile": "crissa", "route": "direct", "addressed": null, "t_turn": 1796497065.912, "stamps": {"presence_ms": 1, "t_turn_in": 1796497065.91, "presence_schedule_ms": 1}, "ts": "2026-12-05T13:57:45"}
+{"event": "view_kept_close", "why": "reading view: close", "ts": "2026-12-05T13:57:45"}
+{"event": "reading_turn", "continue": false, "max_tokens": 4096, "ask_note": true, "ts": "2026-12-05T13:57:45"}
+{"event": "consider_features", "token": 0, "user": "Hey, can you pull up Genesis and read it?", "voice": {"pid": "owner", "his": true, "other_known": false, "unknown": false, "sim": 0.552, "secs": 3.3}, "face": {"his_named": true, "sim": 0.62, "n_faces": 1, "look": true, "fixed": false, "age_s": 1.21}, "doa": {"beam_angle": 269.0, "camera": null}, "session_held": true, "name_said": false, "since_her_line_s": 8.0, "mid_line": false, "level": {"rms_db": -34.14403702332761, "vs_his_median_db": null}, "asr_doubt": {"asr_confidence": 0.8, "asr_decode_ms": 527.1}, "related": {"to_her_line": null, "to_topic": null, "why": "embedder unavailable: no tokenizers in this Python (the module's env has it)"}, "ts": "2026-12-05T13:57:45"}
+{"event": "skills_line", "skill": "", "chars": 546, "ts": "2026-12-05T13:57:45"}
+{"event": "model_stamps", "t_sent": 1796497065.935, "headers_ms": 177, "first_delta_ms": 184, "ts": "2026-12-05T13:57:46"}
+{"event": "consider", "mode": "report", "user": "Hey, can you pull up Genesis and read it?", "her_last": "Hey.", "ms": 440, "got": {"done": true, "meant": "Read the book of Genesis aloud", "to_me": true, "tone": "calm", "tag": "", "unclear": false}, "would": "speak", "unread": false, "token": 0, "ts": "2026-12-05T13:57:46"}
+{"event": "display_intro", "profile": "crissa", "how": "brain:web_read", "ms": 697, "line": "Pulling up Genesis chapter one for you.", "ts": "2026-12-05T13:57:46"}
+{"event": "spec_tool_kept", "tools": ["web_read"], "result": "ok", "ts": "2026-12-05T13:57:46"}
+{"event": "intro_before_read", "profile": "crissa", "dropped": "Understood — here's Genesis chapter 1, coming up on the sheet now.", "intro": "Pulling up Genesis chapter one for you.", "ts": "2026-12-05T13:57:46"}
+{"event": "own_tool", "profile": "crissa", "name": "web_read", "args": "{\"url\": \"https://bible-api.com/genesis%201\", \"show\": true, \"title\": \"Genesis 1\"}", "result": "shown and being read aloud: Genesis 1 (document, 33 lines). Do not fetch or show anything else in this turn. Say one short line, then stop. When he asks you to ", "shown": "shown: Genesis 1 (document, 33 lines) in the sheet on the right of the screen", "shown_chars": 3961, "ts": "2026-12-05T13:57:47"}
+{"event": "shown_read_asked", "profile": "crissa", "asked": "Hey, can you pull up Genesis and read it?", "ts": "2026-12-05T13:57:47"}
+{"event": "read_from_shown", "profile": "crissa", "chars": 3866, "title": "Genesis 1", "lead_in": "Pulling up Genesis chapter one for you.", "numbers_dropped": 31, "round": 1, "ts": "2026-12-05T13:57:47"}
+{"event": "ttfs_clause", "profile": "crissa", "ms": 1361, "t0": 1796497065.935, "t_clause": 1796497067.296, "clause": "Pulling up Genesis chapter one for you.", "ts": "2026-12-05T13:57:47"}
+{"event": "clause_stamps", "t_clause": 1796497067.296, "chars": 39, "ts": "2026-12-05T13:57:47"}
+{"event": "gateway_ms", "profile": "crissa", "addressed": null, "ms": 1369, "stream": true, "ttfs": true, "after_tool": false, "ts": "2026-12-05T13:57:47"}
+{"event": "prepare_started", "chars": 39, "expect_release_at": 1796497067.304, "ts": "2026-12-05T13:57:47"}
+{"event": "tool_working_skipped", "why": "answer_in_hand", "tool": "web_read", "ts": "2026-12-05T13:57:47"}
+{"event": "quiet_wait", "t_open": 1796497067.31, "t_call": 1796497067.309, "turn_at": 1796497065.908, "speech_at": 1796497064.689, "final_s": 2.0, "gap_s": 0.3, "speculate": true, "forced_s": 2.621, "ts": "2026-12-05T13:57:47"}
+{"event": "prepare_used", "chars": 39, "release_late_ms": 6, "ts": "2026-12-05T13:57:47"}
+{"event": "speak_stamps", "t_enter": 1796497067.31, "t_popen": 1796497067.311, "t_spawned": 1796497067.311, "enter_to_popen_ms": 0, "popen_ms": 0, "prespeak": false, "pid": 2631476, "chars": 39, "ts": "2026-12-05T13:57:47"}
+{"event": "prespeak_started", "chars": 717, "ts": "2026-12-05T13:57:48"}
+{"event": "speak", "rc": 0, "ms": 4423, "ok": true, "chars": 39, "out": "voice switches: class_prep=1 g2p=espeak split_to_next=1 tail_fade=none\nsheet lead 292 ms — frozen for this reply (its first piece's lead; this piece read 292 ms", "ts": "2026-12-05T13:57:51"}
+{"event": "reading_start", "chars_so_far": 3907, "chunk": 760, "ts": "2026-12-05T13:57:51"}
+{"event": "prespeak_used", "chars": 717, "ts": "2026-12-05T13:57:51"}
+{"event": "speak_stamps", "t_enter": 1796497071.736, "t_popen": 1796497071.739, "t_spawned": 1796497071.739, "enter_to_popen_ms": 2, "popen_ms": 0, "prespeak": true, "pid": 2632276, "chars": 717, "ts": "2026-12-05T13:57:51"}
+{"event": "prespeak_started", "chars": 660, "ts": "2026-12-05T13:57:59"}
+{"event": "hear_gate", "to_her": false, "paused": false, "unpause": false, "guest_rails": true, "user_ready": false, "crissa_hears": true, "log_user": true, "log_room": false, "pid": "owner", "media": false, "no_print": false, "ts": "2026-12-05T13:58:15"}
+{"event": "heard", "text": "All right, that's good, Krista. Thank you.", "pid": "owner", "via": "ear", "beam_angle": 120.0, "paused": false, "crissa_hears": true, "ts": "2026-12-05T13:58:15"}
+{"event": "work_warning_not", "why": "answering", "text": "All right, that's good, Krista. Thank you.", "ts": "2026-12-05T13:58:15"}
+{"event": "stall_end", "why": "he speaks", "by": "bridge: heard", "playing": null, "last": "landed on v2-listen-screen", "said": "no stall playing", "ts": "2026-12-05T13:58:15"}
+{"event": "side_talk_to_her", "text": "All right, that's good, Krista. Thank you.", "why": "over_her_answer", "since_start_s": 2.67, "ts": "2026-12-05T13:58:15"}
+{"event": "session_utt", "text": "All right, that's good, Krista. Thank you.", "pid": "owner", "ts": "2026-12-05T13:58:15"}
+{"event": "over_line", "user": "All right, that's good, Krista. Thank you.", "action": "STOP", "say": "", "by": "her name + a closing (rule)", "spoken_chars": 399, "ts": "2026-12-05T13:58:15"}
+{"event": "cancel", "why": "over_line_stop", "summary": "Cancelled 399 characters into \"Pulling up Genesis chapter one for you. In the beginning, God created the heavens and the earth.\", after: \"God divided the light from the darkness.\"", "last_sentence": "God divided the light from the darkness.", "spoken_chars": 399, "ts": "2026-12-05T13:58:15"}
+{"event": "interrupt", "reason": "over_line_stop", "ts": "2026-12-05T13:58:15"}
+{"event": "fh_cancel", "names": ["r96778-0-p3", "r96778-0-p4"], "why": "over_line_stop", "token": 1, "ts": "2026-12-05T13:58:15"}
+{"event": "speak_cancelled", "phase": "paplay", "ms": 24071, "ts": "2026-12-05T13:58:15"}
+{"event": "reading", "pieces": 1, "chars": 328, "reply_chars": 3874, "capped": false, "stopped": true, "budget_cut": false, "first_piece_s": 5.82, "profile": "crissa", "ts": "2026-12-05T13:58:15"}
+{"event": "session_end", "ts": "2026-12-05T13:58:35"}
+{"event": "session_board_clear_due", "in_s": 30.0, "ts": "2026-12-05T13:58:35"}
+{"event": "hear_gate", "to_her": false, "paused": true, "unpause": false, "guest_rails": false, "user_ready": true, "crissa_hears": false, "log_user": true, "log_room": false, "pid": "owner", "media": false, "no_print": false, "ts": "2026-12-05T13:58:54"}
+{"event": "heard", "text": "You can take it down.", "pid": "owner", "via": "ear", "beam_angle": 89.0, "paused": true, "crissa_hears": false, "ts": "2026-12-05T13:58:54"}
+{"event": "crissa_skip", "why": "paused", "text": "You can take it down.", "pid": "owner", "guest": false, "ts": "2026-12-05T13:58:54"}
+{"event": "session_board_clear", "ok": true, "how": "display clear", "result": "cleared: the sheet is down", "ts": "2026-12-05T13:59:05"}
+{"event": "session_board_clear", "ok": true, "ts": "2026-12-05T13:59:05"}
+{"event": "session_body_home", "ok": true, "ts": "2026-12-05T13:59:05"}
+{"event": "session_comms_off", "ok": true, "ts": "2026-12-05T13:59:05"}

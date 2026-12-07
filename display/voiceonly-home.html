@@ -153,6 +153,10 @@ body.vo .time-row{align-items:flex-start;gap:1.1em}
   padding:.05rem .4rem;border-radius:2px;cursor:pointer}
 .sec-row .sec-key.on{border-color:var(--sage, #6f9b7e)}
 .sec-row .sec-note{font-size:.75em;opacity:.7}
+/* FAULT (f) 12-05 (his screenshot: "unsightly wraparound ... secure ended message"): the note may run wider than the
+   chips, right-aligned at the corner's edge (it overflows to the left), one line when it fits */
+body.v2 #secRow{display:none !important}   /* fault (g) 12-05: the V2 menu carries Security; no second set of chips */
+.modewrap .sec-row .sec-note{flex:0 0 auto;width:max-content;max-width:min(34em,40vw);white-space:normal;text-align:right}
 #visitDot.chip:focus-visible{outline:1px solid var(--ember-2);outline-offset:2px}
 /* Comms hold — third chip under LISTENING, not the lamp colour. Same type,
    tracking and padding as .modechip, text on the same left edge; no dot on
@@ -1875,6 +1879,7 @@ function applyGlass(g){
     if(typeof asciiDensitySet==="function" && typeof g.density==="number") asciiDensitySet(g.density, false);
     if(typeof asciiBrightSet==="function" && typeof g.brightness==="number") asciiBrightSet(g.brightness, false);
     if(typeof g.frame_zoom==="number"){ FRAME_ZOOM=wfClampZoom(g.frame_zoom); if(typeof paintArToggle==="function") paintArToggle(); }
+    if(window.vhV2 && typeof window.vhV2.applyRec==="function") window.vhV2.applyRec(g);   /* ft_full, ft_max (build 26) */
   }finally{ GLASS.applying=false; }
 }
 
@@ -5440,6 +5445,9 @@ function ftStepTo(v){   /* absolute, from the shared record */
    and the thumbnail's aspect-ratio each still do their own job. */
 function ftStepApply(){
   if(!ftEls()) return;
+  var v2=window.vhV2;   /* build 26: with the browser Wall's switch on, her opened window is the one panel */
+  if(FT.big && v2 && v2.on && v2.place && v2.place()) return;
+  if(v2 && v2.on){ FT.pop.style.left=""; FT.pop.style.top=""; FT.pop.style.borderRadius=""; }
   if(FT.big){
     /* opened phone; crop is 342 tall. Width and the centring offsets are
        written too, so the box can GROW from its corner: every one of these
@@ -6684,6 +6692,7 @@ function paintSecRow(h, boxId){
   };
 })();
 var SECURE_NA=null;
+function secModeLabel(){ var m=((SEC&&SEC.modes)||[]).filter(function(x){return x&&x.on;})[0]; return m?String(m.label||m.mode||""):""; }
 function paintVisitDot(h){
   var el=document.getElementById("visitDot");
   if(!el) return;
@@ -6705,6 +6714,7 @@ function paintVisitDot(h){
   }
   el.removeAttribute("aria-disabled");
   el.className="chip "+(c==="sage"?"on":c==="rust"?"bad":"warn");
+  if(document.body.classList.contains("v2") && secModeLabel()) hover+=" · Security: "+secModeLabel();   /* fault (g) */
   el.title=hover;
   el.setAttribute("aria-label", hover);
 }
@@ -8150,6 +8160,14 @@ addEventListener("resize",function(){
     applyRollPos();
   }
 });
+/* build 26: the browser Wall's two V2 blocks below run outside this closure; this is all of it they may reach */
+window.VH_IN = {
+  ftEls:ftEls, ftBig:ftBig, ftBlurSet:ftBlurSet, ftFadeSet:ftFadeSet, ftZoomSet:ftZoomSet, ftStepSet:ftStepSet,
+  glassPost:glassPost, toast:toast, asciiBrightSet:asciiBrightSet, asciiDensitySet:asciiDensitySet,
+  tile:function(){ return FT_TILE; }, STEP_MAX:FT_STEP_MAX, STEP_BY:FT_STEP_BY,
+  dials:function(){ return {brightness:ASCII_BRIGHT, bright_min:BRIGHT_MIN, bright_max:BRIGHT_MAX, bright_step:BRIGHT_STEP,
+                             density:ASCII_DENSITY, density_min:DENSITY_MIN, density_max:DENSITY_MAX, density_step:DENSITY_STEP}; }
+};
 })();
 </script>
 <script>
@@ -8184,6 +8202,307 @@ addEventListener("resize",function(){
   }
   addEventListener("resize", lockRail);   /* a zoom change fires resize */
   lockRail();
+})();
+</script>
+<script>
+/* THE BROWSER WALL'S NEW MENU ASKS THIS PAGE (build 26, CRISSA_WALL_PAGE_V2): framed by her Wall page
+   (display/crissa-wall.html), this page answers its parent's new menu - the Brightness and Resolution dials (this
+   page's own, the shared /v1/glass-prefs record) and the View state (HOME / FACE, vhV2.setState). Only the parent's
+   messages are heard, and the parent sends them only with the switch on: with it off nothing here runs. */
+(function(){
+  if(window.parent===window || !window.VH_IN) return;
+  var V2={state:"home"};
+  window.vhV2=V2;
+  function tell(){
+    try{
+      var m=window.VH_IN.dials(); m.crissa="v2dials"; m.state=V2.state;
+      window.parent.postMessage(m, "*");
+    }catch(e){}
+  }
+  V2.tell=tell;
+  window.addEventListener("message", function(ev){
+    if(ev.source!==window.parent) return;
+    var d=ev.data;
+    if(!d || d.crissa!=="v2") return;
+    if(d.op==="dial"){
+      var x=Number(d.value);
+      if(!isFinite(x)) return;
+      if(d.key==="brightness") window.VH_IN.asciiBrightSet(x, true);
+      else if(d.key==="density") window.VH_IN.asciiDensitySet(x, true);
+      else return;
+    } else if(d.op==="state"){
+      var s=String(d.state||"");
+      if(s!=="home" && s!=="face" && s!=="black") return;
+      if(typeof V2.setState==="function") V2.setState(s); else V2.state=s;
+    } else if(d.op!=="dials") return;
+    tell();
+  });
+})();
+</script>
+<style>
+/* THE BROWSER WALL'S STATES AND HER WINDOW (build 26, CRISSA_WALL_PAGE_V2; the Qt glass's lib/wall_qt_black.py): only a
+   page whose parent said the switch is on wears body.v2, so with it off nothing here applies */
+html.v2-dark, body.v2-black, body.v2-face { background:#000 !important; }
+body.v2-black > *, body.v2-face > * { visibility:hidden !important; }
+body.v2-face #ftPop, body.v2-face #ftPop * { visibility:visible !important; }
+body.v2-black #v2WallKey { visibility:hidden !important; }
+body.v2-black.chrome #v2WallKey { visibility:visible !important; }
+#v2WallKey { position:fixed; left:50%; bottom:64px;   /* above her Wall page's own Menu key and Say bar */ transform:translateX(-50%); z-index:40; display:none;
+  font:600 11.5px/1 ui-monospace,Menlo,Consolas,monospace; letter-spacing:.16em; padding:6px 13px; border-radius:3px;
+  color:#99A0A9; background:linear-gradient(#31353C,#272A30); border:1px solid #15171B; cursor:pointer; }
+body.v2-black #v2WallKey { display:block; }
+body.v2 #ftPop.big { transition:none; }
+body.v2 #ftPop.big #ftCan { filter:grayscale(1) brightness(.86) contrast(1.04); opacity:1; }
+body.v2 #ftPop.big.v2full #ftCan { filter:none; }
+body.v2 #ftPop.big.blur #ftCan { filter:grayscale(1) brightness(.86) blur(9px); }
+body.v2 #ftPop.big.fade #ftCan { opacity:.35; }
+body.v2 #ftPop.big { box-shadow:0 0 0 1px rgba(255,255,255,.30), 0 0 46px rgba(0,0,0,.66); }
+#v2Keys { position:absolute; left:50%; bottom:10px; transform:translateX(-50%); display:none; gap:4px; z-index:3; }
+body.v2 #ftPop.big:hover #v2Keys { display:flex; }
+#v2Keys button { font:600 11px/1 ui-monospace,Menlo,Consolas,monospace; letter-spacing:.08em; padding:5px 8px; border-radius:4px;
+  border:1px solid rgba(233,229,219,.22); background:rgba(13,16,22,.72); color:#E9E5DB; cursor:pointer; }
+#v2Keys button:hover { border-color:#D9A05B; color:#D9A05B; }
+#v2Keys button.on { color:#6F9B7E; }
+#v2Keys svg { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; vertical-align:middle; }
+#v2Pw { position:fixed; inset:0; z-index:60; display:flex; align-items:center; justify-content:center; background:rgba(0,0,0,.55); }
+#v2Pw[hidden] { display:none; }
+#v2Pw .box { width:320px; background:#12171c; border:1px solid #2c3640; border-radius:12px; padding:14px; color:#cdd7e0;
+  font:13px/1.35 "Ubuntu Sans",Ubuntu,"Noto Sans",sans-serif; }
+#v2Pw .t { color:#e8ecf0; font-weight:600; margin-bottom:6px; }
+#v2Pw input { width:100%; box-sizing:border-box; margin:8px 0; padding:6px 8px; background:#1b222a; color:#e8ecf0; border:1px solid #2c3640; border-radius:6px; }
+#v2Pw .row { display:flex; gap:8px; justify-content:flex-end; }
+#v2Pw button { padding:5px 12px; border-radius:7px; border:0; background:#1b222a; color:#e8ecf0; cursor:pointer; }
+#v2Pw button.go { background:#33506b; }
+</style>
+<button type="button" id="v2WallKey" title="Back to the Wall" hidden>WALL</button>
+<div id="v2Pw" hidden><div class="box" role="dialog" aria-label="Hold Secure">
+  <div class="t">Hold Secure</div>
+  <div>Account password: holds Secure until the next click. It is sent once and never kept.</div>
+  <input type="password" id="v2PwIn" autocomplete="off" aria-label="Account password">
+  <div class="row"><button type="button" id="v2PwNo">Cancel</button><button type="button" class="go" id="v2PwGo">Hold</button></div>
+</div></div>
+<script>
+/* THE BROWSER WALL'S STATES AND HER WINDOW (build 26, his word 12-05: "align the browser to the changes on wall"):
+   with the switch on (her Wall page says hello, CRISSA_WALL_PAGE_V2) this page has the Qt glass's three states -
+   HOME (the Wall), BLACK (all black; the pointer shows the WALL key and her Wall page's Menu key), FACE (her render alone,
+   on black, in this page: never a second window) - and her opened render is ONE panel everywhere: its hover keys walk
+   B&W -> BLUR -> FADE -> FULL, FT / ROOM, - and + (one past the top = MAX), and CORNER (WALL in FACE). Look and size
+   ride the shared glass record (blur, ft_fade, ft_size, ft_full, ft_max: the glass reads them too); the place is this
+   page's own, per opening kind (face, click, pop), in localStorage. A display call pops it (its right edge on her sheet
+   when the sheet is drawn here); the WALL chip gives BLACK; Board is not drawn without krew; a double click on Secure
+   asks for the account password and holds Secure (the single click waits 0.3 s so a double click is not also a click).
+   Off: nothing below runs (the parent never says hello). */
+(function(){
+  if(window.parent===window) return;
+  var V2=window.vhV2, I=window.VH_IN;
+  if(!V2 || !I) return;
+  var FT=window.FT;
+  V2.on=false; V2.slot=null; V2.full=false; V2.max=false; V2.popUp=false; V2.popDown=false; V2.base=null;
+  var LOOKS=["mono","blur","fade","full"], LABEL={mono:"B&W", blur:"BLUR", fade:"FADE", full:"FULL"};
+  var M=24;   /* px from the glass's edges */
+  function look(){ return V2.full ? "full" : (FT.blur ? "blur" : (FT.fade ? "fade" : "mono")); }
+  function key(id, label, tip, fn){
+    var b=document.createElement("button"); b.type="button"; b.id="v2k-"+id; b.title=tip; b.textContent=label;
+    b.addEventListener("click", function(e){ e.stopPropagation(); fn(); paintKeys(); }); return b;
+  }
+  function keys(){
+    var k=document.getElementById("v2Keys");
+    if(k || !I.ftEls()) return k;
+    k=document.createElement("div"); k.id="v2Keys";
+    k.append(key("look", "B&W", "Her window's look: B&W, Blur, Fade or Full colour.", walkLook),
+             key("mode", "FT", "Her face (FT) or the whole room (ROOM).", function(){ I.ftZoomSet(); }),
+             key("lo", "−", "Smaller.", function(){ size(-1); }),
+             key("hi", "+", "Larger. One more at the top: as tall as the glass (MAX).", function(){ size(1); }),
+             key("corner", "CORNER", "Back to her corner.", corner));
+    ["pointerdown","click"].forEach(function(ev){ k.addEventListener(ev, function(e){ e.stopPropagation(); }); });
+    FT.pop.appendChild(k);
+    return k;
+  }
+  function paintKeys(){
+    var k=keys(); if(!k) return;
+    document.getElementById("v2k-look").textContent=LABEL[look()];
+    document.getElementById("v2k-mode").textContent=FT.room ? "ROOM" : "FT";
+    var c=document.getElementById("v2k-corner");
+    c.textContent = V2.slot==="face" ? "WALL" : "CORNER";
+    c.title = V2.slot==="face" ? "Back to the Wall." : "Back to her corner.";
+    document.getElementById("v2k-hi").disabled = V2.max;
+    FT.pop.classList.toggle("v2full", V2.full);
+  }
+  function postLook(){ I.glassPost({ft_full: !!V2.full, ft_max: !!V2.max}); }
+  function walkLook(){
+    var next=LOOKS[(LOOKS.indexOf(look())+1) % LOOKS.length];
+    V2.full = next==="full";
+    if(next==="blur") I.ftBlurSet(true);
+    else if(next==="fade") I.ftFadeSet(true);
+    else { if(FT.blur) I.ftBlurSet(false); if(FT.fade) I.ftFadeSet(false); }
+    postLook(); place();
+  }
+  function size(d){
+    if(d>0){
+      if(V2.max) return;
+      if(I.tile() >= I.STEP_MAX-1e-6){ V2.max=true; postLook(); place(); return; }
+      I.ftStepSet(I.STEP_BY);
+    } else {
+      if(V2.max){ V2.max=false; postLook(); place(); return; }
+      I.ftStepSet(-I.STEP_BY);
+    }
+  }
+  /* the panel's place: its LOWER-LEFT corner, kept per opening kind; a pop's right edge sits on her sheet if drawn */
+  function memKey(){ return "crissa.v2.panel."+(V2.slot||"click"); }
+  function loadBase(){
+    try{ var j=JSON.parse(localStorage.getItem(memKey())||"null"); if(j && typeof j.x==="number" && typeof j.b==="number") return j; }catch(e){}
+    return null;
+  }
+  function saveBase(){ try{ localStorage.setItem(memKey(), JSON.stringify(V2.base)); }catch(e){} }
+  function dims(){
+    var vh=window.innerHeight||600;
+    var vw=window.innerWidth||800, ar = FT.room ? 16/9 : 4/6;
+    var h = V2.max ? vh-2*M : Math.min(vh-2*M, 570*I.tile());
+    h = Math.min(h, (vw-2*M)/ar);          /* never wider than the glass: the lower-left corner stays put */
+    return [h*ar, h];
+  }
+  function sheetLeft(){
+    var st=document.getElementById("sheetStage");
+    if(!st || st.hidden) return null;
+    var r=st.getBoundingClientRect();
+    return r.width>0 ? r.left : null;
+  }
+  function place(){
+    if(!V2.on || !FT.big || !I.ftEls()) return false;
+    var wh=dims(), w=wh[0], h=wh[1], vw=window.innerWidth||800, vh=window.innerHeight||600;
+    if(!V2.base){
+      V2.base = loadBase() || {x: Math.round(vw*0.06), b: Math.round(vh*0.08)};
+      if(V2.slot==="pop" && !V2.byHand){ var sl=sheetLeft(); if(sl!==null) V2.base.x=Math.round(sl-12-w); }
+    }
+    if(V2.slot==="pop" && !V2.byHand){ var s2=sheetLeft(); if(s2!==null) V2.base.x=Math.round(s2-12-w); }
+    var x=V2.base.x+(FT.dx||0), b=V2.max ? M : V2.base.b-(FT.dy||0);   /* MAX: as tall as the glass, even margins; the left edge kept */
+    x=Math.max(0, Math.min(vw-w, x)); b=Math.max(0, Math.min(vh-h, b));
+    FT.pop.style.width=w+"px"; FT.pop.style.height=h+"px";
+    FT.pop.style.left=x+"px"; FT.pop.style.bottom=b+"px"; FT.pop.style.right="auto"; FT.pop.style.top="auto";
+    FT.pop.style.borderRadius=Math.max(6, Math.min(18, Math.round(h*0.014)))+"px";
+    paintKeys();
+    return true;
+  }
+  V2.place=place;
+  function open(slot){
+    if(!I.ftEls()) return;
+    V2.slot=slot; V2.base=null; V2.byHand=false;
+    if(!FT.big) I.ftBig(true); else place();
+    place();
+  }
+  function shut(){
+    if(FT.big) I.ftBig(false);
+    V2.slot=null; V2.base=null; V2.byHand=false;
+  }
+  function corner(){
+    if(V2.slot==="face"){ setState("home"); return; }
+    if(V2.slot==="pop") V2.popDown=true;     /* dismissed: stays down while this page is up */
+    shut();
+  }
+  function setState(s){
+    if(["home","black","face"].indexOf(s)<0) return;
+    V2.state=s;
+    document.body.classList.toggle("v2-black", s==="black");
+    document.body.classList.toggle("v2-face", s==="face");
+    document.documentElement.classList.toggle("v2-dark", s!=="home");
+    if(s==="face") open("face");
+    else if(V2.slot==="face" || s==="black") shut();
+    V2.tell();
+  }
+  V2.setState=setState;
+  function hello(){
+    if(V2.on) return;
+    V2.on=true;
+    document.body.classList.add("v2");
+    var wk=document.getElementById("v2WallKey");
+    if(wk){ wk.hidden=false; wk.addEventListener("click", function(){ setState("home"); }); }
+    /* the opened render: a click on the corner tile opens it as the panel (the click kind); the drag ends re-plant it */
+    if(I.ftEls()){
+      FT.pop.addEventListener("click", function(){ if(V2.on && FT.big && !V2.slot){ V2.slot="click"; V2.base=null; place(); } }, false);
+      FT.pop.addEventListener("pointerup", function(){
+        if(!V2.on || !FT.big || !(FT.dx || FT.dy)) return;
+        V2.base={x: V2.base.x+(FT.dx||0), b: V2.base.b-(FT.dy||0)}; FT.dx=0; FT.dy=0;
+        if(V2.slot==="pop") V2.byHand=true;
+        saveBase(); place();
+      });
+    }
+    paintKeys();
+  }
+  V2.applyRec=function(g){
+    if(!g) return;
+    var ch=false;
+    if("ft_full" in g && !!g.ft_full!==V2.full){ V2.full=!!g.ft_full; ch=true; }
+    if("ft_max" in g && !!g.ft_max!==V2.max){ V2.max=!!g.ft_max; ch=true; }
+    if(ch){ place(); paintKeys(); }
+  };
+  /* the parent's words beyond the dials: hello (the switch is on), pop (her page is up / down) */
+  window.addEventListener("message", function(ev){
+    if(ev.source!==window.parent || !ev.data || ev.data.crissa!=="v2") return;
+    var d=ev.data;
+    if(d.op==="hello" || d.op==="dials" || d.op==="state") hello();
+    if(d.op==="pop"){
+      hello();
+      var up=!!d.up;
+      if(up && !V2.popUp && !V2.popDown && V2.state==="home" && !FT.big) open("pop");
+      if(!up){ if(V2.slot==="pop") shut(); V2.popDown=false; }
+      V2.popUp=up;
+    }
+  });
+  /* the opened panel closes by its CORNER / WALL key only (as the glass's): a plain click on it is not a close */
+  document.addEventListener("click", function(e){
+    if(!V2.on || !FT.big || !FT.pop || !e.target || !FT.pop.contains(e.target)) return;
+    if(e.target.closest && e.target.closest("#v2Keys")) return;
+    FT.dragged=false; e.stopImmediatePropagation(); e.preventDefault();
+  }, true);
+  /* WALL chip -> BLACK (the parity table's C9), before the chip's own wallpaper-off */
+  document.addEventListener("click", function(e){
+    if(!V2.on || !e.target || !e.target.closest) return;
+    if(e.target.closest("#ftWall")){ e.stopImmediatePropagation(); e.preventDefault(); setState("black"); }
+  }, true);
+  /* C12: no Board chip without krew (greyed before) */
+  setInterval(function(){
+    if(!V2.on) return;
+    var b=document.getElementById("logBoard");
+    if(b) b.style.display = b.disabled ? "none" : "";
+  }, 1000);
+  /* C10: Secure. One click waits 0.3 s; a second inside it opens the password box instead */
+  var pend=null, pass=false;
+  document.addEventListener("click", function(e){
+    if(!V2.on || pass || !e.target || !e.target.closest || !e.target.closest("#visitDot")) return;
+    e.stopImmediatePropagation(); e.preventDefault();
+    if(pend){ clearTimeout(pend); pend=null; askPw(); return; }
+    var dot=e.target.closest("#visitDot");
+    pend=setTimeout(function(){ pend=null; pass=true; try{ dot.click(); } finally { pass=false; } }, 300);
+  }, true);
+  function askPw(){
+    var box=document.getElementById("v2Pw"), inp=document.getElementById("v2PwIn");
+    if(!box || !inp) return;
+    inp.value=""; box.hidden=false; inp.focus();
+  }
+  function closePw(){ var box=document.getElementById("v2Pw"), inp=document.getElementById("v2PwIn"); if(inp) inp.value=""; if(box) box.hidden=true; }
+  function holdPw(){
+    var inp=document.getElementById("v2PwIn");
+    var secret=inp ? inp.value : "";
+    closePw();                                  /* the box is emptied before anything is sent; nothing keeps it */
+    if(!secret){ I.toast("Type this computer's login password.", true); return; }
+    fetch("/v1/action",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({action:"visit_hold", payload:{op:"hold", password:secret}})})
+      .then(function(r){ return r.json(); })
+      .then(function(j){
+        var res=(j && j.result) || {};
+        if(j && j.ok!==false && res.held) I.toast("Secure held until the next click.");
+        else I.toast(String(res.error || (j && (j.note || j.error)) || "Secure was not held."), true);
+      })
+      .catch(function(){ I.toast("Could not reach the house.", true); });
+    secret="";
+  }
+  (function(){
+    var go=document.getElementById("v2PwGo"), no=document.getElementById("v2PwNo"), inp=document.getElementById("v2PwIn");
+    if(go) go.addEventListener("click", holdPw);
+    if(no) no.addEventListener("click", closePw);
+    if(inp) inp.addEventListener("keydown", function(e){ if(e.key==="Enter"){ e.preventDefault(); holdPw(); } else if(e.key==="Escape") closePw(); });
+  })();
+  window.addEventListener("resize", function(){ if(V2.on && FT.big) place(); });
 })();
 </script>
 </body>

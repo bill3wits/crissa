@@ -130,6 +130,13 @@ def decide(user: str, where: dict[str, Any], ask: Callable[[list], str | None], 
     if mode() == "stop":
         stops = bool(stop_only and stop_only(user))
         return {"action": "PAUSE" if stops else "CONTINUE", "say": "", "by": "stop words"}
+    try:                          # fault (kk) 12-05: her name over her answer is STOP by rule, never asked; dark
+        from . import stop_by_name
+        named = stop_by_name.rule(user)
+    except ImportError:
+        named = None
+    if named:
+        return named
     if listener_only(user):
         # A LISTENER'S WORD NEVER STOPS HER (the User 2026-11-10: "yes, okay, uh huh" over her line never cut her; measured
         # 2026-11-12 on her ops model: "Yes.", "Uh huh.", "Mm-hmm, right." each came back PAUSE). Not asked. Kill:

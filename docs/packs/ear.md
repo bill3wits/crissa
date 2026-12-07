@@ -17,4 +17,4 @@ connected agent: the wake grammar, the hear gate, voice-ID authorize, a guest's 
 back, the thinking file the Wall's pulse reads, `/health`). The install builds its own env from a hash lock; the
 speech-to-text model is the voice module's (`crissa-asr.py`). It carries no voice bank, no recording and nobody's voice.
 
-Built from ref `91e3d200bdb38f141ca430a1dc76a7c222b44dd1` by `scripts/crissa-export.py`.
+Built from ref `6be3973a57fb5887eb296330aa3a01c9d7fe6f69` by `scripts/crissa-export.py`.

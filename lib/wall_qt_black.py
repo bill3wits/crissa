@@ -192,12 +192,62 @@ def anchored_pos(anchor, w, h, W, H):
     return clamp_room(anchor[0], anchor[1] - h, w, h, W, H)
 
 
-def face_layout(pref, width: int, full=False, fill=False, fifth="wall_off") -> list:
+# HER WINDOW SITS AGAINST HER PAGE (2026-12-05, his words: "can we have her align her display popup to right edge of
+# doc? I have it on max so a right edge should work at any sixze"): while her render is open because of a display call
+# (slot "pop") its RIGHT edge sits on the LEFT edge of her page window and a size change keeps that edge (and the lower
+# edge), so she and the page touch and never overlap at any size; her keys then count from the lower-RIGHT corner, so
+# they still stand under the pointer. The page's edge is read from the page window itself (X: the class ends
+# "__letter"), else from the kit's own formula for where it opens the letter. A drag re-plants the right edge until the
+# page closes. HOUSE_WALL_QT_POP_DOC_EDGE=0 = the kept lower-left corner, as before.
+def pop_doc_edge_on(env=None) -> bool:
+    import os
+    env = os.environ if env is None else env
+    return str(env.get("HOUSE_WALL_QT_POP_DOC_EDGE", "1")).strip().lower() not in ("0", "off", "false", "no")
+
+
+def letter_left(W, H) -> int:
+    """Where the kit opens her page: the left edge of the 8.5 x 11 letter on the right (crissa_window.letter_rect)."""
+    w = min(0.40 * float(W), 0.936 * float(H) * 8.5 / 11.0)
+    return int(float(W) - 0.02 * float(W) - w)
+
+
+def doc_left_from_tree(text):
+    """The left edge (screen x) of her page window in `xwininfo -root -tree` text, or None when it is not there."""
+    import re
+    for m in re.finditer(r'__letter"\s+"[^"]*"\)\s+(\d+)x(\d+)\+-?\d+\+-?\d+\s+\+(-?\d+)\+(-?\d+)', text or ""):
+        if int(m.group(1)) >= 200 and int(m.group(2)) >= 200:      # the page itself, not a helper window
+            return int(m.group(3))
+    return None
+
+
+def doc_left_edge(W, H, run=None):
+    """(x, how): the left edge of her page window, 'window' when read from the window, else 'formula'."""
+    try:
+        if run is None:
+            import subprocess
+            run = lambda: subprocess.run(["xwininfo", "-root", "-tree"], capture_output=True, text=True,  # noqa: E731
+                                         timeout=0.6).stdout
+        x = doc_left_from_tree(run())
+        if x is not None and 0 < x <= int(W):
+            return int(x), "window"
+    except Exception:
+        pass
+    return letter_left(W, H), "formula"
+
+
+def right_anchored_pos(right, w, h, W, H):
+    """Upper-left of a w x h window whose LOWER-RIGHT corner sits at right (x, bottom), kept inside her room."""
+    return clamp_room(right[0] - w, right[1] - h, w, h, W, H)
+
+
+def face_layout(pref, width: int, full=False, fill=False, fifth="wall_off", right=False) -> list:
     keys = face_keys(pref, full, fill, fifth)
     step = float(width) / len(keys)
     if anchor_low_left():
         step = min(step, float(FACE_KEY_W))
-    return [(n, label, lit, int(round(i * step)), int(round((i + 1) * step))) for i, (n, label, lit) in enumerate(keys)]
+    off = (float(width) - step * len(keys)) if right else 0.0        # right: the keys count from the lower-right corner
+    return [(n, label, lit, int(round(off + i * step)), int(round(off + (i + 1) * step)))
+            for i, (n, label, lit) in enumerate(keys)]
 
 
 def face_size(W: int, H: int, pref, fill=False, big_h: float = 570.0) -> tuple:
@@ -261,6 +311,60 @@ def save_look(full: bool, fill: bool, path=None) -> None:
     d = _read_panel(path)
     d.update({"full": bool(full), "fill": bool(fill)})
     _write_panel(d, path)
+
+
+# ONE LOOK ON BOTH SURFACES (build 26, the foreman's ruling 12-05: "LOOK and SIZE shared with the glass record;
+# POSITION per surface"): FULL and MAX ride the shared glass record (ft_full, ft_max on :8099/v1/glass-prefs) beside
+# the record's own Blur / Fade and size dial, so the browser Wall's page and this glass show her window alike. The
+# panel file keeps them too (a feed without the keys changes nothing). Kill HOUSE_WALL_QT_LOOK_SHARED=0.
+def look_shared_on(env=None) -> bool:
+    import os
+    e = os.environ if env is None else env
+    return str(e.get("HOUSE_WALL_QT_LOOK_SHARED", "1")).strip().lower() not in ("0", "off", "false", "no")
+
+
+def record_look():
+    """(ft_full, ft_max) as the shared record holds them, or None while it does not carry them."""
+    try:
+        import house_wall_ascii as wall
+        with wall.GLASS_LOCK:
+            rec = dict(wall.GLASS_REC)
+    except Exception:  # noqa: BLE001
+        return None
+    if "ft_full" not in rec or "ft_max" not in rec:
+        return None
+    return bool(rec.get("ft_full")), bool(rec.get("ft_max"))
+
+
+def post_look(full: bool, fill: bool, log=None) -> None:
+    """The look to the shared record, as the Wall posts a shared key: optimistic, then the house's answer."""
+    import json
+    import threading
+    import urllib.request
+    try:
+        import house_wall_ascii as wall
+        import crissa_egress
+    except Exception:  # noqa: BLE001
+        return
+    partial = {"ft_full": bool(full), "ft_max": bool(fill)}
+    if not wall.HOUSE:
+        return
+    wall._glass_merge(partial)
+
+    def go():
+        try:
+            req = urllib.request.Request(wall.HOUSE + "/v1/glass-prefs", data=json.dumps(partial).encode(),
+                                         headers={"Content-Type": "application/json"}, method="POST")
+            with crissa_egress.urlopen(req, 4.0, "glass prefs") as r:
+                rec = json.loads(r.read().decode() or "{}")
+            if isinstance(rec, dict) and rec.get("rev"):
+                wall._glass_swap(rec, newer_only=True)
+        except Exception as e:  # noqa: BLE001
+            if log:
+                log("qt glass: the look did not reach the record (%s)" % type(e).__name__)
+        finally:
+            wall._glass_done()
+    threading.Thread(target=go, daemon=True).start()
 
 
 def state_after(state, press):
@@ -346,13 +450,17 @@ def _build(host):
             self._hover = False             # her window is her picture alone; its keys lie over its lower edge on hover
             self.anchor = None              # (x, bottom): the lower-left corner he put her window on
             self.slot = "face"              # face | click | pop: which state's corner this panel keeps (uniform)
+            self.right = None               # (x, bottom): the lower-RIGHT corner while it sits against her page (pop)
+            self.right_by_hand = False      # he dragged it during this page: the page's edge no longer moves it
             self._moved = False
             self.resize(360, 200)
             self.hide()
 
         def place(self):
             """Sit on the anchor: a size change leaves the lower-left corner (and so the keys) where it was."""
-            if self.anchor is not None and anchor_low_left():
+            if self.keys_right():
+                x, y = right_anchored_pos(self.right, self.width(), self.height(), win.width(), win.height())
+            elif self.anchor is not None and anchor_low_left():
                 x, y = anchored_pos(self.anchor, self.width(), self.height(), win.width(), win.height())
             else:
                 x, y = clamp_room(self.x(), self.y(), self.width(), self.height(), win.width(), win.height())
@@ -361,8 +469,15 @@ def _build(host):
         def fifth(self):
             return "wall_off" if self.slot == "face" else "corner"
 
+        def keys_right(self):
+            """Against her page: the right edge is the anchor and the keys count from the lower-right corner."""
+            return self.right is not None and self.slot == "pop"
+
         def take_anchor(self):
             self.anchor = (self.x(), self.y() + self.height())
+            if self.keys_right():           # a drag during a page: the right edge is where he put it, until it closes
+                self.right = (self.x() + self.width(), self.y() + self.height())
+                self.right_by_hand = True
             if self.slot in ("click", "pop"):
                 save_slot(self.slot, self.anchor[0], self.anchor[1])
             else:
@@ -427,9 +542,10 @@ def _build(host):
                 p.end()
                 return
             top = self.height() - STRIP_H
-            self._layout = face_layout(host.pref(), self.width(), *host.look_sig(), self.fifth())
+            self._layout = face_layout(host.pref(), self.width(), *host.look_sig(), self.fifth(), right=self.keys_right())
             band = self._layout[-1][4] if self._layout else self.width()      # the band ends with the last key
-            p.fillRect(QRect(0, top, band, STRIP_H), QColor(16, 19, 26, 205))
+            band0 = self._layout[0][3] if self._layout else 0                 # and starts with the first
+            p.fillRect(QRect(band0, top, band - band0, STRIP_H), QColor(16, 19, 26, 205))
             p.setFont(QFont("DejaVu Sans Mono", 9))
             for _n, label, lit, x0, x1 in self._layout:
                 r = QRect(x0 + 2, top + 3, x1 - x0 - 4, STRIP_H - 6)
@@ -455,7 +571,8 @@ def _build(host):
                 return
             pos = ev.position()
             if pos.y() >= self.height() - STRIP_H:
-                name = hit_key(self._layout or face_layout(host.pref(), self.width(), *host.look_sig(), self.fifth()), pos.x())
+                name = hit_key(self._layout or face_layout(host.pref(), self.width(), *host.look_sig(), self.fifth(),
+                                                               right=self.keys_right()), pos.x())
                 if name:
                     host.panel_press(name)
                     return
@@ -557,6 +674,9 @@ class BlackHost:
         if fill is not None:
             self.fill = bool(fill)
         save_look(self.full, self.fill)
+        if look_shared_on():
+            self._rec_look = (bool(self.full), bool(self.fill))
+            post_look(self.full, self.fill, self.log)
         self.st.frame_event.set()
         self.panel.update()
         self.log("qt glass: her window: %s%s" % (VEIL_LABEL[veil_of(self.pref(), self.full)], ", MAX size" if self.fill else ""))
@@ -679,6 +799,12 @@ class BlackHost:
         self.panel.resize(int(w), int(h))
         anchor = load_slot(slot) or ((win.width() - int(w)) // 2, (win.height() + int(h)) // 2)
         self.panel.anchor = (int(anchor[0]), int(anchor[1]))
+        self.panel.right, self.panel.right_by_hand = None, False
+        if slot == "pop" and pop_doc_edge_on():     # against her page: the right edge on the page's left edge
+            edge, how = doc_left_edge(win.width(), win.height())
+            self.panel.right = (int(edge), int(anchor[1]))
+            self._doc_at = 0.0
+            self.log("qt glass: her window sits against her page, right edge at %d (%s)" % (edge, how))
         self.panel.place()
         self.panel.show()
         self.panel.raise_()
@@ -689,6 +815,7 @@ class BlackHost:
     def _uniform_close(self):
         self._uni = None
         self.panel.slot = "face"
+        self.panel.right, self.panel.right_by_hand = None, False
         self.win._glass_state = "home"              # the corner tile's picture again
         self.panel.hide()
         self.win.LAYER_ORDER = self._full_order
@@ -731,10 +858,17 @@ class BlackHost:
              "face_keys": [[n, lab, a, b] for n, lab, _t, a, b in (getattr(self.panel, "_layout", None) or [])],
              "ft_size": self.pref().get("ft_size"), "letter": self._letter_painted(),
              "icon_key": key_icon("corner") == "corner"}
+        # 12-05: a temp file in the same folder + os.replace, so a drive reading beside it never sees a torn file
+        dst = Path(base + ".black")
+        tmp = dst.with_name(".%s.%d.tmp" % (dst.name, os.getpid()))
         try:
-            Path(base + ".black").write_text(json.dumps(d))
+            tmp.write_text(json.dumps(d))
+            os.replace(tmp, dst)
         except OSError:
-            pass
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
 
     def _room_tick(self):
         """A floating window keeps inside the screen's usable area; when that area changes (a top bar shows or
@@ -758,7 +892,74 @@ class BlackHost:
             self.panel.place()
             self.st.frame_event.set()
 
+    def _doc_edge_tick(self):
+        """While her window sits against her page, follow the page: it opens a moment after her window, and he may
+        move it. Read at most every 1.5 s; a drag of her window during this page ends the following."""
+        p = self.panel
+        if self._uni != "pop" or p.right is None or p.right_by_hand or getattr(p, "_drag", None) is not None:
+            return
+        import time
+        now = time.monotonic()
+        if now - float(getattr(self, "_doc_at", 0.0)) < 1.5:
+            return
+        self._doc_at = now
+        edge, how = doc_left_edge(self.win.width(), self.win.height())
+        if how == "window" and abs(int(edge) - int(p.right[0])) > 1:
+            p.right = (int(edge), int(p.right[1]))
+            p.place()
+            self.log("qt glass: her page's edge is at %d now: her window follows it" % edge)
+
+    def _render_tick(self):
+        """ONE PRESENCE (build 26, lib/wall_qt_render_presence): while the Render page is full screen the glass is black
+        and her floating window is hidden (her one picture is in the page's own box); when it is left, back as it was."""
+        import wall_qt_render_presence as R
+        rp = getattr(self, "_rp", None)
+        if rp is None:
+            try:
+                import house_wall_ascii as wall
+                feed = wall.FEED
+            except Exception:  # noqa: BLE001
+                feed = ""
+            rp = self._rp = R.Poller(feed)
+            self._rp_hidden, self._rp_before = False, None
+        if not rp.on:
+            return
+        act, self._rp_hidden, before = R.step(self._rp_hidden, self.state, R.is_full(rp.tick()))
+        p = self.panel
+        if act == "hide":
+            self._rp_before = before
+            if self.state != "black":
+                self.set_state("black")
+            p.hide()
+            self.st.frame_event.set()
+            self.log("qt glass: Render is full screen: the glass black, her window hidden")
+        elif act == "back":
+            prev = self._rp_before or "home"
+            self._rp_before = None
+            if prev != "black":
+                self.set_state(prev)
+            self.log("qt glass: Render left: the glass is back to %s" % prev.upper())
+        elif self._rp_hidden and p.isVisible():
+            p.hide()                                # nothing else brings her window back while Render is full
+
+    def _look_tick(self):
+        """The other surface changed the look in the shared record: wear it here too (the file follows)."""
+        if not look_shared_on():
+            return
+        rl = record_look()
+        if rl is None or rl == getattr(self, "_rec_look", None):
+            return
+        self._rec_look = rl
+        if rl != (bool(self.full), bool(self.fill)):
+            self.full, self.fill = rl
+            save_look(self.full, self.fill)
+            self.st.frame_event.set()
+            self.panel.update()
+            self.log("qt glass: her window's look from the shared record: %s%s"
+                     % ("FULL" if self.full else "veil", ", MAX size" if self.fill else ""))
+
     def tick(self):
+        self._look_tick()
         if os.environ.get("HOUSE_WALL_QT_HITS", "").strip() and not self.panel.isVisible():
             # the real-click drive's check: the widest 'ft' layer seen while her panel is hidden (the corner tile's size)
             ent = self.win.layers.get("ft")
@@ -767,6 +968,8 @@ class BlackHost:
         self._report()
         self._room_tick()
         self._uniform_tick()
+        self._doc_edge_tick()
+        self._render_tick()
         if self.state == "face" or self._uni:
             self.panel.sync()
         show = self.state == "black" and bool(self.ui.showing())

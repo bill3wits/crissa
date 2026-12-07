@@ -54,7 +54,7 @@ def test_both_switches_cover_both_routes(monkeypatch):
 
 def test_the_bridge_asks_wanted_before_his_quiet_and_keeps_the_same_drops():
     run = BRIDGE.split("    def _kick_clause(clause: str) -> None:", 1)[1].split("\n    def _on_tool_info", 1)[0]
-    assert run.index("if prepare_hold.wanted(") < run.index("prepare_hold.PREP.start(") < run.index(
+    assert run.index("if not typed_turn.TURN.text_only(token) and prepare_hold.wanted(") < run.index("prepare_hold.PREP.start(") < run.index(
         "if not _wait_speak_quiet(token):")
     assert "prepare_hold.drawn_head_on(" not in run                   # one gate, in prepare_hold.wanted
     assert BRIDGE.count("prepare_hold.PREP.drop()") == 4

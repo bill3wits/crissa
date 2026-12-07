@@ -152,13 +152,40 @@ def set_mode(on: bool) -> None:
         _stop_lap()
 
 
+_REFUSED: dict = {"note": "", "at": 0.0}
+
+
+def why_not_demo() -> str:
+    """(build 26, fault a) '' when a lap has something to play; else the reason, in the lap's own words. The lap checks
+    the same thing (scripts/xspaces-live.py hv_main) but only after the panel has read the status."""
+    try:
+        import demo_his_voice as hv
+    except ImportError:
+        return ""
+    try:
+        if not hv.on():
+            return ""
+        cfg = hv.settings()
+        beats = cfg.get("beats") or []
+        if beats and len(hv.missing(cfg)) == len(beats):
+            return "Nothing to play: no recording of your voice is in place (xspaces-live.py --recordings says where)."
+    except Exception:  # noqa: BLE001 - unknown is not a refusal: the lap decides
+        return ""
+    return ""
+
+
 def set_demo(on: bool) -> bool:
-    """The tuning lap. Refuses to start while Dev mode is off."""
+    """The tuning lap. Refuses to start while Dev mode is off, or with nothing to play (fault a: says why)."""
     if not on:
         _stop_lap()
         return True
     if not mode_on():
         return False
+    why = why_not_demo()
+    if why:
+        _REFUSED.update(note=why, at=time.time())
+        return False
+    _REFUSED.update(note="", at=0.0)
     OFF_FILE.unlink(missing_ok=True)
     if start_demo():
         return True
@@ -188,6 +215,11 @@ def _fresh_note() -> str:
     except OSError:
         return ""
     return (lines[-1] if lines else "")[:160]
+
+
+def _refused_note() -> str:
+    """The last refusal's reason, for 60 s (fault a)."""
+    return _REFUSED["note"] if _REFUSED["note"] and time.time() - _REFUSED["at"] < 60 else ""
 
 
 def _as_bool(value) -> bool:
@@ -278,7 +310,8 @@ def status(env: dict | None = None) -> dict:
         "mode": mode_on(),
         "demo": alive and not stopped,
         "stopping": alive and stopped,
-        "note": _fresh_note(),
+        "note": _refused_note() or _fresh_note(),
+        **({"refused": _refused_note()} if _refused_note() else {}),
         "hold": HOLD_FILE.exists(),
         "honored": script_held(env),
         "dev": DEV_FILE.exists(),

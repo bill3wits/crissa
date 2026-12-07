@@ -210,8 +210,13 @@ def report_intrusion(
     strikes: int | None = None,
     t_start: float | None = None,
     t_end: float | None = None,
+    face=None,
 ) -> dict[str, Any]:
     """File an intrusion attempt. Best-effort: never raises into the caller.
+
+    ``face`` (build 26, guest stand-ins): a callable giving ``(jpeg, source)`` for the person who asked (presence's
+    unplaced face, the desk look's own read), tried FIRST; ``(None, why)`` or None = the old order below. The result's
+    ``face_is_person`` says the picture is that face (a door crop or a camera frame is not proven to hold one).
 
     ``light`` is the two-refusals snap (the User 2026-08-31): a picture and a
     report, no hour-freeze and no voice clip. That matters for more than tone —
@@ -242,6 +247,11 @@ def report_intrusion(
         iid = f"incident_{int(ts * 1000)}"
         dest = INCIDENTS / iid
         dest.mkdir(parents=True, exist_ok=True)
+        for d in (INCIDENTS, dest):             # 12-05 (95): pictures of people stay his alone: the folder is 0700
+            try:
+                os.chmod(d, 0o700)
+            except OSError:
+                pass
 
         # 1. Face. Prefer Argus's chosen crop from a recent entry — a padded
         #    the face check-sized face beats a hallway-wide frame as evidence of who
@@ -249,7 +259,21 @@ def report_intrusion(
         #    entry (they may have been in the room a while).
         face_path = None
         face_source = None
-        crop = recent_entry_crop()
+        face_is_person = False
+        face_info: dict = {}
+        if callable(face):
+            try:
+                _got = tuple(face() or ())
+                _fj, _fs = (_got + (None, None))[:2]
+                face_info = dict(_got[2]) if len(_got) > 2 and isinstance(_got[2], dict) else {}
+            except Exception:  # noqa: BLE001
+                _fj, _fs = None, None
+            if _fj:
+                face_path = dest / "face.jpg"
+                face_path.write_bytes(_fj)
+                face_source = str(_fs or "person")
+                face_is_person = True
+        crop = recent_entry_crop() if face_path is None else None
         if crop is not None:
             try:
                 face_path = dest / "face.jpg"
@@ -378,6 +402,7 @@ def report_intrusion(
             "evidence": {
                 "face": str(face_path) if face_path else None,
                 "face_source": face_source,
+                "user_sim": face_info.get("user_sim"),
                 "voice_clip": clip_path,
                 # freeze_incident returns {"id","path",...}. This read
                 # "incident"/"dir", which it has never returned, so the link
@@ -392,6 +417,8 @@ def report_intrusion(
             "stranger_sim": (stranger or {}).get("sim"),
             "security_tag": tag,
             "strikes": strikes,
+            # MAYBE HIS OWN FACE (12-05): the picture read as the User just under the face line
+            "may_be_user": bool(face_info.get("may_be_user")),
             "observation": observation,
             "observed_by": "crissa" if observation else None,
             "span": (
@@ -410,6 +437,10 @@ def report_intrusion(
                 "with no explanation, per house law. Face/voice retained as "
                 "evidence of the attempt — this is not an enrollment and must "
                 "never be promoted into an identity bank."
+            ) + (
+                " This may be the User: the picture read as him at %s, just under the face line %s. Nothing was "
+                "shown and no line was said." % (face_info.get("user_sim"), face_info.get("thr"))
+                if face_info.get("may_be_user") else ""
             ),
         }
         (dest / "report.json").write_text(
@@ -419,6 +450,8 @@ def report_intrusion(
         # clears it. Threaded — the refusal must not wait on a subprocess.
         file_board_card(report)
         out = {"filed": True, "incident": str(dest), "face": bool(face_path),
+               "face_is_person": face_is_person, "face_source": face_source,
+               "may_be_user": bool(face_info.get("may_be_user")),
                "security_tag": tag, "stranger_id": xid, "strikes": strikes,
                "voice_clip": bool(clip_path), "freeze": bool(freeze)}
     except Exception as e:  # never let evidence capture break the refusal
@@ -541,9 +574,13 @@ def file_board_card(report: dict) -> dict:
             "- command: %s" % report.get("command"),
             "- picture: %s" % ev.get("face"),
         ]
-        if span:
+        if report.get("may_be_user"):
+            lines.append("- may be the User: the picture read as him at %s, just under the line" % ev.get("user_sim"))
+        if span and ev.get("freeze_ok"):
             lines.append("- footage: %ss (%s to %s)" % (
                 span.get("sec"), span.get("t0"), span.get("t1")))
+        else:                                   # fault (m) 12-05: nothing was frozen (a kit camera has no freeze route)
+            lines.append("- footage: none")
         obs = report.get("observation")
         if obs:
             lines += ["", "### What I saw", str(obs), "", "-- Crissa"]
@@ -683,8 +720,9 @@ def maybe_report(
     cmd: str | None,
     meta: dict | None,
     presence: dict | None,
+    face=None,
 ) -> dict[str, Any]:
-    """Call at a denial site. Files on the SECOND refusal, whoever asked."""
+    """Call at a denial site. Files on the SECOND refusal, whoever asked. ``face``: see report_intrusion."""
     now = time.time()
     key = _speaker_key(meta, presence)
     # prune every bucket so a long-running ear does not accumulate names
@@ -714,7 +752,8 @@ def maybe_report(
     _MARKERS[key] = now
     return report_intrusion(text=text, cmd=cmd, meta=meta, presence=presence,
                             light=True, strikes=len(hits),
-                            t_start=marker, t_end=now)
+                            t_start=marker, t_end=now,
+                            **({"face": face} if face is not None else {}))
 
 
 def _main(argv: list[str]) -> int:

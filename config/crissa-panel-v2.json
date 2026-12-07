@@ -1,0 +1,714 @@
+{
+ "_note": "THE PANEL'S SECOND LOOK (CRISSA_PANEL_V2, build 26, first cut). ONE data file: stations (what each unit family is, which tab, its place in the flow), tabs (the same template for Core, Crissa Kit, Krew, and a plugin), tools. lib/crissa_panel_v2.py reads it; tests/test_panel_v2.py fails a station with no sentence and any unit of the fake machine that no station claims. Station order matters: the first station whose unit globs match a row claims it. 'stage' is the column of the flow (left to right); path eyes runs under the voice path; path support is the strip below. The 11-12 map (branch cp-system-map-20261112) is the ancestor; this list was re-read for the drawn face, Pocket, the knowledge lane and the Qt glass.",
+ "schema": "crissa-panel-v2/1",
+ "tabs": [
+  {
+   "id": "core",
+   "title": "Core",
+   "icon": "home",
+   "depends": [],
+   "sentence": "The talking round trip: hear, understand, know who, think, speak, draw, show."
+  },
+  {
+   "id": "kit",
+   "title": "Crissa Kit",
+   "icon": "toolbox",
+   "depends": [
+    "bridge",
+    "brain"
+   ],
+   "sentence": "Her toolkit: what she can look up, remember, show and do. It stacks on the core."
+  },
+  {
+   "id": "krew",
+   "title": "Krew",
+   "icon": "krew",
+   "depends": [
+    "bridge",
+    "brain"
+   ],
+   "sentence": "The work crew: its own services, added only when Krew is installed.",
+   "needs_addon": "krew"
+  },
+  {
+   "id": "other",
+   "title": "Other",
+   "icon": "more",
+   "depends": [],
+   "sentence": "Render, developer tools and this machine's own services. Hidden when empty.",
+   "hide_empty": true
+  }
+ ],
+ "tools": [
+  {
+   "tab": "kit",
+   "id": "recall",
+   "title": "Recall",
+   "full": "Tool: recall",
+   "icon": "search",
+   "sentence": "Asks the knowledge lane and her own notes.",
+   "file": "modules/ear/crissa_bridge/own_tools.py",
+   "depends": [
+    "knowledge",
+    "bridge"
+   ]
+  },
+  {
+   "tab": "kit",
+   "id": "remember",
+   "title": "Remember",
+   "full": "Tool: remember",
+   "icon": "pin",
+   "sentence": "Saves a line to her memory file.",
+   "file": "modules/ear/crissa_bridge/own_tools.py",
+   "depends": [
+    "bridge"
+   ]
+  },
+  {
+   "tab": "kit",
+   "id": "read_source",
+   "title": "Read",
+   "full": "Tool: read_source",
+   "icon": "page",
+   "sentence": "Reads a passage from a source she was shown.",
+   "file": "modules/ear/crissa_bridge/own_tools.py",
+   "depends": [
+    "bridge"
+   ]
+  },
+  {
+   "tab": "kit",
+   "id": "web",
+   "title": "Web",
+   "full": "Tools: web_search and web_read",
+   "icon": "globe",
+   "sentence": "Looks something up and reads a page.",
+   "file": "modules/ear/crissa_bridge/own_tools.py",
+   "depends": [
+    "bridge"
+   ]
+  },
+  {
+   "tab": "kit",
+   "id": "display",
+   "title": "Display",
+   "full": "Tool: display",
+   "icon": "screen",
+   "sentence": "Shows a page or document on the screen.",
+   "file": "modules/ear/crissa_bridge/display_call.py",
+   "depends": [
+    "bridge",
+    "glass"
+   ]
+  },
+  {
+   "tab": "kit",
+   "id": "skills",
+   "title": "Skills",
+   "full": "Skill loader and file-brief",
+   "icon": "scroll",
+   "sentence": "Loads a named procedure for a turn.",
+   "file": "modules/ear/crissa_bridge/skills.py",
+   "depends": [
+    "bridge"
+   ]
+  },
+  {
+   "tab": "kit",
+   "id": "todo",
+   "title": "To-do",
+   "full": "Tool: todo (off in 25)",
+   "icon": "check",
+   "sentence": "A short to-do list across turns. Dark in this build.",
+   "file": "modules/ear/crissa_bridge/todo.py",
+   "depends": [
+    "bridge"
+   ],
+   "dark": true
+  },
+  {
+   "tab": "kit",
+   "id": "creative",
+   "title": "Image brief",
+   "full": "Tool: creative (off)",
+   "icon": "image",
+   "sentence": "Files an image brief; runs nothing.",
+   "file": "modules/ear/crissa_bridge/creative_call.py",
+   "depends": [
+    "bridge"
+   ],
+   "dark": true
+  },
+  {
+   "tab": "krew",
+   "id": "team",
+   "title": "Team",
+   "full": "Tool: team",
+   "icon": "people",
+   "sentence": "Hands a job to the board. The one tool Krew adds.",
+   "file": "modules/ear/crissa_bridge/team.py",
+   "depends": [
+    "bridge"
+   ],
+   "dark": true
+  }
+ ],
+ "stations": [
+  {
+   "id": "krew-twins",
+   "title": "Krew twins",
+   "full": "Krew's own camera and speech recognizer",
+   "icon": "people",
+   "tab": "krew",
+   "stage": 0,
+   "units": [
+    "rail-camera",
+    "audio8-asr"
+   ],
+   "sentence": "Krew's own copies of her camera and speech recognizer. Off on a Crissa install: her own camera and recognizer do the work. Never start them beside hers: they fight for the camera and port 8096.",
+   "path": "support",
+   "not_addon": true
+  },
+  {
+   "id": "mic",
+   "title": "Mic",
+   "full": "Microphone",
+   "icon": "mic",
+   "tab": "core",
+   "stage": 1,
+   "units": [],
+   "sentence": "Your voice comes in here: the microphone on the desk.",
+   "hardware": true,
+   "lamp_from": "stt",
+   "col": "hear"
+  },
+  {
+   "id": "camera",
+   "title": "Camera",
+   "full": "Room camera",
+   "icon": "camera",
+   "tab": "core",
+   "stage": 1,
+   "units": [
+    "*-camera",
+    "lane:camera",
+    "proc:camera"
+   ],
+   "sentence": "The room camera, one owner; every face check reads its pictures.",
+   "path": "eyes",
+   "col": "who"
+  },
+  {
+   "id": "presence",
+   "title": "Face",
+   "full": "Face finder",
+   "icon": "face",
+   "tab": "core",
+   "stage": 2,
+   "units": [
+    "*-presence",
+    "lane:presence",
+    "proc:presence"
+   ],
+   "sentence": "Finds a face in the picture and keeps the camera on you; Secure and Guest live here.",
+   "path": "eyes",
+   "col": "who"
+  },
+  {
+   "id": "stt",
+   "title": "Ear",
+   "full": "Speech to text, echo cancel and voice print",
+   "icon": "ear",
+   "tab": "core",
+   "stage": 2,
+   "units": [
+    "*-stt",
+    "lane:stt",
+    "proc:stt",
+    "*-ear",
+    "lane:ear",
+    "proc:ear"
+   ],
+   "sentence": "Listens for whole turns of speech, removes her own voice and keeps a voice print.",
+   "col": "hear"
+  },
+  {
+   "id": "oracle",
+   "title": "Face ID",
+   "full": "Face ID",
+   "icon": "eye",
+   "tab": "core",
+   "stage": 3,
+   "units": [
+    "*-oracle",
+    "lane:oracle",
+    "proc:oracle"
+   ],
+   "sentence": "Checks the face it was given against the faces you enrolled.",
+   "path": "eyes",
+   "col": "who"
+  },
+  {
+   "id": "asr",
+   "title": "Words",
+   "full": "Speech recognizer",
+   "icon": "text",
+   "tab": "core",
+   "stage": 4,
+   "units": [
+    "*-asr",
+    "lane:asr",
+    "proc:asr"
+   ],
+   "sentence": "Turns the sound of a turn into words.",
+   "col": "hear"
+  },
+  {
+   "id": "knowledge",
+   "title": "Memory",
+   "full": "Knowledge lane",
+   "icon": "book",
+   "tab": "kit",
+   "stage": 0,
+   "units": [
+    "*-knowledge",
+    "lane:knowledge",
+    "proc:knowledge"
+   ],
+   "sentence": "What she knows: her docs, your approved folders and her own notes, indexed on this computer.",
+   "file": "modules/knowledge",
+   "col": "think"
+  },
+  {
+   "id": "vetter",
+   "title": "Vet",
+   "full": "Question vetter",
+   "icon": "check",
+   "tab": "core",
+   "stage": 5,
+   "units": [
+    "*-question-vetter"
+   ],
+   "sentence": "Checks a question before it is voiced.",
+   "col": "think"
+  },
+  {
+   "id": "pocket",
+   "title": "Voice",
+   "full": "Her voice (Pocket, on the processor)",
+   "icon": "speaker",
+   "tab": "core",
+   "stage": 8,
+   "units": [
+    "*-pocket",
+    "*-tts",
+    "*-warm-voice",
+    "proc:pocket",
+    "proc:tts",
+    "lane:tts",
+    "proc:audio8",
+    "proc:multilingual"
+   ],
+   "sentence": "Speaks her reply aloud beside the drawn face, on the processor.",
+   "col": "speak"
+  },
+  {
+   "id": "turbo",
+   "title": "Voice+",
+   "full": "Her voice (Turbo, on a card)",
+   "icon": "speaker",
+   "tab": "core",
+   "stage": 8,
+   "units": [
+    "*-turbo",
+    "proc:turbo*",
+    "lane:turbo"
+   ],
+   "sentence": "Speaks her reply on a graphics card when the painted mouth is used.",
+   "col": "speak"
+  },
+  {
+   "id": "bridge",
+   "title": "Turn",
+   "full": "Turn loop and sign-in check",
+   "icon": "shield",
+   "tab": "core",
+   "stage": 6,
+   "units": [
+    "*-bridge",
+    "lane:bridge",
+    "proc:bridge"
+   ],
+   "sentence": "Carries a turn to the brain and back, decides who spoke and what the turn may do.",
+   "col": "think"
+  },
+  {
+   "id": "aligner",
+   "title": "Align",
+   "full": "Aligner",
+   "icon": "lips",
+   "tab": "core",
+   "stage": 9,
+   "units": [
+    "*-aligner",
+    "lane:aligner",
+    "proc:aligner"
+   ],
+   "sentence": "Lines each word of the reply up with the sound so her mouth knows when.",
+   "col": "speak"
+  },
+  {
+   "id": "flashhead",
+   "title": "Face draw",
+   "full": "Drawn face (FlashHead)",
+   "icon": "face-card",
+   "tab": "core",
+   "stage": 10,
+   "units": [
+    "*-flashhead",
+    "proc:flashhead"
+   ],
+   "sentence": "Draws her face on the graphics card from her voice.",
+   "col": "draw"
+  },
+  {
+   "id": "player",
+   "title": "Player",
+   "full": "Player (mouth clock and painter)",
+   "icon": "brush",
+   "tab": "core",
+   "stage": 10,
+   "units": [
+    "*-player",
+    "proc:player",
+    "lane:player"
+   ],
+   "sentence": "Times her mouth, pastes the drawn face over her film and serves the picture.",
+   "col": "show"
+  },
+  {
+   "id": "tiles",
+   "title": "Tiles",
+   "full": "Painted mouth (tiles)",
+   "icon": "tiles",
+   "tab": "core",
+   "stage": 10,
+   "units": [
+    "*-phone",
+    "*-phone-app"
+   ],
+   "sentence": "The painted mouth for a machine with no card, and the phone page.",
+   "col": "draw"
+  },
+  {
+   "id": "feed",
+   "title": "Feed",
+   "full": "Wall feed",
+   "icon": "home",
+   "tab": "core",
+   "stage": 11,
+   "units": [
+    "*-feed",
+    "lane:feed",
+    "proc:feed"
+   ],
+   "sentence": "The Wall's home server: its chips, its sound and its pages.",
+   "col": "show"
+  },
+  {
+   "id": "glass",
+   "title": "Glass",
+   "full": "The glass (Wall and window)",
+   "icon": "screen",
+   "tab": "core",
+   "stage": 11,
+   "units": [
+    "*-wall",
+    "*-window",
+    "*-faceshell",
+    "lane:wall",
+    "build:*",
+    "proc:faceshell",
+    "proc:wall",
+    "house-wall-ascii*"
+   ],
+   "sentence": "The screen you see her on, and the pictures built for it.",
+   "col": "show"
+  },
+  {
+   "id": "warm",
+   "title": "Warm",
+   "full": "Warm starts",
+   "icon": "power",
+   "tab": "core",
+   "stage": 0,
+   "units": [
+    "*-warm",
+    "proc:warm"
+   ],
+   "sentence": "Keeps the drawn face's warm starts ready so her first line comes quickly.",
+   "path": "support"
+  },
+  {
+   "id": "enroll",
+   "title": "Enroll",
+   "full": "Register (voice and face)",
+   "icon": "id",
+   "tab": "core",
+   "stage": 0,
+   "units": [
+    "*-enroll",
+    "proc:enroll"
+   ],
+   "sentence": "Where your voice and face are enrolled so the prints have something to match.",
+   "path": "support"
+  },
+  {
+   "id": "panel",
+   "title": "Panel",
+   "full": "Control Panel",
+   "icon": "panel",
+   "tab": "core",
+   "stage": 0,
+   "units": [
+    "*-panel",
+    "lane:panel"
+   ],
+   "sentence": "This screen's server.",
+   "path": "support"
+  },
+  {
+   "id": "launcher",
+   "title": "Start",
+   "full": "Launcher",
+   "icon": "power",
+   "tab": "core",
+   "stage": 0,
+   "units": [
+    "launcher",
+    "*-launcher"
+   ],
+   "sentence": "Starts her pieces in order and brings back one that stops.",
+   "path": "support"
+  },
+  {
+   "id": "brain",
+   "title": "Brain",
+   "full": "Brain",
+   "icon": "brain",
+   "tab": "core",
+   "stage": 7,
+   "units": [
+    "brain:*",
+    "ops",
+    "ops.*"
+   ],
+   "sentence": "The language model she thinks with: on this computer or a cloud connection. The model is the owner's pick.",
+   "col": "think"
+  },
+  {
+   "id": "krewcore",
+   "title": "Krew",
+   "full": "Krew services",
+   "icon": "krew",
+   "tab": "krew",
+   "stage": 0,
+   "units": [
+    "krew-*",
+    "agent-*",
+    "openmausbot*"
+   ],
+   "sentence": "Krew's own services: its gateway, dashboard and work loops."
+  },
+  {
+   "id": "render",
+   "title": "Render",
+   "full": "Render studio",
+   "icon": "render",
+   "tab": "other",
+   "stage": 0,
+   "units": [
+    "comfyui",
+    "*-render*"
+   ],
+   "sentence": "Render: the picture runner and its engines. Fetched at your press on the Render page."
+  },
+  {
+   "id": "devtools",
+   "title": "Dev",
+   "full": "Developer and house helpers",
+   "icon": "tool",
+   "tab": "other",
+   "stage": 0,
+   "units": [
+    "*-demo",
+    "*-order-*",
+    "*-boot",
+    "*-super-trt",
+    "crissa-site",
+    "cloudflared-*",
+    "house-*",
+    "turbo-voice*",
+    "hindsight*",
+    "*-night*",
+    "*-old-probe"
+   ],
+   "sentence": "Developer tools, trials and this machine's own services. Not part of a stranger's install."
+  }
+ ],
+ "columns": [
+  {
+   "id": "hear",
+   "title": "Hear"
+  },
+  {
+   "id": "who",
+   "title": "Know who"
+  },
+  {
+   "id": "think",
+   "title": "Think"
+  },
+  {
+   "id": "speak",
+   "title": "Speak"
+  },
+  {
+   "id": "draw",
+   "title": "Draw"
+  },
+  {
+   "id": "show",
+   "title": "Show"
+  }
+ ],
+ "edges": [
+  [
+   "mic",
+   "stt"
+  ],
+  [
+   "stt",
+   "asr"
+  ],
+  [
+   "camera",
+   "presence"
+  ],
+  [
+   "presence",
+   "oracle"
+  ],
+  [
+   "asr",
+   "bridge"
+  ],
+  [
+   "oracle",
+   "bridge"
+  ],
+  [
+   "stt",
+   "bridge"
+  ],
+  [
+   "vetter",
+   "bridge"
+  ],
+  [
+   "knowledge",
+   "bridge"
+  ],
+  [
+   "bridge",
+   "brain"
+  ],
+  [
+   "brain",
+   "pocket"
+  ],
+  [
+   "brain",
+   "turbo"
+  ],
+  [
+   "pocket",
+   "aligner"
+  ],
+  [
+   "turbo",
+   "aligner"
+  ],
+  [
+   "aligner",
+   "flashhead"
+  ],
+  [
+   "aligner",
+   "tiles"
+  ],
+  [
+   "flashhead",
+   "player"
+  ],
+  [
+   "tiles",
+   "player"
+  ],
+  [
+   "player",
+   "glass"
+  ],
+  [
+   "feed",
+   "glass"
+  ]
+ ],
+ "layout": {
+  "_note": "12-05 (his words 'Logical groups fine nobheadings'): the Core tab's boxes in two FIXED columns, each column as tall as it needs, and the docked log box takes all the width left. The groups keep the order; labels false = no group heading or frame (true brings them back). Switch CRISSA_PANEL_TWO_COLUMNS (default on, 0 = the old fill of as many columns as fit).",
+  "labels": false,
+  "groups": [
+   {
+    "id": "senses",
+    "title": "Senses",
+    "col": 1,
+    "boxes": [
+     "hear",
+     "who"
+    ]
+   },
+   {
+    "id": "thinking",
+    "title": "Thinking",
+    "col": 1,
+    "boxes": [
+     "think"
+    ]
+   },
+   {
+    "id": "keep",
+    "title": "Housekeeping",
+    "col": 1,
+    "boxes": [
+     "keep",
+     "other"
+    ]
+   },
+   {
+    "id": "actions",
+    "title": "Actions",
+    "col": 2,
+    "boxes": [
+     "speak",
+     "draw",
+     "show"
+    ]
+   }
+  ],
+  "home": {
+   "station": "bridge",
+   "view": "diagram"
+  }
+ }
+}

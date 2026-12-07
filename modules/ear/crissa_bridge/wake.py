@@ -78,7 +78,11 @@ _HEY_ONLY = re.compile(r"(?i)^\s*hey[,\s]+(?:%s)\b" % "|".join(re.escape(a) for 
 ADDRESS_ONLY: tuple[str, ...] = ("chris", "christa", "krista")
 _ADDRESS_ONLY = re.compile(r"(?i)^\s*(?:%s[,\s]+)?(?:%s)\s*[,:!?]+\s*|^\s*%s[,\s]+(?:%s)\b[\s,.!?]*" % (
     "(?:hey|hi|ok|okay|yo)", "|".join(re.escape(a) for a in ADDRESS_ONLY),
-    "(?:hey|hi|ok|okay|yo)", "|".join(re.escape(a) for a in ADDRESS_ONLY)))
+    "(?:hey|hi|ok|okay|yo)", "|".join(re.escape(a) for a in ADDRESS_ONLY))
+    # 12-07 (his: 'make her answer to Chris if she doesn't'): 'And Chris, can you read that Genesis chapter again?' (listening paused,
+    # skipped) - a leading and / so / but / well / oh / now / then / alright before the near-name, with its own comma, colon, ! or ?.
+    # Still never 'And Chris is coming' (no comma after the name). Kill EAR_BRIDGE_WAKE_LEAD_FILLER=0.
+    + r"|^\s*(?:(?:and|so|but|well|oh|now|then|alright|all\s+right)[,\s]+)+(?:(?:hey|hi|ok|okay|yo)[,\s]+)?(?:%s)\s*[,:!?]+\s*" % "|".join(re.escape(a) for a in ADDRESS_ONLY))
 
 
 def _address_only_on() -> bool:
@@ -149,6 +153,9 @@ def _name_in_first_two(raw: str) -> tuple[int, str] | None:
 
 def _her_match(raw: str) -> dict | None:
     m = _HEY_ONLY.match(raw) or (_ADDRESS_ONLY.match(raw) if _address_only_on() else None)
+    if m and os.environ.get("EAR_BRIDGE_WAKE_LEAD_FILLER", "1").strip().lower() in ("0", "false", "no", "off") \
+            and re.match(r"(?i)^\s*(?:and|so|but|well|oh|now|then|alright|all\s+right)\b", raw):
+        m = None
     if m:
         return {"hit": True, "kind": "hey_zoe", "residual": raw[m.end():].strip(" ,.-"), "profile": "crissa",
                 "route": "direct"}

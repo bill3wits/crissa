@@ -523,7 +523,7 @@ def _post(feed: str, body: dict, timeout: float = 20.0) -> dict:
         return {"ok": False, "error": "the player did not answer (%s)" % type(e).__name__}
 
 
-PLACES = ("composer", "panel", "krew")      # the icon row at the top of the menu: one key per place
+PLACES = ("composer", "panel", "krew", "render")      # the icon row at the top of the menu: one key per place
 
 
 def place_items(view: dict) -> list:
@@ -538,6 +538,9 @@ def place_items(view: dict) -> list:
             (str(panel.get("label") or "Control Panel"), "panel", bool(panel.get("url")))]
     if not krew.get("hide"):                # build 25: a Krew key with no page of its own is left out (CRISSA_MENU_WEBSITE)
         rows.append((str(krew.get("label") or "Krew"), "krew", bool(krew.get("url")) and "krew" not in na))
+    rend = v.get("render") or {}
+    if rend.get("url"):                     # build 26 (CRISSA_RENDER_PAGE): the Render page, present only when on
+        rows.append((str(rend.get("label") or "Render"), "render", True))
     skin = v.get("skin") or {}
     look = v.get("look") or {}
     if look.get("action"):                  # THE AGENT LOOK POP-UP (2026-10-31): her looks, one tap each
@@ -1943,7 +1946,8 @@ def security_dialog(root, sec: dict, act):
 # THE ASK BEFORE A LOCKED CHANGE (round 17 follow-ups, the User 2026-10-13): while Security is On or above the player
 # runs the face-match sequence before a change (lib/crissa_home); this Wall says the ask first, above the key, so he
 # knows to look at the camera. What only stops or quiets her never asks (crissa_home.OPEN_TO_ANYONE). Pure: tests read it.
-ASK_OPEN = frozenset(("agent_close", "stop", "wall_close", "voice_id", "desk", "face_again"))
+ASK_OPEN = frozenset(("agent_close", "stop", "wall_close", "voice_id", "desk", "face_again",
+                      "krew_open"))   # the Krew key opens a page, as the Control Panel key does
 
 
 def needs_ask(view: dict | None, body: dict | None) -> str:

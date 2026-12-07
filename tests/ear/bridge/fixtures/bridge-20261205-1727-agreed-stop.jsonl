@@ -1,0 +1,21 @@
+{"event": "heard", "text": "Chris, can you read from Genesis?", "pid": "owner", "via": "ear", "beam_angle": 322.0, "paused": false, "crissa_hears": true, "ts": "2026-12-05T17:24:09"}
+{"event": "dispatch", "user": "can you read from Genesis?", "level": "bau", "pid": "owner", "profile": "crissa", "ts": "2026-12-05T17:24:09"}
+{"event": "consider", "mode": "report", "user": "can you read from Genesis?", "her_last": "Hang on.", "ms": 757, "got": {"done": true, "meant": "Read from the book of Genesis", "to_me": true, "tone": "calm", "tag": "", "unclear": false}, "would": "speak", "unread": false, "token": 0, "ts": "2026-12-05T17:24:10"}
+{"event": "own_tool", "profile": "crissa", "name": "web_read", "args": "{\"url\": \"https://bible-api.com/genesis%201\", \"show\": true, \"title\": \"Genesis 1\"}", "result": "shown and being read aloud: Genesis 1 (document, 33 lines). Do not fetch or show anything else in this turn. Say one short line, then stop. When he asks you to ", "shown": "shown: Genesis 1 (document, 33 lines) in the sheet on the right of the screen", "shown_chars": 3961, "ts": "2026-12-05T17:24:11"}
+{"event": "read_from_shown", "profile": "crissa", "chars": 3866, "title": "Genesis 1", "lead_in": "Pulling up Genesis chapter one for you.", "numbers_dropped": 31, "round": 1, "ts": "2026-12-05T17:24:11"}
+{"event": "reading_start", "chars_so_far": 3907, "chunk": 760, "ts": "2026-12-05T17:24:16"}
+{"event": "cancel", "why": "barge_asr", "summary": "Cancelled 2215 characters into \"Pulling up Genesis chapter one for you. In the beginning, God created the heavens and the earth.\", after: \"God said, Let the waters abound with living creatures, and let birds fly above the earth in the open expanse of the sky.\"", "last_sentence": "God said, Let the waters abound with living creatures, and let birds fly above the earth in the open expanse of the sky.", "spoken_chars": 2215, "ts": "2026-12-05T17:26:52"}
+{"event": "barge_cut", "id": "b1796509611745-3", "text": "Okay, you can stop.", "why": "stop", "look_ms": 339.2, "abort_ms": 4.0, "since_onset_s": 1.261, "answering": true, "ts": "2026-12-05T17:26:52"}
+{"event": "reading", "pieces": 4, "chars": 2187, "reply_chars": 3874, "capped": false, "stopped": true, "budget_cut": false, "first_piece_s": 6.57, "profile": "crissa", "ts": "2026-12-05T17:26:52"}
+{"event": "barge_end", "id": "b1796509611745-3", "turn": true, "why": "ark-asr-0.6b-int8", "next": "turn_coming", "ts": "2026-12-05T17:26:53"}
+{"event": "heard", "text": "Okay, you can stop.", "pid": null, "via": "ear", "beam_angle": 322.0, "paused": false, "crissa_hears": true, "ts": "2026-12-05T17:26:53"}
+{"event": "dispatch", "user": "Okay, you can stop.", "level": "bau", "pid": "owner", "profile": "crissa", "ts": "2026-12-05T17:26:53"}
+{"event": "consider", "mode": "report", "user": "Okay, you can stop.", "her_last": "God created the large sea creatures and every living creature that moves, with which the waters swarmed, after their kin", "ms": 1309, "got": {"done": true, "meant": "Stop reading the scripture.", "to_me": true, "tone": "calm", "tag": "", "unclear": false}, "would": "speak", "unread": false, "token": 1, "ts": "2026-12-05T17:26:54"}
+{"event": "reply", "reply": "All right, I'll stop there.", "level": "bau", "profile": "crissa", "addressed": null, "ttfs": true, "predicted": true, "ts": "2026-12-05T17:27:00"}
+{"event": "rest_empty", "clause": "All right, I\u2019ll stop there.", "reply": "All right, I'll stop there.", "after_tool": false, "reply_chars": 27, "clause_chars": 27, "why": "nothing after the clause", "rest_head": "", "ts": "2026-12-05T17:27:00"}
+{"event": "reading_closed", "why": "new_subject", "ts": "2026-12-05T17:27:00"}
+{"event": "session_end", "ts": "2026-12-05T17:27:20"}
+{"event": "heard", "text": "Okay. Start reading again from the beginning.", "pid": "owner", "via": "ear", "beam_angle": 129.0, "paused": true, "crissa_hears": false, "ts": "2026-12-05T17:27:25"}
+{"event": "session_board_clear", "ok": true, "how": "display clear", "result": "cleared: the sheet is down", "ts": "2026-12-05T17:27:50"}
+{"event": "session_board_clear", "ok": true, "ts": "2026-12-05T17:27:50"}
+{"event": "session_body_home", "ok": true, "ts": "2026-12-05T17:27:50"}

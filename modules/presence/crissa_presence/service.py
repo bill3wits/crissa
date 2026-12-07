@@ -282,6 +282,11 @@ DOOR_TILT = _door_pose_now()["tilt"]
 
 
 
+def desk_home_async_on() -> bool:
+    """Fault (v) (c), 12-05: the typed hunt answers before the camera's trip home (RAIL_DESK_HOME_ASYNC, default on)."""
+    return os.environ.get("RAIL_DESK_HOME_ASYNC", "1").strip().lower() not in ("0", "off", "false", "no")
+
+
 def owner_own_bank_on() -> bool:
     """Round 41 (F1): the User's face check scores his own bank. Kill CRISSA_OWNER_OWN_BANK=0."""
     return os.environ.get("CRISSA_OWNER_OWN_BANK", "1").strip().lower() not in ("0", "off", "false", "no")
@@ -1167,6 +1172,27 @@ class PresenceService:
         self._set_last_grabber(live if isinstance(live, dict) else None)
         return live if isinstance(live, dict) else None
 
+    def _door_rest_held(self) -> str:
+        """(u) 12-05: who a door rest may NOT take the camera from, '' for nobody: a spared holder (the joystick,
+        register) or a kept lease (Setup's door step). Every road to /v1/return_door asks this first."""
+        try:
+            h = self.cam_holder()
+            if h and str(h) in self._door_spared():
+                return str(h)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            from .camera_call import lease_keep_owners
+            keep = lease_keep_owners()
+            if keep and hasattr(self, "_poll_grabber"):
+                g0 = self._poll_grabber() or {}
+                lo = str(((g0 or {}).get("lease") or {}).get("owner") or "") if isinstance(g0, dict) else ""
+                if lo and lo in keep:
+                    return lo
+        except Exception:  # noqa: BLE001
+            pass
+        return ""
+
     def _ensure_door_aim(self, *, release_facelock: bool = True, force: bool = False) -> dict:
         """Release facefinder (if needed) and sit on door home.
 
@@ -1188,6 +1214,17 @@ class PresenceService:
             return {"ok": True, "skipped": "joystick" if h == getattr(self, "CAM_JOY_OWNER", "user_joystick") else h}
         if self.camera.mode not in ("http", "auto"):
             return out
+        # SETUP'S DOOR STEP OUTRANKS EVEN A FORCED DOOR REST (12-05): its lease names it; the Secure dwell used to home
+        # the camera under it every 2-3 s. Kill RAIL_CAMERA_LEASE_KEEP= (empty).
+        try:
+            from .camera_call import lease_keep_owners
+            keep = lease_keep_owners()
+            g0 = self._poll_grabber() if keep and hasattr(self, "_poll_grabber") else {}
+            lo = str(((g0 or {}).get("lease") or {}).get("owner") or "") if isinstance(g0, dict) else ""
+            if lo and lo in keep:
+                return {"ok": True, "skipped": lo}
+        except Exception:
+            pass
         # AUTH / tools own the gimbal. Door rest is idle — do not yank.
         # Secure-from-FF must yank: the look's lease is what we are ending.
         if not force:
@@ -2787,10 +2824,13 @@ class PresenceService:
         out["face"], out["face_green"] = self._speaker_show(
             "face", live.get("face"), green=face_g
         )
-        out["sex"], out["sex_green"] = self._speaker_show(
-            "sex", live.get("sex") if live.get("sex") is not None else 0.0,
-            green=sex_g,
-        )
+        if live.get("sex") is None and os.environ.get("CRISSA_STACK_UNREAD_SEX", "1").strip().lower() not in ("0", "false", "no", "off"):
+            out["sex"], out["sex_green"] = None, False       # (12-07, job 13) an unread sex cell is drawn as not read, not as a red 0
+        else:
+            out["sex"], out["sex_green"] = self._speaker_show(
+                "sex", live.get("sex") if live.get("sex") is not None else 0.0,
+                green=sex_g,
+            )
         out["stack"], out["stack_green"] = self._speaker_show(
             "stack", live.get("stack"), green=stack_g
         )
@@ -2892,6 +2932,36 @@ class PresenceService:
 
         return fixed_cam.sole(self._user_id(), min_sim=self._conv_auth_min_sim(), fixed=True, on=True)
 
+    # THE UNPLACED FACE (build 26, guest stand-ins, 2026-12-05): the HUD's crop is the best MATCHED face only, so a
+    # stranger's face was never kept and an intrusion record took the camera frame (a camera resting on the door). The
+    # largest face no one could place, from frames where no known face was seen, is kept IN MEMORY (one picture,
+    # replaced by the next) for the bridge's guest record and its "Visitor recorded" flash: GET /v1/faceid/unplaced.jpg,
+    # its time and source in /v1/faceid (unplaced_ts, unplaced_source; unplaced_user_sim / unplaced_thr = that face's
+    # match to the User alone and the line, for the bridge's 'may be the User' band). Nothing is written to disk here.
+    # CRISSA_PRESENCE_UNPLACED_FACE=0 = not kept (as before).
+    def _note_unplaced(self, out: dict, source: str, *, known: bool) -> None:
+        if os.environ.get("CRISSA_PRESENCE_UNPLACED_FACE", "1").strip().lower() in ("0", "false", "no", "off"):
+            return
+        if known:
+            return
+        rows = [r for r in (out.get("unmatched") or []) if r.get("crop")]
+        if not rows:
+            return
+        best = max(rows, key=lambda r: len(r.get("crop") or b""))
+        self._unplaced = {"ts": time.time(), "jpeg": best["crop"], "source": str(source or ""),
+                          "user_sim": best.get("user_sim"), "thr": best.get("thr")}
+
+    def unplaced_face(self) -> bytes | None:
+        u = getattr(self, "_unplaced", None) or {}
+        return u.get("jpeg") or None
+
+    def _unplaced_pub(self) -> dict:
+        u = getattr(self, "_unplaced", None) or {}
+        if not u.get("jpeg"):
+            return {}
+        return {"unplaced_ts": u.get("ts"), "unplaced_source": u.get("source"),
+                "unplaced_user_sim": u.get("user_sim"), "unplaced_thr": u.get("thr")}
+
     def faceid_hud(self) -> dict:
         h = dict(getattr(self, "_faceid_hud", None) or {})
         h = self._fixed_look_hud(h)
@@ -2911,6 +2981,7 @@ class PresenceService:
                 ),
                 "room_busy": busy,
                 "has_crop": False,
+                **self._unplaced_pub(),
             }
             try:
                 idle["speaker"] = self._speaker_pub()
@@ -2933,6 +3004,7 @@ class PresenceService:
         h["cam_owner"] = self.cam_holder()
         h["has_crop"] = bool(getattr(self, "_faceid_crop", None))
         h["has_frame"] = bool(getattr(self, "_faceid_frame", None))
+        h.update(self._unplaced_pub())
         try:
             h["speaker"] = self._speaker_pub()
         except Exception:
@@ -5567,10 +5639,21 @@ class PresenceService:
                             best_crop = self._crop_bbox_jpeg(im, bbox)
                     elif sim_f < thr and bbox:
                         crop = self._crop_bbox_jpeg(im, bbox)
+                        # MAYBE HIS OWN FACE (12-05): this face's match to the User alone (his own bank), so the
+                        # bridge can tell a stranger from the User read just under the line.
+                        user_sim = None
+                        try:
+                            if uid and uid in (enrolled or {}):
+                                _un, _us = _match(emb, {uid: enrolled[uid]}, threshold=0.0, min_margin=0.0)
+                                user_sim = round(float(_us), 3) if _us is not None else None
+                        except Exception:
+                            user_sim = None
                         out["unmatched"].append(
                             {
                                 "name": name,
                                 "sim": round(sim_f, 3),
+                                "user_sim": user_sim,
+                                "thr": round(thr, 3),
                                 "bbox": rec.get("bbox"),
                                 "sex": rec.get("sex"),
                                 "emb": emb,
@@ -5599,6 +5682,7 @@ class PresenceService:
         out["faces"] = sorted(by.values(), key=lambda r: -float(r.get("sim") or 0))
         if frame_wh:
             out["frame_w"], out["frame_h"] = frame_wh
+        self._note_unplaced(out, source, known=best_face is not None)
         self.note_faceid_hud(
             source=source,
             names=out["names"],
@@ -5676,6 +5760,7 @@ class PresenceService:
         mine = {uid: enrolled[uid]} if (own_bank and uid in (enrolled or {})) else None
         others = {k: v for k, v in (enrolled or {}).items() if k != uid} if own_bank else {}
         other, other_sim = "", 0.0
+        per_frame: list = []                # fault (v), 12-05: [faces, his best sim] per frame, for the log
         for j in jpegs:
             if not j:
                 continue
@@ -5685,6 +5770,7 @@ class PresenceService:
                     continue
                 dets = list(face.detect(im) or [])
                 n_faces += len(dets)
+                per_frame.append([len(dets), -1.0])
                 for fobj in dets:
                     emb = face.embed(fobj)
                     if emb is None:
@@ -5698,11 +5784,13 @@ class PresenceService:
                     else:
                         name, sim = _match(emb, enrolled, threshold=0.0)
                     sim_f = float(sim) if sim is not None else -1.0
+                    if name == uid and sim_f > per_frame[-1][1]:
+                        per_frame[-1][1] = round(sim_f, 3)
                     if name == uid and sim_f > best:
                         best = sim_f
             except Exception:
                 continue
-        self._last_seen = {"uid": uid, "own": round(max(best, 0.0), 3), "n_faces": n_faces,
+        self._last_seen = {"uid": uid, "own": round(max(best, 0.0), 3), "n_faces": n_faces, "per_frame": per_frame,
                            "other": other if other_sim >= thr else "", "other_sim": round(other_sim, 3),
                            "at": time.time()}
         if n_faces == 0:
@@ -5934,11 +6022,15 @@ class PresenceService:
             except Exception:
                 pass
             try:
-                _rs._post(
-                    "/v1/return_door",
-                    {"force": True, "force_door": True},
-                    timeout=12.0,
-                )
+                _held = self._door_rest_held()    # (u) 12-05: never past register / the joystick / Setup's kept lease
+                if _held:
+                    print("[door] the look's direct door rest skipped: the camera is %s's" % _held, flush=True)
+                else:
+                    _rs._post(
+                        "/v1/return_door",
+                        {"force": True, "force_door": True},
+                        timeout=12.0,
+                    )
             except Exception:
                 pass
             try:
@@ -6161,7 +6253,7 @@ class PresenceService:
         return False
 
     def _desk_look_once(
-        self, uid: str, *, force: bool = False, owner: str = "visit_lamp_click"
+        self, uid: str, *, force: bool = False, owner: str = "visit_lamp_click", home_async: bool = False
     ) -> dict:
         """FaceFinder at User desk (hour 6, pan 0), then door home.
 
@@ -6219,13 +6311,17 @@ class PresenceService:
                     n_shot = int(os.environ.get("RAIL_LAMP_CLICK_SHOTS") or "2")
                 except (TypeError, ValueError):
                     n_shot = 2
+                late_home = bool(home_async and desk_home_async_on())
                 shot = shot_at(
                     int(pose.get("pan") or 0),
                     int(pose.get("tilt") or desk_tilt or 0),
                     owner=owner,
                     engage=max(1.2, engage),
                     n=max(2, n_shot),
+                    **({"home_later": True} if late_home else {}),
                 )
+                shot_finish = shot.get("finish") if late_home else None
+                out["steps"] = dict(shot.get("t") or {})
                 out["aim"] = {
                     "ok": bool(shot.get("aim_ok") or shot.get("ok")),
                     "error": shot.get("error"),
@@ -6278,6 +6374,11 @@ class PresenceService:
                     out["names"] = []
                     out["n_faces"] = 0
                 sim = self._match_user_in_jpegs(uid, snaps, source="desk_ff")
+                # fault (v), 12-05: the look's own verdict, on a hit and on a miss (the 10:40 typed try left none)
+                print(f"[{owner}] desk look sim={sim:.3f} thr={thr:.2f} faces={out.get('n_faces')} "
+                      f"names={out.get('names')} found={sim >= thr} per_frame={(getattr(self, '_last_seen', None) or {}).get('per_frame')} "
+                      f"steps={out.get('steps')} "
+                      f"matched_at={time.time() - t0:.2f}s", flush=True)
                 out["stops"].append(
                     {
                         "id": "desk",
@@ -6290,9 +6391,34 @@ class PresenceService:
                 )
                 if sim >= thr:
                     out.update(found=True, best_sim=sim, via="desk_aim")
+            if not snaps:
+                print(f"[{owner}] desk look: no frames (aim {out.get('aim')})", flush=True)
         except Exception as e:
             out["error"] = f"{type(e).__name__}: {e}"[:120]
         finally:
+            if home_async and desk_home_async_on():
+                finish_shot = locals().get("shot_finish")
+                # fault (v) (c), 12-05: the typed hunt's answer does not wait for the camera's trip home; the camera
+                # still goes home (and the lease is released) right after, logged. RAIL_DESK_HOME_ASYNC=0 = waits.
+                def _home(t_home=time.time()):
+                    if callable(finish_shot):          # (a): the seat shot's own trip home and lease release
+                        try:
+                            finish_shot()
+                        except Exception as e:  # noqa: BLE001
+                            print(f"[{owner}] seat shot home failed: {type(e).__name__}"[:120], flush=True)
+                    try:
+                        ret = self._ensure_door_aim(release_facelock=True)
+                        ok = bool(ret.get("ok") or ret.get("pan_cmd") is not None)
+                    except Exception as e:  # noqa: BLE001
+                        ok = False
+                        print(f"[{owner}] home after the answer failed: {type(e).__name__}: {e}"[:160], flush=True)
+                    print(f"[{owner}] home after the answer returned_door={ok} in {time.time() - t_home:.2f}s",
+                          flush=True)
+                threading.Thread(target=_home, name="desk-home-after", daemon=True).start()
+                out["returned_door"] = bool(out.get("returned_door"))
+                out["home_async"] = True
+                out["wall_sec"] = round(time.time() - t0, 3)
+                return out
             try:
                 ret = self._ensure_door_aim(release_facelock=True)
                 out["returned_door"] = bool(
@@ -6525,7 +6651,8 @@ class PresenceService:
                 if mode_s == "desk":
                     # Tools / contended guest: FaceFinder at desk (hour 6).
                     try:
-                        desk = self._desk_look_once(uid, force=force_facefind)
+                        desk = self._desk_look_once(uid, force=force_facefind,
+                                                    home_async=str(reason or "") == "typed_turn")
                         hunt = {
                             "found": bool(desk.get("found")),
                             "best_sim": desk.get("best_sim"),
@@ -6533,6 +6660,9 @@ class PresenceService:
                             "wall_sec": desk.get("wall_sec"),
                             "stops": desk.get("stops"),
                             "returned_door": desk.get("returned_door"),
+                            "home_async": bool(desk.get("home_async")),
+                            "names": desk.get("names"),
+                            "n_faces": desk.get("n_faces"),
                             "skipped": desk.get("skipped"),
                             "oracle_used": False,
                             "mode": "desk",

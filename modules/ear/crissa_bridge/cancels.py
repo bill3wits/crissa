@@ -152,7 +152,25 @@ def latest() -> dict[str, Any]:
         return {}
 
 
-def context_note(consume: bool = True) -> str:
+# 12-07 ('Why did you stop?' 02:48:10, his words over her reading): his question itself cut her (cancel why barge_turn) while the picture had
+# fallen behind, and the brain, given the record, answered 'You stopped me, so I stopped.' A question ABOUT a stop or pause, asked within a few
+# seconds of the cut, is not a stop request: the note says so and asks for one short line (she was catching up) and the reading to resume at the
+# start of the sentence she was in (his rule). Kill EAR_BRIDGE_STOP_QUESTION=0.
+STOP_QUESTION = re.compile(r"(?:\b(?:why|what|how come)\b[^?.!]{0,40}\b(?:stop(?:ped)?|paus(?:e|ed|ing)|froze|freeze|frozen|quit|go quiet|went quiet)\b"
+                           r"|\bwhat(?:'s| is| was)?\s+(?:just\s+)?happen(?:ed|ing)\b)", re.I)
+STOP_QUESTION_WITHIN_S = 8.0
+
+
+def stop_question(text: str, rec: dict | None, now: float | None = None) -> bool:
+    if os.environ.get("EAR_BRIDGE_STOP_QUESTION", "1").strip().lower() in ("0", "false", "no", "off"):
+        return False
+    r = rec or {}
+    if str(r.get("why") or "") != "barge_turn" or not STOP_QUESTION.search(text or ""):
+        return False
+    return (float(now or time.time()) - float(r.get("ts") or 0.0)) <= STOP_QUESTION_WITHIN_S
+
+
+def context_note(consume: bool = True, user: str = "") -> str:
     """The next turn's system text after a cancel (once): what she was answering, what she had said, where she stopped
     - the house agent's shape, "[Context from the interrupted assistant response] ... Visible response before the
     interruption: ...". '' when there is none."""
@@ -171,5 +189,9 @@ def context_note(consume: bool = True) -> str:
         parts.append(' What you had said before the interruption (its end): "%s".' % rec["said"][-300:])
     if rec.get("last_sentence"):
         parts.append(' You stopped after: "%s".' % rec["last_sentence"])
-    parts.append(" If he asks you to go on, continue from there; otherwise answer only this turn.")
+    if stop_question(user, rec):
+        parts.append(" He did NOT ask you to stop: his question itself cut you off, and the picture had fallen behind. Say in one short line "
+                     "that you were catching up and are going on, then continue from the start of the sentence you were in.")
+    else:
+        parts.append(" If he asks you to go on, continue from there; otherwise answer only this turn.")
     return "".join(parts)

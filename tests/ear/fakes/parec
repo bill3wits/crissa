@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""A fake parec for the ear's tests: writes s16le mono at 16 kHz in real time, nothing from a sound card.
+
+FAKE_PAREC_LOG   a file; one line per start: the pid and the --device argument
+FAKE_PAREC_MODE  dc (every sample FAKE_PAREC_DC, default 1234) | clock (every sample = the write time in ms mod 30000)
+FAKE_PAREC_DIE_AFTER_S  exit after this many seconds (a recorder that stops)
+FAKE_PAREC_HANG  1 = stay alive and write nothing
+Each 20 ms chunk is written in three odd-sized pieces, so a reader sees half samples.
+"""
+import os, sys, time
+
+dev = ""
+for i, a in enumerate(sys.argv):
+    if a == "--device" and i + 1 < len(sys.argv):
+        dev = sys.argv[i + 1]
+log = os.environ.get("FAKE_PAREC_LOG")
+if log:
+    with open(log, "a") as f:
+        f.write("%d %s\n" % (os.getpid(), dev))
+mode = os.environ.get("FAKE_PAREC_MODE", "dc")
+dc = int(os.environ.get("FAKE_PAREC_DC", "1234"))
+die = float(os.environ.get("FAKE_PAREC_DIE_AFTER_S", "0") or 0)
+hang = os.environ.get("FAKE_PAREC_HANG") == "1"
+out = sys.stdout.buffer
+t0 = time.time()
+n = 320
+nxt = t0
+try:
+    while True:
+        if die and time.time() - t0 >= die:
+            sys.exit(1)
+        if hang:
+            time.sleep(0.02)
+            continue
+        if mode == "clock":
+            v = int(time.time() * 1000) % 30000
+        else:
+            v = dc
+        b = int(v).to_bytes(2, "little", signed=True) * n
+        out.write(b[:211]); out.flush()
+        out.write(b[211:423]); out.flush()
+        out.write(b[423:]); out.flush()
+        nxt += 0.02
+        d = nxt - time.time()
+        if d > 0:
+            time.sleep(d)
+except (BrokenPipeError, KeyboardInterrupt):
+    pass

@@ -6825,6 +6825,7 @@ def weather_act(io: CardIO, verb: str, body: dict[str, Any]) -> dict[str, Any]:
         io.put(weather_state="skipped", weather_error="")
         if not weather_saved():
             _write_json(weather_path(), {"location": "", "by": "setup", "skipped": True, "at": round(time.time(), 1)})
+        _room_after_place(io)
         return {"ok": True, "verb": verb}
     place = re.sub(r"\s+", " ", str(body.get("place") or "")).strip()
     ok, got = weather_lookup(place)
@@ -6838,7 +6839,15 @@ def weather_act(io: CardIO, verb: str, body: dict[str, Any]) -> dict[str, Any]:
         return {"ok": False, "verb": verb, "error": str(e)}
     io.put(weather_state="saved", weather_place=place, weather_text=got, weather_error="")
     print("[init] Your room: the weather's place saved (%s)" % place, flush=True)
+    _room_after_place(io)
     return {"ok": True, "verb": verb, "place": place, "text": got}
+
+
+def _room_after_place(io: CardIO) -> None:
+    """The place is answered: a one-line card whose marks are both set (it waited for the place) finishes now."""
+    m = io.get() or {}
+    if room_waits_for_place() and m.get("one_line") and str(m.get("state") or "") == "marks" and _room_all_set(m):
+        _spawn("room-one-done", _room_one_done, io, getattr(io, "run_id", ""))
 
 
 def weather_view(m: dict[str, Any]) -> dict[str, Any]:
@@ -6918,12 +6927,43 @@ def _room_nudge(io: CardIO, rid: str, sid: str) -> None:
     host_say(rid, sid, [SAY_PREFIX + room_one_line_words()["nudge"]], wanted=still)
 
 
+# THE CARD WAITS FOR THE PLACE (12-05, found on his install: 'where is ... the zip code'): the one-line card used to finish
+# by itself 1.2 s after both marks were set, before the place question could be answered, so no place was ever saved.
+# While the place is still wanted the card stays; a Save place or a Skip then finishes it (weather_act). Kill
+# CRISSA_ROOM_WAITS_FOR_PLACE=0 (the old close).
+def room_waits_for_place() -> bool:
+    return os.environ.get("CRISSA_ROOM_WAITS_FOR_PLACE", "1").strip().lower() not in ("0", "off", "false", "no")
+
+
+# A RE-RUN ENDS ON HIS CLICK (12-05, his words after his run from the panel: "Setup still did not ask for skip or save
+# place ... Where is zip code ask?"): with a place already saved the card closed itself again ("both marks set, saved by
+# itself") because the wait above only holds while no place is saved. In a re-run (Setup finished once before: init.json
+# done) the room card always shows the place row with the saved place and never finishes by itself: it ends on his Done
+# (the Save key, named Done) or Skip. First boot keeps the rule above. Kill CRISSA_ROOM_RERUN_WAITS=0.
+def room_rerun_waits() -> bool:
+    return os.environ.get("CRISSA_ROOM_RERUN_WAITS", "1").strip().lower() not in ("0", "off", "false", "no")
+
+
+def room_is_rerun() -> bool:
+    return bool(marker().get("done"))
+
+
+def room_rerun_holds() -> bool:
+    return room_rerun_waits() and room_is_rerun()
+
+
 def _room_one_done(io: CardIO, rid: str) -> None:
     """Both marks set on the one-line card: it finishes by itself, once its last mark has shown lit."""
     if ROOM_ONE_DONE_S > 0 and not SYNC:
         time.sleep(ROOM_ONE_DONE_S)
     m = io.get() or {}                           # a Save or Skip in the meantime moved it off "marks": nothing to do
     if str(m.get("state") or "") != "marks" or not _room_all_set(m):
+        return
+    if room_waits_for_place() and weather_wanted():
+        print("[init] Your room: both marks set, waiting for the weather's place (Save place or Skip)", flush=True)
+        return
+    if room_rerun_holds():
+        print("[init] Your room: both marks set, a re-run: waiting for Done", flush=True)
         return
     print("[init] Your room: both marks set, saved by itself", flush=True)
     _room_done(io, m)
@@ -6941,7 +6981,7 @@ def room_enter(io: CardIO) -> None:
         # A camera that turns is then shown the door (THE DOOR IS SHOWN, NOT GUESSED, below).
         kind, order, one = "fixed", list(room_order("fixed")), True
         if all(m in saved["marks"] for m in order) and not ids_redo_wants("room") and not (turns and door_aim_wanted()) \
-                and not weather_wanted():
+                and not weather_wanted() and not room_rerun_holds():
             print("[init] Your room: already saved (%s)" % ", ".join(order), flush=True)
             io.put(state="saved", marks=marks, order=order, kind=kind, already=True, one_line=True)
             io.done()
@@ -7031,7 +7071,7 @@ def room_act(io: CardIO, verb: str, body: dict[str, Any] | None = None) -> dict[
         io.put(state="skipped")
         io.done()
         return {"ok": True, "verb": verb}
-    if verb in ("place", "place_skip") and state in ("marks", "wave", "wave_again"):
+    if verb in ("place", "place_skip") and state in ("marks", "wave", "wave_again", "aim"):   # every room screen (12-05)
         return weather_act(io, verb, body)
     if state == "aim":
         return door_aim_act(io, m, verb)
@@ -7457,6 +7497,8 @@ def _door_aim_to(io: CardIO, m: dict[str, Any], deg: float) -> dict[str, Any]:
         clamped = abs(deg) > lim
         deg = max(-lim, min(lim, deg))
     pan = int(round(deg * upd))
+    if aim.get("lease_id"):                     # the camera caps a lease at 120 s: every turn renews it (12-05)
+        _camera_call("/lease", {"owner": "setup-door", "ttl_sec": DOOR_AIM_LEASE_S, "lease_id": aim["lease_id"]}, timeout=3.0)
     got = _camera_call("/aim", {"pan": pan, "tilt": int(aim.get("tilt") or 0), "lease_id": aim.get("lease_id") or ""})
     now = got.get("pan_actual", got.get("pan"))
     try:
@@ -7594,7 +7636,8 @@ def room_view(m: dict[str, Any], cfg: dict[str, Any] | None = None) -> dict[str,
         if internal is not None and now == "speakers":
             hint = ("Tap the hour the speakers sit at, or %s, by %s in the middle, when the sound comes from this "
                     "computer." % (INTERNAL_LABEL, crissa_home.her_name()))
-        v.update(body=body, hint=hint, keys=[("next", "Next") if waves else ("save", "Save"), ("skip", "Skip")])
+        save_word = "Done" if room_rerun_holds() else "Save"
+        v.update(body=body, hint=hint, keys=[("next", "Next") if waves else ("save", save_word), ("skip", "Skip")])
     elif state in ("wave", "wave_again"):
         v.update(body=str((cfg.get("wave") or {}).get("ask") if isinstance(cfg.get("wave"), dict) else "")
                  or "Stand in the doorway and wave your right hand. Is that wave on the right of the picture?",
@@ -9623,9 +9666,48 @@ def _ids_drop_before(run_id: str) -> None:
         pass
 
 
+# AN IDS RUN TAKES ITS PAGE WITH IT (fault (z), 12-05, 95's live proof on his kit: after Cancel the "Set up Crissa" page
+# stayed open in her window 40 s later). The run opened her window on /init (show_card, by "window"); when the run ends,
+# cancelled or done, that one page closes (lib/crissa_window.close_face: the pages at that path on HER instance only; her
+# face page and the Wall stay). A page the person opened in his own browser is never closed. Kill
+# CRISSA_IDS_END_CLOSES_PAGE=0.
+def ids_end_closes_page_on(env: dict | None = None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_IDS_END_CLOSES_PAGE", "1")).strip().lower() not in ("0", "off", "false", "no")
+
+
+def _close_page(url: str) -> bool:
+    import crissa_window
+    return bool(crissa_window.close_face(url))
+
+
+_CLOSE_PAGE = _close_page
+
+
+def _ids_close_page() -> str:
+    """Close the IDs run's own page in her window: 'closed' | 'kept' | 'off' | 'not hers' | 'none' | an error name."""
+    if not ids_end_closes_page_on():
+        return "off"
+    rec = browser_record()
+    url = str(rec.get("url") or "")
+    if not url:
+        return "none"
+    if str(rec.get("by") or "") not in OWN_WINDOW_BY:
+        return "not hers"
+    try:
+        ok = _CLOSE_PAGE(url)
+    except Exception as e:  # noqa: BLE001  a page that cannot be closed never stops the run's end
+        print("[init] Add/Edit IDs: its page could not be closed (%s)" % type(e).__name__, flush=True)
+        return type(e).__name__
+    print("[init] Add/Edit IDs ended: its page in her window %s" % ("closed" if ok else "was not open"), flush=True)
+    return "closed" if ok else "kept"
+
+
 def _ids_ended(st: dict[str, Any], cancelled: bool) -> None:
     """The run is over, done or cancelled: the hold goes, the proof's Secure hold goes, and a cancelled new person with
-    nothing banked is forgotten (the User: "a cancelled setup ID should not" run again, "simply not saved")."""
+    nothing banked is forgotten (the User: "a cancelled setup ID should not" run again, "simply not saved"); its page
+    in her window closes (fault (z))."""
+    _ids_close_page()
     ids = st.get("ids") or {}
     import crissa_registration
     crissa_registration.clear_hold(_home(), str(st.get("run_id") or ""))
@@ -9694,6 +9776,12 @@ def apply(action: str, body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         return snapshot()
     if act == "open_krew":                        # Setup's krew link, in the person's own browser (above)
         return open_krew_link()
+    if act == "drew":                             # fault (c) 12-05: the page names each card it draws (a change only)
+        if os.environ.get("CRISSA_SETUP_PAGE_LOG", "1").strip().lower() not in ("0", "off", "false", "no"):
+            clip = lambda k: re.sub(r"[^\w/ .:-]", "", str(body.get(k) or ""))[:40]   # noqa: E731
+            print("[init] page drew: %s (%s, step %s, run %s)%s" % (clip("card") or "-", clip("status") or "-",
+                  clip("step") or "-", clip("run") or "-", " one page" if body.get("op") else ""), flush=True)
+        return {"ok": True}
     if act in APPLY_LOCKED or (act == "mic" and bool(body.get("on", True))):
         refused = _face_refused("setup_" + act)      # Security On: his face first (above)
         if refused is not None:

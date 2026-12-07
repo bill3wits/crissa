@@ -287,6 +287,7 @@ def _turn(text, pid="o", start_ago=2.0, dur=1.2, **kw):
 
 
 def test_side_talk_over_her_line_is_no_cut_no_turn_and_one_room_row(monkeypatch, tmp_path):
+    monkeypatch.setenv("EAR_BRIDGE_SIDE_TALK_KEEP_USER", "0")   # 12-07: round 18 as it was; his own voice kept = test_side_talk_keep_user_20261207
     got = _main18(monkeypatch, tmp_path, [_turn("Did you feed the cat this morning?")])
     assert got["aborts"] == [] and got["sent"] == [] and got["over"] == []           # no cut, no turn, no over-line ask
     assert [e for e in got["events"] if e.get("event") == "side_talk"]
@@ -326,6 +327,7 @@ def test_an_interrupt_word_between_her_pieces_stops_the_rest(monkeypatch, tmp_pa
 
 
 def test_side_talk_between_her_pieces_is_side_talk_too(monkeypatch, tmp_path):
+    monkeypatch.setenv("EAR_BRIDGE_SIDE_TALK_KEEP_USER", "0")   # 12-07: round 18 as it was; his own voice kept = test_side_talk_keep_user_20261207
     got = _main18(monkeypatch, tmp_path, [_turn("Pass me the salt.")], speaking=False)
     assert got["aborts"] == [] and got["sent"] == [] and [r["lane"] for r in got["roll"]] == ["room"]
 

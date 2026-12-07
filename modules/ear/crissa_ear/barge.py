@@ -575,6 +575,12 @@ def tell_bridge(body: dict, timeout: float = TELL_TIMEOUT_S) -> dict | None:
         return None
 
 
+def log_looks_on(env=None) -> bool:
+    """(build 26, fault b) every look that does not cut writes a "look" row. CRISSA_BARGE_LOG_LOOKS (default on)."""
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_BARGE_LOG_LOOKS", "1")).strip().lower() not in ("0", "off", "false", "no")
+
+
 def log_path():
     return HOME / "logs" / "barge.jsonl"
 
@@ -773,6 +779,9 @@ class Probe:
         cut = strength >= 2 or (strength == 1 and v.get("why") != "prefix" and prev is not None and prev[0] >= 1
                                 and t1 - prev[1] <= CONFIRM_S + 1e-6 and (bool(own - prev[2]) or n_words > prev[3]))
         self.stats["last"] = {"text": text[:80], "strength": strength, "cut": cut, "why": v.get("why")}
+        if not cut and log_looks_on():          # fault (b) 12-05: a look that did not cut is on record too
+            record({"event": "look", "id": eid, "text": text[:120], "strength": strength, "why": v.get("why"),
+                    "look_ms": got.get("ms"), "window_s": round(t1 - t0, 2)})
         if not cut or eid in self._fired or eid in self._refused:
             return
         heard_at = time.time()

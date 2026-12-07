@@ -3449,6 +3449,29 @@ HER_TAIL = 400
 HER_CPS = float(os.environ.get("EAR_BRIDGE_SPEAK_CPS", "14") or 14)
 HER_LEAD_S = float(os.environ.get("EAR_BRIDGE_SPEAK_LEAD_S", "1.5") or 1.5)
 HER_MORE = "…"
+# THE OPEN ROW GROWS (fault ll, 2026-12-05, his words 13:19 "logs are not rolling"): a window of HER_BACK / HER_AHEAD
+# around her voice keeps a long reading's block one size at the Wall's floor, its words sliding inside it, so nothing
+# climbs. With this switch an open row starts AT THE ROW'S START and ends HER_AHEAD past her voice: the block grows
+# and climbs as she reads, and the Walls' own fade trims what rises past the top. `voice_n` still marks her voice.
+# A very long reading is cut from the top only, by HER_GROW_STEP at a time and at a sentence's start, once the row
+# passes HER_GROW_CAP characters (several screens above the fade), never a sliding window. Off (0) = the window,
+# byte for byte. Kill: CRISSA_LOG_OPEN_GROWS=0.
+OPEN_ROW_GROWS = os.environ.get("CRISSA_LOG_OPEN_GROWS", "0").strip().lower() in ("1", "true", "yes", "on")
+HER_GROW_CAP = 6000
+HER_GROW_STEP = 2000
+
+
+def _grow_lo(text: str, hi: int) -> int:
+    """Where a growing open row starts: 0, or past HER_GROW_CAP a step-cut at the next sentence's start (stable
+    between steps, so the top of the block moves only when a whole step is dropped)."""
+    if hi <= HER_GROW_CAP:
+        return 0
+    lo = ((hi - HER_GROW_CAP) // HER_GROW_STEP + 1) * HER_GROW_STEP
+    for mark in (". ", "! ", "? ", "\n"):
+        k = text.find(mark, lo, lo + 400)
+        if k >= 0:
+            return k + len(mark)
+    return lo
 
 
 def _word_start_at(text: str, n: int) -> int:
@@ -3512,9 +3535,13 @@ def her_words_rows(now: float | None = None, path: Path | None = None) -> list[d
         voice = _voice_at(row, now) if state == "open" else None
         if state == "open":
             mid = voice or 0
-            lo, hi = mid - HER_BACK, mid + HER_AHEAD
-            if lo < 0:
-                lo, hi = 0, hi - lo
+            if OPEN_ROW_GROWS:
+                hi = mid + HER_AHEAD
+                lo = _grow_lo(text, min(len(text), hi))
+            else:
+                lo, hi = mid - HER_BACK, mid + HER_AHEAD
+                if lo < 0:
+                    lo, hi = 0, hi - lo
         elif said_n is not None:
             lo, hi = said_n - HER_BACK, said_n + HER_CUT_AHEAD
         else:

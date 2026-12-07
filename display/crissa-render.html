@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Render</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- RENDER WITH CRISSA (build 26, CRISSA_RENDER_PAGE, lib/crissa_render_page.py): her workspace, the mock he passed
+     (share RENDER-MOCK-20261205.html). Few words; every control carries its words in a hover. ONE PRESENCE: this page
+     beats its state (open / full / left) to the player every 2 s; while it is full her picture is in this page's own
+     small fixed box under the viewer and nowhere else (his words 12-05 06:3x: "tucked under player ... not adjustable";
+     the Wall goes black and a Qt glass hides her floating window). The box has no controls; its size is --her-w. -->
+<style>
+body{margin:0;background:#000;color:#e8ecf0;font:14px system-ui,sans-serif;padding:16px}
+.page{margin:0 auto;background:#12171c;border:1px solid #2c3640;border-radius:14px;padding:12px 14px}
+svg{width:18px;height:18px;stroke:#b8c6d4;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.hdr{display:flex;align-items:center;gap:8px;padding-bottom:10px;border-bottom:1px solid #26303a}
+.hdr .t{font-weight:600}.sp{flex:1}
+.ib{width:30px;height:30px;border-radius:8px;background:#1b222a;display:grid;place-items:center;cursor:pointer;border:0;padding:0}
+.ib:hover,.k:hover,.btn:hover{filter:brightness(1.25)}
+.dot{width:9px;height:9px;border-radius:50%;background:#4a5560}.dot.on{background:#4fd18b}
+.seg{display:flex;background:#1b222a;border-radius:8px;padding:2px}
+.seg button{padding:4px 12px;border-radius:6px;color:#9fb0c0;font-size:13px;cursor:pointer;background:none;border:0}.seg .on{background:#33506b;color:#fff}
+.grid{display:grid;grid-template-columns:minmax(380px,1.1fr) minmax(420px,1.5fr) minmax(320px,1fr);gap:16px;margin-top:12px;align-items:start}
+@media(max-width:1300px){.grid{grid-template-columns:1fr}}
+h3{font-size:12px;font-weight:600;color:#9fb0c0;letter-spacing:.04em;margin:0 0 8px;text-transform:uppercase}
+.col{display:flex;flex-direction:column;gap:14px;min-width:0}
+.big{height:420px;background:#2a3038;border:1px solid #2c3640;border-radius:12px;display:grid;place-items:center;color:#6b7886;position:relative;overflow:hidden}
+.big.slide{height:auto;aspect-ratio:16/9}
+.big img{max-width:100%;max-height:100%;object-fit:contain}
+.big small{position:absolute;left:12px;bottom:10px;font-size:12px;color:#9fb0c0}
+.strip{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.th{width:78px;height:50px;background:#2a3038 center/cover no-repeat;border:2px solid transparent;border-radius:8px;cursor:pointer;color:#fff;font-size:11px;display:flex;align-items:flex-end;padding:2px 5px;box-sizing:border-box}
+.th.on{border-color:#4a7ca3}.th.kept{box-shadow:inset 0 0 0 2px #2f7d5b}
+.sm{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.s{height:96px;background:#2a3038 center/cover no-repeat;border:2px solid transparent;border-radius:8px;cursor:pointer}
+.s:hover{border-color:#4fd18b}
+.empty{color:#7f90a0;font-size:12px}
+textarea{width:100%;box-sizing:border-box;background:#1b222a;border:1px solid #2c3640;border-radius:8px;color:#e8ecf0;padding:8px;font:inherit;resize:none}
+.why{color:#9fb0c0;font-size:12px;margin:6px 0 0;min-height:1em}
+.row{display:flex;gap:8px;align-items:center}
+.btn{background:#2f7d5b;border-radius:8px;padding:7px 16px;cursor:pointer;color:#fff;border:0;font:inherit}
+.k{flex:1;padding:8px 0;border-radius:8px;background:#1b222a;cursor:pointer;display:flex;gap:6px;justify-content:center;align-items:center;color:#e8ecf0;border:0;font:inherit}
+.k.keep{background:#2f7d5b}
+.grp{color:#9fb0c0;font-size:11px;margin:8px 0 4px}
+.eng{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:8px;background:#1b222a;margin-bottom:4px;cursor:pointer}
+.eng .n{flex:1}.eng .m{color:#9fb0c0;font-size:12px;width:70px}
+.eng.off{opacity:.45;cursor:default}.eng.sel{outline:1px solid #4a7ca3}
+.chip{font-size:11px;border-radius:9px;padding:2px 8px;background:#26303a;color:#cdd7e0;white-space:nowrap}
+.chip.fits{background:#1f4a39;color:#9be3bf}.chip.face{background:#4a4220;color:#e6d27a}.chip.no,.chip.nocard{background:#3a2326;color:#e9a4a4}.chip.ev{background:#4a2f20;color:#f0b080}
+:root{--her-w:220px}
+.her{width:var(--her-w);aspect-ratio:16/9;background:#0b0e11;border:1px solid #2c3640;border-radius:8px;margin-top:8px;overflow:hidden;pointer-events:none;user-select:none}
+.her img{width:100%;height:100%;object-fit:cover;display:block}
+.card{color:#9fb0c0;font-size:12px;display:flex;align-items:center;gap:8px;margin-top:12px;border-top:1px solid #26303a;padding-top:10px}
+.say{color:#e6c07a;font-size:12px;min-height:1em}
+.pull{background:#161c22;border-radius:8px;padding:8px;margin:-2px 0 6px;font-size:12px;color:#cdd7e0;display:flex;flex-direction:column;gap:6px}
+.pull label{display:flex;gap:6px;align-items:center;cursor:pointer}.pull a{color:#8fb8dc}
+.bar{height:6px;background:#26303a;border-radius:3px;overflow:hidden;flex:1}.bar i{display:block;height:100%;background:#4a7ca3}
+.eng .pk{flex:0 0 auto;padding:3px 10px;font-size:12px}
+.chip.runner{background:#26364a;color:#a9c8ea}
+.pullrow{display:flex;align-items:center;gap:8px;padding:2px 8px 8px;font-size:12px;color:#9fb0c0}
+.pullrow label{flex:1;display:flex;gap:6px;align-items:center;cursor:pointer}
+.pullrow .btn{padding:4px 12px;font-size:12px}.pullrow .btn:disabled{opacity:.4;cursor:default}
+</style></head><body>
+<div class="page">
+ <div class="hdr">
+  <button class="ib" id="back" title="Back to the Wall. The agent's work keeps going."><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+  <span class="t" title="Render with the agent. The agent's workspace: watch every version, edit the agent's prompt, judge each one.">Render</span>
+  <span class="dot" id="dot" title="Grey: idle. Green: a version is being made."></span>
+  <span class="say" id="say"></span><span class="sp"></span>
+  <div class="seg" title="Shape of the stage."><button class="on" id="sp" title="Picture stage">Picture</button><button id="ss" title="Slide stage: wide, for a page or a slide">Slide</button></div>
+  <button class="ib" id="full" title="Full screen. The agent's picture moves here; the Wall goes dark."><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+  <button class="ib" id="close" title="Close. The agent's work in the dark keeps going."><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+ </div>
+ <div class="grid">
+  <div class="col">
+   <div><h3>Stage</h3>
+    <div class="big" id="big" title="The version in view. Tap a number to look at another."><span class="empty" id="bigempty">No version yet.</span><small id="bn"></small></div>
+    <div class="her" id="her" title="The agent. Here while Render is full screen."></div>
+    <div class="strip" id="strip" title="Every version, oldest first. Tap one to view it."></div></div>
+   <div><h3>Samples</h3>
+    <div class="sm" id="sm" title="Small candidates. Click one to make it the next version."></div>
+    <div class="empty" id="smempty">None yet.</div></div>
+  </div>
+  <div class="col">
+   <div><h3>Prompt</h3>
+    <textarea id="brief" rows="5" title="The prompt the agent is about to send. Edit it before it goes."></textarea>
+    <div class="why" id="why" title="Why the agent wrote it this way."></div>
+    <div class="row" style="margin-top:8px"><span class="sp"></span>
+     <button class="k" id="samples" style="flex:0 0 auto;padding:7px 12px" title="Make four small candidates to choose from."><svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/></svg></button>
+     <button class="btn" id="send" title="Send this prompt now.">Send</button></div></div>
+   <div><h3>Critique</h3>
+    <textarea id="crit" rows="2" title="What is right or wrong with the version in view. Change uses it for the next prompt."></textarea>
+    <div class="row" style="margin-top:8px">
+     <button class="k keep" id="keep" title="Keep the version in view. Saved to your renders folder."><svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg>Keep</button>
+     <button class="k" id="again" title="Same prompt, a new try."><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-3-6.2M20 4v5h-5"/></svg>Again</button>
+     <button class="k" id="change" title="Add your critique to the prompt and make the next version."><svg viewBox="0 0 24 24"><path d="M4 20l4-1 11-11-3-3L5 16zM14 6l3 3"/></svg>Change</button></div></div>
+  </div>
+  <div class="col">
+   <div><h3>Engines</h3><div id="eng"></div></div>
+   <div id="fromher" hidden><h3>From the agent</h3><div id="inbox" title="Briefs the agent's creative tool filed. Use one to make the next version."></div>
+    <div class="empty" id="inempty">None yet.</div></div>
+  </div>
+ </div>
+ <div class="card" title="The graphics card. A job that needs the whole card asks first.">
+  <svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="10" rx="2"/><path d="M7 21v-4M17 21v-4"/></svg>
+  <span id="card"></span></div>
+</div>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const R = {view: null, pinned: null, busy: false, briefDirty: false, state: "", draws: false, ticks: {}};
+async function getView() {
+  try { const r = await fetch("/v1/render", {cache: "no-store"}); const v = await r.json(); if (v && v.ok) { R.view = v; paint(); } } catch (e) {}
+}
+async function act(action, extra) {
+  if (R.busy) return;
+  R.busy = true; $("dot").classList.add("on");
+  try {
+    const r = await fetch("/v1/render", {method: "POST", headers: {"Content-Type": "application/json"},
+                                         body: JSON.stringify(Object.assign({action}, extra || {}))});
+    const got = await r.json();
+    $("say").textContent = got.ok ? (got.note || "") : (got.error || "That did not go.");
+    if (got.ok && got.made && got.made.length === 1) R.pinned = null;
+    if (got.ok && (action === "brief" || action === "make" || action === "change")) R.briefDirty = false;
+  } catch (e) { $("say").textContent = "The player is not answering."; }
+  finally { R.busy = false; $("dot").classList.remove("on"); await getView(); }
+}
+function inView() {
+  const vs = (R.view && R.view.versions) || [];
+  if (!vs.length) return null;
+  return vs.find(v => v.n === R.pinned) || vs[vs.length - 1];
+}
+function paint() {
+  const v = R.view; if (!v) return;
+  const cur = inView();
+  const big = $("big");
+  [...big.querySelectorAll("img")].forEach(i => i.remove());
+  $("bigempty").hidden = !!cur;
+  $("bn").textContent = cur ? ("Version " + cur.n + (cur.verdict === "keep" ? " · kept" : "")) : "";
+  if (cur) { const im = new Image(); im.src = "/v1/render/img/" + cur.n; im.alt = "Version " + cur.n; big.prepend(im); }
+  const strip = $("strip"); strip.textContent = "";
+  for (const x of v.versions || []) {
+    const t = document.createElement("div");
+    t.className = "th" + (cur && x.n === cur.n ? " on" : "") + (x.verdict === "keep" ? " kept" : "");
+    t.style.backgroundImage = "url(/v1/render/img/" + x.n + ")"; t.textContent = x.n;
+    t.title = "Version " + x.n + (x.verdict === "keep" ? ", kept" : "") + ". Tap to view.";
+    t.dataset.n = x.n; t.id = "v-" + x.n;
+    t.onclick = () => { R.pinned = x.n; paint(); };
+    strip.appendChild(t);
+  }
+  const sm = $("sm"); sm.textContent = "";
+  for (const s of v.samples || []) {
+    const d = document.createElement("div");
+    d.className = "s"; d.id = "s-" + s.n; d.style.backgroundImage = "url(/v1/render/img/" + s.n + ")";
+    d.title = "Candidate " + s.n + ". Click: make it the next version.";
+    d.onclick = () => act("pick", {n: s.n});
+    sm.appendChild(d);
+  }
+  $("smempty").hidden = (v.samples || []).length > 0;
+  if (!R.briefDirty && document.activeElement !== $("brief")) $("brief").value = v.brief || "";
+  $("why").textContent = v.reason ? "why: " + v.reason : "";
+  const eng = $("eng"); eng.textContent = "";
+  const words = {fits: "fits now", face: "fits if the agent's face rests", no: "does not fit", nocard: "no card"};
+  for (const g of v.groups || []) {
+    const rows = (v.engines || []).filter(e => e.group === g.id);
+    if (!rows.length) continue;
+    const h = document.createElement("div"); h.className = "grp"; h.textContent = g.title; h.title = g.hover || ""; eng.appendChild(h);
+    for (const e of rows) {
+      const usable = e.wired && (e.fit === "fits" || e.fit === "face");
+      const r = document.createElement("div");
+      r.className = "eng" + (usable ? "" : " off") + (v.engine === e.id ? " sel" : ""); r.id = "e-" + e.id;
+      r.title = [e.label + ".", e.hover, e.license ? "Licence: " + e.license + "." : "", e.why].filter(Boolean).join(" ");
+      const n = document.createElement("span"); n.className = "n"; n.textContent = e.label;
+      const m = document.createElement("span"); m.className = "m"; m.textContent = e.vram_gib ? e.vram_gib + " GB" : "";
+      const c = document.createElement("span");
+      const ru = e.runner && e.runner.state !== "ready" ? e.runner : null;
+      c.className = "chip " + (e.eval_only ? "ev" : (ru ? "runner" : e.fit));
+      c.textContent = e.eval_only ? "evaluation only" : (ru ? ru.words : (e.wired ? words[e.fit] : "not wired"));
+      if (ru) c.title = ru.hover;
+      r.append(n, m, c);
+      if (usable) r.onclick = () => act("engine", {engine: e.id});
+      eng.appendChild(r);
+      // THE RUNNER PULL (CRISSA_RENDER_RUNNER_PULL): a licence tick, then Pull; progress in the chip; then ready
+      if (ru && (ru.state === "missing" || ru.state === "failed")) {
+        const pr = document.createElement("div"); pr.className = "pullrow"; pr.id = "pull-" + e.id;
+        const lb = document.createElement("label"); lb.title = ru.licence;
+        const tk = document.createElement("input"); tk.type = "checkbox"; tk.id = "tick-" + e.id;
+        tk.checked = !!R.ticks[e.id];
+        const tt = document.createElement("span"); tt.textContent = ru.tick;
+        lb.append(tk, tt);
+        const pb = document.createElement("button"); pb.className = "btn"; pb.id = "pullkey-" + e.id;
+        pb.textContent = ru.state === "failed" ? "Pull again" : "Pull"; pb.disabled = !tk.checked;
+        pb.title = ru.hover;
+        tk.onchange = () => { R.ticks[e.id] = tk.checked; pb.disabled = !tk.checked; };
+        pb.onclick = () => act("runner", {engine: e.id, tick: tk.checked});
+        pr.append(lb, pb); eng.appendChild(pr);
+      }
+      // THE ENGINE FILES (CRISSA_RENDER_PULL) on the same row, after the runner: while the runner is not ready its
+      // chip and its one Pull key lead; the files show only their progress, no second Pull key
+      if (e.pull) pullRow(e, r, c, eng, !!ru);
+    }
+  }
+  $("fromher").hidden = !v.creative;
+  const ib = $("inbox"); ib.textContent = "";
+  for (const x of v.inbox || []) {
+    const r = document.createElement("div");
+    r.className = "eng" + (x.used ? " off" : ""); r.id = "i-" + x.id;
+    r.title = (x.kind || "image") + ": " + x.brief + (x.used ? " (already made)" : "");
+    const n = document.createElement("span"); n.className = "n"; n.textContent = x.brief.slice(0, 60);
+    const b = document.createElement("button"); b.className = "k"; b.textContent = x.used ? "Again" : "Use";
+    b.title = "Make the next version from this brief.";
+    b.onclick = () => act("use", {id: x.id});
+    r.append(n, b); ib.appendChild(r);
+  }
+  $("inempty").hidden = (v.inbox || []).length > 0;
+  const job = v.job || null;
+  $("dot").classList.toggle("on", !!(job && job.engine) || R.busy);
+  $("card").textContent = (v.card || "") + (job && job.face ? "  The agent's face: " + job.face + "." : "")
+    + (job && job.engine && !job.face ? "  Drawing on " + job.engine + "." : "")
+    + (v.error ? "  Last job: " + v.error : "");
+  R.draws = !!v.draws_her;
+  nameAll();
+}
+// ---- THE WORN AGENT'S NAME: visible words say "the agent" and are named here from the view's "agent" (kept as "the
+// agent" when unknown); hovers and text alike, never a pronoun
+function who(s) {
+  const n = (R.view && R.view.agent) || "";
+  if (!n || !s) return s;
+  return String(s).replace(/\b[Tt]he agent's\b/g, n + "'s").replace(/\b[Tt]he agent\b/g, n);
+}
+function nameAll() {
+  if (!(R.view && R.view.agent)) return;
+  for (const el of document.querySelectorAll("[title]")) if (/[Tt]he agent/.test(el.title)) el.title = who(el.title);
+  const tw = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let t = tw.nextNode(); t; t = tw.nextNode()) {
+    const tag = t.parentNode && t.parentNode.nodeName;
+    if (tag === "SCRIPT" || tag === "STYLE" || tag === "TEXTAREA") continue;
+    if (/[Tt]he agent/.test(t.nodeValue)) t.nodeValue = who(t.nodeValue);
+  }
+  const im = $("herimg"); if (im) im.alt = who(im.alt);
+}
+// ---- THE ENGINE PULL (CRISSA_RENDER_PULL, lib/crissa_render_pull.py): not pulled (Pull: the card fit first, then the
+// size and the licence tick; no tick, no byte) / checking / pulling (a bar) / ready / in use. Few words on the face, the
+// detail in hovers. Visible words name no pronoun for the agent.
+const PULL_FIT = {fits: "fits now", face: "fits with the face on tiles", no: "does not fit now", nocard: "no card here"};
+R.pullOpen = {}; R.pullTick = {};
+function pullRow(e, r, c, eng, runnerFirst) {
+  const p = e.pull;
+  r.dataset.pull = p.state;
+  r.title = [p.hover, r.title].filter(Boolean).join(" ");
+  if (runnerFirst) {
+    if (p.state === "pulling" || p.pct > 0) {
+      const box = document.createElement("div"); box.className = "pull"; box.id = "p-" + e.id;
+      const row = document.createElement("div"); row.className = "row";
+      const bar = document.createElement("div"); bar.className = "bar"; bar.title = p.line;
+      const fill = document.createElement("i"); fill.style.width = Math.max(1, p.pct || 0) + "%"; bar.appendChild(fill);
+      const t = document.createElement("span"); t.textContent = p.line;
+      row.append(bar, t); box.appendChild(row); eng.appendChild(box);
+    }
+    return;
+  }
+  if (p.state === "ready" || p.state === "in use") {
+    if (p.state === "in use") { c.className = "chip fits"; c.textContent = "in use"; }
+    else if (e.fit === "fits") { c.textContent = "ready"; }
+    return;
+  }
+  c.className = "chip"; c.textContent = p.words;
+  if (p.state === "checking") return;
+  const box = document.createElement("div"); box.className = "pull"; box.id = "p-" + e.id;
+  if (p.state === "pulling" || p.pct > 0) {
+    const row = document.createElement("div"); row.className = "row";
+    const bar = document.createElement("div"); bar.className = "bar"; bar.title = p.line;
+    const fill = document.createElement("i"); fill.style.width = Math.max(1, p.pct || 0) + "%"; bar.appendChild(fill);
+    const t = document.createElement("span"); t.textContent = p.line;
+    row.append(bar, t); box.appendChild(row);
+  }
+  if (p.state === "pulling") { eng.appendChild(box); return; }
+  const k = document.createElement("button"); k.className = "k pk"; k.id = "pk-" + e.id;
+  k.textContent = p.pct > 0 ? "Resume" : "Pull";
+  k.title = "Pull " + p.size_gb + " GB. " + p.hover;
+  k.onclick = (ev) => { ev.stopPropagation(); R.pullOpen[e.id] = !R.pullOpen[e.id]; paint(); };
+  r.appendChild(k);
+  if (!R.pullOpen[e.id]) { if (box.childNodes.length) eng.appendChild(box); return; }
+  const fit = document.createElement("div");
+  fit.textContent = "Card: " + (PULL_FIT[e.fit] || e.fit) + " (" + e.vram_gib + " + " + p.headroom_gb + " GB)";
+  fit.title = e.why || "Fits when the card's free memory is the engine's need plus the headroom.";
+  const lab = document.createElement("label"); lab.title = "The engine's own licence. Read it before the pull.";
+  const cb = document.createElement("input"); cb.type = "checkbox"; cb.id = "pt-" + e.id; cb.checked = !!R.pullTick[e.id];
+  const lt = document.createElement("span"); lt.textContent = "I accept the licence: ";
+  const a = document.createElement("a"); a.textContent = p.license; a.href = p.license_text || p.license_card || "#";
+  a.target = "_blank"; a.rel = "noopener";
+  lab.append(cb, lt, a);
+  const go = document.createElement("button"); go.className = "btn"; go.id = "pg-" + e.id;
+  go.textContent = "Pull " + p.size_gb + " GB"; go.disabled = !cb.checked;
+  go.title = "Into " + p.folder + ". Checked by size and fingerprint; a cut pull resumes.";
+  cb.onchange = () => { R.pullTick[e.id] = cb.checked; go.disabled = !cb.checked; };
+  go.onclick = () => { if (!cb.checked) return; R.pullOpen[e.id] = false; act("pull", {engine: e.id, licence: true}); };
+  box.append(fit, lab, go);
+  eng.appendChild(box);
+}
+// ---- END ENGINE PULL
+// ---- ONE PRESENCE ---------------------------------------------------------------------------------------------------------
+function isFull() {
+  if (document.fullscreenElement) return true;
+  return window.outerWidth >= screen.availWidth - 4 && window.outerHeight >= screen.availHeight - 4;
+}
+function stateNow() { return document.hidden ? "left" : (isFull() ? "full" : "open"); }
+function her(state) {
+  // her one picture, only while full: the Wall is black then and a Qt glass hides her own window
+  const want = state === "full" && R.draws;
+  let im = $("herimg");
+  if (want && !im) { im = new Image(); im.id = "herimg"; im.alt = who("The agent"); $("her").appendChild(im); }
+  if (!want && im) im.remove();
+  if (want) im.src = "/frame.jpg?t=" + Date.now();
+}
+async function beat() {
+  const st = stateNow();
+  R.state = st;
+  try {
+    await fetch("/v1/render/presence", {method: "POST", headers: {"Content-Type": "application/json"},
+                                        body: JSON.stringify({state: st})});
+  } catch (e) {}
+  her(st);
+}
+function leave() {
+  try { navigator.sendBeacon("/v1/render/presence", new Blob([JSON.stringify({state: "left"})], {type: "application/json"})); } catch (e) {}
+}
+setInterval(beat, 2000);
+setInterval(() => { if (R.state === "full" && R.draws && $("herimg")) $("herimg").src = "/frame.jpg?t=" + Date.now(); }, 120);
+document.addEventListener("visibilitychange", beat);
+document.addEventListener("fullscreenchange", beat);
+window.addEventListener("resize", () => setTimeout(beat, 50));
+window.addEventListener("pagehide", leave);
+// ---- the keys ---------------------------------------------------------------------------------------------------------------
+$("brief").addEventListener("input", () => { R.briefDirty = true; });
+$("send").onclick = () => act("make", {brief: $("brief").value});
+$("samples").onclick = () => act("make", {brief: $("brief").value, samples: 4});
+$("keep").onclick = () => { const c = inView(); if (c) act("keep", {n: c.n}); else $("say").textContent = "No version yet."; };
+$("again").onclick = () => act("again");
+$("change").onclick = () => { const t = $("crit").value.trim(); act("change", {change: t, brief: $("brief").value}); $("crit").value = ""; };
+$("sp").onclick = () => { $("big").classList.remove("slide"); $("sp").className = "on"; $("ss").className = ""; };
+$("ss").onclick = () => { $("big").classList.add("slide"); $("ss").className = "on"; $("sp").className = ""; };
+$("full").onclick = () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => {}); };
+$("back").onclick = $("close").onclick = () => { leave(); window.close(); setTimeout(() => { location.href = "/wall"; }, 300); };
+getView(); beat(); setInterval(getView, 3000);
+// while a runner pull runs, its row's motion (bytes so far or the clock) is read every 2 s
+setInterval(() => { const v = R.view; if (v && (v.engines || []).some(e => e.runner && e.runner.state === "pulling")) getView(); }, 2000);
+</script>
+</body></html>

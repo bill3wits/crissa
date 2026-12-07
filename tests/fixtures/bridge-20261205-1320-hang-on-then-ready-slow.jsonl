@@ -1,0 +1,10 @@
+{"event": "hear_gate", "to_her": false, "paused": false, "unpause": true, "guest_rails": true, "user_ready": false, "crissa_hears": true, "log_user": false, "log_room": true, "pid": null, "media": false, "no_print": false, "ts": "2026-12-05T13:20:46"}
+{"event": "heard", "text": "Hey, Crissa.", "pid": null, "via": "ear", "beam_angle": 128.0, "paused": false, "crissa_hears": true, "ts": "2026-12-05T13:20:46"}
+{"event": "wake", "kind": "hey_zoe", "text": "Hey, Crissa.", "pid": null, "residual": "", "session_id": "freeair-1796494846", "bare_ack": "immediate", "profile": "crissa", "route": "direct", "addressed": null, "ts": "2026-12-05T13:20:46"}
+{"event": "bare_wake_ack", "session_id": "freeair-1796494846", "pid": null, "guest_rails": true, "profile": "crissa", "route": "direct", "addressed": null, "named": null, "ack": "Hang on.", "short_line": true, "has_ask": false, "ts": "2026-12-05T13:20:46"}
+{"event": "speak_stamps", "t_enter": 1796494846.907, "t_popen": 1796494846.907, "t_spawned": 1796494846.908, "enter_to_popen_ms": 0, "popen_ms": 0, "prespeak": false, "pid": 1462169, "chars": 8, "ts": "2026-12-05T13:20:46"}
+{"event": "session_look", "on": true, "pid": null, "hour": 6, "stop": "desk", "skipped": null, "error": null, "ts": "2026-12-05T13:20:46"}
+{"event": "speak", "rc": 0, "ms": 3084, "ok": true, "chars": 8, "ts": "2026-12-05T13:20:49"}
+{"event": "wake_ready_line", "line": "Okay. What's up?", "waited_s": 0.0, "session_id": "freeair-1796494846", "ts": "2026-12-05T13:20:49"}
+{"event": "speak_stamps", "t_enter": 1796494849.997, "t_popen": 1796494849.997, "t_spawned": 1796494849.998, "enter_to_popen_ms": 0, "popen_ms": 0, "prespeak": false, "pid": 1463611, "chars": 16, "ts": "2026-12-05T13:20:49"}
+{"event": "speak", "rc": 0, "ms": 6848, "ok": true, "chars": 16, "ts": "2026-12-05T13:20:56"}

@@ -141,7 +141,8 @@ def tools(url: str = "") -> list:
     from . import team                                  # 12-03 (CRISSA_TEAM=1, dark): her team for background jobs
     from . import todo                                  # build 25 (CRISSA_TODO=1, dark): her own to-do list
     from . import skills                                # build 25 (CRISSA_SKILLS=1, dark): her written skills
-    return out + own_tools.tools() + team.tools() + todo.tools() + skills.tools()
+    from . import render_call                           # build 26 (CRISSA_RENDER_PAGE=1, dark): her Render page
+    return out + own_tools.tools() + team.tools() + todo.tools() + skills.tools() + render_call.tools()
 
 
 # EAR_BRIDGE_WEB_READ_SHOW=1 (2026-11-29, own_tools.py): the display tool's closing rule. "never read the whole page
@@ -363,6 +364,11 @@ def run(calls: Calls, conductor_url: str, *, timeout: float = 20.0, post=None) -
         if skills.handles(c["name"]):                  # build 25: her skills; a saved or shown one goes on her sheet
             out.append(dict(c, result=str(skills.run(c["name"], args if isinstance(args, dict) else {}, show=lambda t, x:
                                                      show_document(conductor_url, t, x, timeout=timeout, post=post)))[:4000]))
+            continue
+        from . import render_call
+        if render_call.handles(c["name"]):             # build 26: each version posts to her Render page
+            out.append(dict(c, result=str(render_call.run(c["name"], args if isinstance(args, dict) else {},
+                                                          conductor_url, post=post))[:2000]))
             continue
         if todo.handles(c["name"]):                    # build 25: her own list, a plain file in her state home
             out.append(dict(c, result=str(todo.run(c["name"], args if isinstance(args, dict) else {}))[:4000]))

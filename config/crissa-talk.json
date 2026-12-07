@@ -7,6 +7,8 @@
   "min_sentence_chars": 12,
   "working_filler": ["One moment."],
   "working_every_s": 20,
+  "tool_working": ["Working on it.", "On it.", "Be right back with that."],
+  "_tool_working_doc": "Build 26 (hh), the User 2026-12-05: in a spoken turn, when a tool call runs and she has said nothing yet, one of these at random (never the same twice running), once a turn, unless her answer is in hand within EAR_BRIDGE_TOOL_WORKING_BEAT_S (2.5). Switch EAR_BRIDGE_TOOL_WORKING_LINE=1 (default off). Typed turns and guests: never.",
   "max_tokens": 4096,
   "reading_tokens": 4096,
   "context_tokens": 10000,
@@ -34,7 +36,9 @@
   "follow_s": 20,
   "barge": true,
   "body_cues": true,
-  "poll_s": 0.3
+  "poll_s": 0.3,
+  "wake_ready": ["Okay. What's up?"],
+  "_wake_ready_doc": "Build 26 (gg), the User 2026-12-05: after her name alone, an auth wait, and her short line ('Hey.' / 'Hang on.'), she says this once the auth grants the User and he has not spoken (never after a request, never for a guest). Switch EAR_BRIDGE_WAKE_READY_LINE=1 (default off)."
  },
  "turn": {
   "speculate": true,

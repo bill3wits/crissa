@@ -105,6 +105,16 @@ class Prep:
         self._kill(it)
         return None
 
+    def drop_if(self, text: str) -> bool:
+        """Drop the held line only when it is this text (build 26 (jj): the wake's ready line never kills his turn's clause)."""
+        with self._lock:
+            it = self.item
+            if not it or it.get("text") != text:
+                return False
+            self.item = None
+        self._kill(it)
+        return True
+
     def drop(self) -> None:
         with self._lock:
             it, self.item = self.item, None

@@ -1,0 +1,106 @@
+/* THE BRAIN CARD AND THE FREE ROOM (build 26, slices a + c; lib/crissa_panel_brain.py). Injected by the server only when
+   CRISSA_PANEL_BRAIN is on. One either / or control (the lit segment is in use), one status line for the pointed-at choice
+   (its card figure = the change from the brain in use, measured; "unknown" otherwise), switch / Pull, Custom = the brains
+   already on this computer. Top right: "card N GB free · disk N GB free", read when the page is drawn. Few words; the hover
+   carries them (the menu mock's vocabulary). Nothing here says her or she: the worn agent's name, or "the agent". */
+(function(){
+"use strict";
+var B=null, pt=null, poll=null;
+function $(i){return document.getElementById(i);}
+function el(t,c,x){var e=document.createElement(t); if(c) e.className=c; if(x!=null) e.textContent=x; return e;}
+var css=el("style"); css.textContent=
+"#brainCard{margin:.4rem 0 .7rem;padding:.7rem .9rem;border:1px solid rgba(255,255,255,.08);border-radius:12px;background:rgba(255,255,255,.025);font:14px/1.4 system-ui,sans-serif;color:#e6e8ec;max-width:46rem}"+
+"#brainCard h2{font-size:15px;margin:0 0 .55rem;display:flex;align-items:center;gap:.5rem}"+
+"#brainCard .lamp{width:9px;height:9px;border-radius:50%;background:#5b6b7a;display:inline-block}#brainCard .lamp.ok{background:#3fbf7f}#brainCard .lamp.warn{background:#d9a441}#brainCard .lamp.bad{background:#d9534f}"+
+"#brainCard .seg{display:flex;border:1px solid #262a33;border-radius:10px;overflow:hidden}"+
+"#brainCard .seg button{flex:1;text-align:center;padding:7px 6px;color:#8b93a3;background:transparent;border:0;border-left:1px solid #262a33;cursor:pointer;font:inherit}#brainCard .seg button:first-child{border-left:0}"+
+"#brainCard .seg button.lit{background:#24324a;color:#e6e8ec}#brainCard .seg button.pt{outline:2px solid #6aa8ff;outline-offset:-2px;color:#e6e8ec}#brainCard .seg button.off{opacity:.5}"+
+"#brainCard .status{display:flex;align-items:center;gap:.6rem;margin:.55rem .1rem .1rem;flex-wrap:wrap}"+
+"#brainCard .pill{font-size:12px;padding:2px 8px;border-radius:99px;border:1px solid #262a33;color:#8b93a3}#brainCard .pill.g{color:#3fbf7f}#brainCard .pill.a{color:#d9a441}#brainCard .pill.r{color:#d9534f}"+
+"#brainCard .key{background:#1f2430;color:#e6e8ec;border:1px solid #262a33;border-radius:8px;padding:2px 10px;cursor:pointer;font-size:12px}#brainCard .key[disabled]{opacity:.45;cursor:not-allowed}"+
+"#brainCard .sub{color:#8b93a3;font-size:12px}#brainCustom{margin-top:.5rem}#brainCustom select{background:#15171c;color:#e6e8ec;border:1px solid #262a33;border-radius:8px;padding:3px 6px;font:inherit;max-width:100%}"+
+"#brainFree{margin-left:auto;color:#8b93a3;font-size:12px;align-self:center;cursor:help}";
+document.head.appendChild(css);
+function gb(n){ return Math.abs(n)>=10?n.toFixed(0):n.toFixed(1); }
+var PHASE={measuring:["working","a"],waiting:["waiting for a quiet moment","a"],switching:["switching","a"],testing:["testing","a"],
+  putting_back:["putting the old one back","a"],passed:["switched · tested ✓","g"],put_back:["failed its test · put back ✓","r"],
+  put_back_down:["failed its test · the old one did not come back","r"],not_switched:["not switched","r"]};
+var HOVER_SWITCH="Switches at the next quiet moment, then tests the new brain: it answers, uses a tool, both side asks answer, and it keeps its speed. If the test fails, the old brain comes back by itself. The agent is quiet meanwhile.";
+/* WHERE THE CARD SITS (12-05 fault, found by the foreman on his V2 page: mounted after header.crown, V2's layout moved it
+   into its hidden Settings box, so it was never seen). With the second look (#v2root) the card heads the "Crissa Kit"
+   tab's view, right under the tab bar (mock round 2b); on any other tab it is off the page. V2 redraws its view every
+   few seconds (root.textContent=""), so a watcher puts the card back after each redraw, before the frame is painted.
+   Without the second look it sits after the header, as before. The free-room line stays in the header (top right). */
+var KIT_TAB="kit", CARD=null;
+function card(){ if(!CARD){ CARD=$("brainCard")||el("section"); CARD.id="brainCard"; } return CARD; }
+function v2tab(){ var b=document.querySelector('#v2tabs [aria-selected="true"]'); return b?b.getAttribute("data-tab"):null; }
+function place(){
+  var c=card(), root=$("v2root"), head=document.querySelector(".panel.deck header.crown")||document.querySelector("header.crown");
+  if(root){
+    if(v2tab()===KIT_TAB){ var bar=$("v2tabs"), at=(bar&&bar.parentNode===root)?bar.nextSibling:root.firstChild;
+      if(c.parentNode!==root||(bar&&c.previousSibling!==bar)) root.insertBefore(c,at); }
+    else if(c.parentNode) c.parentNode.removeChild(c);
+  } else if(!c.parentNode||($("v2settings")&&$("v2settings").contains(c))){
+    var deck=document.querySelector(".panel.deck")||document.body;
+    if(head&&head.parentNode===deck) head.insertAdjacentElement("afterend",c); else deck.insertBefore(c,deck.firstChild); }
+  var fr=$("brainFree"); if(!fr){ fr=el("span"); fr.id="brainFree"; }
+  if(head&&fr.parentNode!==head) head.appendChild(fr); else if(!head&&!fr.parentNode) c.appendChild(fr);
+}
+function mount(){ place(); return card(); }
+if(window.MutationObserver) new MutationObserver(function(){ place(); }).observe(document.body||document.documentElement,{childList:true,subtree:true});
+/* THE ASK (owed in slice e, done 12-05: no browser dialog). The panel had no in-page ask of its own (every ask in it is the
+   browser's own dialog), so this one is drawn in the card's status line in the panel's key style: the question, "switch"
+   and "cancel"; the detail is in the hover. Nothing is posted until "switch" is pressed. */
+function ask(q,yes){ var st=$("brainStatus"); if(!st) return; st.textContent=""; var w=el("span","sub",q); w.title=HOVER_SWITCH; w.setAttribute("data-ask","q"); st.appendChild(w);
+  var y=el("button","key","switch"); y.type="button"; y.title=HOVER_SWITCH; y.setAttribute("data-ask","yes"); y.onclick=function(){ yes(); };
+  var n=el("button","key","cancel"); n.type="button"; n.title="Nothing changes"; n.setAttribute("data-ask","no"); n.onclick=function(){ draw(); };
+  st.appendChild(y); st.appendChild(n); try{ y.focus(); }catch(e){} }
+function running(){ var p=B&&B.switch&&B.switch.phase; return ["measuring","waiting","switching","testing","putting_back"].indexOf(p)>=0; }
+function draw(){
+  var card=mount(); card.textContent="";
+  var fr=$("brainFree"), f=(B&&B.free)||{}; fr.textContent=f.line||""; fr.title=f.hover||"Read when this page is drawn"; fr.hidden=!f.line;
+  if(!B||B.ok===false){ var h0=el("h2"); h0.appendChild(el("span","lamp")); h0.appendChild(document.createTextNode("Brain")); card.appendChild(h0); card.appendChild(el("div","sub",(B&&B.error)?"cannot read: "+B.error:"reading…")); return; }
+  var h=el("h2"), lamp=el("span","lamp "+(running()?"warn":(B.running?"ok":"bad")));
+  lamp.title=B.running?("In use: "+(B.model||"")):"No brain answers"; h.appendChild(lamp); h.appendChild(document.createTextNode("Brain")); card.appendChild(h);
+  var seg=el("div","seg"); seg.title=B.hover||""; seg.setAttribute("role","radiogroup");
+  var ids=B.choices.map(function(c){return c.id;}); if(pt==null||(ids.indexOf(pt)<0&&pt!=="custom")) pt=B.in_use||ids[0];
+  B.choices.forEach(function(c){ var b=el("button",(c.state==="in_use"?"lit":"")+(pt===c.id&&c.state!=="in_use"?" pt":"")+(c.state==="off"?" off":""),c.label);
+    b.type="button"; b.title=c.hover; b.setAttribute("data-brain",c.id); b.setAttribute("role","radio"); b.setAttribute("aria-checked",c.state==="in_use"?"true":"false");
+    if(B.picker===false){ b.disabled=true; b.className+=" off"; } else b.onclick=function(){ pt=c.id; draw(); }; seg.appendChild(b); });
+  var cu=el("button",(B.in_use==="custom"?"lit":"")+(pt==="custom"&&B.in_use!=="custom"?" pt":""),"Custom ▾"); cu.type="button"; cu.setAttribute("data-brain","custom");
+  cu.title=B.custom.length?"The brains already on this computer: "+B.custom.map(function(x){return x.label;}).join(", "):"No other brain on this computer";
+  if(B.picker===false){ cu.disabled=true; cu.className+=" off"; } else cu.onclick=function(){ pt="custom"; draw(); }; seg.appendChild(cu); card.appendChild(seg);
+  var st=el("div","status"); st.id="brainStatus"; card.appendChild(st);
+  if(B.picker===false){ var nl=el("span","sub",B.nopicker||""); nl.setAttribute("data-nopicker","1"); nl.title=B.hover||""; st.appendChild(nl);
+    var sv=B.served||{}; var sl=el("span","sub",sv.line||""); sl.setAttribute("data-served","1"); sl.title=sv.hover||""; st.appendChild(document.createElement("br")); st.appendChild(sl); return; }
+  if(running()||(B.switch&&PHASE[B.switch.phase]&&B.switch.target)){ var ph=PHASE[B.switch.phase]; var sp=el("span","pill "+ph[1],ph[0]); sp.setAttribute("data-phase",B.switch.phase);
+    var why=[B.switch.target]; if(B.switch.why) why.push(B.switch.why); var ck=B.switch.checks||{}; var bad=Object.keys(ck).filter(function(k){return !ck[k];}); if(bad.length) why.push("failed: "+bad.join(", ").replace(/_/g," "));
+    if(B.switch.tok_s) why.push(B.switch.tok_s+" tokens a second"); sp.title=why.join(" · "); st.appendChild(sp);
+    if(!running()){ var x=el("button","key","✕"); x.type="button"; x.title="hide"; x.onclick=function(){ B.switch={}; draw(); }; st.appendChild(x); }
+    if(running()) return; }
+  if(pt==="custom"){ var box=el("div"); box.id="brainCustom"; if(!B.custom.length){ st.appendChild(el("span","sub","none on this computer")); return; }
+    var sel=el("select"); sel.title="The brains already on this computer. Nothing is downloaded."; B.custom.forEach(function(x){ var o=el("option",null,x.label+(x.in_use?" (in use)":"")); o.value=x.path; o.title=x.hover; sel.appendChild(o); });
+    var go=el("button","key","switch"); go.type="button"; go.title=HOVER_SWITCH; go.setAttribute("data-switch","custom");
+    go.onclick=function(){ var x=B.custom[sel.selectedIndex]; if(x.in_use) return; ask("Switch to "+x.label+"?",function(){ post({custom:x.path}); }); };
+    st.appendChild(sel); st.appendChild(go); return; }
+  var c=B.choices.filter(function(x){return x.id===pt;})[0]; if(!c) return;
+  if(c.state==="in_use"){ st.appendChild(el("span","pill g","in use")); return; }
+  if(c.state==="off"){ var o=el("span","pill","off here"); o.title=c.refused; st.appendChild(o); return; }
+  if(c.state==="absent"){ var pb=el("button","key","Pull"); pb.type="button"; pb.disabled=!(c.pull&&c.pull.ok); pb.title=(c.pull&&c.pull.why)||""; pb.setAttribute("data-pull",c.id); st.appendChild(pb);
+    st.appendChild(el("span","sub","not on this computer")); return; }
+  var fp=el("span","pill"+(c.fit&&c.fit.card_gb!=null?(c.fit.card_gb<=((f.card_gb!=null)?f.card_gb:Infinity)?" g":" r"):""),(c.fit&&c.fit.text)||"card: unknown"); fp.title=(c.fit&&c.fit.hover)||""; fp.setAttribute("data-fit",c.id); st.appendChild(fp);
+  if(c.disk_gb!=null){ var dk=el("span","sub",gb(c.disk_gb)+" GB on disk"); dk.title="Its folder's size. Both brains stay on disk so the switch back is quick."; st.appendChild(dk); }
+  var sw=el("button","key","switch"); sw.type="button"; sw.title=HOVER_SWITCH; sw.setAttribute("data-switch",c.id);
+  sw.onclick=function(){ ask("Switch to "+c.label+"?",function(){ post({choice:c.id}); }); }; st.appendChild(sw);
+  if(B.pair&&B.pair.ok===false){ var pw=el("span","pill r","!"); pw.title=B.pair.why; st.appendChild(pw); }
+}
+function msg(t){ var st=$("brainStatus"); if(!st) return; var m=el("span","pill r",t.length>60?t.slice(0,57)+"…":t); m.title=t; m.setAttribute("data-brainmsg","1"); st.appendChild(m); }
+function post(body){
+  fetch("/v1/brain",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}).then(function(r){return r.json();}).then(function(j){
+    if(j&&j.ok){ B.switch=j.switch||{}; draw(); watch(); } else { draw(); msg((j&&(j.error||j.note||j.why))||"refused"); }
+  }).catch(function(e){ msg(String(e)); }); }
+function load(){ return fetch("/v1/brain",{cache:"no-store"}).then(function(r){return r.json();}).then(function(j){ B=j; draw(); }).catch(function(e){ B={ok:false,error:String(e)}; draw(); }); }
+function watch(){ if(poll) return; poll=setInterval(function(){ load().then(function(){ if(!running()){ clearInterval(poll); poll=null; } }); },3000); }
+if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",function(){ load().then(function(){ if(running()) watch(); }); });
+else load().then(function(){ if(running()) watch(); });
+})();

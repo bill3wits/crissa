@@ -39,6 +39,7 @@ from .paths import rails_path  # where the Wall repo lives: config, never a gues
 from typing import Any
 
 from . import cues
+from . import voice_enrol_aec as _vea  # build 26: Voice ID through the ear's own chain (dark)
 from .coach import coach_emit
 from .cues import DESK_LINE_FRONT, DESK_LINE_TURN
 from .face_snap import (
@@ -867,6 +868,9 @@ def _take_voice(
     seconds = float(seconds) if seconds else record_seconds(line)
     wav = out_dir / f"enroll_{int(time.time())}_{slot}.wav"
     old_mic = os.environ.get("HOUSE_ENROLL_MIC")
+    if _vea.on():          # build 26 (dark): record from the source the live ear records from (voice_enrol_aec.py)
+        mic, why = _vea.capture_source(mic, home=cues._state_home())
+        print(f"  enrol source: {mic or '?'} ({why})", flush=True)
     os.environ["HOUSE_ENROLL_MIC"] = mic
     stop = threading.Event()
     snap_th: threading.Thread | None = None
@@ -1140,7 +1144,23 @@ def _bank_wav(
         f"active={active:.0%} sec={seconds:.1f} model={meta['model']}",
         flush=True,
     )
+    if _vea.on():          # build 26 (dark): the take's most voiced 2 s stretches as extra prints (voice_enrol_aec.py)
+        SLICE_PRINTS.extend(_vea.bank_slices(wav, jp, rec, embed=_embed_pcm, write=write_live_voice_print))
     return jp
+
+
+SLICE_PRINTS: list[Path] = []      # this routine's slice prints (voice_enrol_aec.bank_slices)
+
+
+def _embed_pcm(pcm: bytes, sr: int):
+    """A slice's embedding by the take's own encoder (embed_wav reads a WAV: the slice goes through a temporary one)."""
+    import tempfile
+    import wave as _wave
+    with tempfile.TemporaryDirectory(prefix="enrol-slice-") as d:
+        tmp = Path(d) / "slice.wav"
+        with _wave.open(str(tmp), "wb") as w:
+            w.setnchannels(1); w.setsampwidth(2); w.setframerate(int(sr)); w.writeframes(pcm)
+        return embed_wav(tmp)
 
 
 # ── THE WALL HOST ───────────────────────────────────────────────────────────
@@ -2883,6 +2903,81 @@ def _verbal_takes(site: Site, person_id: str, *, station: str, room_mic: str, ta
     return True
 
 
+# A RUN THAT KEEPS NO PRINT SAYS SO (build 26, crissa-28; 12-05 10:41-10:44: all ten takes of a re-registration were
+# set aside as QUIET / NO COUNT inside the verbal routine, so `takes` stayed empty, the end-of-run check below
+# (`takes and not written`) never ran, and no card line said that nothing was kept). Kill CRISSA_VOICE_ZERO_PRINTS_SAID=0.
+ZERO_PRINTS_SAID = "No voice print was kept"
+ZERO_PRINTS_TEXT = ZERO_PRINTS_SAID + ": none of the takes was heard as speech. Please press Retry, and speak at the beep."
+_POS_DROPPED = {"n": 0}
+
+
+def zero_prints_said_on() -> bool:
+    return os.environ.get("CRISSA_VOICE_ZERO_PRINTS_SAID", "1").strip().lower() not in ("0", "off", "false", "no")
+
+
+def _position_takes(site: Site, person_id: str, *, station: str, room_mic: str, takes: list, front_paths: list,
+                    sweep_paths: list, t0: float) -> bool:
+    """Build 26 (dark, CRISSA_VOICE_ENROL_AEC): conversational sentences at three positions, facing and turned
+    (voice_enrol_aec.POSITIONS); the card's coach line says where to sit or stand. A take is kept when it is loud enough
+    for a read sentence and, when the ASR answers, it heard at least WORDS_MIN words; else it is asked once more and then
+    set aside. False when cancelled."""
+    plan = _vea.POSITIONS
+    n = len(plan)
+    _POS_DROPPED["n"] = 0
+    hears = hears_count_on()
+    tries = count_tries() if hears else 2
+    print(f"  positions routine: {n} sentences at three positions ({_vea.SWITCH})", flush=True)
+    for i, (take_id, pose, angle, away, where, sentence) in enumerate(plan, start=1):
+        if _cancelled():
+            return False
+        window = _vea.window_s(sentence)
+        _glass("read", sentence, seconds=window, mode="screen", pip="loop", line=sentence, take=i, takes=n,
+               mic=room_mic, away=away, where=where)
+        coach_emit(type="coach", text=where)
+        _announce(site, _cue(where))
+        if _cancelled():
+            return False
+        if not away:
+            _snap_now(site, person_id, station=station, tag="front", note="position %d" % i)
+        for attempt in range(1, tries + 1):
+            _beep_wait(PRE_BEEP_S)
+            _glass("read", sentence, seconds=window, mode="screen", pip="loop", line=sentence, beep=True, take=i,
+                   takes=n, mic=room_mic, away=away, where=where)
+            rec = _take_voice(
+                site, person_id, line=sentence, pose=pose, angle=angle, take_id=take_id, station=station,
+                mic=room_mic, snap_into=(sweep_paths if away else front_paths), kind="talk", seconds=window,
+                defer_bank=True,
+            )
+            if _cancelled():
+                return False
+            if not isinstance(rec, dict):
+                break
+            quiet, active, pk = take_is_quiet(Path(rec["wav"]), min_active=voiced_bar(0.45, window))
+            words = None
+            if hears and not quiet:
+                heard, _nw, said = take_hears_count(Path(rec["wav"]))
+                if heard is not None:
+                    words = _vea.words_heard(said)
+            no_speech = words is not None and words < _vea.WORDS_MIN
+            print(f"  position {i}/{n} take {attempt}: voiced {active:.0%} peak {pk}"
+                  + (" - QUIET" if quiet else "") + ("" if words is None else " - heard %d words" % words)
+                  + (" - NO SPEECH" if no_speech else ""), flush=True)
+            if not quiet and not no_speech:
+                rec["min_peak"] = V_MIN_PEAK
+                takes.append(rec)
+                break
+            _quarantine(rec)
+            if attempt == tries:
+                _POS_DROPPED["n"] += 1
+                print(f"  position {i}/{n}: no speech heard after {tries} takes - nothing kept", flush=True)
+                break
+            time.sleep(AFTER_BEEP_SEC)
+            _announce(site, _vea.REDO)
+        print(f"  position {i} in at +{time.time() - t0:.1f}s ({time.strftime('%H:%M:%S')})", flush=True)
+        time.sleep(AFTER_BEEP_SEC)
+    return True
+
+
 def _loop_enter_host() -> str | None:
     """The wall host's picture: Lila's listen loop on the conductor (the
     talk-angled loop when it is not rendered yet), her head narrowed."""
@@ -2955,6 +3050,10 @@ def _run_wall(
     sweep_paths: list[Path] = []
     have_bins: list[str] = []
     QUIET_TAKES.clear()
+    SLICE_PRINTS.clear()
+    _NO_COUNT["said"] = False
+    _POS_DROPPED["n"] = 0
+    positions = _vea.on()                  # build 26 (dark): sentences at three positions, the ear's own source
     only = register_only()                 # one take again (GG): '' = both, as before
     four = four_takes()                    # the sentence and the count, each facing and turned away (2026-10-11)
     per = 2 if four else 1
@@ -2974,10 +3073,14 @@ def _run_wall(
     t0 = time.time()
     print(f"  t0 {time.strftime('%H:%M:%S')}", flush=True)
     try:
-        if verbal and not _verbal_takes(site, person_id, station=station, room_mic=room_mic, takes=takes,
-                                        front_paths=front_paths, sweep_paths=sweep_paths, four=four, only=only, t0=t0):
+        if positions:
+            if not _position_takes(site, person_id, station=station, room_mic=room_mic, takes=takes,
+                                   front_paths=front_paths, sweep_paths=sweep_paths, t0=t0):
+                return written
+        elif verbal and not _verbal_takes(site, person_id, station=station, room_mic=room_mic, takes=takes,
+                                          front_paths=front_paths, sweep_paths=sweep_paths, four=four, only=only, t0=t0):
             return written
-        if not verbal and only != "count":    # the sentence (skipped when only the count is taken again, GG)
+        if not verbal and not positions and only != "count":    # the sentence (skipped when only the count is taken again, GG)
             # t=0: the sentence on the glass, the front still on its way to FaceID,
             # and the first line — all at once
             _glass("read", line, seconds=read_s, mode="screen", pip="loop", line=line,
@@ -3023,7 +3126,7 @@ def _run_wall(
                     return written
                 print(f"  read-away take in at +{time.time() - t0:.1f}s ({time.strftime('%H:%M:%S')})", flush=True)
                 time.sleep(AFTER_BEEP_SEC)
-        if not verbal and only != "read":     # the turn and the count (skipped when only the sentence is taken again)
+        if not verbal and not positions and only != "read":     # the turn and the count (skipped when only the sentence is taken again)
             if four:                  # the count facing the camera first (2026-10-11)
                 face_no = count_no - 1
                 _glass("turn", turn_line, seconds=float(VOICE_TURN_SECONDS), mode="screen", pip="loop", line=line,
@@ -3076,9 +3179,9 @@ def _run_wall(
                 return written
             print(f"  turn take in at +{time.time() - t0:.1f}s ({time.strftime('%H:%M:%S')})", flush=True)
             time.sleep(AFTER_BEEP_SEC)
-        if verbal and films_on():
+        if verbal and films_on() and not positions:
             _glass("thanks", "", pip="loop", line="")     # the one page: her next film is the next section's
-        elif verbal:
+        elif verbal or positions:
             _glass("thanks", "That's it. Thanks!", pip="loop", line="")
             _announce(site, script()[2])
         else:
@@ -3130,6 +3233,13 @@ def _run_wall(
                   flush=True)
             _glass("error", msg, pip="off", mic=room_mic)
             coach_emit(type="error", text=msg, quiet=quiet)
+        elif (not takes and not written and not _cancelled() and zero_prints_said_on()
+              and (_NO_COUNT["said"] or _POS_DROPPED["n"] or QUIET_TAKES)):
+            print(f"  no voice print kept: every take was set aside, recorded on {room_mic or '?'}", flush=True)
+            _glass("error", ZERO_PRINTS_TEXT, pip="off", mic=room_mic)
+            coach_emit(type="error", text=ZERO_PRINTS_TEXT, quiet=True)
+        print(f"  voice prints kept: {len(written)}" + (f" (+{len(SLICE_PRINTS)} slices)" if SLICE_PRINTS else "")
+              + (" (cancelled)" if _cancelled() else ""), flush=True)
         if arm.get("loop_entered", True):    # a spoken routine cued no loop: she carries on, no /v1/home (2026-10-12)
             _loop_leave(loop_prev)
         if lease_id and arm.get("token"):

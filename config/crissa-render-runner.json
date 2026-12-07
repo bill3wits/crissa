@@ -1,0 +1,22 @@
+{
+  "_about": "The Render key's RUNNER (build 26, lib/crissa_render_runner.py; switch CRISSA_RENDER_RUNNER_PULL, default off). A pinned ComfyUI fetched from its own project at the person's press and built in its own environment under the state home: <home>/render/runner/<version>/{code,env,run-comfy.sh}. Never shipped in the kit (ComfyUI is GPL-3.0). An update is a NEW version folder built beside; current.json switches only after its check passed, and the old folder stays for Go back. Code and Python packages only: no model file is fetched here.",
+  "version": "v0.46.2",
+  "repo": "https://github.com/comfyanonymous/ComfyUI",
+  "tag": "v0.46.2",
+  "commit": "10cdd12609eb17e8a90f2a2dd811b1c82f6107e7",
+  "license": "GPL-3.0",
+  "lock": "config/crissa-render-runner/comfyui-v0.46.2-linux-x86_64-cu130-py312.txt",
+  "python": "3.12",
+  "index": "https://pypi.org/simple",
+  "torch_index": "https://download.pytorch.org/whl/cu130",
+  "check": ["torch", "torchvision", "aiohttp", "safetensors", "yaml", "sqlalchemy", "comfy_aimdo"],
+  "size_gb": 6,
+  "need_gb": 12,
+  "_need_gb": "Disk the pull needs free on the state home's drive (the environment is about 6 GB, the code about 0.1 GB, plus the package downloads).",
+  "ports": [8460, 8461, 8462, 8463, 8464, 8465],
+  "mem_max": "30G",
+  "mem_avail_min_gb": 35,
+  "reserve_vram_gb": 6,
+  "runtime_max_s": 7200,
+  "load_max": 30
+}

@@ -256,17 +256,24 @@ def _measure_pan(before: bytes | None, after: bytes | None, pan_to) -> None:
 
 
 def shot_at(pan: int, tilt: int = 0, *, owner: str = "seat_shot",
-            engage: float = ENGAGE_SEC, n: int = SHOTS) -> dict[str, Any]:
+            engage: float = ENGAGE_SEC, n: int = SHOTS, home_later: bool = False) -> dict[str, Any]:
     """Aim at a seat, engage the facefinder, grab n frames, come home.
 
-    Returns {ok, frames: [bytes], home: {...}}. The camera is parked at the
+    Returns {ok, frames: [bytes], home: {...}, t: {step: seconds from the start}}. The camera is parked at the
     door pose, de-zoomed, facefinder off, lease released — whatever happened.
+    `home_later` (fault (v) (a), 12-05: the typed hunt answers before the trip home): the frames come back with
+    out["finish"], the go-home-and-release step, NOT yet run; the caller MUST call it (once; a second call is a no-op).
+    An error before the frames still goes home here.
     """
     from . import room_sweep as rs
 
     from . import camera_token as ct
 
-    out: dict[str, Any] = {"ok": False, "frames": []}
+    out: dict[str, Any] = {"ok": False, "frames": [], "t": {}}
+    t0 = time.monotonic()
+
+    def mark(step: str) -> None:
+        out["t"][step] = round(time.monotonic() - t0, 2)
     lid = ct.borrowed()          # under the register token: its lease, never our own take/release
     if lid is None:
         lease = rs._post("/v1/lease", {"owner": owner, "ttl_sec": 60}, timeout=8.0)
@@ -277,6 +284,8 @@ def shot_at(pan: int, tilt: int = 0, *, owner: str = "seat_shot",
         lid = lease.get("lease_id")
     else:
         out["borrowed"] = True
+    mark("lease")
+    later = False
     try:
         before = _picture(rs)                 # the view before the aim: a fixed camera's is the same after it
         aim = rs._post(
@@ -285,34 +294,53 @@ def shot_at(pan: int, tilt: int = 0, *, owner: str = "seat_shot",
             timeout=25.0,
         )
         out["aim_ok"] = bool(aim.get("ok"))
+        mark("aim")
         if not aim.get("ok"):
             out["error"] = "aim_failed"
             return out
         time.sleep(SETTLE_SEC)
+        mark("settle")
         _measure_pan(before, _picture(rs) if before else None, pan)
         try:
             rs._post("/v1/facefinder", {"on": True, "lease_id": lid}, timeout=5.0)
+            mark("ff_on")
             time.sleep(max(0.8, engage))
         except Exception:
             time.sleep(0.8)
-        for _ in range(max(1, n)):
+        mark("engaged")
+        for i in range(max(1, n)):
             try:
                 out["frames"].append(rs._snapshot())
             except Exception:
                 break
-            time.sleep(0.5)
+            mark("frame%d" % (i + 1))
+            if i < max(1, n) - 1:
+                time.sleep(0.5)
         out["ok"] = bool(out["frames"])
+        later = bool(home_later)
     finally:
-        # Coming home is not optional and not the caller's job.
-        out["home"] = go_home(rs, lid)
-        if out.get("borrowed"):
-            out["lease_released"] = False          # the token's holder gives it back
+        done = {"run": False}
+
+        def finish() -> dict:
+            if done["run"]:
+                return out.get("home") or {}
+            done["run"] = True
+            # Coming home is not optional and not the caller's job (home_later: the caller holds this step).
+            out["home"] = go_home(rs, lid)
+            mark("home")
+            if out.get("borrowed"):
+                out["lease_released"] = False          # the token's holder gives it back
+            else:
+                try:
+                    rs._post("/v1/lease/release", {"lease_id": lid}, timeout=8.0)
+                    out["lease_released"] = True
+                except Exception:
+                    out["lease_released"] = False
+            return out["home"]
+        if later:
+            out["finish"] = finish
         else:
-            try:
-                rs._post("/v1/lease/release", {"lease_id": lid}, timeout=8.0)
-                out["lease_released"] = True
-            except Exception:
-                out["lease_released"] = False
+            finish()
     return out
 
 

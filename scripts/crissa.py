@@ -968,6 +968,8 @@ def plan(a, env_in: dict | None = None, feed_script: Path | None = None) -> dict
                 if k["name"] == "presence":
                     k["env"].setdefault("RAIL_CAMERA_URL", camera_url)
                     k["env"].setdefault("CRISSA_CAMERA_URL", camera_url)
+                elif k["name"] == "bridge":     # fault (l) 12-05: an intrusion incident's picture (/snapshot)
+                    k["env"].setdefault("RAIL_CAMERA_URL", camera_url)
             player_env.setdefault("CRISSA_CAMERA_URL", camera_url)
         if not getattr(a, "no_enroll", False):
             enroll_env = dict(common, RAIL_PRESENCE=presence_url + "/v1/presence")
@@ -1414,7 +1416,28 @@ def stop_of_everything(player_proc, going_down=None, env=None) -> bool:
 # back; "it should open in wallpaper mode"). A close of the desk Wall while first-run Setup is due is Setup's own, never a
 # lasting "closed by you": at Setup's end it is cleared and the desk Wall starts in the same pass, before the watcher
 # could open her browser Wall in its place. Kill: CRISSA_SETUP_WALL_BACK=0.
-def setup_end_pass(g, home, state: dict, env=None, due=None) -> str:
+# A CLOSE THAT CAME BEFORE SETUP IS THE OWNER'S (12-05, fault 3 seen live on his install: he closed the kit's Wall at
+# 06:34:14 (the house's Qt glass is his desk), ran Setup from the panel, and at its end, 06:42:37, this pass cleared his
+# close and started the Tk Wall beside his glass: two wall programs). Only a close made WHILE Setup ran (the way out of
+# a Wall Setup had taken) is Setup's own and comes back at its end; a close older than the run stays. Kill
+# CRISSA_SETUP_KEEPS_OWNER_CLOSE=0 (any close seen during Setup comes back, as before).
+def setup_keeps_owner_close(env=None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_SETUP_KEEPS_OWNER_CLOSE", "1")).strip().lower() not in ("0", "off", "false", "no")
+
+
+def _closed_before(rec: dict, since: float, slack_s: float = 2.0) -> bool:
+    """The close record is older than `since` (Setup's start as this launcher first saw it). An unreadable time is
+    treated as older: the owner's close is never undone on a guess."""
+    import datetime
+    try:
+        at = datetime.datetime.strptime(str(rec.get("at") or ""), "%Y-%m-%dT%H:%M:%S%z").timestamp()
+    except (TypeError, ValueError):
+        return True
+    return at < float(since) - slack_s
+
+
+def setup_end_pass(g, home, state: dict, env=None, due=None, now=None) -> str:
     e = os.environ if env is None else env
     if str(e.get("CRISSA_SETUP_WALL_BACK", "1")).strip().lower() in ("0", "off", "false", "no"):
         return ""
@@ -1422,7 +1445,8 @@ def setup_end_pass(g, home, state: dict, env=None, due=None) -> str:
     rec = crissa_watch.closed(home, "wall")
     if now_due:
         state["was_due"] = True
-        if rec:
+        state.setdefault("due_since", time.time() if now is None else now)
+        if rec and not (setup_keeps_owner_close(e) and _closed_before(rec, state["due_since"])):
             state["closed_in_setup"] = True
         return ""
     if not state.pop("was_due", False):
@@ -1578,6 +1602,33 @@ def face_window_up(player_url: str, timeout: float = 1.0) -> bool:
     return bool(isinstance(d, dict) and d.get("face_window"))
 
 
+# THE QT GLASS IS THE DESK WALL (build 26, found on his install 12-05: the kit opened its browser Wall in front of a
+# running Qt background glass, so there were two pictures of her and the old menu on top). A Qt glass that has
+# registered itself (lib/wall_qt_ctl: <state home>/qt-wall.json with a live pid) counts as the desk Wall here, whether
+# the kit's wall lane started it or not. Kill CRISSA_KEEP_WINDOW_QT=0.
+def keep_window_qt_on(env=None) -> bool:
+    env = os.environ if env is None else env
+    return str(env.get("CRISSA_KEEP_WINDOW_QT", "1")).strip().lower() not in ("0", "off", "false", "no")
+
+
+def qt_glass_up(home=None) -> bool:
+    try:
+        import wall_qt_ctl
+        return bool(wall_qt_ctl.running(home))
+    except Exception:  # noqa: BLE001  a record that cannot be read is no glass
+        return False
+
+
+def start_wall_closed(closed: str, home=None, env=None) -> str:
+    """(ee) 12-05, his words "when creissa brave opens it is an error page" / "self-opens": at a start the kit's own
+    wall lane being closed is NOT a closed Wall while a Qt glass is up (it is the desk Wall): no "the Wall stayed
+    closed" and no Wall-off face window (her Brave, opened before the player answered = an error page). Kill
+    CRISSA_KEEP_WINDOW_QT=0."""
+    if closed and keep_window_qt_on(env) and qt_glass_up(home):
+        return ""
+    return closed
+
+
 def keep_window(player_url: str, g, state: dict, home=None, env=None, ensure=None, now: float | None = None,
                 face=None) -> str:
     """One pass of the desk-off rule. `state` carries the pass count between calls. Returns what it did."""
@@ -1593,6 +1644,9 @@ def keep_window(player_url: str, g, state: dict, home=None, env=None, ensure=Non
     if not desk_is_off(g, home):
         state["off"] = 0
         return "desk wall up"
+    if keep_window_qt_on(env) and qt_glass_up(home):
+        state["off"] = 0
+        return "qt glass up"                     # the Qt glass IS the desk Wall (build 26): no second picture of her
     if keep_window_face_on(env):
         wall = getattr(getattr(g, "procs", {}).get("wall"), "pid", None)
         was, state["wall_pid"] = state.get("wall_pid"), wall
@@ -2963,6 +3017,7 @@ def _run(a, crissa_home, why: dict) -> int:
         _log("ready: the Wall is the screen; the Control Panel is %s (voice plays on the %s)"
              % (panel_url, "page" if a.audio_at == "page" else "computer"), plain=note)
         closed = _has_wall(p) and "wall" not in g.procs and wall_closed_words(crissa_home.HOME, p["player"])
+        closed = start_wall_closed(closed, crissa_home.HOME)    # (ee): a running Qt glass is the desk Wall
         if closed:                                # the Wall stayed closed on purpose: never "the Wall is the screen"
             _say(closed + ". The Control Panel is %s" % panel_url)
             try:                                  # THE WALL OFF (2026-10-16): her face on top instead (lib/crissa_face)

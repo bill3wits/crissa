@@ -1,0 +1,65 @@
+#!/bin/bash
+# THE RENDER RUNNER (build 26; written by lib/crissa_render_runner.py into <home>/render/runner/@@VER@@/run-comfy.sh from
+# the kit's config/crissa-render-runner/run-comfy.sh.in; the values below were filled in at the pull).
+#   run-comfy.sh PORT WORKDIR    start ComfyUI @@VER@@ as a transient user unit and stay attached until it stops
+#   run-comfy.sh stop PORT       stop that port's unit
+# Rules (kept from the house's test runner, 2026-11-24): the allowed ports only; WORKDIR under the render folder; the CALLER
+# holds the card lock (flock LOCK run-comfy.sh PORT WORKDIR: one heavy card job at a time); a memory floor and cap; a
+# watchdog stops the unit under the floor or over the load limit; loopback only; no custom nodes, no API nodes, no cache.
+# RUNNER_DRY=1: every check, then print the start command instead of running it (the kit's tests).
+set -u
+PY='@@PY@@'; CODE='@@CODE@@'; EXTRA='@@EXTRA@@'; WORKROOT='@@WORKROOT@@'; HFH='@@HF@@'
+LOCK="${RENDER_CARD_LOCK:-@@LOCK@@}"
+PORTS=" @@PORTS@@ "
+MEM_MIN="${RENDER_MEM_AVAIL_MIN:-@@MEM_MIN@@}"; LOAD_MAX='@@LOAD_MAX@@'
+unit() { echo "crissa-render-comfy-$1"; }
+if [ "${1:-}" = "stop" ]; then
+  p="${2:?port}"
+  case "$PORTS" in *" $p "*) ;; *) echo "REFUSED: port $p is not a render port (@@PORTS@@)"; exit 2;; esac
+  systemctl --user stop "$(unit "$p")" 2>/dev/null; echo "stopped $(unit "$p")"; exit 0
+fi
+PORT="${1:?usage: run-comfy.sh PORT WORKDIR | stop PORT}"; WORK="${2:?WORKDIR}"
+case "$PORTS" in *" $PORT "*) ;; *) echo "REFUSED: port $PORT not allowed (@@PORTS@@ only)"; exit 2;; esac
+if (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; then echo "REFUSED: port $PORT is already in use"; exit 2; fi
+mkdir -p "$WORK" && WORK=$(readlink -f "$WORK")
+case "$WORK/" in "$WORKROOT"/*) ;; *) echo "REFUSED: WORKDIR must be under $WORKROOT (got $WORK)"; exit 2;; esac
+# the caller must hold the card lock: a holder of the lock file's inode is this process or one of its ancestors
+[ -e "$LOCK" ] || { echo "REFUSED: no card lock at $LOCK. Run:  flock $LOCK $0 $PORT $WORK"; exit 3; }
+ino=$(stat -c %i "$LOCK" 2>/dev/null); held=0; anc=$$; chain=" "
+while [ "$anc" -gt 1 ]; do chain="$chain$anc "; anc=$(awk '{print $4}' "/proc/$anc/stat" 2>/dev/null || echo 1); done
+for h in $(awk -v i=":$ino " 'index($0,i){print $5}' /proc/locks); do case "$chain" in *" $h "*) held=1;; esac; done
+[ "$held" = 1 ] || { echo "REFUSED: you do not hold the card lock. Run:  flock $LOCK $0 $PORT $WORK"; exit 3; }
+avail=$(awk '/MemAvailable/{printf "%d",$2/1048576}' /proc/meminfo)
+[ "$avail" -ge "$MEM_MIN" ] || { echo "REFUSED: MemAvailable ${avail} GB is under ${MEM_MIN} GB"; exit 4; }
+[ -x "$PY" ] && [ -f "$CODE/main.py" ] || { echo "REFUSED: the runner @@VER@@ is not built here ($PY, $CODE)"; exit 6; }
+mkdir -p "$WORK"/input "$WORK"/output "$WORK"/temp "$WORK"/user "$HFH"
+# the models folder: CRISSA_RENDER_MODELS when set (the Render key's render.json "models", item 4), else the pull's own
+if [ -n "${CRISSA_RENDER_MODELS:-}" ]; then
+  EXTRA="$WORK/extra_model_paths.yaml"
+  { echo "# Written by run-comfy.sh from CRISSA_RENDER_MODELS: ComfyUI READS its models here."; echo "render_models:"
+    echo "    base_path: $CRISSA_RENDER_MODELS"
+    for kv in checkpoints:checkpoints diffusion_models:diffusion_models unet:diffusion_models text_encoders:text_encoders \
+              clip:text_encoders vae:vae loras:loras clip_vision:clip_vision configs:configs; do
+      echo "    ${kv%%:*}: ${kv#*:}"; done; } > "$EXTRA"
+fi
+U=$(unit "$PORT")
+CMD=(systemd-run --user --unit="$U" --collect --property=MemoryMax="${MEM_MAX:-@@MEM_MAX@@}" --property=MemorySwapMax=2G
+  --property=CPUQuota="${CPU_QUOTA:-400%}" --property=RuntimeMaxSec="${RUNTIME_MAX:-@@RUNTIME@@}"
+  --setenv=HF_HOME="$HFH" --setenv=PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True --setenv=PYTHONDONTWRITEBYTECODE=1
+  --working-directory="$CODE"
+  "$PY" "$CODE/main.py" --port "$PORT" --listen 127.0.0.1 --extra-model-paths-config "$EXTRA"
+  --input-directory "$WORK/input" --output-directory "$WORK/output" --temp-directory "$WORK/temp" --user-directory "$WORK/user"
+  --disable-all-custom-nodes --disable-api-nodes --disable-auto-launch --cache-none --reserve-vram @@RESERVE@@)
+if [ "${RUNNER_DRY:-0}" = 1 ]; then echo "DRY: ${CMD[*]}"; exit 0; fi
+systemctl --user reset-failed "$U" 2>/dev/null
+"${CMD[@]}" || exit 5
+echo "$(date +%T) started $U on 127.0.0.1:$PORT (workdir $WORK); attached; stop with: $0 stop $PORT"
+trap 'systemctl --user stop "$U" 2>/dev/null' TERM INT
+while systemctl --user is-active --quiet "$U"; do
+  a=$(awk '/MemAvailable/{printf "%d",$2/1048576}' /proc/meminfo); l=$(awk '{printf "%d",$1}' /proc/loadavg)
+  if [ "$a" -lt "$MEM_MIN" ] || [ "$l" -gt "$LOAD_MAX" ]; then
+    echo "$(date +%T) WATCHDOG: MemAvailable ${a} GB, load ${l}: stopping $U"; systemctl --user stop "$U"; break
+  fi
+  sleep 3
+done
+echo "$(date +%T) $U is down"

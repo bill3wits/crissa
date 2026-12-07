@@ -35,13 +35,31 @@ from typing import Callable, Optional
 SCHEMA = "crissa-stack/1"
 SWITCH = "CRISSA_STACK"
 DEFAULT_WAIT_S = 120.0
-FIELDS = ("id", "label", "units", "health", "expect", "after", "order", "wait_s", "optional")
+FIELDS = ("id", "label", "units", "health", "expect", "after", "order", "wait_s", "optional", "role")
+ADDON_BRAINS_SWITCH = "CRISSA_STACK_ADDON_BRAINS"       # 1 = an add-on's own brain is walked like any member (the old behaviour)
 Runner = Callable[[list, float], "tuple[int, str, str]"]
 
 
 def on(env=None) -> bool:
     e = os.environ if env is None else env
     return str(e.get(SWITCH, "1")).strip().lower() not in ("0", "off", "false", "no")
+
+
+def addon_brains_on(env=None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get(ADDON_BRAINS_SWITCH, "0")).strip().lower() in ("1", "on", "true", "yes")
+
+
+def is_brain(m: dict) -> bool:
+    """Does the MANIFEST say this member is a brain / model engine? Keyed only on what the member itself declares, with no add-on's name:
+    its `role` is "brain"; or its id is `brain` / `brain-<x>` (the stack's own word for it, see the module doc); or its health URL is a
+    model server's list (`.../v1/models`) with an `expect` model name (the brain shape the module doc describes). Unit names are not read."""
+    role = str(m.get("role") or "").strip().lower()
+    mid = str(m.get("id") or "").strip().lower()
+    if role == "brain" or mid == "brain" or mid.startswith("brain-"):
+        return True
+    h = str(m.get("health") or "").split("?")[0].rstrip("/")
+    return h.endswith("/v1/models") and bool(str(m.get("expect") or "").strip())
 
 
 def local_path(env=None) -> Path:
@@ -64,7 +82,8 @@ def _clean(m: dict, where: str, errors: list) -> Optional[dict]:
         errors.append(f"{where}: bad member id {m['id']!r} (lower-case letters, digits, _ . -)")
         return None
     out = {"id": str(m["id"]).strip(), "label": str(m.get("label") or m["id"]), "units": [], "health": str(m.get("health") or ""),
-           "expect": str(m.get("expect") or ""), "after": [], "order": 50, "wait_s": DEFAULT_WAIT_S, "optional": bool(m.get("optional"))}
+           "expect": str(m.get("expect") or ""), "after": [], "order": 50, "wait_s": DEFAULT_WAIT_S, "optional": bool(m.get("optional")),
+           "role": str(m.get("role") or "").strip().lower()}
     for k in ("units", "after"):
         v = m.get(k) or []
         if not isinstance(v, list) or not all(isinstance(x, str) and x.strip() for x in v):
@@ -80,10 +99,14 @@ def _clean(m: dict, where: str, errors: list) -> Optional[dict]:
     return out
 
 
-def shipped(cfg: Optional[dict] = None, extra: Optional[list] = None) -> "tuple[list, list]":
-    """(members, errors) from every add-on manifest's `stack` array (first member of an id wins) plus the kit's own."""
+def shipped(cfg: Optional[dict] = None, extra: Optional[list] = None, env=None) -> "tuple[list, list]":
+    """(members, errors) from every add-on manifest's `stack` array (first member of an id wins) plus the kit's own.
+    The Wall never starts an add-on's OWN brain beside hers (the owner's rule): an add-on member that is_brain() is left out of the walk
+    (and of any required health), with one plain note, unless CRISSA_STACK_ADDON_BRAINS=1. Members the kit adds and his stack.local.json
+    are not guarded."""
     errors: list = []
     members: dict = {}
+    dropped: dict = {}
     for m in extra or []:
         c = _clean(m, "the kit", errors)
         if c:
@@ -101,10 +124,18 @@ def shipped(cfg: Optional[dict] = None, extra: Optional[list] = None) -> "tuple[
                     continue
                 for m in man.get("stack") or []:
                     c = _clean(m, str(f), errors)
+                    if c and is_brain(c) and not addon_brains_on(env):
+                        dropped.setdefault(c["id"], man.get("title") or man.get("id") or f.stem)
+                        continue
                     if c:
                         members.setdefault(c["id"], c)
     except Exception as e:  # noqa: BLE001 - no add-on reader: the kit's own members alone
         errors.append(f"add-on manifests unreadable: {type(e).__name__}")
+    if dropped:
+        for m in members.values():            # nothing may wait for a member that is not walked (walk_order errors on an unknown `after`)
+            m["after"] = [a for a in m["after"] if a not in dropped]
+        errors.append("not started by the Wall: an add-on's own brain (" + ", ".join(f"{i} of {t}" for i, t in sorted(dropped.items()))
+                      + "); set " + ADDON_BRAINS_SWITCH + "=1 to walk it")
     return list(members.values()), errors
 
 
@@ -250,6 +281,6 @@ def kit_members() -> list:
 
 
 def configured(cfg: Optional[dict] = None, extra: Optional[list] = None, env=None) -> "tuple[list, list]":
-    members, errors = shipped(cfg, extra)
+    members, errors = shipped(cfg, extra, env)
     members, e2 = with_local(members, env)
     return members, errors + e2

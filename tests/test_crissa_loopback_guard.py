@@ -163,6 +163,10 @@ ALLOW = {
     ("display/crissa-connect.html", 8000, '"local": {"url": "http://127.0.0.1:8000/v1"'):
         "the Connect form's 'local' kind: an address of the person's own engine they pick on the page (agent.json), "
         "not a Crissa piece; held equal to lib/crissa_agent.KINDS by tests/test_crissa_connect*",
+    ("lib/crissa_panel_brain.py", 8000, "def card_hold_bytes(port: int = 8000)"):
+        "the local brain's own server port (agent.json's url names it; 8000 is the kit's default local brain, as in lib/crissa_agent.py); an argument, not a Crissa piece",
+    ("lib/crissa_panel_brain.py", 8000, 'return int(urllib.parse.urlsplit(str(_agent_cfg(home).get("url") or "")).port or 8000)'):
+        "the local brain's port read from agent.json's url, 8000 only when it names none (the kit's default local brain)",
     ("lib/crissa_agent.py", 8000, '"url": "http://127.0.0.1:8000/v1"'):
         "the same 'local' Connect kind (KINDS), the person's own engine, stored in agent.json when they pick it",
     ("lib/glass_mode.py", 9222, 'CDP = "http://127.0.0.1:9222/json/version"'):

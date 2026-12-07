@@ -402,8 +402,23 @@ still never shipping it); on a Mac, `say`, `afplay`, `defaults`, `launchctl` and
 `gdbus` and `gnome-extensions` (GPL-2.0-or-later and LGPL), systemd's `systemctl`, `systemd-run`, `loginctl` and
 `busctl` (LGPL-2.1-or-later), `v4l2-ctl` (GPL-2.0), `notify-send` (libnotify, LGPL-2.1-or-later), NVIDIA's
 `nvidia-smi` (NVIDIA's driver licence), and your web browser (Brave or Firefox, MPL-2.0). The render module talks to
-your own ComfyUI over its local web port (ComfyUI is GPL-3.0; you install it and its models yourself, and each
-model's licence is yours to check).
+a ComfyUI over its local web port: the one described next, or your own (you install your own and its models yourself,
+and each model's licence is yours to check).
+
+## Installed at your press (Render)
+
+The Render page can fetch two things, only when you press its button after a licence tick, and nothing of them ships
+with Crissa:
+
+- The runner, ComfyUI v0.46.2 (comfyanonymous and contributors, GPL-3.0): fetched with git from
+  https://github.com/comfyanonymous/ComfyUI at one pinned commit (10cdd12609eb17e8a90f2a2dd811b1c82f6107e7); its Python
+  packages come from https://pypi.org/simple and https://download.pytorch.org/whl/cu130, each pinned by hash, into an
+  environment of its own under `~/.crissa/render`. Licence: GPL-3.0.
+- The image model, Qwen-Image-2512 (the Qwen team at Alibaba, Apache-2.0), in the ComfyUI repackage by Comfy-Org:
+  fetched from https://huggingface.co (Comfy-Org/Qwen-Image, one pinned revision), three files
+  (`qwen_image_2512_fp8_e4m3fn.safetensors`, `qwen_2.5_vl_7b_fp8_scaled.safetensors`, `qwen_image_vae.safetensors`),
+  each checked by sha256. Licence: https://www.apache.org/licenses/LICENSE-2.0 · model card:
+  https://huggingface.co/Qwen/Qwen-Image-2512 . The page shows the licence before the tick.
 
 
 ## Video models you bring (never shipped, never installed)

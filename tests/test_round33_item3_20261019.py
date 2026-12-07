@@ -53,4 +53,4 @@ def test_the_action_asks_no_face_and_is_never_the_houses(pack, monkeypatch):
 def test_the_browser_wall_draws_it_and_asks_no_face():
     page = (ROOT / "display" / "crissa-wall.html").read_text(encoding="utf-8")
     assert 'menuPost({action: "desk", by: "her window"})' in page
-    assert '["agent_close", "stop", "wall_close", "voice_id", "desk", "face_again"].includes(a)' in page   # round 34 adds face_again
+    assert '["agent_close", "stop", "wall_close", "voice_id", "desk", "face_again", "krew_open"].includes(a)' in page   # round 34 adds face_again

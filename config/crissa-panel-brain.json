@@ -1,0 +1,12 @@
+{
+ "_note": "THE BRAIN CARD on the Control Panel (build 26, slices a + c; lib/crissa_panel_brain.py; switch CRISSA_PANEL_BRAIN, default off = the panel as before, byte for byte). ONE brain runs at a time: the segmented control is either / or. Each choice names a preset of the brain picker's presets file (lib/brain_picker.py, config/house-brains.json, or HOUSE_BRAINS_JSON) and the agent file's brain choice (lib/crissa_agent.py BRAIN_CHOICES; '' = none). A choice whose agent half is reasoning-first MUST have the server's custom-logit flag in its preset, and a choice without it must not: the module refuses a choice that breaks the pair. speed_share = the new brain's tokens a second must be at least this share of the old brain's, measured the same way just before the switch. No machine path lives here: model folders come from the presets file and CRISSA_PANEL_BRAIN_DIRS.",
+ "choices": [
+  {"id": "qwen", "label": "Qwen3.8", "preset": "qwen38-27b", "agent_brain": ""},
+  {"id": "thinking-machines", "label": "Thinking Machines", "preset": "inkling", "agent_brain": "reasoning-first"}
+ ],
+ "server_flag": "OPS_INKLING_CUSTOM_LOGIT",
+ "speed_share": 0.5,
+ "quiet_wait_s": 1800,
+ "ready_timeout_s": 900,
+ "poll_s": 2.0
+}

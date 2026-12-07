@@ -1,0 +1,87 @@
+{
+ "about": "his 12-05 whole-clip landings (player.log 'is left only at its end' + flashhead.log + house-speak-lines.jsonl), times relative to the clip's play (lands_at - 0.5 - frames/24); read only, no person id in any field; hold_cap_s = the service's sized_hold cap_s for the piece",
+ "fps": 24,
+ "listen_frames": 259,
+ "landings": [
+  {
+   "line": "r90989-1-p2",
+   "clip": "v2-stall-sip",
+   "clip_frames": 107,
+   "clip_s": 4.958,
+   "play_rel": 0.0,
+   "lands_rel": 4.958,
+   "promoted_rel": 0.299,
+   "pictures_in_hand_rel": 2.136,
+   "first_sound_rel": 4.919,
+   "old_start_frame": 75,
+   "old_anchor": "ro076",
+   "hold_n": 1,
+   "hold_per_s": 0.921,
+   "chunks_before_hand": [
+    0.903,
+    0.921
+   ],
+   "plain_wait_s": 2.552,
+   "stall_need_s": 2.24,
+   "loop_start_error_frames": 121.2,
+   "land_loop_frame": 75,
+   "land_at_rel": 2.3,
+   "stall_left_at_s": 1.012,
+   "hold_cap_s": 1.4
+  },
+  {
+   "line": "r90989-2-p2",
+   "clip": "v2-pause-hair",
+   "clip_frames": 163,
+   "clip_s": 7.292,
+   "play_rel": 0.0,
+   "lands_rel": 7.292,
+   "promoted_rel": 1.104,
+   "pictures_in_hand_rel": 2.923,
+   "first_sound_rel": 7.221,
+   "old_start_frame": 98,
+   "old_anchor": "ro096",
+   "hold_n": 1,
+   "hold_per_s": 0.908,
+   "chunks_before_hand": [
+    0.908,
+    0.903
+   ],
+   "plain_wait_s": 4.082,
+   "stall_need_s": 2.24,
+   "loop_start_error_frames": 193.9,
+   "land_loop_frame": 98,
+   "land_at_rel": 3.12,
+   "stall_left_at_s": 1.869,
+   "hold_cap_s": 1.4
+  },
+  {
+   "line": "r96778-0-p3",
+   "clip": "v2-pause-hair",
+   "clip_frames": 163,
+   "clip_s": 7.292,
+   "play_rel": 0.0,
+   "lands_rel": 7.292,
+   "promoted_rel": 1.726,
+   "pictures_in_hand_rel": 5.826,
+   "first_sound_rel": 7.243,
+   "old_start_frame": 198,
+   "old_anchor": "ro196",
+   "hold_n": 3,
+   "hold_per_s": 1.157,
+   "chunks_before_hand": [
+    0.884,
+    0.884,
+    1.158,
+    1.157
+   ],
+   "plain_wait_s": 6.245,
+   "stall_need_s": 4.48,
+   "loop_start_error_frames": 176.3,
+   "land_loop_frame": 198,
+   "land_at_rel": 5.741,
+   "stall_left_at_s": 4.47,
+   "hold_cap_s": 4.2
+  }
+ ]
+}

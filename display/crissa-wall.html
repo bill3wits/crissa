@@ -171,6 +171,55 @@ body.started #agentPlate { color: #6F9B7E; border-color: #6F9B7E; }
 #agentPlate button { font: inherit; color: #E9E5DB; background: #2C2F36; border: 1px solid #3a3e46; border-radius: 5px;
   padding: 4px 10px; cursor: pointer; }
 #agentPlate button:focus-visible { outline: 2px solid #D9A05B; outline-offset: 2px; }
+/* THE NEW MENU (build 26, CRISSA_WALL_PAGE_V2): the kit glass's panel (lib/wall_qt_menu_v2.py PAL, V2_W, ROW_H); only a
+   menu the player marked page_v2 wears the class, so with the switch off nothing here applies */
+/* build 26: the message strip sits over the glass's bottom middle; its words must not take her panel's clicks there
+   (a link or a key inside it still does) */
+body.page-v2 .msg { pointer-events: none; }
+body.page-v2 .msg a, body.page-v2 .msg button { pointer-events: auto; }
+.cmenu.v2 { width: 342px; background: #12171c; border: 1px solid #2c3640; border-radius: 12px; padding: 0 0 6px; color: #cdd7e0;
+  font: 13px/1.25 "Ubuntu Sans", Ubuntu, "Noto Sans", "DejaVu Sans", sans-serif; overflow: visible; max-height: none; }
+.cmenu.v2 .v2i { width: 18px; height: 18px; flex: none; fill: none; stroke: #b8c6d4; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.cmenu.v2 .v2h { display: flex; align-items: center; gap: 4px; padding: 8px 10px; border-bottom: 1px solid #26303a; }
+.cmenu.v2 .v2title { flex: 1; text-align: center; color: #e8ecf0; font-weight: 600; }
+.cmenu.v2 button.v2c { display: inline-flex; align-items: center; justify-content: center; width: auto; padding: 4px 8px; border-radius: 7px;
+  background: #1b222a; color: #e8ecf0; border: 0; font: inherit; cursor: pointer; }
+.cmenu.v2 button.v2c:hover:not(:disabled) { background: #243040; }
+.cmenu.v2 button.v2c:disabled { opacity: .42; cursor: default; background: #1b222a; color: #e8ecf0; }
+.cmenu.v2 button.v2ico { background: none; padding: 4px; }
+.cmenu.v2 button.v2dot { width: 12px; height: 12px; padding: 0; border-radius: 50%; background: #d9a05b; }
+.cmenu.v2 button.v2dot.on { background: #4fd18b; }
+.cmenu.v2 .v2row { display: flex; align-items: center; gap: 10px; min-height: 30px; padding: 7px 12px; }
+.cmenu.v2 .v2lab { width: 78px; flex: none; color: #cdd7e0; }
+.cmenu.v2 .v2ctl { flex: 1; display: flex; align-items: center; gap: 6px; justify-content: flex-end; min-width: 0; }
+.cmenu.v2 .v2val { color: #9fb0c0; font-size: 12px; min-width: 2.6em; text-align: right; }
+.cmenu.v2.v2busy .v2row { cursor: progress; }
+.cmenu.v2 .v2seg { display: inline-flex; gap: 2px; background: #1b222a; border-radius: 8px; padding: 2px; }
+.cmenu.v2 .v2seg button.v2c { background: none; padding: 3px 8px; }
+.cmenu.v2 .v2seg button.v2c.on { background: #33506b; }
+.cmenu.v2 button.v2sw { width: 34px; height: 18px; padding: 0; border-radius: 9px; background: #2b3540; position: relative; }
+.cmenu.v2 button.v2sw .knob { position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #aab8c6; }
+.cmenu.v2 button.v2sw.on { background: #2f7d5b; }
+.cmenu.v2 button.v2sw.on .knob { left: 18px; background: #dfe8f0; }
+.cmenu.v2 button.v2link { background: none; color: #9fb0c0; text-decoration: underline; padding: 2px 4px; }
+.cmenu.v2 .v2drop { position: relative; }
+.cmenu.v2 .v2dd .v2i { width: 14px; height: 14px; margin-left: 4px; }
+.cmenu.v2 .v2list { position: absolute; right: 0; top: 100%; z-index: 2; min-width: 170px; background: #12171c; border: 1px solid #2c3640;
+  border-radius: 8px; padding: 4px; }
+.cmenu.v2 .v2list button.v2c { display: flex; width: 100%; justify-content: flex-start; background: none; }
+.cmenu.v2 .v2list button.v2c.on { color: #4fd18b; }
+.cmenu.v2 .v2sl, .cmenu.v2 .v2two { display: flex; align-items: center; gap: 6px; flex: 1; }
+.cmenu.v2 .v2sl input { flex: 1; accent-color: #4a7ca3; }
+.cmenu.v2 .v2two { flex-wrap: wrap; }
+.cmenu.v2 .v2two input { flex: 1 1 40%; accent-color: #4a7ca3; }
+.cmenu.v2 .v2cap { flex: 1 1 100%; text-align: center; color: #7f90a0; font-size: 11px; }
+.cmenu.v2 hr { border-top-color: #26303a; margin: 4px 0; }
+.cmenu.v2 button.v2ask { display: flex; width: calc(100% - 20px); margin: 4px 10px; gap: 8px; justify-content: flex-start; flex-wrap: wrap;
+  background: #1a1416; border: 1px solid #4a3a3a; border-radius: 8px; padding: 6px 10px; color: #e9b4b4; }
+.cmenu.v2 button.v2ask:hover { background: #22181b; }
+.cmenu.v2 button.v2ask.off { border-color: #5a2f2f; }
+.cmenu.v2 button.v2ask .v2i { stroke: #e9b4b4; }
+.cmenu.v2 button.v2ask small { flex: 1 1 100%; color: #9fb0c0; font-size: 11px; text-align: left; }
 </style>
 <div id="agentPlate" role="status"><span>Agent closed</span><button type="button" id="agentOpen">Open Agent</button></div>
 </head>
@@ -516,16 +565,23 @@ async function refreshCard() {
   let c = {};
   try { c = (await getJSON("/v1/screen")).screen || {}; } catch (e) { return; }
   const card = $("card"), body = $("card-b"), frame = $("card-f");
+  if (W.pageV2 && W.glass && window.v2Glass) v2Glass({op: "pop", up: !!(c.up && c.by === "display")});   // her window pops (build 26)
   card.hidden = !c.up;
   placeRender();                      // her render follows the card: onto the Oracle live tile, or home
   if (!c.up) { frame.removeAttribute("src"); frame.removeAttribute("srcdoc"); return; }
   $("card-t").textContent = c.title || c.doc_title || c.notes_title || c.art_label || "";
   body.textContent = "";
+  // ONE COPY OF HER PAGE (build 26, CRISSA_WALL_PAGE_V2; parity row C16): her display call also opens her page in its
+  // own window; while the player has not said that window failed (sheet_open false), the card leaves the page out
+  const oneDoc = W.pageV2 === true && c.by === "display" && c.sheet_open !== false;
+  if (oneDoc && !W.docRecheck) W.docRecheck = setTimeout(() => { W.docRecheck = null; refreshCard(); }, 4000);
   for (const k of ["doc", "notes"]) {
+    if (k === "doc" && oneDoc) continue;
     if (c[k]) { const d = document.createElement("div"); d.textContent = c[k]; body.appendChild(d); }
   }
   if (c.art) { const pre = document.createElement("pre"); pre.textContent = c.art; body.appendChild(pre); }
-  body.hidden = !(c.doc || c.notes || c.art);
+  body.hidden = !((c.doc && !oneDoc) || c.notes || c.art);
+  if (oneDoc && !(c.notes || c.art || c.url || c.html)) card.hidden = true;   // nothing left beside her: no empty card
   frame.hidden = !(c.url || c.html);
   if (c.html) {                       // a whole page: no scripts, no access to the player
     frame.setAttribute("sandbox", ""); frame.removeAttribute("src"); frame.srcdoc = c.html;
@@ -620,7 +676,10 @@ $("say").addEventListener("keydown", async (ev) => {
     const r = await fetch("/v1/ask", {method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({text: text, by: "wall"})});
     const j = await r.json().catch(() => ({}));
-    if (r.status === 409 && j.connect) msg("No agent connected yet: open Connect.");
+    if (j.look || j.busy) {                  // her road sent nothing (no face / she is answering / a hunt runs): his words back
+      if (!$("say").value) $("say").value = text;
+      msg(j.note || "Not sent: send again in a moment.");
+    } else if (r.status === 409 && j.connect) msg("No agent connected yet: open Connect.");
     else if (!r.ok) msg(j.error || ("Not asked (" + r.status + ")."));
     else msg(j.note || "Asked.");
   } catch (e) { msg("The player is not answering."); }
@@ -729,7 +788,7 @@ function menuAsk(body) {
   const sec = (MENU_VIEW && MENU_VIEW.security) || {};
   const b = body || {};
   const a = String(b.action || "");
-  if (!sec.lock || ["agent_close", "stop", "wall_close", "voice_id", "desk", "face_again"].includes(a)) return "";
+  if (!sec.lock || ["agent_close", "stop", "wall_close", "voice_id", "desk", "face_again", "krew_open"].includes(a)) return "";
   if (a === "mic" && b.on === false) return "";
   if (a === "security" && !(sec.modes || []).some(m => m.mode === b.mode && m.face)) return "";
   return sec.ask || "Look at the camera for a moment.";
@@ -818,6 +877,7 @@ function menuConfirm(box, title, ask, okLabel, onOk) {
 // SECURITY: ON / ID-ONLY / OFF (round 17, the User 2026-10-13): who may talk to her and act through her, in the menu's
 // own panel - each mode with its one line, the current one marked; a choice is saved by the player (POST /v1/menu
 // {"action": "security", "mode"}) and her next turn wears it. The desk Wall shows the same (lib/crissa_wall_key.py).
+const LAPTOP_NOTE = "A laptop or a camera that does not turn: ID-only or Off.";
 function security(box, sec) {
   box.textContent = "";
   box.append(Object.assign(document.createElement("div"), {className: "lip-value", id: "m-sec-title", textContent: sec.label || "Security"}));
@@ -834,6 +894,9 @@ function security(box, sec) {
   }
   if (sec.note) box.append(Object.assign(document.createElement("div"), {className: "help", id: "m-sec-note",
                                                                           textContent: sec.note}));
+  // fault (g) 12-05: ID-only and Off are plain choices; say who they are for
+  if ((sec.modes || []).some(m => m.mode === "id_only" || m.mode === "off"))
+    box.append(Object.assign(document.createElement("div"), {className: "help", id: "m-sec-laptop", textContent: LAPTOP_NOTE}));
   box.append(document.createElement("hr"));
   const c = menuItem("Cancel", () => { menuClose(); $("ckey").focus(); }, {id: "m-sec-cancel"});
   box.append(c);
@@ -975,10 +1038,12 @@ function visitorAdd(box, opt) {
   box.append(menuItem("Cancel", () => { menuClose(); $("ckey").focus(); }, {id: "m-visitor-cancel"}));
   nm.focus();
 }
-function visitorList(box, rows) {
+function visitorList(box, rows, me) {
   box.textContent = "";
   box.append(Object.assign(document.createElement("div"), {className: "lip-value", id: "m-visitors-title",
                                                            textContent: "Visitors"}));
+  // EDIT OFFERS THE USER (12-05, his words: "Makes no sense I had to Add me to edit me"): his own row first
+  if (me && me.label && me.go) box.append(menuItem(me.label, me.go, {id: "m-visitors-me"}));
   for (const r of rows || []) {
     const who = r.display || r.person_id;
     const v = r.voice || 0, f = r.face || 0;
@@ -997,6 +1062,7 @@ function visitorList(box, rows) {
   c.focus();
 }
 function menuClose() {
+  if (window.ZW_V2) { window.ZW_V2.old = false; window.ZW_V2.page = "main"; window.ZW_V2.drop = ""; }
   $("cmenu").hidden = true;
   $("ckey").setAttribute("aria-expanded", "false");
 }
@@ -1006,6 +1072,8 @@ async function menuOpen() {
   try { const r = await fetch("/v1/menu", {cache: "no-store"}); v = await r.json(); }
   catch (e) { v = {}; }
   MENU_VIEW = v || {};
+  if (v && v.page_v2 === true && window.ZW_V2 && !window.ZW_V2.old) return window.ZW_V2.open(box, v);   // build 26 (below)
+  box.classList.remove("v2");
   box.textContent = "";
   if (!v || v.ok !== true) {
     box.appendChild(Object.assign(document.createElement("div"), {className: "why",
@@ -1021,10 +1089,24 @@ async function menuOpen() {
                              : menuItem("\u25b6 " + (cp0.label || "Composer"), null, {disabled: true, id: "m-composer"}));
   places.appendChild(pn0.url ? menuItem("\u2699 " + (pn0.label || "Control Panel"), null, {href: pn0.url, blank: true, id: "m-panel"})
                              : menuItem("\u2699 " + (pn0.label || "Control Panel"), null, {disabled: true, id: "m-panel"}));
-  const kkey = kurl ? menuItem("\u2692 " + (kw.label || "Krew"), null, {href: kurl, blank: true, id: "m-krew"})
-                    : menuItem("\u2692 " + (kw.label || "Krew"), null, {disabled: true, id: "m-krew"});
+  // THE KREW BUTTON (build 26, CRISSA_KREW_BUTTON): the player starts the pack's board if it is down, then it opens.
+  // The window opens on the click itself (a page opened after a wait is blocked), then goes to the board's address.
+  const kkey = kw.action === "krew_open"
+    ? menuItem("\u2692 " + (kw.label || "Krew"), async (ev) => {
+        ev.preventDefault();
+        const w = window.open("about:blank", "_blank");
+        msg("Opening Krew's board.");
+        const got = await menuPost({action: "krew_open", by: "the browser Wall"});
+        if (got && got.ok && got.url) { if (w) w.location.href = got.url; else window.open(got.url, "_blank"); msg(got.note || ""); }
+        else { if (w) w.close(); msg((got && (got.error || got.why)) || "The player did not take that."); }
+      }, {id: "m-krew"})
+    : kurl ? menuItem("\u2692 " + (kw.label || "Krew"), null, {href: kurl, blank: true, id: "m-krew"})
+           : menuItem("\u2692 " + (kw.label || "Krew"), null, {disabled: true, id: "m-krew"});
+  if (kw.hover) kkey.title = kw.hover;
   if (kw.why || na0) kkey.title = kw.why || na0.why || "";
   if (!kw.hide) places.appendChild(kkey);   // build 25: no Krew key without a page of its own
+  // THE RENDER PAGE (build 26, CRISSA_RENDER_PAGE): present only when the player offers it
+  if (v.render && v.render.url) { const rk = menuItem("\u25a3 " + (v.render.label || "Render"), null, {href: v.render.url, blank: true, id: "m-render"}); rk.title = v.render.hover || ""; places.appendChild(rk); }
   box.appendChild(places);
   // CHOOSE SKIN (the User 2026-10-31): the Control Panel's own section, one press away (absent unless the player says so)
   // THE AGENT LOOK POP-UP (the User 2026-10-31: "quick switch outfit for crissa here in release 1.0"): with the player's
@@ -1181,6 +1263,13 @@ document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && !$("cm
 document.addEventListener("pointerdown", (ev) => {
   if (!$("cmenu").hidden && !$("cmenu").contains(ev.target) && ev.target !== $("ckey")) menuClose();
 });
+// THE MENU CLOSES ON A CLICK OUTSIDE IT (2026-12-05, his words: "can you make menu hide when anywhere else is clicked? Now it
+// required x out"), with the new page (W.pageV2): a press inside her glass frame, or another window taking the focus, never
+// reaches this document, but it takes the focus from this window: the open menu closes then too. A press on the menu's
+// own controls keeps the focus here, so it stays open.
+window.addEventListener("blur", () => {
+  if (W.pageV2 && !$("cmenu").hidden && !ZW_V2.held) menuClose();
+});
 
 // ---- a first boot goes to setup (/init) ----------------------------------
 async function initGate() {
@@ -1198,10 +1287,11 @@ async function initGate() {
 async function glassGate() {
   if (Q.get("film") === "1") return false;
   let g = {};
-  try { g = (await getJSON("/v1/menu")).glass || {}; } catch (e) { return false; }
+  try { const mv = await getJSON("/v1/menu"); g = mv.glass || {}; W.pageV2 = mv.page_v2 === true; document.body.classList.toggle("page-v2", W.pageV2); } catch (e) { return false; }
   if (!g.on || !g.up || !g.port) return false;
   const url = location.protocol + "//" + location.hostname + ":" + g.port + (g.path || "/");
   $("glass").src = url;
+  if (W.pageV2) $("glass").addEventListener("load", () => { if (window.v2Glass) v2Glass({op: "hello"}); });   // build 26
   document.body.classList.add("glass");
   W.glass = url;
   shareTheMiddle();
@@ -1252,6 +1342,437 @@ window.crissaWall = W;            // for a test that reads what the page did
     pollLoop();
     if (Q.get("start") === "1") { await unlockSound(); await micOn(); }
   }
+})();
+</script>
+<script>
+// ==== THE NEW MENU ON THE BROWSER WALL (build 26, his word 12-05: "we need to align the browser to the changes on wall.
+// Need them to match in functionality as much as is possible"). OFF unless the player's GET /v1/menu says page_v2
+// (CRISSA_WALL_PAGE_V2=1): then the Crissa key opens the panel the kit's Qt glass draws (lib/wall_qt_menu_v2.py): the
+// same rows in the same order, the same icons (V2_ICONS = its ICONS, pinned by tests/test_wall_page_v2_20261205.py),
+// the same player routes (POST /v1/menu flourish / day / folders / face_size). The glass page's own dials (Brightness,
+// Resolution) and its states (View) are asked of the framed glass page by message. Off: nothing below runs; the key
+// opens the menu as it was.
+const V2_ICONS = {"globe":[["c",12,12,9],["p","M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"]],"sliders":[["p","M4 7h10M18 7h2M4 17h2M10 17h10"],["c",16,7,2],["c",8,17,2]],"help":[["c",12,12,9],["p","M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7M12 17h.01"]],"close":[["p","M6 6l12 12M18 6L6 18"]],"view":[["r",3,4,18,13,2],["p","M8 21h8"]],"look":[["c",12,8,4],["p","M4 21c1-5 15-5 16 0"]],"model":[["r",5,5,14,14,2],["p","M9 1v4M15 1v4M9 19v4M15 19v4M1 9h4M1 15h4M19 9h4M19 15h4"]],"mic":[["r",9,3,6,11,3],["p","M5 11a7 7 0 0 0 14 0M12 18v3"]],"shield":[["p","M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z"]],"ids":[["c",9,8,3.5],["p","M2 20c1-5 13-5 14 0M17 6v6M14 9h6"]],"phone":[["r",7,2,10,20,2],["p","M11 18h2"]],"star":[["p","M12 3l2 6 6 .5-4.6 4 1.6 6L12 16l-5 3.5 1.6-6L4 9.5 10 9z"]],"sun":[["c",12,12,4],["p","M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"]],"grid":[["r",3,3,18,18,1],["p","M3 9h18M3 15h18M9 3v18M15 3v18"]],"moon":[["p","M20 14a8 8 0 1 1-9-11 6 6 0 0 0 9 11z"]],"folder":[["p","M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"]],"wave":[["p","M3 12h3l2-6 4 12 3-9 2 3h4"]],"info":[["c",12,12,9],["p","M12 7v6M12 16.5h.01"]],"power":[["p","M12 3v9M6.5 6.5a8 8 0 1 0 11 0"]],"more":[["p","M5 12h.01M12 12h.01M19 12h.01"]],"chevron":[["p","M7 10l5 5 5-5"]],"right":[["p","M10 7l5 5-5 5"]],"check":[["p","M5 12.5l4.5 4.5L19 7.5"]],"image":[["r",3,4,18,16,2],["c",9,10,2],["p","M21 16l-5-5-9 9"]]};
+const V2_ORDER = ["view", "look", "model", "sep1", "mic", "security", "ids", "where", "sep2", "flourish", "brightness",
+                  "resolution", "face", "day", "folders", "priority", "pause_share", "lip", "more", "sep3", "agent", "stop"];
+const V2_FACE_SIZES = [["low", "Low", 384], ["med", "Med", 448], ["high", "High", 512]];
+const V2_IDLE_MS = 30000;
+const ZW_V2 = {old: false, state: "home", dials: null, page: "main", idle: null, drop: "", idleMs: V2_IDLE_MS};
+window.ZW_V2 = ZW_V2;
+function v2Svg(name) {
+  const NS = "http://www.w3.org/2000/svg";
+  const s = document.createElementNS(NS, "svg");
+  s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("class", "v2i"); s.setAttribute("aria-hidden", "true");
+  for (const op of (V2_ICONS[name] || [])) {
+    let el;
+    if (op[0] === "c") { el = document.createElementNS(NS, "circle"); el.setAttribute("cx", op[1]); el.setAttribute("cy", op[2]); el.setAttribute("r", op[3]); }
+    else if (op[0] === "r") { el = document.createElementNS(NS, "rect"); el.setAttribute("x", op[1]); el.setAttribute("y", op[2]);
+      el.setAttribute("width", op[3]); el.setAttribute("height", op[4]); el.setAttribute("rx", op[5]); }
+    else { el = document.createElementNS(NS, "path"); el.setAttribute("d", op[1]); }
+    s.appendChild(el);
+  }
+  return s;
+}
+function v2El(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function v2Btn(id, text, tip, onClick, cls) {
+  const b = v2El("button", "v2c" + (cls ? " " + cls : ""), text);
+  b.type = "button"; b.id = "v2-" + id; b.dataset.v2 = id;
+  if (tip) b.title = tip;
+  if (onClick) b.addEventListener("click", (ev) => { ev.stopPropagation(); onClick(ev); }); else b.disabled = true;
+  return b;
+}
+window.v2Glass = v2Glass;
+function v2Glass(msgBody) {              // a word to the framed glass page (voiceonly-home.html answers in kind)
+  const f = $("glass");
+  if (!W.glass || !f || !f.contentWindow) return false;
+  try { f.contentWindow.postMessage(Object.assign({crissa: "v2"}, msgBody), "*"); return true; } catch (e) { return false; }
+}
+window.addEventListener("message", (ev) => {
+  const f = $("glass");
+  if (!f || ev.source !== f.contentWindow || !ev.data || ev.data.crissa !== "v2dials") return;
+  ZW_V2.dials = ev.data;
+  if (ev.data.state) ZW_V2.state = String(ev.data.state);
+  if (!$("cmenu").hidden && $("cmenu").classList.contains("v2") && ZW_V2.page === "main" && !ZW_V2.held) v2Paint();
+});
+async function v2Say(title, got, okNote) {
+  msg(got && got.ok ? (got.note || okNote || "Done.") : ((got && (got.error || got.why)) || "The player did not take that."));
+}
+async function v2Post(body, title, okNote) {
+  // one change at a time: a second click before the player's answer repainted the panel acted on the old state
+  // (two quick clicks on Security sent Off twice); while one is in flight the panel's controls wait
+  if (ZW_V2.busy) return {ok: false, busy: true};
+  ZW_V2.busy = true; $("cmenu").classList.add("v2busy");
+  try {
+    const got = await menuPost(body);
+    v2Say(title, got, okNote);
+    if (got && got.ok) await v2Refresh();
+    return got;
+  } finally { ZW_V2.busy = false; $("cmenu").classList.remove("v2busy"); }
+}
+async function v2Refresh() {
+  try { const r = await fetch("/v1/menu", {cache: "no-store"}); const v = await r.json(); if (v && v.ok) MENU_VIEW = v; } catch (e) {}
+  if (!$("cmenu").hidden && ZW_V2.page === "main") v2Paint();
+}
+function v2SecTarget(v) {
+  const modes = ((v.security || {}).modes || []).filter(m => m && typeof m === "object");
+  const by = {}; for (const m of modes) by[String(m.mode || "")] = m;
+  const r = v.v2 || {};
+  const order = [String(r.security_last || ""), String(r.security_default || "")]
+    .concat(Object.keys(by).filter(k => k !== "off" && !by[k].password));
+  for (const k of order) if (k && k !== "off" && by[k]) return by[k];
+  return null;
+}
+function v2Rows(v) {
+  const r = v.v2 && typeof v.v2 === "object" && Object.keys(v.v2).length ? v.v2 : null;
+  const noRoute = "Her player offers no route for this here (CRISSA_MENU_V2 is off).";
+  const rows = [];
+  const glass = !!W.glass;
+  // 1 View
+  rows.push({id: "view", icon: "view", label: "View", tip: "What the glass shows.", controls: [{type: "seg", id: "view", options: [
+    {id: "wall", text: "Wall", on: ZW_V2.state === "home", act: glass ? () => v2State("home") : null,
+     tip: "The Wall: her picture, the headline and the dials."},
+    {id: "face", text: "Face only", on: ZW_V2.state === "face", act: glass ? () => v2State("face") : null,
+     tip: "Her face alone on black, on this page. The Wall is off."}]}]});
+  // 2 Agent Look
+  const lk = v.look || {};
+  if (lk.action) {
+    const looks = (lk.looks || []).filter(x => x && typeof x === "object");
+    const worn = looks.find(x => x.on);
+    const opts = looks.map(x => ({id: String(x.key || ""), text: String(x.title || x.key || ""), on: !!x.on,
+      act: x.on ? null : () => v2Post({action: "look", key: x.key, by: "browser wall"}, "Agent Look")}));
+    if (lk.more) opts.push({id: "more", text: "More looks", link: lk.more});
+    let tip = "Her look. A pick changes her at once; her player restarts for a moment.";
+    if (worn) tip = "Now: " + (worn.title || worn.key) + ".\n" + tip;
+    if (lk.pending) tip += " " + lk.pending + (lk.pending === 1 ? " look is" : " looks are") + " still being built.";
+    rows.push({id: "look", icon: "look", label: "Agent Look", tip, controls: [{type: "drop", id: "look", text: (worn && (worn.title || worn.key)) || lk.label || "Agent Look", options: opts}]});
+  } else if ((v.skin || {}).url) {
+    rows.push({id: "look", icon: "look", label: "Agent Look", tip: "Her look is picked in the Control Panel on this computer.",
+               controls: [{type: "drop", id: "look", text: "Control Panel", options: [], link: v.skin.url}]});
+  }
+  // 3 Model, Heavy: coming
+  rows.push({id: "model", icon: "model", label: "Model", tip: "Coming: pick the model her brain runs. A change restarts her brain and asks first.",
+             controls: [{type: "drop", id: "model", text: "Coming", options: []},
+                        {type: "check", id: "heavy", text: "Heavy", small: "max",
+                         tip: "Coming: the same model at its largest context; that size shows beside Heavy (for example 1M). It restarts her brain and asks first."}]});
+  rows.push({id: "sep1", sep: true});
+  // 4 Microphone
+  const mic = v.mic || {};
+  const micLive = !!(mic.ear || mic.on);
+  rows.push({id: "mic", icon: "mic", label: "Microphone", tip: micLive ? "Her ear. On: she listens. Off: she hears nothing." : "No ear on this computer.",
+             controls: [{type: "val", text: mic.on ? "On" : "Off"}, {type: "switch", id: "mic", on: !!mic.on,
+               act: micLive ? () => v2Post({action: "mic", on: !mic.on}, "Microphone", mic.on ? "Microphone off." : "Microphone on: say \"Hey Crissa\".") : null}]});
+  // 5 Security: On / Off; On = the level last used (the player keeps it), else the install's default
+  const sec = v.security;
+  if (sec) {
+    const modes = sec.modes || [];
+    const mode = String(sec.mode || "");
+    const on = mode ? mode !== "off" : modes.some(m => m.on && m.mode !== "off");
+    const now = (modes.find(m => m.on) || {}).label || mode || "not set";
+    const back = v2SecTarget(v);
+    let tip = "Now: " + now + ".\nOn or off here. The kind of security (" + modes.map(m => m.label || m.mode).join(", ") + ") is chosen in the Control Panel.";
+    tip += on ? "\nClick: turn it off." : "\nClick: back on at " + ((back && (back.label || back.mode)) || "its level") + ".";
+    const pick = (m) => { if (!m) return; if (m.password) { ZW_V2.page = "sub"; securityPassword($("cmenu"), m); return; }
+      v2Post({action: "security", mode: m.mode, by: "browser wall"}, "Security"); };
+    rows.push({id: "security", icon: "shield", label: "Security", tip, controls: [{type: "val", text: on ? "On" : "Off"},
+      {type: "switch", id: "security", on, act: on ? () => pick(modes.find(m => m.mode === "off") || {mode: "off"}) : (back ? () => pick(back) : null)},
+      {type: "link", id: "security_kind", text: "kind", tip: "Choose the kind of security here: the five levels. The Control Panel has the same buttons.",
+       act: () => { ZW_V2.page = "sub"; security($("cmenu"), sec); }}]});
+  }
+  // 6 IDs: Add (this page's Voice ID flow), Edit (this page's visitor list)
+  const vid = v.voice_id || {}, vs = v.visitors || {};
+  const addGo = () => {
+    ZW_V2.page = "sub";
+    const box = $("cmenu");
+    if (vid.name_only) return nameOnly(box, vid);
+    const me = async () => { const got = await menuPost(vid.who ? {action: "voice_id", who: "me", by: "browser wall"} : {action: "voice_id", by: "browser wall"});
+      v2Say("Voice ID", got, "Voice ID is starting."); menuClose(); };
+    if (vid.who) return whoAsk(box, vid, me);
+    if ((vid.routine || "verbal") !== "verbal" || vid.ok === false) { location.href = VOICE_ID_PAGE; return; }
+    me();
+  };
+  // with Add/Edit IDs on (a pack's default) the old visitors view is empty: the list is the guests view (12-05)
+  const gs = v.guests || {};
+  const people = (vs.list || []).length ? vs.list : (gs.list || []);
+  const meRow = gs.user && gs.user.label && (vid.label || vid.who) ? {label: gs.user.label, go: async () => {
+    const got = await menuPost(vid.who ? {action: "voice_id", who: "me", by: "browser wall"} : {action: "voice_id", by: "browser wall"});
+    v2Say("Voice ID", got, "Voice ID is starting."); menuClose(); }} : null;
+  rows.push({id: "ids", icon: "ids", label: "IDs", tip: "The people she knows.", controls: [
+    {type: "btn", id: "ids_add", text: "Add", tip: "Add a person: a name, then their voice and face. A name she already keeps is done again. Lila takes the Wall while it runs.",
+     act: vid.label || vid.who || vid.name_only ? addGo : null},
+    {type: "btn", id: "ids_edit", text: "Edit", tip: people.length || meRow ? "The people she keeps: you first, then remove one. Lila takes the Wall while it runs." : "No one else is kept yet. Lila takes the Wall while it runs.",
+     act: people.length || meRow ? () => { ZW_V2.page = "sub"; visitorList($("cmenu"), people, meRow); } : null}]});
+  // 7 Where
+  const ph = v.phone || {};
+  if ((v.desk || {}).action || ph.label) rows.push({id: "where", icon: "phone", label: "Where", tip: "Where she is.", controls: [{type: "seg", id: "where", options: [
+    {id: "desk", text: "Desk", on: false, act: (v.desk || {}).action ? () => v2Post({action: "desk", by: "her window"}, "Desk") : null,
+     tip: (v.desk || {}).action ? "Back to her desk." : "She has no close view to leave."},
+    {id: "mobile", text: "Mobile", on: false, act: ph.url ? () => window.open(ph.url, "_blank", "noopener") : null,
+     tip: ph.url ? "Your phone: opens the card with the address to open on your phone." : (ph.how || "No phone module on this computer.")}]}]});
+  rows.push({id: "sep2", sep: true});
+  // 8 Flourish (the player's route), 9 Brightness, 9b Resolution (the glass page's own dials, by message)
+  rows.push({id: "flourish", icon: "star", label: "Flourish", tip: r ? "How often she fidgets between lines. Left: never. Right: after every loop (at 35 % every third loop). Now " + r.flourish + " %. Her player reads it at once." : noRoute,
+             controls: [{type: "slider", id: "flourish", min: 0, max: 100, step: 5, value: r ? r.flourish : 35, fmt: (x) => Math.round(x) + " %",
+                         act: r ? (x) => v2Post({action: "flourish", value: Math.round(x)}, "Flourish") : null}]});
+  const dl = ZW_V2.dials;
+  rows.push({id: "brightness", icon: "sun", label: "Brightness", tip: dl ? "The Wall's brightness. Past 1.0 the letters turn to bright ink. Now " + Number(dl.brightness).toFixed(2) + "." : "This Wall keeps no Brightness dial.",
+             controls: [{type: "slider", id: "brightness", min: dl ? dl.bright_min : 0.22, max: dl ? dl.bright_max : 1.5, step: dl ? dl.bright_step : 0.05,
+                         value: dl ? dl.brightness : 0.75, fmt: (x) => Number(x).toFixed(2), act: dl ? (x) => v2Glass({op: "dial", key: "brightness", value: x}) : null}]});
+  rows.push({id: "resolution", icon: "sliders", label: "Resolution", tip: dl ? "The Wall's picture: how many letters make it (the ASCII picture, not her drawn face). Right: finer. Now " + Number(dl.density).toFixed(2) + "." : "This Wall keeps no Resolution dial.",
+             controls: [{type: "slider", id: "resolution", min: dl ? dl.density_min : 0.55, max: dl ? dl.density_max : 5, step: dl ? dl.density_step : 0.05,
+                         value: dl ? dl.density : 1, fmt: (x) => Number(x).toFixed(2), act: dl ? (x) => v2Glass({op: "dial", key: "density", value: x}) : null}]});
+  // 10 Face: Tiles | Low | Med | High (asks first; the player runs its helper)
+  const fc = r && r.face || null;
+  const fNow = fc ? fc.now : null, fBusy = fc ? String(fc.busy || "") : "";
+  const fCan = !!fc && fNow !== null && fNow !== undefined && !fBusy;
+  const fWhy = fBusy ? "Restarting her face now." : (fc ? (fc.why || "Her drawn face is not set up here, so it cannot be switched on.") : noRoute);
+  const fopts = [{id: "tiles", text: "Tiles", on: fNow === "tiles", act: fCan && fNow !== "tiles" ? () => v2FaceAsk(v, "tiles") : null,
+                  tip: "Tiles: the drawn face is off. She speaks with the painted mouth and the graphics card is free (her voice is unchanged)." + (fNow === "tiles" || fCan ? "" : "\n" + fWhy)}];
+  for (const [fk, text, n] of V2_FACE_SIZES) fopts.push({id: fk, text, on: fNow === n, act: fCan && fNow !== n ? () => v2FaceAsk(v, n) : null,
+                  tip: text + ": her face drawn at " + n + "." + (fNow === n || fCan ? "" : "\n" + fWhy)});
+  rows.push({id: "face", icon: "grid", label: fBusy ? "Restarting" : "Face",
+             tip: fBusy ? (fBusy === "tiles" ? "Her face is switching off (a few minutes)." : "Her drawn face is restarting at " + fBusy + " (a few minutes). She uses the painted mouth meanwhile.")
+                        : "Her face: Tiles (the drawn face off, the graphics card free) or the drawn face at Low 384, Med 448, High 512. A change asks first and restarts her face (a few minutes; she uses the painted mouth meanwhile). Now " + (fNow == null ? "unknown" : fNow) + ".",
+             controls: [{type: "seg", id: "face", options: fopts}]});
+  // 11 Day, 12 Folders (the player's routes)
+  const day = r ? r.day : {start: 9, end: 17, full: false};
+  rows.push({id: "day", icon: "moon", label: "Day", tip: r ? "Her working day. Drag the left end for when she starts and the right end for when she leaves.\nMax bar length = never leaves!" : noRoute,
+             controls: [{type: "twobar", id: "day", lo: day.full ? 0 : day.start, hi: day.full ? 23 : day.end, full: !!day.full,
+                         act: r ? (s, e) => v2Post({action: "day", start: s, end: e}, "Day") : null}]});
+  rows.push({id: "folders", icon: "folder", label: "Folders", tip: r ? "Hides or shows the folders on your desktop." : noRoute,
+             controls: [{type: "val", text: r ? (r.folders ? "Shown" : "Hidden") : ""},
+                        {type: "switch", id: "folders", on: !!(r && r.folders), act: r ? () => v2Post({action: "folders", on: !r.folders}, "Folders") : null}]});
+  // 12b Priority: Speech | Tasks (his word 12-06 06:38): one stored setting, written by the player's route like Folders
+  rows.push({id: "priority", icon: "sliders", label: "Priority",
+             tip: (r ? "Speech: Tasks sent through the kit's gate wait while the agent speaks, then resume.\nTasks: Tasks never wait. The agent may pause to stay drawn, then use the laptop look.\nClick: switch." : noRoute),
+             controls: [{type: "val", text: r ? (r.priority === "tasks" ? "Tasks" : "Speech") : ""},
+                        {type: "switch", id: "priority", on: !!(r && r.priority !== "tasks"), act: r ? () => v2Post({action: "priority", value: (r.priority === "tasks" ? "speech" : "tasks")}, "Priority") : null}]});
+
+  // 12c Pause up to: N % (his word 12-06 "If work is priority then offer slider"; shown only in Tasks): the ceiling after which a whole sentence is painted with tiles
+  if (r && r.priority === "tasks" && r.pause_share != null) rows.push({id: "pause_share", icon: "sliders", label: "Pause up to",
+             tip: (r ? "How much pausing before the laptop look." : noRoute),
+             controls: [{type: "slider", id: "pause_share", min: r && r.pause_share_range ? r.pause_share_range.min : 30, max: r && r.pause_share_range ? r.pause_share_range.max : 100, step: r && r.pause_share_range ? r.pause_share_range.step : 10, value: r ? r.pause_share : 40, fmt: (x) => Math.round(x) + " %",
+                         act: r ? (x) => v2Post({action: "pause_share", value: Math.round(x)}, "Pause up to") : null}]});
+
+  // 13 Lip sync
+  const ls = v.lip_sync;
+  if (ls) {
+    const h = Number(ls.halves || 0);
+    const minus = !(ls.min_halves != null && h <= Number(ls.min_halves)), plus = !(ls.max_halves != null && h >= Number(ls.max_halves));
+    const step = (d) => v2Post({action: "lip_sync", step: d}, "Lip sync");
+    rows.push({id: "lip", icon: "wave", label: "Lip sync", tip: ls.value || "Lip sync", controls: [
+      {type: "btn", id: "lip_minus", text: "−", tip: "Later: her lips move half a film frame later.", act: minus ? () => step(-1) : null},
+      {type: "link", id: "lip_value", text: (h ? (h > 0 ? "+" : "") + h : "0") + " half frame" + (Math.abs(h) === 1 ? "" : "s"), tip: (ls.value || "") + "\nClick: the test line, back to 0, and the range.",
+       act: () => { ZW_V2.page = "sub"; lipSync($("cmenu"), ls); }},
+      {type: "btn", id: "lip_plus", text: "+", tip: "Earlier: her lips move half a film frame earlier.", act: plus ? () => step(1) : null}]});
+  }
+  // 14 More: the whole menu as it was (every row this panel gives no control keeps its place there)
+  rows.push({id: "more", icon: "more", label: "More", tip: "The menu as it was, with every row: Agent only, Face photos again, Version, the view and full screen, and the rest.",
+             controls: [{type: "go", id: "more", act: () => { ZW_V2.old = true; menuOpen(); }}]});
+  rows.push({id: "sep3", sep: true});
+  // 15 Close Agent, 16 All OS Off: each asks first
+  const ag = v.agent || {};
+  const agVerb = ag.closed ? (ag.action || "agent_open") : (ag.action || "agent_close");
+  rows.push({id: "agent", ask: true, icon: "info", label: ag.label || "Close Agent",
+             small: ag.closed ? "Starts her listening and speaking again." : "Asks first. Stops her listening and speaking.",
+             tip: ag.closed ? "Open Agent: she listens and speaks again." : (ag.ask || ""),
+             act: () => {
+               const go = async () => { const got = await menuPost({action: agVerb, by: "her window"}); v2Say("Agent", got); menuClose(); };
+               if (ag.closed) return go();
+               ZW_V2.page = "sub";
+               menuConfirm($("cmenu"), "Close Agent", ag.ask || "Close Agent? Crissa stops listening and speaking; the Wall stays.", "Close Agent", go);
+             }});
+  const st = v.stop || {};
+  rows.push({id: "stop", ask: true, off: true, icon: "power", label: st.label || "All OS Off", small: "Asks first. Stops everything of " + (v.her_name || "Crissa") + ".",
+             tip: st.ask || "", act: () => {
+               ZW_V2.page = "sub";
+               menuConfirm($("cmenu"), "All OS Off", st.ask || "All OS Off? Everything of Crissa stops.", "All OS Off", async () => {
+                 const got = await menuPost({action: "stop", confirm: true});
+                 msg(got.ok ? "All OS Off: Crissa is stopping. This window closes when she has." : (got.error || "Crissa did not stop."));
+                 menuClose();
+               });
+             }});
+  return rows;
+}
+function v2FaceAsk(v, size) {
+  const fromTiles = ((v.v2 || {}).face || {}).now === "tiles";
+  const ask = size === "tiles"
+    ? "Her drawn face is switched off: she uses the painted mouth and the graphics card is free. Switch it back with Low, Med or High. Her whole stack restarts (a few minutes)."
+    : "Her drawn face restarts at " + size + ": about 2 to 4 minutes; she uses the painted mouth meanwhile." + (fromTiles ? " Her whole stack restarts with it." : "");
+  ZW_V2.page = "sub";
+  menuConfirm($("cmenu"), "Her face", ask, size === "tiles" ? "Switch to tiles" : "Restart at " + size, async () => {
+    const got = await menuPost({action: "face_size", size: size, by: "browser wall"});
+    msg(got.ok ? (size === "tiles" ? "Her face: switching off." : "Her face: restarting at " + size + ".") : (got.error || "Her face was not changed."));
+    menuClose();
+  });
+}
+function v2State(s) {                    // the glass page's own state (HOME / FACE); the page answers with its dials
+  ZW_V2.state = s;
+  v2Glass({op: "state", state: s});
+  if (s === "face") menuClose(); else v2Paint();
+}
+function v2Header(v) {
+  const h = v2El("div", "v2h");
+  const cp = v.composer || {}, pn = v.panel || {}, cn = v.connect || {};
+  const icon = (id, name, tip, act) => { const b = v2Btn(id, "", tip, act, "v2ico"); b.appendChild(v2Svg(name)); return b; };
+  h.append(icon("website", "globe", cp.url ? (cp.label || "Website") + ". Opens in your browser." : "No address for the website.",
+                cp.url ? () => window.open(cp.url, "_blank", "noopener") : null),
+           icon("panel", "sliders", pn.url ? (pn.label || "Control Panel") + ". Opens in your browser." : "No Control Panel address.",
+                pn.url ? () => window.open(pn.url, "_blank", "noopener") : null),
+           ...(v.render && v.render.url ? [icon("render", "image", "Render. Make pictures with " + (v.her_name || "Crissa") + ". You watch every version.",   // build 26
+                () => window.open(v.render.url, "_blank"))] : []),
+           icon("help", "help", "Help", () => { const t = $("v2-help-text"); if (t) t.hidden = !t.hidden; }));
+  const words = String(cn.label || (cn.connected ? "Connected" : "Connect an agent")).replace(/\.$/, "");
+  const dot = v2Btn("dot", "", words + ". Click: the Connect page.", () => { location.href = cn.url || "/connect"; }, "v2dot" + (cn.connected ? " on" : ""));
+  const title = v2El("span", "v2title", v.her_name || "Crissa"); title.id = "v2-title";
+  h.append(dot, title, icon("close", "close", "Close menu", () => { menuClose(); $("ckey").focus(); }));
+  return h;
+}
+function v2Control(c, rowId) {
+  const live = typeof c.act === "function";
+  if (c.type === "val") return v2El("span", "v2val", c.text || "");
+  if (c.type === "switch") { const b = v2Btn(c.id, "", null, live ? c.act : null, "v2sw" + (c.on ? " on" : ""));
+    b.setAttribute("role", "switch"); b.setAttribute("aria-checked", c.on ? "true" : "false"); b.appendChild(v2El("span", "knob")); return b; }
+  if (c.type === "btn" || c.type === "link") return v2Btn(c.id, c.text, c.tip, live ? c.act : null, c.type === "link" ? "v2link" : "v2b");
+  if (c.type === "check") { const b = v2Btn(c.id, c.text, c.tip, null, "v2chk"); if (c.small) b.appendChild(v2El("small", "", " " + c.small)); return b; }
+  if (c.type === "go") { const b = v2Btn(c.id, "", null, c.act, "v2go"); b.appendChild(v2Svg("right")); return b; }
+  if (c.type === "seg") {
+    const g = v2El("span", "v2seg"); g.id = "v2-" + c.id;
+    for (const o of c.options) g.appendChild(v2Btn(c.id + "-" + o.id, o.text, o.tip, o.act, o.on ? "on" : ""));
+    return g;
+  }
+  if (c.type === "drop") {
+    const wrap = v2El("span", "v2drop");
+    const b = v2Btn(c.id, c.text, null, c.link && !c.options.length ? () => window.open(c.link, "_blank", "noopener")
+                     : (c.options.length ? () => { ZW_V2.drop = ZW_V2.drop === c.id ? "" : c.id; v2Paint(); } : null), "v2dd");
+    b.appendChild(v2Svg("chevron")); wrap.appendChild(b);
+    if (ZW_V2.drop === c.id) {
+      const list = v2El("div", "v2list"); list.id = "v2-" + c.id + "-list";
+      for (const o of c.options) list.appendChild(v2Btn(c.id + "-list-" + o.id, (o.on ? "✓ " : "") + o.text, null,
+        o.link ? () => window.open(o.link, "_blank", "noopener") : o.act, o.on ? "on" : ""));
+      wrap.appendChild(list);
+    }
+    return wrap;
+  }
+  if (c.type === "slider") {
+    const wrap = v2El("span", "v2sl");
+    const inp = document.createElement("input");
+    Object.assign(inp, {type: "range", min: c.min, max: c.max, step: c.step, value: c.value, id: "v2-" + c.id});
+    inp.dataset.v2 = c.id; inp.disabled = !live;
+    const out = v2El("span", "v2val", c.fmt(c.value));
+    inp.addEventListener("pointerdown", () => { ZW_V2.held = true; });
+    inp.addEventListener("input", () => { out.textContent = c.fmt(Number(inp.value)); });
+    inp.addEventListener("change", () => { ZW_V2.held = false; if (live) c.act(Number(inp.value)); });
+    wrap.append(inp, out);
+    return wrap;
+  }
+  if (c.type === "twobar") {
+    const wrap = v2El("span", "v2two"); wrap.id = "v2-" + c.id;
+    const mk = (id, val) => { const i = document.createElement("input");
+      Object.assign(i, {type: "range", min: 0, max: 23, step: 1, value: val, id: "v2-" + id}); i.dataset.v2 = id; i.disabled = !live; return i; };
+    const lo = mk("day_start", c.lo), hi = mk("day_end", c.hi);
+    const cap = v2El("span", "v2cap");
+    const words = () => { const s = +lo.value, e = +hi.value; return (s === 0 && e === 23) ? "0:00 · never leaves! · 23:00" : "start " + s + ":00 · end " + e + ":00"; };
+    cap.textContent = words();
+    const fix = (which) => { if (+lo.value >= +hi.value) { if (which === "lo") lo.value = Math.max(0, +hi.value - 1); else hi.value = Math.min(23, +lo.value + 1); } cap.textContent = words(); };
+    lo.addEventListener("input", () => fix("lo")); hi.addEventListener("input", () => fix("hi"));
+    const let_go = () => { ZW_V2.held = false; if (live) c.act(+lo.value, +hi.value); };
+    lo.addEventListener("pointerdown", () => { ZW_V2.held = true; }); hi.addEventListener("pointerdown", () => { ZW_V2.held = true; });
+    lo.addEventListener("change", let_go); hi.addEventListener("change", let_go);
+    wrap.append(lo, hi, cap);
+    return wrap;
+  }
+  return v2El("span");
+}
+function v2Paint() {
+  const box = $("cmenu"), v = MENU_VIEW || {};
+  ZW_V2.page = "main";
+  box.textContent = "";
+  box.classList.add("v2");
+  box.appendChild(v2Header(v));
+  const help = v2El("div", "help"); help.id = "v2-help-text"; help.hidden = true;
+  for (const ln of ((v.help || {}).lines || [])) help.appendChild(v2El("p", "", ln));
+  box.appendChild(help);
+  for (const row of v2Rows(v)) {
+    if (row.sep) { const hr = document.createElement("hr"); hr.dataset.v2row = row.id; box.appendChild(hr); continue; }
+    if (row.ask) {
+      const b = v2Btn(row.id, "", row.tip, row.act, "v2ask" + (row.off ? " off" : ""));
+      b.dataset.v2row = row.id;
+      b.append(v2Svg(row.icon), v2El("span", "v2al", row.label), v2El("small", "", row.small));
+      box.appendChild(b); continue;
+    }
+    const line = v2El("div", "v2row"); line.dataset.v2row = row.id; line.title = row.tip || "";
+    line.append(v2Svg(row.icon), v2El("span", "v2lab", row.label));
+    const ctl = v2El("span", "v2ctl");
+    for (const c of row.controls || []) ctl.appendChild(v2Control(c, row.id));
+    line.appendChild(ctl);
+    box.appendChild(line);
+  }
+  v2IdleArm();
+}
+function v2IdleArm() {                   // A4: the panel closes itself after 30 s untouched (never over an ask, a typed field, the pointer)
+  clearTimeout(ZW_V2.idle);
+  ZW_V2.idle = setTimeout(() => {
+    const box = $("cmenu");
+    if (box.hidden || !box.classList.contains("v2")) return;
+    const typing = document.activeElement && box.contains(document.activeElement) && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)
+                   && document.activeElement.type !== "range";
+    if (ZW_V2.page !== "main" || typing || box.matches(":hover") || ZW_V2.held) { v2IdleArm(); return; }
+    menuClose();
+  }, ZW_V2.idleMs);
+}
+$("cmenu").addEventListener("pointermove", () => { if ($("cmenu").classList.contains("v2")) v2IdleArm(); });
+ZW_V2.open = function (box, v) {
+  MENU_VIEW = v || {};
+  ZW_V2.drop = "";
+  v2Glass({op: "dials"});
+  v2Paint();
+  box.hidden = false;
+  $("ckey").setAttribute("aria-expanded", "true");
+  if (document.body.classList.contains("glass")) {
+    const r = $("ckey").getBoundingClientRect();
+    box.style.left = Math.max(16, Math.min(r.left, innerWidth - box.offsetWidth - 16)) + "px";
+    box.style.bottom = Math.round(innerHeight - r.top + 8) + "px";
+  }
+};
+</script>
+<script>
+// ONE PRESENCE (build 26, CRISSA_RENDER_PAGE; his words 2026-12-05: "I'd like to control her presence to one render at
+// a time"): while the Render page is FULL screen her picture is there and nowhere else, so this Wall goes BLACK (a black
+// cover over the whole page, and the framed glass page told BLACK when the new page is on); when Render is left (or its
+// page dies: the player counts no beat for 6 s as left) the Wall comes back in the state it had. Its own script block:
+// the new menu's block draws and fetches nothing on load. With the switch off the route answers 404 and it asks once a
+// minute.
+const ZW_RENDER = {full: false, before: null};
+function renderCover(on) {
+  let c = $("render-black");
+  if (on && !c) {
+    c = document.createElement("div"); c.id = "render-black";
+    c.style.cssText = "position:fixed;inset:0;background:#000;z-index:2147483646";
+    c.title = "She is on the Render page.";
+    document.body.appendChild(c);
+  } else if (!on && c) c.remove();
+}
+function renderPresence(p) {
+  const full = !!(p && p.state === "full");
+  if (full === ZW_RENDER.full) return;
+  ZW_RENDER.full = full;
+  if (full) {
+    ZW_RENDER.before = ZW_V2.state;
+    if (W.pageV2) v2Glass({op: "state", state: "black"});
+    renderCover(true);
+  } else {
+    renderCover(false);
+    if (W.pageV2) v2Glass({op: "state", state: ZW_RENDER.before || "home"});
+    ZW_RENDER.before = null;
+  }
+}
+window.renderPresence = renderPresence;
+// one small read every 2 s (GET /v1/render/presence); with the switch off the route is absent and it asks once a minute
+(function renderWatch() {
+  let wait = 2000;
+  fetch("/v1/render/presence", {cache: "no-store"}).then(r => r.ok ? r.json() : null).then(v => {
+    if (v && v.ok) renderPresence(v.presence); else wait = 60000;
+  }).catch(() => { wait = 60000; }).finally(() => setTimeout(renderWatch, wait));
 })();
 </script>
 </body>

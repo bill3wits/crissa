@@ -121,6 +121,25 @@ KINDS = {
 }
 
 
+# A NAMED BRAIN CHOICE (build 26, row 26-3): settings that belong to the brain, not to the connection. "reasoning-first" =
+# a chat model that always reasons before it speaks (Inkling-2-Mini, measured 12-03 / 12-05): its side asks open with a
+# prefix when one comes back empty (auto) and a main ask carries a 64-token thinking budget. The bridge reads the two keys
+# (modules/ear/crissa_bridge/reasoning_first.py; its environment wins). The server must be started with
+# --enable-custom-logit-processor (scripts/inkling-lane.sh INKLING_CUSTOM_LOGIT=1) or the budget is refused and drops off by
+# itself. DARK: picked only with CRISSA_REASONING_FIRST_CHOICE=1; a stored choice is kept and read either way. It belongs to
+# its address: a new host drops it unless the change names a choice. `brain: ""` clears it.
+BRAIN_CHOICES = {"reasoning-first": {"side_ask_prefix": "auto", "think_cap": "64"}}
+BRAIN_KEYS = ("brain", "side_ask_prefix", "think_cap")
+
+
+def brain_choices(env: dict | None = None) -> dict:
+    """The choices a page may offer (a copy): none unless CRISSA_REASONING_FIRST_CHOICE=1."""
+    e = os.environ if env is None else env
+    if str(e.get("CRISSA_REASONING_FIRST_CHOICE", "")).strip().lower() not in ("1", "true", "yes", "on"):
+        return {}
+    return {k: dict(v) for k, v in BRAIN_CHOICES.items()}
+
+
 def claude_preset_on(env: dict | None = None) -> bool:
     e = os.environ if env is None else env
     return str(e.get("CRISSA_CONNECT_CLAUDE_PRESET", "1")).strip().lower() not in ("0", "false", "no", "off")
@@ -239,7 +258,7 @@ def load(home: Path | None = None, env: dict | None = None) -> dict:
             cfg = {}
     except (OSError, ValueError):
         cfg = {}
-    cfg = {k: cfg[k] for k in FIELDS if k in cfg}
+    cfg = {k: cfg[k] for k in FIELDS + BRAIN_KEYS if k in cfg}   # the brain keys too: the bridge reads them here
     for k in ("url", "key", "model", "preset"):
         v = str(e.get("CRISSA_AGENT_" + k.upper()) or "").strip()
         if v:
@@ -484,6 +503,8 @@ def validate(new: dict) -> str | None:
     if hdr and (not re.fullmatch(r"[A-Za-z0-9-]+", hdr) or hdr.lower() in ("authorization", "host", "cookie",
                                                                             "content-type", "content-length")):
         return "session_header must be a plain header name"
+    if "brain" in new and str(new.get("brain") or "") and str(new.get("brain")) not in BRAIN_CHOICES:
+        return "brain must be one of " + ", ".join(BRAIN_CHOICES) + " (or empty)"
     if len(str(new.get("system_prompt") or "")) > 8000:
         return "system_prompt is too long (8000 characters)"
     if "key_ref" in new:
@@ -503,6 +524,8 @@ def save(update: dict, home: Path | None = None, *, adopting: bool = False) -> d
     why = validate(update)
     if why:
         raise ValueError(why)
+    if str(update.get("brain") or "") and str(update["brain"]) not in brain_choices():
+        raise ValueError("that brain choice is off here (CRISSA_REASONING_FIRST_CHOICE)")
     p = path(home)
     try:
         cur = json.loads(p.read_text(encoding="utf-8"))
@@ -548,6 +571,14 @@ def save(update: dict, home: Path | None = None, *, adopting: bool = False) -> d
     # (preset local), and like the key it never follows a new host unless the update names one
     if new.get("preset") == "local" or (host_moved and not str(update.get("session_header") or "").strip()):
         new.pop("session_header", None)
+    # the brain choice: named = its keys written; "" = cleared; a new host drops it unless the update names one
+    if "brain" in update or (host_moved and not str(update.get("brain") or "")):
+        for k in BRAIN_KEYS:
+            new.pop(k, None)
+        name = str(update.get("brain") or "")
+        if name:
+            new["brain"] = name
+            new.update(BRAIN_CHOICES[name])
     # A key this module does not own (the voice's `tts` block) is kept as stored; only the update's FIELDS are read.
     new = {k: v for k, v in new.items() if k not in FIELDS or v not in (None, "", False)}
     p.parent.mkdir(parents=True, exist_ok=True)

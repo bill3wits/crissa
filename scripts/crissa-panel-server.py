@@ -83,6 +83,8 @@ import crissa_voice_panel as voice_panel  # noqa: E402
 import crissa_procs as procs  # noqa: E402  the launcher's pieces: tiles, logs, Restart (2026-10-06)
 import crissa_addon_link as addon_link  # noqa: E402  is the other plugin live? (the watcher crossover, 2026-10-06)
 import crissa_units as zu  # noqa: E402
+import crissa_panel_logterm as logterm  # noqa: E402  follow a log live; a terminal that tails it (build 26 round 4, CRISSA_PANEL_V2)
+import crissa_panel_v2 as panel_v2  # noqa: E402  the second look: tabs, the clean list, the box (build 26, CRISSA_PANEL_V2, default off)
 import crissa_watch  # noqa: E402  the launcher's lanes: lanes.json, a restart request (2026-10-06)
 import crissa_service  # noqa: E402  the launcher's own service: who restarts the launcher (2026-10-06)
 try:
@@ -2569,6 +2571,8 @@ def panel_gate_name(path: str, body: dict) -> str:
         if a == "mark_off" and addon_off_gate_on():
             return "panel_mark_off"
         return PANEL_STOPS.get(a, "panel_" + a)
+    if path == "/v1/log-terminal":
+        return PANEL_STOPS.get("restart", "panel_restart")      # a terminal on his desktop: the same gate as Restart
     return "panel" + path.replace("/", "_")
 
 
@@ -2927,7 +2931,150 @@ def mic_set(on: bool, env: dict | None = None) -> tuple[int, dict]:
 
 def page_bytes(env: dict | None = None) -> bytes:
     """The panel page with this install's demo helper written in (`__VO_DEMO__`)."""
-    return PAGE.read_bytes().replace(b"__VO_DEMO__", demo_url(env).encode())
+    page = PAGE.read_bytes().replace(b"__VO_DEMO__", demo_url(env).encode())
+    if panel_v2.on(os.environ):                    # the second look rides on the same page; off = the page, byte for byte
+        try:
+            js = (ROOT / "display" / "crissa-panel-v2.js").read_bytes()
+            page = page.replace(b"</body>", b"<script id=\"v2js\">" + js + b"</script>\n</body>", 1)
+        except OSError as e:
+            log(f"panel v2: {e!r}")
+    if _brain_on():                                # the brain card and the free room (build 26, CRISSA_PANEL_BRAIN); off = as before
+        try:
+            js = (ROOT / "display" / "crissa-panel-brain.js").read_bytes()
+            page = page.replace(b"</body>", b"<script id=\"brainjs\">" + js + b"</script>\n</body>", 1)
+        except OSError as e:
+            log(f"panel brain: {e!r}")
+    return page
+
+
+# THE BRAIN CARD AND THE FREE ROOM (build 26, slices a + c; lib/crissa_panel_brain.py): the either / or brain control,
+# its status line and Pull, and "card N GB free . disk N GB free" read at draw. GET /v1/brain the view; POST /v1/brain
+# {choice: id} | {custom: folder} starts the switch (quiet moment, announced, the brain test, the way back by itself).
+# Kill: CRISSA_PANEL_BRAIN=0 (the default): both routes 404, the page byte for byte as before. Imported only when on.
+def _brain_on() -> bool:
+    return str(os.environ.get("CRISSA_PANEL_BRAIN", "0")).strip().lower() not in ("", "0", "off", "false", "no")
+
+
+def brain_get() -> "tuple[int, dict]":
+    if not _brain_on():
+        return 404, {"ok": False, "error": "the brain card is off (CRISSA_PANEL_BRAIN)"}
+    import crissa_panel_brain  # noqa: PLC0415
+    return crissa_panel_brain.panel_get(CFG.get("_state") or None)
+
+
+def brain_post(body: dict) -> "tuple[int, dict]":
+    if not _brain_on():
+        return 404, {"ok": False, "error": "the brain card is off (CRISSA_PANEL_BRAIN)"}
+    if locked():
+        return 200, {"ok": False, "error": "The lock file is on - the panel is frozen"}
+    import crissa_panel_brain  # noqa: PLC0415
+    return crissa_panel_brain.panel_post(body, CFG.get("_state") or None)
+
+
+def log_source(unit: str) -> "dict | None":
+    """Where a unit's log really lives, found by THIS server (never taken from a page): a file, a journal, or nothing to follow."""
+    unit = str(unit or "")
+    if unit.startswith("proc:"):
+        name = unit[5:]
+        c = (procs.load(CFG["_state"]).get("children") or {}).get(name) if procs.NAME.fullmatch(name) else None
+        return {"kind": "file", "path": c["log"]} if c and c.get("log") else None
+    if unit == "launcher":
+        return {"kind": "journal", "unit": conf.full(crissa_service.UNIT), "scope": "user"}
+    if unit.startswith("lane:"):
+        return {"kind": "poll"}
+    got = resolve_unit(unit)
+    if not got:
+        return None
+    u, scope = got
+    files = output_files(u, scope)
+    live = live_file(files)
+    if live is not None:
+        return {"kind": "file", "path": files[live]}
+    return {"kind": "journal", "unit": u, "scope": scope or "user"}
+
+
+def log_follow(unit: str, after: str) -> "tuple[int, dict]":
+    if not panel_v2.on(os.environ):
+        return 404, {"ok": False, "error": "the second look is off (CRISSA_PANEL_V2)"}
+    src = log_source(unit)
+    if not src:
+        return 400, {"ok": False, "error": f"{unit!r} is not one of this install's units"}
+    if src["kind"] != "file":
+        return 200, {"ok": True, "kind": src["kind"], "poll": True}
+    try:
+        a = int(after) if str(after or "").strip() else None
+    except ValueError:
+        a = None
+    got = logterm.read_after(src["path"], a)
+    return (200 if got.get("ok") else 404), dict(got, kind="file", file=str(src["path"]))
+
+
+def log_command(unit: str) -> "tuple[int, dict]":
+    if not panel_v2.on(os.environ):
+        return 404, {"ok": False, "error": "the second look is off (CRISSA_PANEL_V2)"}
+    argv = logterm.command_for(log_source(unit))
+    if argv is None:
+        return 404, {"ok": False, "error": "this one has no log of its own to follow"}
+    import shlex
+    return 200, {"ok": True, "command": shlex.join(argv)}
+
+
+def log_terminal(body: dict) -> "tuple[int, dict]":
+    if not panel_v2.on(os.environ):
+        return 404, {"ok": False, "error": "the second look is off (CRISSA_PANEL_V2)"}
+    if locked():
+        return 200, {"ok": False, "note": "The lock file is on - the panel is frozen"}
+    unit = str((body or {}).get("unit") or "")
+    out = logterm.start(log_source(unit), "log: " + unit)
+    return (200 if out.get("ok") else 409), out
+
+
+_v2_files: dict = {}
+
+
+def _v2_exec_lookup(row: dict) -> str:
+    """The script a unit runs, asked of systemd once per unit and kept (a unit's program does not change under a panel)."""
+    u = str(row.get("unit") or "")
+    if u not in _v2_files:
+        found = ""
+        try:
+            rc, out, _ = run(zu.sc(row.get("scope") or "user") + ["show", conf.full(u), "-p", "ExecStart"], 5.0)
+            for a in parse_exec_start(out.partition("=")[2] if out else ""):
+                if a.endswith((".py", ".sh")) and "/" in a:
+                    found = a[len(str(ROOT)):].lstrip("/") if a.startswith(str(ROOT)) else a
+        except Exception as e:  # noqa: BLE001 - a hover never breaks the list
+            log(f"panel v2 exec of {u}: {e!r}")
+        _v2_files[u] = found
+    return _v2_files[u]
+
+
+def v2_lamps() -> dict:
+    """(fault d, 12-05) station lamps no unit carries: Brain = her bridge's own answer (agent_connected), so the kit's
+    brain, local or cloud, lights the flow; nothing answering = no lamp (the station reads as it did)."""
+    try:
+        import crissa_ports  # noqa: PLC0415
+        code, raw, _ = forward(crissa_ports.url("bridge"), "GET", "/health", timeout=1.5)
+        if code == 200:
+            h = json.loads(raw or b"{}")
+            if "agent_connected" in h:
+                return {"brain": "ok" if h.get("agent_connected") else "bad"}
+    except Exception:  # noqa: BLE001 - a lamp never breaks the panel
+        pass
+    return {}
+
+
+def v2_view() -> dict:
+    """GET /v1/panel-v2: the tabs, from the rows /v1/services already builds (nothing new is probed)."""
+    if not panel_v2.on(os.environ):
+        return {"ok": False, "error": "the second look is off (CRISSA_PANEL_V2)"}
+    cfg = panel_v2.load(ROOT / "config" / "crissa-panel-v2.json")
+    snap = services_snapshot()
+    ud = (CFG.get("registry") or {}).get("unit_dir") or ""
+    out = panel_v2.view(cfg, snap.get("services") or [], unit_dirs=[ud] if ud else [], root=str(ROOT),
+                        settings=snap.get("settings") or {}, areas=snap.get("areas") or [], lookup=_v2_exec_lookup,
+                        lamps=v2_lamps())
+    out["cli"] = {"program": logterm.find_terminal()}
+    return out
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "CrissaPanel/1"
@@ -2988,6 +3135,17 @@ class Handler(BaseHTTPRequestHandler):
                                         "fold_at": FOLD_AT})
             if path == "/v1/services":
                 return self._json(200, services_snapshot())
+            if path == "/v1/brain":
+                return self._json(*brain_get())
+            if path == "/v1/panel-v2":
+                out = v2_view()
+                return self._json(200 if out.get("ok") else 404, out)
+            if path == "/v1/log-follow":
+                code, out = log_follow((q.get("unit") or [""])[0], (q.get("after") or [""])[0])
+                return self._json(code, mask_lines(out) if code == 200 and out.get("lines") else out)
+            if path == "/v1/log-command":
+                code, out = log_command((q.get("unit") or [""])[0])
+                return self._json(code, out)
             if path == "/v1/studio":
                 return self._json(200, studio_view())
             if path in STUDIO_GET or path.startswith("/render-out/"):
@@ -3132,6 +3290,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, refused)
             if path == "/v1/security":
                 return self._json(200, security_set(body))
+            if path == "/v1/brain":
+                return self._json(*brain_post(body))
             if path == "/v1/avatar":
                 out = avatar_set(body)
                 return self._json(int(out.pop("code", 200)), out)
@@ -3149,6 +3309,9 @@ class Handler(BaseHTTPRequestHandler):
                 out = voice_panel.action(str(body.get("id") or ""), str(body.get("act") or ""))
                 drop_unit_caches()
                 return self._json(200 if out.get("ok") else 409, out)
+            if path == "/v1/log-terminal":
+                code, out = log_terminal(body)
+                return self._json(code, out)
             if path == "/v1/action":
                 code, out = do_action(body)
                 drop_unit_caches()

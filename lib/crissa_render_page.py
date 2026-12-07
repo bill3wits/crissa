@@ -1,0 +1,886 @@
+"""RENDER WITH CRISSA, the smallest first version (build 26; design share DESIGN-20261205-render-with-crissa.md, the mock
+he passed RENDER-MOCK-20261205.html).
+
+A page of its own (/render, display/crissa-render.html) where she makes pictures and he watches every version, edits
+the prompt with her, critiques (Keep / Again / Change) and picks from samples. Pictures only. This file is the page's
+state and rules; the player serves it (house-conductor.py: GET /render, GET/POST /v1/render, GET /v1/render/img/<n>,
+POST /v1/render/presence) and her tool `render` (modules/ear/crissa_bridge/render_call.py) posts to the same route.
+
+ENGINES: config/crissa-render-engines.json, grouped light / heavy, each with the card memory it takes. A stranger's
+install shows the openly licensed rows only; house-only and evaluation-only rows need CRISSA_RENDER_HOUSE_ENGINES=1.
+The card check marks each row: fits now / fits with her face on tiles / needs her brain off the card (no card: every
+card row greyed). One engine at a time; while a job draws her face is on tiles (the state and the words only here).
+In this version only the STUB engine draws (numbered placeholder pictures, no card; CRISSA_RENDER_STUB=1): every real
+engine answers "not wired here yet", so nothing on the card is started by this page. The real-engine run is owed a card
+window.
+
+ONE PRESENCE (his words 2026-12-05: "I'd like to control her presence to one render at a time to preserve the
+anthropomorhitic vector"; 06:3x: "keep her in smaller window tucked under player ... not adjustable but attached to the
+player similar to init screen for Lila but maybe much smaller"): the page tells the player its state (open / full /
+left) every BEAT_S; with no beat for STALE_S it counts as left (a killed page). While it is FULL her picture is in the
+page's own small fixed box under the viewer and nowhere else: the Qt glass goes BLACK and HIDES her floating window; a
+browser Wall goes BLACK. Leaving Render puts the Wall back as it was.
+
+ALONE IN THE DARK (the design's answer 4): with the page not open her tool asks once per player session before it
+makes pictures on its own, and keeps a daily limit (CRISSA_RENDER_DAILY, default 20).
+
+THE FIRST REAL ENGINE (12-05, crissa-28's builder; share REPORT-20261205-b26-render-engine.md): a row of kind
+"comfy" (Qwen image, config/crissa-render-workflows/qwen-image-2512.json) draws through lib/crissa_render_comfy.py with
+CRISSA_RENDER_COMFY=1 and a runner set: the card check first (fits = free >= need + headroom; nothing starts otherwise),
+then ComfyUI is started for the one job on a thread, the pictures land as versions, and ComfyUI is stopped. A row marked
+beside_her fits beside her drawn head: her face stays as it is (no tiles for that job). A failed job leaves one line in
+the page's error. A job left by an earlier player run is cleared.
+
+HER CREATIVE BRIEFS (CRISSA_RENDER_CREATIVE=1, default off): a brief her `creative` tool filed lands in the page's inbox,
+by POST action "file" (render_call.file_brief) or as a job file in <state home>/creative/jobs/ (his own creative tool
+writes those); "use" makes the next version from it with the engine in use.
+
+THE CARD IS DRAWING: HER LINES ARE TILES, WHOLE (95's ruling 12-05, his live kit 12:56: a Qwen image job on the card
+while she spoke a 20 s line; the drawn head fell behind, held 2.8 s and was let go, so that line was drawn then tiles:
+a MIXED line). CRISSA_RENDER_FACE_HOLD=1 (default off = today): a real engine's job waits for the line on the air or in
+hand to end (ON_AIR, the player's own answer; at most CRISSA_RENDER_FACE_HOLD_WAIT_S, 20) and then sets the FACE HOLD
+(<state home>/render/face-hold.json: its pid, its player run, a deadline) until its engine has exited; the drawn head's
+slot reads it once as each line opens (lib/flashhead_live card_held_fn) and leaves that line to the tiles whole. Every
+row then counts as not beside her for speech (the fit check is kept), and its hover says so with the agent's name.
+
+THE RUNNER PULL (item 2 of share PLAN-20261205-render-included-in-26.md; CRISSA_RENDER_RUNNER_PULL=1, default off):
+with no runner set, a comfy row whose runner is not on this computer carries "runner": {state, words, hover, licence,
+tick} (lib/crissa_render_runner.status) and its key reads "Runner missing" with a Pull key behind a licence tick; POST
+action "runner" {"tick": true} starts the pull on its own thread (ComfyUI fetched from its own project, GPL-3.0, never
+shipped); the row then says "Pulling 1/3: code" ... and "Runner ready". Off = the row as before.
+With CRISSA_RENDER_PULL on as well a row is wired only when BOTH are there: the runner (a hand-set
+CRISSA_RENDER_COMFY_RUNNER always wins; else render.json's "runner", which the runner install writes; else the pulled
+one) and its files; "why" names the runner first, then the files. Each switch stands alone; all off = as before.
+
+Switch: CRISSA_RENDER_PAGE=1 (default off: no button, no tool, no route answers). Pure stdlib.
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import struct
+import subprocess
+import threading
+import time
+import zlib
+from pathlib import Path
+
+import crissa_render_comfy
+import crissa_render_pull
+import crissa_render_runner
+
+ROOT = Path(__file__).resolve().parent.parent
+ENGINES_FILE = ROOT / "config" / "crissa-render-engines.json"
+ACTIONS = ("make", "again", "change", "keep", "pick", "engine", "brief", "arm", "file", "use", "pull", "runner")
+STATES = ("open", "full", "left")
+BEAT_S = 2.0
+STALE_S = 6.0
+SAMPLES = 4
+STRIP_MAX = 60
+BRIEF_MAX = 1200
+_LOCK = threading.Lock()
+SESSION = str(int(time.time()))          # one player run = one session (the ask-once rule)
+INBOX_MAX = 20
+
+
+_now = time.time                          # the job's clock and sleep (tests put fake ones here)
+_sleep = time.sleep
+ON_AIR = None                             # set by the player: () -> '' or why a line is on the air or in hand
+HOLD_FILE = "face-hold.json"
+
+
+def SPAWN(fn):                            # a real engine's job runs on its own thread (tests run it at once)
+    threading.Thread(target=fn, name="render-job", daemon=True).start()
+
+
+def _flag(name, env=None, default="0") -> str:
+    e = os.environ if env is None else env
+    return str(e.get(name, default)).strip().lower()
+
+
+def on(env=None) -> bool:
+    return _flag("CRISSA_RENDER_PAGE", env) in ("1", "true", "yes", "on")
+
+
+def stub_on(env=None) -> bool:
+    return _flag("CRISSA_RENDER_STUB", env) in ("1", "true", "yes", "on")
+
+
+def creative_on(env=None) -> bool:
+    return _flag("CRISSA_RENDER_CREATIVE", env) in ("1", "true", "yes", "on")
+
+
+def face_hold_on(env=None) -> bool:
+    return _flag("CRISSA_RENDER_FACE_HOLD", env) in ("1", "true", "yes", "on")
+
+
+def face_hold_wait_s(env=None) -> float:
+    try:
+        return max(0.0, float(_flag("CRISSA_RENDER_FACE_HOLD_WAIT_S", env, "20")))
+    except ValueError:
+        return 20.0
+
+
+def house_engines_on(env=None) -> bool:
+    return _flag("CRISSA_RENDER_HOUSE_ENGINES", env) in ("1", "true", "yes", "on")
+
+
+def daily_limit(env=None) -> int:
+    try:
+        return max(0, int(_flag("CRISSA_RENDER_DAILY", env, "20")))
+    except ValueError:
+        return 20
+
+
+def home() -> Path:
+    try:
+        import crissa_home
+        return Path(crissa_home.HOME)
+    except Exception:  # noqa: BLE001
+        return Path.home() / ".crissa"
+
+
+def folder(h=None) -> Path:
+    return Path(h or home()) / "render"
+
+
+# ---- engines and the card ------------------------------------------------------------------------------------------
+def card_free_gib(run=subprocess.run) -> float | None:
+    """Free memory on the first graphics card in GiB; None = no card (or no nvidia-smi)."""
+    if not shutil.which("nvidia-smi") and run is subprocess.run:
+        return None
+    try:
+        p = run(["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
+                capture_output=True, text=True, timeout=5)
+        return round(float((p.stdout or "").splitlines()[0].strip()) / 1024.0, 1)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def face_gib(env=None) -> float:
+    """What her drawn face gives back when it steps down to tiles (the fit-if-her-face-steps-down mark)."""
+    try:
+        return float(_flag("CRISSA_RENDER_FACE_GIB", env, "13"))
+    except ValueError:
+        return 13.0
+
+
+def _engine_file(path=None) -> dict:
+    try:
+        return json.loads(Path(path or ENGINES_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"groups": [], "engines": []}
+
+
+# TILES WHILE A JOB RUNS (his words 12-05 06:3x; design share DESIGN-20261205-render-with-crissa.md, ADDED 06:35): one
+# engine at a time; while a job draws, her face is on tiles (the painter runs on the processor), switched between her
+# lines, never inside one; the drawn head returns when the job ends. In this version only the state and the words: the
+# stub starts nothing on the card, and the switch itself is owed with the real-engine wiring (a card window).
+TILES_WORDS = "While it draws, the agent's face is on tiles; the drawn head comes back when it ends."
+TILES_WORDS_HOLD = "While it draws, %s talks on tiles; the drawn face comes back after."
+
+
+def _agent_name() -> str:
+    try:
+        import crissa_home
+        return " ".join(str(crissa_home.her_name() or "").split())[:40]
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def tiles_words(env=None) -> str:
+    """The engine card's words for the job's face. Switch off: TILES_WORDS as before. On: the worn agent's name (the
+    agent when unknown), never 'her'."""
+    if not face_hold_on(env):
+        return TILES_WORDS
+    return TILES_WORDS_HOLD % (_agent_name() or "the agent")
+JOB_FACE = "tiles for this job"
+RENDER_HEADROOM_GIB = 4.0      # the engine file's headroom_gib wins: fits = free >= need + headroom (all three marks)
+
+
+def runner_state(h=None, env=None) -> dict | None:
+    """The runner's state for a comfy row (CRISSA_RENDER_RUNNER_PULL), or None when the runner block does not apply: the
+    switch off, comfy off, or a runner set by hand in CRISSA_RENDER_COMFY_RUNNER (it always wins). render.json's
+    "runner" (the runner install writes it; his own setting may name another) counts as ready when the file is there."""
+    if not (crissa_render_comfy.on(env) and crissa_render_runner.on(env)) \
+            or crissa_render_comfy._get("CRISSA_RENDER_COMFY_RUNNER", env):
+        return None
+    st = crissa_render_runner.status(h)
+    if st["state"] == "ready":
+        return st
+    run = str(crissa_render_pull.setting(h).get("runner") or "").strip()
+    if run and Path(run).is_file():
+        return dict(st, state="ready", words="Runner ready",
+                    hover="The runner named in render.json: %s. %s" % (run, st.get("licence") or ""))
+    return st
+
+
+def comfy_env(h=None, env=None) -> dict:
+    """The env a comfy row is checked and its job run with. CRISSA_RENDER_PULL: the setting's runner + models
+    (crissa_render_pull.comfy_env). CRISSA_RENDER_RUNNER_PULL with no hand-set runner: render.json's runner, else the
+    pulled one, with the card lock its runner.json was built with (unless CRISSA_RENDER_COMFY_LOCK is set). Switches
+    off: the env as is."""
+    e = crissa_render_pull.comfy_env(h, env) if crissa_render_pull.on(env) else env
+    if not crissa_render_runner.on(env) or crissa_render_comfy._get("CRISSA_RENDER_COMFY_RUNNER", env):
+        return e
+    e = dict(os.environ if e is None else e)
+    run = str(e.get("CRISSA_RENDER_COMFY_RUNNER") or "").strip()
+    if not run:
+        got = str(crissa_render_pull.setting(h).get("runner") or "").strip()
+        run = got if got and Path(got).is_file() else crissa_render_runner.script(h)
+    if not run:
+        return e
+    e["CRISSA_RENDER_COMFY_RUNNER"] = run
+    if not str(e.get("CRISSA_RENDER_COMFY_LOCK") or "").strip():
+        try:
+            lock = str(json.loads((Path(run).parent / "runner.json").read_text(encoding="utf-8")).get("card_lock") or "")
+        except (OSError, ValueError, AttributeError):
+            lock = ""
+        if lock:
+            e["CRISSA_RENDER_COMFY_LOCK"] = lock
+    return e
+
+
+def engines(free_gib: float | None, env=None, path=None, h=None, wait: bool = True, job_engine: str = "") -> dict:
+    """{"groups": [...], "engines": [...], "card": one line}. Each engine: id, label, group, vram_gib, license, hover,
+    fit ('fits' | 'face' | 'no' | 'nocard'), why (one line when it cannot run), wired (draws in this version).
+    With CRISSA_RENDER_PULL=1 (lib/crissa_render_pull.py) a row on the tested list carries "pull" (not pulled | checking
+    | pulling | ready | in use) and is wired only when ready: its files found by name + size + sha256 in the setting's
+    models folder, the runner from the setting (<home>/render/render.json) when no runner env is set. wait=False (the
+    page's poll) never reads a file's sha in the request: a first check runs on its own thread."""
+    d = _engine_file(path)
+    try:
+        room = float(d.get("headroom_gib", RENDER_HEADROOM_GIB))
+    except (TypeError, ValueError):
+        room = RENDER_HEADROOM_GIB
+    out = []
+    for e in d.get("engines") or []:
+        if not isinstance(e, dict) or not e.get("id"):
+            continue
+        if e.get("stub") and not stub_on(env):
+            continue
+        if (e.get("house_only") or e.get("eval_only")) and not house_engines_on(env):
+            continue
+        if not (e.get("open") or e.get("house_only") or e.get("eval_only")):
+            continue
+        need = float(e.get("vram_gib") or 0)
+        if need <= 0:
+            fit, why = "fits", ""
+        elif free_gib is None:
+            fit, why = "nocard", "Needs a graphics card."
+        elif need + room <= free_gib:
+            fit, why = "fits", ""
+        elif need + room <= free_gib + face_gib(env):
+            fit, why = "face", "Fits with the agent's face on tiles while it draws."
+        else:
+            fit, why = "no", "Needs the agent's brain off the card (%g GB; %g GB free with the agent's face on tiles)." % (
+                need, free_gib + face_gib(env))
+        wired = bool(e.get("stub"))
+        comfy = e.get("kind") == "comfy"
+        cenv = comfy_env(h, env) if comfy else env
+        if comfy:
+            wired = not crissa_render_comfy.why_not(e, cenv)
+        nocard = comfy and fit == "nocard"             # no graphics card: a grey row, its reason in the hover, nothing to pull
+        runner = None if nocard else (runner_state(h, env) if comfy else None)
+        runner_missing = runner is not None and runner["state"] != "ready"
+        if runner_missing:
+            wired = False
+            why = ""                                    # the runner is named first, then the files
+        pull = None if nocard else (crissa_render_pull.row_state(e["id"], h, env, job_engine, wait) if comfy else None)
+        if nocard:
+            wired = False
+        if pull is not None and pull["state"] not in ("ready", "in use"):
+            wired = False
+            if not runner_missing:
+                why = why or {"pulling": "Pulling its files.", "checking": "Checking its files."}.get(
+                    pull["state"], "Its files are not pulled yet.")
+        if not wired and not why:
+            if runner_missing:
+                why = runner["hover"]
+            else:
+                why = crissa_render_comfy.why_not(e, cenv) if comfy else "Not wired here yet."
+        hover = str(e.get("hover") or "")
+        beside = bool(e.get("beside_her")) and not face_hold_on(env)     # the hold: no engine is beside her for speech
+        if not e.get("stub") and not (wired and comfy and beside):
+            hover = (hover + " " + tiles_words(env)).strip()
+        row = {"id": e["id"], "label": str(e.get("label") or e["id"]), "group": str(e.get("group") or "light"),
+               "vram_gib": need, "license": str(e.get("license") or ""), "hover": hover,
+               "fit": fit, "why": why, "wired": wired}
+        if comfy:
+            row.update({"kind": "comfy", "beside_her": beside, "workflow": e.get("workflow"),
+                        "port": e.get("port")})
+        if pull is not None:
+            row["pull"] = dict(pull, headroom_gb=room)
+        if runner is not None:
+            row["runner"] = {k: runner[k] for k in ("state", "words", "hover", "licence", "tick", "version")}
+        if e.get("eval_only"):
+            row["eval_only"] = True
+        out.append(row)
+    if free_gib is None:
+        card = "No graphics card here."
+    else:
+        card = "Card: %g GB free." % free_gib
+    return {"groups": [g for g in d.get("groups") or [] if isinstance(g, dict)], "engines": out, "card": card}
+
+
+# ---- the state file --------------------------------------------------------------------------------------------------
+def _blank() -> dict:
+    return {"versions": [], "samples": [], "brief": "", "reason": "", "engine": "", "pinned": None, "job": None,
+            "error": "", "inbox": [], "used": [],
+            "presence": {"state": "left", "beat": 0.0},
+            "dark": {"session": "", "day": "", "count": 0}}
+
+
+def load(h=None) -> dict:
+    f = folder(h) / "page.json"
+    try:
+        d = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return _blank()
+    if not isinstance(d, dict):
+        return _blank()
+    b = _blank()
+    b.update({k: d[k] for k in b if k in d})
+    return b
+
+
+def save(d: dict, h=None) -> None:
+    f = folder(h) / "page.json"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    tmp = f.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(d, indent=1) + "\n", encoding="utf-8")
+    os.replace(tmp, f)
+
+
+# ---- presence (one picture of her) -------------------------------------------------------------------------------------
+def presence(d: dict, now: float | None = None) -> dict:
+    """The page's presence as the glass and the Wall page read it: a page with no beat for STALE_S is left."""
+    p = dict(d.get("presence") or {})
+    now = time.time() if now is None else now
+    if p.get("state") in ("open", "full") and now - float(p.get("beat") or 0) > STALE_S:
+        p["state"] = "left"
+        p["stale"] = True
+    return {"state": str(p.get("state") or "left"), "stale": bool(p.get("stale"))}
+
+
+def set_presence(body: dict, h=None, now: float | None = None) -> dict:
+    st = str((body or {}).get("state") or "")
+    if st not in STATES:
+        return {"ok": False, "error": "state is one of open, full, left"}
+    now = time.time() if now is None else now
+    with _LOCK:
+        d = load(h)
+        p = d.get("presence") or {}
+        p.update({"state": st, "beat": now})
+        p.pop("place", None)
+        d["presence"] = p
+        save(d, h)
+    return {"ok": True, "presence": presence(d, now)}
+
+
+# ---- pictures ----------------------------------------------------------------------------------------------------------
+_DIGITS = {  # 3x5 block digits for the placeholder pictures
+    "0": "111101101101111", "1": "010110010010111", "2": "111001111100111", "3": "111001111001111",
+    "4": "101101111001001", "5": "111100111001111", "6": "111100111101111", "7": "111001001001001",
+    "8": "111101111101111", "9": "111101111001111"}
+
+
+def stub_png(n: int, w: int = 320, h: int = 200) -> bytes:
+    """A numbered placeholder picture: a calm colour per number and the number in big blocks. Pure stdlib."""
+    hue = (n * 47) % 360
+    import colorsys
+    r, g, b = (int(c * 255) for c in colorsys.hsv_to_rgb(hue / 360.0, 0.35, 0.42))
+    s = str(n)
+    cell = max(4, min(h // 9, (w - 20) // max(1, len(s) * 4)))
+    tw, th = len(s) * 4 * cell - cell, 5 * cell
+    x0, y0 = (w - tw) // 2, (h - th) // 2
+    on = set()
+    for i, ch in enumerate(s):
+        bits = _DIGITS.get(ch, "0" * 15)
+        for k, bit in enumerate(bits):
+            if bit == "1":
+                on.add((i * 4 + k % 3, k // 3))
+    rows = bytearray()
+    for y in range(h):
+        rows.append(0)
+        for x in range(w):
+            cx, cy = (x - x0) // cell if x >= x0 else -1, (y - y0) // cell if y >= y0 else -1
+            if (cx, cy) in on:
+                rows += bytes((235, 238, 242))
+            else:
+                rows += bytes((r, g, b))
+
+    def chunk(t, data):
+        return struct.pack(">I", len(data)) + t + data + struct.pack(">I", zlib.crc32(t + data) & 0xFFFFFFFF)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(bytes(rows), 6)) + chunk(b"IEND", b""))
+
+
+def image_path(n: int, h=None) -> Path:
+    return folder(h) / "v" / ("%04d.png" % int(n))
+
+
+def image_bytes(n, h=None) -> bytes | None:
+    try:
+        return image_path(int(n), h).read_bytes()
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+# ---- the actions ---------------------------------------------------------------------------------------------------------
+def _engine_ok(d: dict, env=None, free=None, h=None) -> tuple[dict | None, str]:
+    rows = engines(free, env, h=h)["engines"]
+    want = str(d.get("engine") or "")
+    row = next((r for r in rows if r["id"] == want), None) or next((r for r in rows if r["wired"]), None)
+    if row is None:
+        return None, "No engine can draw here yet."
+    if not row["wired"]:
+        return None, "%s is not wired here yet." % row["label"]
+    if row.get("kind") == "comfy" and row["fit"] != "fits":
+        if row["fit"] == "nocard":
+            return None, "%s needs a graphics card." % row["label"]
+        return None, "Not enough room on the card now: %s needs %g GB + %g GB headroom, %s GB free." % (
+            row["label"], row["vram_gib"], RENDER_HEADROOM_GIB, "no" if free is None else "%g" % free)
+    return row, ""
+
+
+def _dark_ok(d: dict, by: str, env=None, today: str | None = None) -> str:
+    """'' = she may go on; else what she says. Only her own work with the page not open counts."""
+    if by != "crissa" or presence(d)["state"] != "left":
+        return ""
+    dk = d.get("dark") or {}
+    today = today or time.strftime("%Y-%m-%d")
+    if dk.get("session") != SESSION:
+        return "ask"
+    if dk.get("day") == today and int(dk.get("count") or 0) >= daily_limit(env):
+        return "That is today's limit of %d pictures on my own." % daily_limit(env)
+    return ""
+
+
+def _new_version(d: dict, engine: dict, brief: str, seed: int, by: str, base=None, h=None, sample_of=None,
+                 png: bytes | None = None, src: str = "") -> dict:
+    n = 1 + max([int(v.get("n") or 0) for v in d["versions"]] + [int(s.get("n") or 0) for s in d["samples"]] + [0])
+    p = image_path(n, h)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(png if png is not None else stub_png(n))
+    return {"n": n, "brief": brief, "engine": engine["id"], "seed": seed, "by": by, "at": time.time(),
+            "verdict": "", "base": base, **({"sample_of": sample_of} if sample_of else {}),
+            **({"from": src} if src else {})}
+
+
+def _clear_stale(d: dict) -> bool:
+    """A real engine's job carries its player run; one from an earlier run (the player restarted mid-job) is cleared."""
+    j = d.get("job")
+    if isinstance(j, dict) and j.get("session") and j.get("session") != SESSION:
+        d["job"] = None
+        d["error"] = "The last job was cut off when the player restarted."
+        return True
+    return False
+
+
+# ---- her creative briefs (the inbox) -------------------------------------------------------------------------------------
+def _job_files(h=None) -> list:
+    out = []
+    for f in sorted((Path(h or home()) / "creative" / "jobs").glob("*.json")):
+        try:
+            j = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(j, dict) and str(j.get("brief") or "").strip():
+            out.append({"id": str(j.get("id") or f.stem), "brief": str(j["brief"])[:BRIEF_MAX],
+                        "kind": str(j.get("kind") or "image"), "size": str(j.get("size") or ""),
+                        "at": f.stat().st_mtime, "by": "crissa"})
+    return out
+
+
+def inbox(d: dict, h=None, env=None) -> list:
+    """Her filed briefs, newest first, each with used true / false. [] with the switch off."""
+    if not creative_on(env):
+        return []
+    rows = {x["id"]: dict(x) for x in _job_files(h)}
+    for x in d.get("inbox") or []:
+        if isinstance(x, dict) and x.get("id"):
+            rows[str(x["id"])] = dict(x)
+    used = set(d.get("used") or [])
+    out = sorted(rows.values(), key=lambda x: float(x.get("at") or 0), reverse=True)[:INBOX_MAX]
+    for x in out:
+        x["used"] = x["id"] in used
+    return out
+
+
+# ---- the face hold (CRISSA_RENDER_FACE_HOLD) -------------------------------------------------------------------------------
+def _pid_alive(pid) -> bool:
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except (PermissionError, OSError, ValueError, TypeError):
+        return True
+
+
+def set_face_hold(h=None, engine: str = "", env=None, now: float | None = None, pid: int | None = None) -> dict:
+    """The hold, from the job's start: its pid and player run (a dead player or a restarted one ends it) and a deadline
+    past the engine's own limits (ComfyUI's start + its job time + 2 minutes)."""
+    now = _now() if now is None else float(now)
+    span = (crissa_render_comfy._secs("CRISSA_RENDER_COMFY_UP_S", env, 300)
+            + crissa_render_comfy._secs("CRISSA_RENDER_COMFY_JOB_S", env, 900) + 120.0)
+    hd = {"engine": str(engine), "pid": int(os.getpid() if pid is None else pid), "session": SESSION,
+          "started": now, "deadline": now + span}
+    f = folder(h) / HOLD_FILE
+    f.parent.mkdir(parents=True, exist_ok=True)
+    tmp = f.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(hd) + "\n", encoding="utf-8")
+    os.replace(tmp, f)
+    return hd
+
+
+def clear_face_hold(h=None) -> None:
+    try:
+        (folder(h) / HOLD_FILE).unlink()
+    except OSError:
+        pass
+
+
+def face_hold(h=None, now: float | None = None, env=None, alive=None) -> dict | None:
+    """The hold in force, or None (none set, or stale: past its deadline, its process gone, or another player run)."""
+    try:
+        hd = json.loads((folder(h) / HOLD_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(hd, dict):
+        return None
+    now = _now() if now is None else float(now)
+    if now > float(hd.get("deadline") or 0) or hd.get("session") != SESSION:
+        return None
+    if not (alive or _pid_alive)(hd.get("pid")):
+        return None
+    return hd
+
+
+def face_hold_reason(h=None, now: float | None = None, env=None) -> str:
+    """For the drawn head's slot, read once as each line opens: '' (no hold, or the switch off) or one plain line."""
+    if not face_hold_on(env):
+        return ""
+    hd = face_hold(h, now, env)
+    return "a picture is drawing on %s" % (hd.get("engine") or "an engine") if hd else ""
+
+
+def wait_for_line_end(on_air=None, cap_s: float = 20.0, clock=None, sleep=None, poll_s: float = 0.1, log=None) -> tuple:
+    """Wait while a line is on the air or in hand (on_air() says why, '' = free), at most cap_s. (waited s, capped).
+    `log` gets the wait's fixed lines (the record test's row 42 reads them from render/comfy.log, with t= epoch seconds):
+    'face hold: wait start t=.. (why)', 'face hold: wait end t=.. after N s (the line ended | the cap: starting anyway)',
+    or 'face hold: no wait t=.. (nothing on the air)'."""
+    clock = clock or _now
+    sleep = sleep or _sleep
+    say = log or (lambda *_a: None)
+    t0 = clock()
+    started = False
+    while True:
+        try:
+            why = str(on_air() or "") if on_air is not None else ""
+        except Exception:  # noqa: BLE001 - an answer that cannot be read does not hold the job
+            why = ""
+        now = clock()
+        waited = now - t0
+        if not why:
+            say("face hold: wait end t=%.3f after %.1f s (the line ended)" % (now, waited) if started
+                else "face hold: no wait t=%.3f (nothing on the air)" % now)
+            return round(waited, 3), False
+        if not started:
+            say("face hold: wait start t=%.3f (%s)" % (now, why[:80]))
+            started = True
+        if waited >= cap_s:
+            say("face hold: wait end t=%.3f after %.1f s (the cap: starting anyway)" % (now, waited))
+            return round(waited, 3), True
+        sleep(poll_s)
+
+
+_MEDIUMS = (("a photograph", "Photograph"), ("a photo", "Photograph"), ("photograph", "Photograph"),
+            ("photo", "Photograph"))
+
+
+def medium_first(brief: str) -> str:
+    """(95, 12-05: the first picture drew a trailing 'a photograph' as a stack of photo prints) a brief that ends on its
+    medium is said medium first: 'A desk by a window, a photograph.' -> 'Photograph of a desk by a window.'"""
+    b = str(brief or "").strip()
+    stop = "." if b.endswith(".") else ""
+    core = b[:-1].rstrip() if stop else b
+    low = core.lower()
+    for tail, medium in _MEDIUMS:
+        for sep in (", ", "; ", " - "):
+            if low.endswith(sep + tail):
+                rest = core[: len(core) - len(sep + tail)].strip()
+                if rest:
+                    return "%s of %s%s%s" % (medium, rest[0].lower(), rest[1:], stop)
+    return b
+
+
+def _comfy_draw(row: dict, brief: str, seed: int, by: str, base, count: int, h, env, src: str = "") -> None:
+    """The job's own thread: draw on the comfy engine, land the pictures, clear the job (and say why on a failure)."""
+    work = (os.environ if env is None else env).get("CRISSA_RENDER_COMFY_WORK") or str(folder(h) / "comfy")
+    logf = folder(h) / "comfy.log"
+
+    def say(line):
+        try:
+            with open(logf, "a", encoding="utf-8") as fh:
+                fh.write("%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), line))
+        except OSError:
+            pass
+    hold = face_hold_on(env)
+    if hold:
+        # (CRISSA_RENDER_FACE_HOLD) never START while a line is on the air or in hand; then every new line is tiles, whole,
+        # until the engine has exited (run_job stops ComfyUI and waits for it before it returns or raises)
+        say("face hold: job asked t=%.3f engine=%s" % (_now(), row.get("id") or ""))
+        wait_for_line_end(ON_AIR, face_hold_wait_s(env), log=say)
+        hd = set_face_hold(h, row.get("id") or "", env)
+        say("face hold: set t=%.3f (new lines are tiles until the engine exits)" % hd["started"])
+    try:
+        pics = crissa_render_comfy.run_job(row, {"prompt": medium_first(brief), "seed": seed, "batch": count}, work,
+                                           env, log=say)
+        err = ""
+    except Exception as e:  # noqa: BLE001  one plain line on the page, never a dead job
+        pics, err = [], (str(e) or type(e).__name__)[:300]
+        say("job failed: " + err)
+    finally:
+        if hold:
+            clear_face_hold(h)
+            say("face hold: cleared t=%.3f (the engine exited)" % _now())
+    with _LOCK:
+        d = load(h)
+        if pics:
+            if count > 1:
+                d["samples"] = []
+                for i, p in enumerate(pics[:SAMPLES]):
+                    d["samples"].append(_new_version(d, row, brief, seed + i, by, base, h, sample_of=True, png=p,
+                                                     src=src))
+            else:
+                v = _new_version(d, row, brief, seed, by, base, h, png=pics[0], src=src)
+                d["versions"].append(v)
+                d["versions"] = d["versions"][-STRIP_MAX:]
+        d["job"] = None
+        d["error"] = err
+        save(d, h)
+
+
+def _runner_pull(body: dict, h=None, env=None) -> dict:
+    """POST action "runner": the Pull key. Needs the switch, the licence tick, and no pull running; the pull itself runs
+    on its own thread (the act() caller spawns it after the state lock is let go)."""
+    if not crissa_render_runner.on(env):
+        return {"ok": False, "error": "Runner pull is off here (CRISSA_RENDER_RUNNER_PULL)."}
+    st = crissa_render_runner.status(h)
+    if not body.get("tick"):
+        return {"ok": False, "tick": True, "error": "Tick first: " + st["licence"]}
+    if st["state"] == "ready":
+        return {"ok": True, "note": "Runner ready.", "runner": st}
+    if st["state"] == "pulling":
+        return {"ok": False, "error": "A pull is already running."}
+    hh = Path(h or home())
+    try:
+        need = float(crissa_render_runner.pin().get("need_gb", 12))
+    except (OSError, ValueError):
+        need = 12.0
+    if crissa_render_runner.free_gb(hh) < need:
+        return {"ok": False, "error": "Not enough disk: the pull needs %g GB free." % need}
+    job_env = dict(os.environ) if env is None else env
+    return {"ok": True, "pulling": True, "note": "Pulling the runner.",
+            "_job": lambda: crissa_render_runner.pull(hh, env=job_env)}
+
+
+def act(action: str, body: dict | None = None, h=None, env=None, free=None) -> dict:
+    """One action of the page or her tool. Returns {"ok", ...} and the new state's summary. A real engine's job is
+    started after the state lock is let go (its thread takes the lock to land the pictures)."""
+    got = _act(action, body, h, env, free)
+    job = got.pop("_job", None)
+    if job is not None:
+        SPAWN(job)
+    return got
+
+
+def _act(action: str, body: dict | None = None, h=None, env=None, free=None) -> dict:
+    body = body or {}
+    action = str(action or "").strip().lower()
+    if action not in ACTIONS:
+        return {"ok": False, "error": "unknown render action"}
+    by = "crissa" if str(body.get("by") or "") == "crissa" else "user"
+    with _LOCK:
+        d = load(h)
+        _clear_stale(d)
+        if action in ("file", "use") and not creative_on(env):
+            return {"ok": False, "error": "The agent's creative briefs are not filed here (CRISSA_RENDER_CREATIVE is off)."}
+        if action == "file":
+            brief = str(body.get("brief") or "").strip()[:BRIEF_MAX]
+            if not brief:
+                return {"ok": False, "error": "A brief says what to draw."}
+            jid = str(body.get("job") or "") or "creative-%d" % int(time.time() * 1000)
+            row = {"id": jid, "brief": brief, "kind": str(body.get("kind") or "image")[:20],
+                   "size": str(body.get("size") or "")[:20], "at": time.time(), "by": by}
+            d["inbox"] = [x for x in d.get("inbox") or [] if x.get("id") != jid][-(INBOX_MAX - 1):] + [row]
+            save(d, h)
+            return {"ok": True, "filed": jid, "note": "Filed on the Render page."}
+        if action == "runner":
+            return _runner_pull(body, h, env)
+        use_id = ""
+        if action == "use":
+            use_id = str(body.get("id") or "")
+            got = next((x for x in inbox(d, h, env) if x["id"] == use_id), None)
+            if got is None:
+                return {"ok": False, "error": "No such brief in the inbox."}
+            body = dict(body, brief=got["brief"])
+            action = "make"
+        if action == "pull":
+            # the engine pull (CRISSA_RENDER_PULL): the licence tick, the disk check and the refusals before any byte;
+            # the pull itself on its own thread (lib/crissa_render_pull.start)
+            if not crissa_render_pull.on(env):
+                return {"ok": False, "error": "Pulling engines is not on here (CRISSA_RENDER_PULL is off)."}
+            want = str(body.get("engine") or d.get("engine") or "")
+            return crissa_render_pull.start(want, h, env, ticked=body.get("licence") is True)
+        if action == "brief":
+            d["brief"] = str(body.get("brief") or "")[:BRIEF_MAX]
+            d["reason"] = str(body.get("reason") or "")[:200]
+            save(d, h)
+            return {"ok": True, "state": d}
+        if action == "engine":
+            want = str(body.get("engine") or "")
+            if want not in {r["id"] for r in engines(free, env, h=h, wait=False)["engines"]}:
+                return {"ok": False, "error": "no such engine here"}
+            d["engine"] = want
+            save(d, h)
+            return {"ok": True, "state": d}
+        if action == "arm":
+            d["dark"] = {"session": SESSION, "day": time.strftime("%Y-%m-%d"), "count": 0}
+            save(d, h)
+            return {"ok": True, "note": "The agent may make pictures on its own this session.", "state": d}
+        if action == "keep":
+            n = body.get("n", d["versions"][-1]["n"] if d["versions"] else None)
+            v = next((x for x in d["versions"] if x.get("n") == n), None)
+            if v is None:
+                return {"ok": False, "error": "no such version"}
+            v["verdict"] = "keep"
+            kept = folder(h) / "kept"
+            kept.mkdir(parents=True, exist_ok=True)
+            src = image_path(int(n), h)
+            if src.exists():
+                shutil.copyfile(src, kept / src.name)
+            save(d, h)
+            return {"ok": True, "kept": int(n), "state": d}
+        if action == "pick":
+            n = body.get("n")
+            s = next((x for x in d["samples"] if x.get("n") == n), None)
+            if s is None:
+                return {"ok": False, "error": "no such sample"}
+            d["versions"].append(dict(s, picked=True))
+            d["samples"] = []
+            d["pinned"] = None
+            save(d, h)
+            return {"ok": True, "n": n, "state": d}
+        # make / again / change: one new version (or a row of samples)
+        dark = _dark_ok(d, by, env)
+        if dark == "ask":
+            return {"ok": False, "ask": True, "error": "May I make pictures on my own this session? Say yes and I will."}
+        if dark:
+            return {"ok": False, "error": dark}
+        row, why = _engine_ok(d, env, free, h)
+        if row is None:
+            return {"ok": False, "error": why}
+        last = d["versions"][-1] if d["versions"] else None
+        if action == "again":
+            if last is None:
+                return {"ok": False, "error": "Nothing to make again yet."}
+            brief, base = last["brief"], last.get("base")
+        else:
+            brief = str(body.get("brief") or d.get("brief") or "").strip()[:BRIEF_MAX]
+            if action == "change" and last is not None:
+                brief = (last["brief"] + " " + str(body.get("change") or "")).strip()[:BRIEF_MAX] \
+                    if body.get("change") else brief
+            base = last["n"] if (action == "change" and last) else None
+            if not brief:
+                return {"ok": False, "error": "Say or type what to make first."}
+        d["brief"] = brief
+        if body.get("reason"):
+            d["reason"] = str(body["reason"])[:200]
+        if (d.get("job") or {}).get("engine"):
+            return {"ok": False, "error": "One picture at a time: a job is still drawing."}
+        count = max(1, min(SAMPLES, int(body.get("samples") or 1)))
+        seed = int(time.time() * 1000) % 1_000_000
+        if row.get("kind") == "comfy":
+            # a real engine: the job on its own thread; ComfyUI is started for it and stopped after it
+            d["job"] = {"engine": row["id"], "face": "" if row.get("beside_her") else JOB_FACE,
+                        "started": time.time(), "session": SESSION, "brief": brief}
+            d["error"] = ""
+            if use_id:
+                d["used"] = (list(d.get("used") or []) + [use_id])[-INBOX_MAX * 2:]
+            if by == "crissa" and presence(d)["state"] == "left":
+                dk = d.get("dark") or {}
+                today = time.strftime("%Y-%m-%d")
+                dk["count"] = (int(dk.get("count") or 0) if dk.get("day") == today else 0) + 1
+                dk["day"] = today
+                d["dark"] = dk
+            save(d, h)
+            job_env = dict(os.environ) if env is None else env
+            job_env = comfy_env(h, job_env)      # the runner (hand-set, render.json or pulled) + models (switches off: as is)
+            return {"ok": True, "queued": True, "engine": row["label"],
+                    "_job": lambda: _comfy_draw(row, brief, seed, by, base, count, h, job_env, use_id),
+                    "note": "Drawing on %s: one job, then the engine stops." % row["label"]}
+        # a running job's state: an engine on the card puts her face on tiles for the job (the page and the row say so);
+        # the stub needs no card, so her face stays as it is, and it draws at once
+        d["job"] = {"engine": row["id"], "face": JOB_FACE if float(row.get("vram_gib") or 0) > 0 else "",
+                    "started": time.time()}
+        made = []
+        if count > 1:
+            d["samples"] = []
+            for i in range(count):
+                s = _new_version(d, row, brief, seed + i, by, base, h, sample_of=True)
+                d["samples"].append(s)
+                made.append(s["n"])
+        else:
+            v = _new_version(d, row, brief, seed, by, base, h, src=use_id)
+            d["versions"].append(v)
+            d["versions"] = d["versions"][-STRIP_MAX:]
+            made.append(v["n"])
+        if by == "crissa" and presence(d)["state"] == "left":
+            dk = d.get("dark") or {}
+            today = time.strftime("%Y-%m-%d")
+            dk["count"] = (int(dk.get("count") or 0) if dk.get("day") == today else 0) + 1
+            dk["day"] = today
+            d["dark"] = dk
+        d["job"] = None                                # the stub is done: the drawn head would return here
+        if use_id:
+            d["used"] = (list(d.get("used") or []) + [use_id])[-INBOX_MAX * 2:]
+        save(d, h)
+        return {"ok": True, "made": made, "state": d}
+
+
+def view(h=None, env=None, free="read") -> dict:
+    """GET /v1/render: everything the page draws."""
+    d = load(h)
+    if _clear_stale(d):
+        with _LOCK:
+            dd = load(h)
+            if _clear_stale(dd):
+                save(dd, h)
+    f = card_free_gib() if free == "read" else free
+    eng = engines(f, env, h=h, wait=False, job_engine=str((d.get("job") or {}).get("engine") or ""))
+    return {"ok": True, "versions": d["versions"], "samples": d["samples"], "brief": d["brief"],
+            "reason": d["reason"], "engine": d["engine"] or next((e["id"] for e in eng["engines"] if e["wired"]), ""),
+            "groups": eng["groups"], "engines": eng["engines"], "card": eng["card"], "agent": _agent_name(), "presence": presence(d),
+            "beat_s": BEAT_S, "draws_her": True, "job": d.get("job"), "tiles_words": tiles_words(env),
+            "error": d.get("error") or "", "inbox": inbox(d, h, env), "creative": creative_on(env)}
+
+
+def qt_glass_is_wall(h=None) -> bool:
+    """True when the Qt glass is this machine's Wall (kept for the glass's own reads; since 06:35 the page always draws
+    her in its fixed box while full, and the glass hides her window then)."""
+    try:
+        import crissa_menu
+        return bool(crissa_menu._qt_wall(Path(h) if h else Path(home())))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def menu_presence(h=None) -> dict:
+    """What GET /v1/menu carries for the glass and the Wall page: {"state"}; {} with the switch off."""
+    if not on():
+        return {}
+    return presence(load(h))

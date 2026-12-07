@@ -121,6 +121,28 @@ def make_float(widget, focus: bool = False) -> None:
     widget.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, not focus)
 
 
+# THE FLOATING PANELS ARE MADE ONCE (12-05, item j, his words: "All menus should front everything else as click anywhere
+# should close them"; seen on his screen: the menu went behind his focused terminal). The menu used to call make_float
+# on EVERY page (focus False on a plain page, True on a name box): setWindowFlags on a shown window destroys and re-maps
+# the X window, and mutter places a window mapped without a fresh user action below the focused one. With this on the
+# panel is made focus-capable ONCE, never re-flagged, and raised + activated by his own click (open, each page); a
+# field takes the keyboard by setFocus. The cause is NOT proven (X11 against X11 did not reproduce it; his terminal is a
+# native Wayland window): his eye on his screen is the proof. HOUSE_WALL_QT_FLOAT_ONCE=0 = as before.
+def float_once_on() -> bool:
+    return not _off("HOUSE_WALL_QT_FLOAT_ONCE")
+
+
+def front(widget, keyboard: bool = True) -> None:
+    """Bring a floating box to the front on his click: raise, and (keyboard) activate it so the window manager stacks
+    it above the window he was in. Never touches the window's flags."""
+    try:
+        widget.raise_()
+        if keyboard:
+            widget.activateWindow()
+    except Exception:  # noqa: BLE001  a box that cannot come forward still works
+        pass
+
+
 def tile_mode_on() -> bool:
     """The Wall chip makes her render a small window. OFF unless HOUSE_WALL_QT_TILE_MODE=1; off is the 12-02 wallpaper-only toggle."""
     return _on("HOUSE_WALL_QT_TILE_MODE")
@@ -165,6 +187,143 @@ def _arm_xcb() -> str:
         return "left as %s" % already
     os.environ["QT_QPA_PLATFORM"] = "xcb"
     return "set to xcb so the wallpaper pin is the X11 desktop type"
+
+
+ROLL_KW = dict(gradual=True, wrap_frac=0.25, tones=True)
+
+
+def _say_paint_roll(roll, gh, t0, pref):
+    """The roll's draw, through the say box's text size and the log's hold (lib/wall_qt_say) when it is there."""
+    try:
+        import wall_qt_say
+        return wall_qt_say.paint_roll(roll, gh, t0, pref, ROLL_KW)
+    except ImportError:
+        return roll.draw(gh, t0, pref, **ROLL_KW)
+
+
+def _say_held() -> bool:
+    try:
+        import wall_qt_say
+        return bool(wall_qt_say.LOG.frozen)
+    except ImportError:
+        return False
+
+
+def _say_prefs(pref):
+    """The text session's folds over his prefs while Go to text is on (never written to his prefs file)."""
+    try:
+        import wall_qt_say
+        return wall_qt_say.text_prefs(pref)
+    except ImportError:
+        return pref
+
+
+def _say_fold_click(partial) -> bool:
+    try:
+        import wall_qt_say
+        return wall_qt_say.fold_click(partial)
+    except ImportError:
+        return False
+
+
+def _say_log(kind: str, x, y, extra=None) -> bool:
+    """The log's hold: a press / drag / release / wheel the log takes. False = the glass's own."""
+    try:
+        import wall_qt_say
+        if not wall_qt_say.log_hold_on():
+            return False
+        L = wall_qt_say.LOG
+        if kind == "press":
+            return L.press(x, y)
+        if kind == "drag":
+            return L.drag(x, y)
+        if kind == "release":
+            return L.release(x, y)
+        if kind == "wheel":
+            return L.wheel(x, y, bool(extra))
+    except ImportError:
+        pass
+    return False
+
+
+def _say_typed(chat):
+    """The house chat plus the say bar's own rows (his typed lines; her replies in Go to text, which :8099's chat never
+    has). Unchanged when the bar is off or absent."""
+    try:
+        import wall_qt_say
+        return wall_qt_say.with_typed(chat)
+    except Exception:  # noqa: BLE001
+        return chat
+
+
+def film_clip_on() -> bool:
+    """HOUSE_WALL_QT_FILM_CLIP=1 (12-05): the film helper is told which clip and frame each picture is (the stream's
+    X-Clip, as the Tk wall tells it), so the ASCII cache's disk tier and its glass-first order work on this glass. Default ON in build 26 (cb 12-06); 0 = off
+    = clip None, as before: the disk tier is never asked and a clip not drawn since the glass started is
+    drawn whole."""
+    return not _off("HOUSE_WALL_QT_FILM_CLIP")
+
+
+def tile_cache_on() -> bool:
+    """HOUSE_WALL_QT_TILE_CACHE=1 (12-05): her render tile (render_ft) is kept per picture, keyed by the JPEG's own bytes
+    and every pref it is drawn from, and handed out again when the same picture comes round (her loop repeats). Exact:
+    render_ft is a function of those alone. Default ON in build 26 (cb 12-06); 0 = decoded and drawn every frame, as before."""
+    return not _off("HOUSE_WALL_QT_TILE_CACHE")
+
+
+class _TileCache:
+    """Least-recently-used (picture bytes, geometry, prefs) -> render_ft's (RGBA tile, (x, y)), within a byte budget
+    (HOUSE_WALL_QT_TILE_CACHE_MB, 384). The bytes themselves are compared on a hit, so a hash collision cannot hand out
+    another frame's tile. The tile is shared, never drawn on: the glass only reads it."""
+
+    def __init__(self, mb: float | None = None):
+        import collections
+        if mb is None:
+            try:
+                mb = float(os.environ.get("HOUSE_WALL_QT_TILE_CACHE_MB", "384") or 384)
+            except ValueError:
+                mb = 384.0
+        self.cap = int(max(0.0, mb) * 2 ** 20)
+        self.held = 0
+        self.d = collections.OrderedDict()
+        self.hits = self.misses = 0
+
+    @staticmethod
+    def _key(jpeg: bytes, g, show: dict):
+        try:
+            prefs = repr(sorted((str(k), repr(v)) for k, v in (show or {}).items()))
+        except Exception:  # noqa: BLE001
+            return None
+        return (hash(jpeg), len(jpeg), int(g.W), int(g.H), float(g.density), prefs)
+
+    def get(self, jpeg: bytes, g, show: dict, draw):
+        """The tile for this picture: from the cache, else draw() and keep it."""
+        k = self._key(jpeg, g, show) if self.cap else None
+        if k is not None:
+            got = self.d.get(k)
+            if got is not None and got[0] == jpeg:
+                self.d.move_to_end(k)
+                self.hits += 1
+                return got[1]
+        self.misses += 1
+        out = draw()
+        if k is None or out is None:
+            return out
+        try:
+            n = len(jpeg) + int(out[0].width) * int(out[0].height) * 4
+        except Exception:  # noqa: BLE001
+            return out
+        if n > self.cap:
+            return out
+        old = self.d.pop(k, None)
+        if old is not None:
+            self.held -= old[2]
+        self.d[k] = (jpeg, out, n)
+        self.held += n
+        while self.held > self.cap and self.d:
+            _k, (_j, _o, m) = self.d.popitem(last=False)
+            self.held -= m
+        return out
 
 
 def _offer(q: queue.Queue, pkt: dict) -> None:
@@ -427,6 +586,74 @@ def secure_plan(house, presence, on_house):
     return plan
 
 
+# THE BOARD CHIP NEEDS KREW (2026-12-04, his words, one word left out: "There is no Board unless ... krew pack installed ... People don't
+# like buttons that have no effect"). The sign is the kit's own: GET <player>/v1/menu says krew is absent in its
+# `unavailable` list (id "krew") or by an empty Krew place with a reason. Read at start and at most every 30 s, off the
+# paint loop. Unknown (the player does not answer) keeps the last answer; before any answer the chip is drawn as it was.
+# Kill HOUSE_WALL_CHIP_PRESENCE=0 = the chips as before.
+CHIP_PRESENCE_S = 30.0
+
+
+def chip_presence_on(env=None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get("HOUSE_WALL_CHIP_PRESENCE", "1")).strip().lower() not in ("0", "off", "false", "no")
+
+
+def krew_present_in(view):
+    """True / False from a player's menu view, None when the view does not say. Pure."""
+    if not isinstance(view, dict) or not view:
+        return None
+    for x in view.get("unavailable") or []:
+        if isinstance(x, dict) and str(x.get("id") or "") == "krew":
+            return False
+    k = view.get("krew")
+    if isinstance(k, dict):
+        if k.get("why") and not k.get("url"):
+            return False
+        return True
+    return None
+
+
+def hidden_chips(krew) -> set:
+    """The log chips not offered. Board is krew's tape; Room and Tools read the kit's own chat and stay."""
+    return {"log_board"} if krew is False else set()
+
+
+class ChipPresence:
+    """Holds the krew answer and refreshes it at most every CHIP_PRESENCE_S seconds on its own thread."""
+
+    def __init__(self, fetch, period: float = CHIP_PRESENCE_S, env=None):
+        self.fetch = fetch
+        self.period = float(period)
+        self.on = chip_presence_on(env)
+        self.krew = None
+        self.last = None
+        self.busy = False
+
+    def hidden(self) -> set:
+        return hidden_chips(self.krew) if self.on else set()
+
+    def _run(self):
+        try:
+            got = krew_present_in(self.fetch())
+            if got is not None:
+                self.krew = got
+        except Exception:  # noqa: BLE001  the player does not answer: keep the last answer
+            pass
+        finally:
+            self.busy = False
+
+    def tick(self, now: float, sync: bool = False) -> set:
+        if self.on and not self.busy and (self.last is None or now - self.last >= self.period):
+            self.last = now
+            self.busy = True
+            if sync:
+                self._run()
+            else:
+                threading.Thread(target=self._run, daemon=True, name="wall-chip-presence").start()
+        return self.hidden()
+
+
 def decide_click(name, pref, which, frame_mode):
     """What one chrome click changes. The Tk on_click is nested; this is the
     same pref write for the corner dials and the clicks that hide a corner.
@@ -434,6 +661,9 @@ def decide_click(name, pref, which, frame_mode):
     import house_wall_ascii as wall
 
     pref = pref or {}
+    import house_wall_ascii_render as _R
+    if name in _R.HIDE_HUD:
+        return {"kind": "skip"}
     if not name or name in wall.HIT_SURFACES:
         return {"kind": "skip"}
     folds = {
@@ -630,6 +860,14 @@ class Corner:
             if box is not None:
                 hits["ft"] = box
                 tiles["ft"] = box
+            # the log's hold (lib/wall_qt_say): a press on the log with no named target under it is the log's
+            over = dict(tiles)
+            over.update(hits)
+            named = wall.pick_hit(over, float(x), float(y))
+            if (not named or named in wall.HIT_SURFACES) and _say_log("press", x, y):
+                self.wake(x, y)
+                wall.log("qt glass: the log %s" % ("held" if _say_held() else "let go"))
+                return
             if not showing:
                 name = wall.pick_hit(tiles, float(x), float(y))
                 if name not in LIVE_CLICKS:
@@ -672,6 +910,9 @@ class Corner:
         kind = decision.get("kind")
         wall.log("qt glass: click -> %s" % name)
         picture = False
+        if kind == "pref" and _say_fold_click(decision["partial"]):
+            wall.log("qt glass: %s in the text session only (his saved prefs untouched)" % sorted(decision["partial"]))
+            return
         if kind == "pref":
             partial = decision["partial"]
             # Fade paints only when the record keeps it. Saving it first
@@ -1108,6 +1349,9 @@ def _render(st, q: queue.Queue, W: int, H: int, chrome=None) -> None:
     ac = {"engaged": False}
     lap = {"clip": None, "last": -1, "n": 0, "t0": 0.0, "mem": 0, "disk": 0, "fresh": 0}
     logged = {"soft": False, "tile": False}
+    tiles = _TileCache() if tile_cache_on() else None      # HOUSE_WALL_QT_TILE_CACHE (build 26, A29; 0 = off)
+    tile_state = {"failing": False}
+    send_clip = film_clip_on()                             # HOUSE_WALL_QT_FILM_CLIP: the non-kit film call names its clip
 
     def _finish(job: dict) -> None:
         """The glyph-row soften and her render tile for one made picture, then the offer to the glass."""
@@ -1128,24 +1372,45 @@ def _render(st, q: queue.Queue, W: int, H: int, chrome=None) -> None:
             if black_modes_on() and job.get("state") == "black":
                 pkt["ft_hide"] = True           # ALL BLACK: no render tile
             elif not bool(pref.get("ft_bar")):
-                src = job.get("src") or R._open(job["jpeg"])     # the fallback path's decode is reused (one decode)
-                if src is not None and black_modes_on() and (
-                        job.get("state") == "face"
-                        or (uniform_on() and job.get("state") == "home" and job.get("which") == "ft")):
+                # FACE, or her opened render in HOME (uniform)? Read once: the decode below is chosen by the same answer
+                face_way = black_modes_on() and (
+                    job.get("state") == "face"
+                    or (uniform_on() and job.get("state") == "home" and job.get("which") == "ft"))
+                # HOUSE_WALL_QT_TILE_CACHE: the corner tile decodes the picture only when it is not kept
+                src = job.get("src")
+                if src is None:
+                    src = R._open(job["jpeg"]) if (tiles is None or face_way) else (job["jpeg"] or None)
+                if src is not None and face_way:
                     # FACE, or her opened render in HOME (uniform): her window's own picture, sized by the dial
                     # (up to the whole glass), in its look
                     import wall_qt_black
                     pkt["ft"] = wall_qt_black.face_picture(R, src, W, H, pref, *job.get("face_look", (False, False)))
                 elif src is not None:
                     show = opened_ft_prefs(pref, job["which"])
-                    pkt["ft"] = R.render_ft(src, job["geom"], show)
+                    if tiles is not None:
+                        def _draw(jpeg=job["jpeg"], geom=job["geom"], show=show, img=job.get("src")):
+                            pic = img if img is not None else R._open(jpeg)
+                            return None if pic is None else R.render_ft(pic, geom, show)
+                        got_ft = tiles.get(job["jpeg"], job["geom"], show, _draw)
+                        if got_ft is None:
+                            raise ValueError("picture not decoded")
+                        pkt["ft"] = got_ft
+                    else:
+                        pkt["ft"] = R.render_ft(src, job["geom"], show)
                     if not logged["tile"]:
                         logged["tile"] = True
                         wall.log("qt glass: her render tile is on the picture")
             else:
                 pkt["ft_hide"] = True
+            if tiles is not None and tile_state["failing"]:
+                tile_state["failing"] = False
+                wall.log("qt glass: render tile back")
         except Exception as e:  # noqa: BLE001
-            wall.log("qt glass: render tile skipped (%s)" % type(e).__name__)
+            if tiles is None:
+                wall.log("qt glass: render tile skipped (%s)" % type(e).__name__)
+            elif not tile_state["failing"]:              # HOUSE_WALL_QT_TILE_CACHE: one line per run of failures
+                tile_state["failing"] = True
+                wall.log("qt glass: render tile skipped (%s); said once until it is back" % type(e).__name__)
         if "ft" in pkt and black_modes_on():
             pkt["ft_for"] = ft_tag(job.get("state"), job.get("which"))   # the pump drops it if the glass has since changed state
         t_end = time.time()
@@ -1186,6 +1451,7 @@ def _render(st, q: queue.Queue, W: int, H: int, chrome=None) -> None:
             else:
                 with st.lock:
                     jpeg = st.frame
+                    f_clip = getattr(st, "frame_clip", None) if send_clip else None   # X-Clip of these same bytes
                     distinct = list(st.distinct_at)
             if len(distinct) >= 12 and t0 - distinct[-1] < 2.0:
                 span = distinct[-1] - distinct[0]
@@ -1274,7 +1540,7 @@ def _render(st, q: queue.Queue, W: int, H: int, chrome=None) -> None:
                             patch_max=0.0,
                             cache=cache_on,
                             mouth=None,
-                            clip=None,
+                            clip=f_clip if not kit else None,
                             quiet=True,
                             norm=None,
                             frame=frame,
@@ -1358,6 +1624,11 @@ def _chrome(st, q: queue.Queue, W: int, H: int, chrome) -> None:
     last_hud = 0.0
     gh = None
     last_pref = None
+
+    def _menu_view():
+        import crissa_wall_key as _key
+        return _key._get(wall.FEED)
+    presence = ChipPresence(_menu_view)
     last_sig = None
     said = False
     said_dials = False
@@ -1382,10 +1653,12 @@ def _chrome(st, q: queue.Queue, W: int, H: int, chrome) -> None:
     def _paint_roll(house, gh, pref, t0):
         nonlocal last_roll, said_log, roll_shown
         chat = house.get("chat") if isinstance(house, dict) else None
+        chat = _say_typed(chat)              # the say bar's typed lines and unspoken replies (lib/wall_qt_say)
         roll.feed(chat, t0)
         due = (t0 - last_roll) >= (1.0 / 6.0)
-        if roll.lines and due:
-            im = roll.draw(gh, t0, pref, gradual=True, wrap_frac=0.25, tones=True)
+        held = _say_held()
+        if (roll.lines or held) and due:
+            im = _say_paint_roll(roll, gh, t0, pref)
             _offer(q, {"roll": im})
             last_roll = t0
             roll_shown = True
@@ -1393,7 +1666,7 @@ def _chrome(st, q: queue.Queue, W: int, H: int, chrome) -> None:
                 said_log = True
                 wall.log("qt glass: the log is on the picture, in front of the oracle")
         elif (not roll.lines) and roll_shown:
-            im = roll.draw(gh, t0, pref, gradual=True, wrap_frac=0.25, tones=True)
+            im = _say_paint_roll(roll, gh, t0, pref)
             _offer(q, {"roll": im})
             roll_shown = False
             last_roll = 0.0
@@ -1402,8 +1675,16 @@ def _chrome(st, q: queue.Queue, W: int, H: int, chrome) -> None:
         t0 = time.time()
         try:
             chrome.hold_if_hover(t0)
+            hid = presence.tick(t0)
+            if hid != R.HIDE_HUD:
+                R.HIDE_HUD.clear()
+                R.HIDE_HUD.update(hid)
+                last_sig = None
+                last_hud = 0.0
+                wall.log("qt glass: Board chip %s (krew is %s)" % ("hidden" if hid else "back",
+                                                                  "not installed" if hid else "installed"))
             on = chrome.showing(t0)
-            pref = wall._prefs()
+            pref = _say_prefs(wall._prefs())
             if gh is None or pref != last_pref:
                 last_pref = pref
                 gh = R.Geom(W, H, density=float(pref.get("density") or 1.0))
@@ -1710,7 +1991,9 @@ def run(mode: str, fps: float, size: tuple[int, int] | None) -> int | None:
         # size uses the screen.
         handlers = {
             "motion": ui.wake,
-            "b1_motion": ui.wake,
+            "b1_motion": lambda x, y: _say_log("drag", x, y) or ui.wake(x, y),
+            "b1_release": lambda x, y: _say_log("release", x, y),
+            "wheel": lambda x, y, up: _say_log("wheel", x, y, up),
             "leave": ui.clear_ptr,
             "click": lambda x, y, ts: ui.press(st, x, y, ts),
             "double_click": lambda x, y, ts: ui.secure_second(st, x, y, ts),

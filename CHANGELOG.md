@@ -9,14 +9,83 @@ release's own notes and its record test, before the release is cut: the docs che
 installing it will notice, in plain words, then what is known not to work; a number in it carries its date. Versions
 that were built but never published are named, not described one by one.
 
-## 1.0.25 (2026-12-04)
+## 1.0.26 (2026-12-06)
 
-- **The Wall is the Qt glass on a desktop with a card.** Where Setup chose the drawn face, the Wall is a Qt window that sits
-  as the desktop's background; her face window and the opened menu stay in front of everything. A laptop install keeps
-  the Tk Wall, and the Tk Wall draws by itself if the Qt glass cannot start (`install.sh --no-qt` leaves PySide6 out).
-- **The same controls on her opened face** wherever it is the centre: on the Wall, in Face only, and when she shows a page.
-- **A document she shows appears once,** in her own page window; the Wall no longer paints a second copy under it.
-- **Asked to read something, she fetches it** instead of reciting it from memory.
+- **A pause instead of a stutter when the drawing falls behind.** When other work on the same graphics card slows the
+  drawn face, Crissa takes one short silent pause at the end of a sentence (a sip of water, a swallow, a hair tuck, a
+  small cough into the hand, or a still hold) while the drawing catches up, then goes on at the start of the next sentence.
+  Under such load a long reply is spoken in sentence-sized pieces. If the pauses would take more than a set share of
+  the speech (40 % unless you change it), that whole sentence is shown with the painted mouth instead, and the drawn
+  face returns after it. Six short films ship in the default library for this. A wait inside a reply is covered by a
+  silent clip, never by a spoken "hang on".
+- **Priority: Speech or Tasks, in the menu.** Tasks: other work never waits for Crissa, and one slider, "Pause up to"
+  (30 to 100 %), sets how much of the speech may be pauses before a sentence goes to the painted mouth. Speech (the
+  default): the gate that makes other work wait while Crissa speaks is in the kit; no program in this release asks it
+  yet.
+- **Render is on the menu.** The Render key opens a page where a picture is made from a brief, typed or spoken to
+  Crissa; every version is kept on the page with Keep, Again and Change. While the page is full screen the Wall goes
+  black and Crissa is shown once, in a small fixed box under the picture. While a picture is being drawn, new lines use
+  the painted mouth; the drawn face returns when the engine has stopped. Nothing is shipped or fetched by itself: the
+  runner (ComfyUI, GPL-3.0) and the image model's files are fetched only at your press, after a licence tick, or found
+  if they are already on the disk. A computer with no graphics card shows the row grey with the reason. The Krew key
+  starts the Krew pack's board when the pack is installed and is not offered otherwise.
+- **Answering the name.** The name alone gets a short "Hey." at once. A line Crissa is speaking can be stopped by
+  saying the name. A thanks that ends a reading takes its page down, and so does a stop you asked for. A turn dropped
+  because you kept talking no longer says a late opening line.
+- **Readings.** A reading is taken from a source and read from the page; a title no longer keeps filler words ("read
+  Genesis again for me" reads Genesis); symbols that used to be spelled out are read as text. A person Crissa does not
+  recognise gets public things only (the weather, a reading) and nothing from this computer.
+- **Typed lines.** A text box on the Wall ("Type to Crissa") sends a typed line the way a spoken one is sent, with the
+  same rule about who may ask for what: no recognised face, no access to this computer.
+- **Control Panel.** Two columns; a brain card showing the model Crissa runs on and the other models found on this
+  computer; a log box that scrolls; rows that are off on purpose are grey.
+- **Setup.** The room step waits until your town is typed, and at the door step the camera stays where you turn it.
+- **Fewer faults in the drawn face.** A piece drawn ahead is kept instead of dropped; a line's last pictures are shown;
+  the drawn face starts from where the picture on the Wall is after a pause; a piece that arrives late still joins;
+  coming back from work, Crissa finishes the look-up pose before speaking. One recorder serves the ear instead of one
+  per frame, which removes a steady load from the desktop.
+- **Voice ID.** A voice-registration run that keeps no print now says so.
+- **Krew 1.0.26** ships with this release: it marries a fresh Crissa install (no engine tiles or stack members beside
+  Crissa's brain; panel tiles kept), and its own version file now says 1.0.26.
+- **Known not to work yet.** Leaving Render returns Crissa to work at once, without letting the look-around loop reach
+  its rest pose first. Keeping the camera lease under Secure is untried on a
+  real camera. A load that arrives after a long piece has already begun still sends that piece to the painted mouth.
+- **Present, off by default:** one script from the name to the grant (`EAR_BRIDGE_HELD_RESEND`); voice registration
+  through the echo canceller (`CRISSA_VOICE_ENROL_AEC`); the stand-in picture
+  engine (`CRISSA_RENDER_STUB`); the reasoning-first brain switches (`EAR_BRIDGE_SIDE_ASK_PREFIX`,
+  `EAR_BRIDGE_THINK_CAP`); the deluxe voice beside the drawn face (`CRISSA_DRAWN_HEAD_POCKET=0`: keep Priority on
+  Speech with it).
+
+- **Added after the first hands-on test of 26** (each has an off switch):
+  - A name and a request: "Hang on." comes after 2.0 seconds without an answer, not 2.5
+    (`EAR_BRIDGE_WAKE_HANG_ON_WAIT_S`). "Read Genesis and put it on the screen" now looks for Genesis.
+  - With Security On, a request from a voice or face not yet confirmed is kept while the camera looks ("Hang on.",
+    then "Got it." and the answer; after 8 seconds it is answered as a guest's) (`EAR_BRIDGE_HELD_RESEND=0`). Only
+    when a camera is working (`EAR_BRIDGE_HELD_NEEDS_CAMERA=0`). With Security off or ID-only, as on a laptop by
+    default, nothing waits.
+  - A question about a pause ("why did you stop?") is no longer taken as a request to stop; she says she was
+    catching up and goes on from the start of that sentence (`EAR_BRIDGE_STOP_QUESTION=0`).
+  - Words you speak in a gap between her pieces, with no interrupt word, are kept: she finishes, then answers them and
+    says what she heard (`EAR_BRIDGE_SIDE_TALK_KEEP_USER=0`).
+  - When unsure, she says what she understood first (`EAR_BRIDGE_SAY_BACK=0`); a clock line in her prompt stops invented
+    times (`EAR_BRIDGE_CLOCK_LINE=0`); a saved town with the weather service down says so instead of asking for the
+    town (`EAR_BRIDGE_WEATHER_SAVED_DOWN=0`).
+  - "And", "so", "but", "well" or "oh" before her name still wakes her (`EAR_BRIDGE_WAKE_LEAD_FILLER=0`); a bare "read
+    it" or "chapter one" reads the last thing she read in the conversation (`EAR_BRIDGE_READ_LAST_TITLE=0`).
+  - A reopened conversation looks at you again once on your next spoken turn, and a matched voice with an out-of-date
+    face waits for that look (`EAR_BRIDGE_LOOK_ON_REOPEN=0`, `EAR_BRIDGE_HELD_STALE_FACE=0`).
+  - A piece asked right after a declined drawing keeps its sound for its pictures
+    (`HOUSE_FLASHHEAD_DECLINE_CONTESTED_S=0`).
+  - The speaker check turns green when voice and camera agree even if the face cannot tell a sex, and that cell reads
+    "not read" (`CRISSA_STACK_UNREAD_SEX=0`).
+  - The Wall's type box lines up with the camera bar and clears after sending
+    (`HOUSE_WALL_QT_SAY_ALIGN_PIP=0`, `HOUSE_WALL_QT_SAY_CLEAR=0`); a fresh named face shows as "User (face)"
+    (`HOUSE_HUD_FACE_VISOR=0`).
+  - Control Panel: a part you turned off yourself is grey, not amber, and no longer turns a healthy neighbour amber
+    (`CRISSA_PANEL_PARKED_GREY=0`). The brain card, on a kit with no brain switcher, greys and disables its keys, says
+    so in one line and says what the model server answers (`CRISSA_PANEL_BRAIN_NOPICKER=0`).
+
+## 1.0.25 (2026-12-05)
 
 - **She answers her name at once.** Say her name and she answers with a short "Hey" or "Hang on" (chosen at random)
   within about a second, before she has worked out who is speaking; a name said with a request gets the same short

@@ -7,6 +7,8 @@ and does not vote stack. Law: docs/BEAM-IS-FF-CLUE.md
 
 from __future__ import annotations
 
+import os
+
 from typing import Any
 
 
@@ -105,6 +107,9 @@ def stack_speaker(
         stack = 1.0
     elif cam >= 1.0 and sex_ok is True:
         stack = 1.0
+    elif (sex_ok is None and embeds_ok and cam >= 1.0
+          and os.environ.get("CRISSA_STACK_UNREAD_SEX", "1").strip().lower() not in ("0", "false", "no", "off")):
+        stack = 1.0            # (12-07, job 13) the cells that HAVE a reading (voice and camera) agree; an unread sex cell is not a failed one
     else:
         stack = cam * 0.5
 

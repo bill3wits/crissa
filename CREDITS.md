@@ -192,8 +192,10 @@ some made her data, and some we used or tried along the way while we made her. T
   https://github.com/indygreg/python-zstandard · https://ffmpeg.org
 - segno, by Lars Heuer (BSD-3-Clause), which draws the QR code on the Your phone card:
   https://github.com/heuer/segno
-- ComfyUI, by comfyanonymous and contributors (GPL-3.0), which the render module talks to when you run your own:
-  https://github.com/comfyanonymous/ComfyUI
+- ComfyUI, by comfyanonymous and contributors (GPL-3.0), which Render runs when you fetch it at your press, or when
+  you run your own: https://github.com/comfyanonymous/ComfyUI
+- Qwen-Image-2512, by the Qwen team at Alibaba (Apache-2.0), repackaged for ComfyUI by Comfy-Org; fetched only at your
+  press in Render: https://huggingface.co/Qwen/Qwen-Image-2512
 - conda-forge, mamba and Hugging Face, which carry the models and packages to every machine:
   https://conda-forge.org · https://github.com/mamba-org/mamba · https://huggingface.co
 

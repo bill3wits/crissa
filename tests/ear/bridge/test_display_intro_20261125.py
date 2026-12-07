@@ -236,8 +236,14 @@ def test_c_he_went_on_drops_the_turn_and_runs_nothing(tmp_path, monkeypatch):
     ran = []
     monkeypatch.setattr(B, "_stream_chat_text", _stream([]))
     monkeypatch.setattr(display_call, "run", lambda calls, url, **k: ran.append(1) or [])
-    out = B.crissa_reply("how do I make pancakes", person_id="u1", presence={"headcount": 1}, level="bau", user_voice=True)
+    deltas = []
+    out = B.crissa_reply("how do I make pancakes", person_id="u1", presence={"headcount": 1}, level="bau", user_voice=True,
+                       on_more=lambda buf, seen: deltas.append(buf))
     assert out == "" and ran == [] and [e["why"] for e in LOG if e.get("event") == "spec_tool"] == ["cancelled"]
+    # 12-06: the dropped turn's title fallback thread (EAR_BRIDGE_DISPLAY_INTRO_FALLBACK_S, 0.5 s) must say nothing after the
+    # drop: no intro event in the log and no words handed to the reader (it landed in the NEXT test's log, 15 of 30 runs)
+    time.sleep(display_call.INTRO_FALLBACK_S + 0.3)
+    assert [e for e in LOG if e.get("event") == "display_intro"] == [] and deltas == []
 
 
 def test_c_a_writing_tool_keeps_todays_rule(tmp_path, monkeypatch):

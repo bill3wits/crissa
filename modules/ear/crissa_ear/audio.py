@@ -244,6 +244,183 @@ def record_seconds(
     return pcm16_to_float(pcm)
 
 
+# THE EAR'S ONE RECORDER (12-05, build 26; dark until judged by ear): the room ear took each 0.3 s frame from
+# a FRESH parec (record_seconds) and re-resolved its source with two pactl calls a frame: about 80 PulseAudio events
+# a second, which kept GNOME's media-keys daemon at 44 % of a core (share RESULT-20261205-tiles-in-ghost-read.md, h).
+# CRISSA_EAR_ONE_RECORDER=1: ONE parec stays open and a reader thread keeps what it delivers. A frame is the audio
+# from the CALL on, as today (what waited in the pipe is dropped, whole samples only), so a frame is never older than
+# today's and has the same rate, channels, format and length. The source is re-resolved every
+# CRISSA_EAR_ONE_RECORDER_RESOLVE_S (2 s); a changed source (the echo canceller reloaded or gone) restarts the parec on
+# it. The dead-recorder rule moves with it: a parec that ends, or delivers nothing for the frame +
+# CRISSA_EAR_ONE_RECORDER_STALL_S (2 s), is a DeadRecorder for that frame (zeros under CRISSA_EAR_DEAD_MIC_RAISES=0,
+# as today) and is replaced at the next. The ear's listen lock stays the caller's (ear_loop._capture_frame), per
+# frame, as today. close_frame_recorders() ends the parec (the ear loop's end). Off (default) = record_seconds.
+def one_recorder_on() -> bool:
+    import os
+
+    return os.environ.get("CRISSA_EAR_ONE_RECORDER", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _env_s(name: str, default: float) -> float:
+    import os
+
+    try:
+        return max(0.0, float(os.environ.get(name, "") or default))
+    except ValueError:
+        return default
+
+
+class FrameRecorder:
+    """One long-lived parec on a source; read(seconds) returns the next `seconds` of audio from the call on."""
+
+    def __init__(self, mic: str, sample_rate: int = 16000) -> None:
+        import threading
+
+        self.mic = mic
+        self.sample_rate = int(sample_rate)
+        self.source = ""
+        self.starts = 0
+        self._proc = None
+        self._buf = bytearray()
+        self._eof = True
+        self._cond = threading.Condition()
+        self._resolved_at = 0.0
+
+    def _resolve(self) -> str:
+        import time
+
+        now = time.monotonic()
+        if self.source and now - self._resolved_at < _env_s("CRISSA_EAR_ONE_RECORDER_RESOLVE_S", 2.0):
+            return self.source
+        self._resolved_at = now
+        return _capture_from(resolve_mic(self.mic))
+
+    def _start(self, source: str) -> None:
+        import threading
+
+        self._stop_proc()
+        cmd = ["parec", "--device", source, "--format=s16le", f"--rate={self.sample_rate}",
+               "--channels=1", "--latency-msec=20"]
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        self.starts += 1
+        with self._cond:
+            self._proc = proc
+            self.source = source
+            self._buf = bytearray()
+            self._eof = False
+        threading.Thread(target=self._reader, args=(proc,), name="ear-one-recorder", daemon=True).start()
+
+    def _reader(self, proc) -> None:
+        import os
+
+        fd = proc.stdout.fileno()
+        cap = self.sample_rate * 2 * 10                 # never more than 10 s kept: a frame drops it anyway
+        try:
+            while True:
+                try:
+                    chunk = os.read(fd, 65536)
+                except OSError:
+                    chunk = b""
+                with self._cond:
+                    if self._proc is not proc:
+                        return                          # replaced or stopped: this parec's bytes are nobody's
+                    if not chunk:
+                        self._eof = True
+                        self._cond.notify_all()
+                        return
+                    self._buf += chunk
+                    if len(self._buf) > cap:
+                        drop = len(self._buf) - cap
+                        del self._buf[: drop - (drop % 2)]
+                    self._cond.notify_all()
+        finally:
+            try:
+                proc.stdout.close()                     # the reader owns the pipe: closed only here, after its last read
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _stop_proc(self) -> None:
+        with self._cond:
+            proc, self._proc = self._proc, None
+            self._buf = bytearray()
+            self._eof = True
+            self._cond.notify_all()
+        if proc is None:
+            return
+        proc.terminate()
+        try:
+            proc.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            try:
+                proc.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                pass
+
+    def read(self, seconds: float) -> np.ndarray:
+        import time
+
+        source = self._resolve()
+        if source == _capture.PAGE or not _capture.pulse_available():
+            self._stop_proc()
+            return record_seconds(seconds, mic=self.mic, sample_rate=self.sample_rate)
+        if self._proc is None or self._eof or source != self.source or self._proc.poll() is not None:
+            self._start(source)
+        n_samples = int(seconds * self.sample_rate)
+        nbytes = n_samples * 2
+        stall = _env_s("CRISSA_EAR_ONE_RECORDER_STALL_S", 2.0)
+        deadline = time.monotonic() + float(seconds) + stall
+        proc = self._proc
+        with self._cond:
+            had = len(self._buf)
+            del self._buf[: had - (had % 2)]            # what waited is older than the call: dropped, whole samples
+            while len(self._buf) < nbytes and not self._eof:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    break
+                self._cond.wait(timeout=left)
+            got = len(self._buf)
+            raw = bytes(self._buf[:nbytes])
+            del self._buf[:nbytes]
+            ended = self._eof
+        if got < nbytes:                                # ended or went silent: replaced at the next frame
+            self._stop_proc()
+            if dead_mic_raises():
+                if ended:
+                    raise _dead(proc, source, got, nbytes)
+                raise DeadRecorder("the recorder went silent on %s: %d of %d bytes in %.1f s"
+                                   % (source, got, nbytes, float(seconds) + stall))
+            raw = raw[: len(raw) - (len(raw) % 2)]
+        pcm = np.frombuffer(raw, dtype=np.int16)
+        if len(pcm) < n_samples:
+            pcm = np.concatenate([pcm, np.zeros(n_samples - len(pcm), dtype=np.int16)])
+        return pcm16_to_float(pcm)
+
+    def close(self) -> None:
+        self._stop_proc()
+
+
+_RECORDERS: dict = {}
+
+
+def record_frame(seconds: float, mic: str = "auto", sample_rate: int = 16000) -> np.ndarray:
+    """The room ear's frame: from the one long-lived recorder when CRISSA_EAR_ONE_RECORDER=1, else record_seconds."""
+    if not one_recorder_on():
+        return record_seconds(seconds, mic=mic, sample_rate=sample_rate)
+    key = (mic, int(sample_rate))
+    rec = _RECORDERS.get(key)
+    if rec is None:
+        close_frame_recorders()                         # one recorder for the ear: a new microphone ends the old one
+        rec = _RECORDERS[key] = FrameRecorder(mic, sample_rate)
+    return rec.read(seconds)
+
+
+def close_frame_recorders() -> None:
+    for rec in list(_RECORDERS.values()):
+        rec.close()
+    _RECORDERS.clear()
+
+
 def record_until_silence(
     seconds_max: float,
     mic: str = "auto",

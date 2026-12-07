@@ -1,0 +1,631 @@
+{
+ "_doc": "His live load test 2026-12-05 17:23-17:27, reply r6534-0 (a Genesis reading, load dial level 2): the log lines that pin faults A and B, verbatim from ~/.crissa/logs/flashhead.log and player.log (no person id in them). Service t0 frame = house-speak's stamp.",
+ "flashhead": [
+  {
+   "t": 1796509457.498,
+   "svc": "flashhead",
+   "event": "next_line_promoted",
+   "line": "r6534-0-p5",
+   "chunks_ready": 0,
+   "why": "the line before it ended"
+  },
+  {
+   "t": 1796509457.498,
+   "svc": "flashhead",
+   "event": "warm_start_used",
+   "line": "r6534-0-p5",
+   "anchor": "ro176",
+   "route": "small"
+  },
+  {
+   "t": 1796509457.498,
+   "svc": "flashhead",
+   "event": "light_head",
+   "line": "r6534-0-p5",
+   "ci": 1,
+   "chunks": 2,
+   "brain_reqs": 1
+  },
+  {
+   "t": 1796509458.428,
+   "svc": "flashhead",
+   "event": "loop_start_error",
+   "line": "r6534-0-p5",
+   "error_s": 2.019,
+   "frames": 48.5,
+   "bias_now_s": 0.514,
+   "kind": "plain",
+   "bias_kind_s": 0.402,
+   "aimed_error_s": 1.709,
+   "aimed_frames": 41.0
+  },
+  {
+   "t": 1796509458.428,
+   "svc": "flashhead",
+   "event": "scheduled",
+   "line": "r6534-0-p5",
+   "first_sound_heard_at": 1796509458.575,
+   "ahead_s": 0.147,
+   "drawn_s": 2.24
+  },
+  {
+   "t": 1796509459.805,
+   "svc": "flashhead",
+   "event": "light_stay",
+   "line": "r6534-0-p5",
+   "ci": 3,
+   "last_light_s": 1.383,
+   "why": "the light decoder is slow (her brain on the card): no hand-back to the full one"
+  },
+  {
+   "t": 1796509467.606,
+   "svc": "flashhead",
+   "event": "loop_start",
+   "line": "r6534-0-p6",
+   "frame": 213,
+   "anchor": "ro212",
+   "expected_at": 1796509501.587,
+   "drawn_ready_at": 1796509468.887
+  },
+  {
+   "t": 1796509467.606,
+   "svc": "flashhead",
+   "event": "line",
+   "line": "r6534-0-p6",
+   "next": true,
+   "beside": "r6534-0-p5",
+   "arrived_at": 1796509467.606
+  },
+  {
+   "t": 1796509467.606,
+   "svc": "flashhead",
+   "event": "sized_hold",
+   "line": "r6534-0-p6",
+   "n": 3,
+   "est_s": 40.0,
+   "why": "the card is contested (the last chunk took 1.51 s on the light decoder, line 1.06 s)",
+   "where": "its sound came beside the line on the air",
+   "cap_s": 4.2
+  },
+  {
+   "t": 1796509467.874,
+   "svc": "flashhead",
+   "event": "line_done",
+   "line": "r6534-0-p5",
+   "why": "let go by the player",
+   "chunks": 7,
+   "draw_s_median": 1.433,
+   "draw_s_max": 1.506,
+   "chunk_video_s": 1.12,
+   "card": {
+    "peak_reserved_gib": 10.01,
+    "peak_allocated_gib": 7.62,
+    "limit_gib": 14.0
+   }
+  },
+  {
+   "t": 1796509467.874,
+   "svc": "flashhead",
+   "event": "line_let_go",
+   "line": "r6534-0-p5",
+   "chunks_drawn": 8,
+   "next": "r6534-0-p6",
+   "why": "the player let it go: nothing more is drawn for it"
+  },
+  {
+   "t": 1796509467.874,
+   "svc": "flashhead",
+   "event": "next_line_promoted",
+   "line": "r6534-0-p6",
+   "chunks_ready": 0,
+   "why": "the line before it was let go"
+  },
+  {
+   "t": 1796509468.53,
+   "svc": "flashhead",
+   "event": "chunk_dropped",
+   "line": "r6534-0-p5",
+   "ci": 8,
+   "why": "the line was cancelled or replaced while it was drawn"
+  },
+  {
+   "t": 1796509468.53,
+   "svc": "flashhead",
+   "event": "warm_start_used",
+   "line": "r6534-0-p6",
+   "anchor": "ro212",
+   "route": "small"
+  },
+  {
+   "t": 1796509468.53,
+   "svc": "flashhead",
+   "event": "light_head",
+   "line": "r6534-0-p6",
+   "ci": 1,
+   "chunks": 2,
+   "brain_reqs": 1
+  },
+  {
+   "t": 1796509469.986,
+   "svc": "flashhead",
+   "event": "chunk_done",
+   "line": "r6534-0-p6",
+   "ci": 1,
+   "k_first": 0,
+   "k_last": 27,
+   "draw_s": 1.451,
+   "unscheduled": true
+  },
+  {
+   "t": 1796509471.446,
+   "svc": "flashhead",
+   "event": "chunk_done",
+   "line": "r6534-0-p6",
+   "ci": 2,
+   "k_first": 28,
+   "k_last": 55,
+   "draw_s": 1.458,
+   "unscheduled": true
+  },
+  {
+   "t": 1796509471.447,
+   "svc": "flashhead",
+   "event": "light_stay",
+   "line": "r6534-0-p6",
+   "ci": 3,
+   "last_light_s": 1.458,
+   "why": "the light decoder is slow (her brain on the card): no hand-back to the full one"
+  },
+  {
+   "t": 1796509472.894,
+   "svc": "flashhead",
+   "event": "chunk_done",
+   "line": "r6534-0-p6",
+   "ci": 3,
+   "k_first": 56,
+   "k_last": 83,
+   "draw_s": 1.447,
+   "unscheduled": true
+  },
+  {
+   "t": 1796509474.369,
+   "svc": "flashhead",
+   "event": "chunk_done",
+   "line": "r6534-0-p6",
+   "ci": 4,
+   "k_first": 84,
+   "k_last": 111,
+   "draw_s": 1.473,
+   "unscheduled": true
+  },
+  {
+   "t": 1796509475.824,
+   "svc": "flashhead",
+   "event": "chunk_done",
+   "line": "r6534-0-p6",
+   "ci": 5,
+   "k_first": 112,
+   "k_last": 139,
+   "draw_s": 1.453,
+   "unscheduled": true
+  },
+  {
+   "t": 1796509477.276,
+   "svc": "flashhead",
+   "event": "chunk_done",
+   "line": "r6534-0-p6",
+   "ci": 6,
+   "k_first": 140,
+   "k_last": 167,
+   "draw_s": 1.451,
+   "unscheduled": true
+  },
+  {
+   "t": 1796509478.741,
+   "svc": "flashhead",
+   "event": "chunk_done",
+   "line": "r6534-0-p6",
+   "ci": 7,
+   "k_first": 168,
+   "k_last": 195,
+   "draw_s": 1.464,
+   "unscheduled": true
+  },
+  {
+   "t": 1796509480.196,
+   "svc": "flashhead",
+   "event": "chunk_done",
+   "line": "r6534-0-p6",
+   "ci": 8,
+   "k_first": 196,
+   "k_last": 223,
+   "draw_s": 1.453,
+   "unscheduled": true
+  },
+  {
+   "t": 1796509497.878,
+   "svc": "flashhead",
+   "event": "line_done",
+   "line": "r6534-0-p6",
+   "why": "prepared and never scheduled",
+   "chunks": 8,
+   "draw_s_median": 1.453,
+   "draw_s_max": 1.473,
+   "chunk_video_s": 1.12,
+   "card": {
+    "peak_reserved_gib": 10.01,
+    "peak_allocated_gib": 7.62,
+    "limit_gib": 14.0
+   }
+  },
+  {
+   "t": 1796509497.883,
+   "svc": "flashhead",
+   "event": "prime_quiet_lead",
+   "chunks": 1,
+   "after": null,
+   "next": null
+  },
+  {
+   "t": 1796509503.966,
+   "svc": "flashhead",
+   "event": "line",
+   "line": "1796509504.074",
+   "first_sound_heard_at": 1796509504.074,
+   "arrived_at": 1796509503.966,
+   "ahead_s": 0.109
+  },
+  {
+   "t": 1796509503.966,
+   "svc": "flashhead",
+   "event": "loop_start",
+   "line": "1796509504.074",
+   "frame": 14,
+   "anchor": "ro012",
+   "expected_at": 1796509504.074,
+   "drawn_ready_at": null
+  },
+  {
+   "t": 1796509503.966,
+   "svc": "flashhead",
+   "event": "warm_start_used",
+   "line": "1796509504.074",
+   "anchor": "ro012",
+   "route": "small"
+  },
+  {
+   "t": 1796509503.966,
+   "svc": "flashhead",
+   "event": "light_head",
+   "line": "1796509504.074",
+   "ci": 1,
+   "chunks": 2,
+   "brain_reqs": 1
+  },
+  {
+   "t": 1796509504.2,
+   "svc": "flashhead",
+   "event": "loop_start",
+   "line": "r6534-0-p7",
+   "frame": 212,
+   "anchor": "ro212",
+   "expected_at": 1796509544.686,
+   "drawn_ready_at": 1796509505.551
+  },
+  {
+   "t": 1796509504.2,
+   "svc": "flashhead",
+   "event": "line",
+   "line": "r6534-0-p7",
+   "next": true,
+   "beside": "1796509504.074",
+   "arrived_at": 1796509504.2
+  },
+  {
+   "t": 1796509505.439,
+   "svc": "flashhead",
+   "event": "sized_hold",
+   "line": "r6534-0-p7",
+   "n": 3,
+   "est_s": 44.36,
+   "why": "the card is contested (the last chunk took 1.46 s on the light decoder, line 1.06 s)",
+   "where": "its sound came beside the line on the air",
+   "cap_s": 4.2
+  },
+  {
+   "t": 1796509506.888,
+   "svc": "flashhead",
+   "event": "light_stay",
+   "line": "1796509504.074",
+   "ci": 3,
+   "last_light_s": 1.454,
+   "why": "the light decoder is slow (her brain on the card): no hand-back to the full one"
+  },
+  {
+   "t": 1796509555.635,
+   "svc": "flashhead",
+   "event": "loop_end",
+   "line": "1796509504.074",
+   "frame": 0,
+   "anchor": "pl000",
+   "last_picture_at": 1796509546.634
+  },
+  {
+   "t": 1796509560.102,
+   "svc": "flashhead",
+   "event": "line_done",
+   "line": "1796509504.074",
+   "why": "the line ended",
+   "chunks": 38,
+   "draw_s_median": 1.477,
+   "draw_s_max": 1.498,
+   "chunk_video_s": 1.12,
+   "card": {
+    "peak_reserved_gib": 10.01,
+    "peak_allocated_gib": 7.62,
+    "limit_gib": 14.0
+   }
+  },
+  {
+   "t": 1796509560.107,
+   "svc": "flashhead",
+   "event": "next_line_promoted",
+   "line": "r6534-0-p7",
+   "chunks_ready": 0,
+   "why": "the line before it ended"
+  },
+  {
+   "t": 1796509560.107,
+   "svc": "flashhead",
+   "event": "warm_start_used",
+   "line": "r6534-0-p7",
+   "anchor": "ro212",
+   "route": "small"
+  },
+  {
+   "t": 1796509560.108,
+   "svc": "flashhead",
+   "event": "light_head",
+   "line": "r6534-0-p7",
+   "ci": 1,
+   "chunks": 2,
+   "brain_reqs": 1
+  },
+  {
+   "t": 1796509563.088,
+   "svc": "flashhead",
+   "event": "light_stay",
+   "line": "r6534-0-p7",
+   "ci": 3,
+   "last_light_s": 1.486,
+   "why": "the light decoder is slow (her brain on the card): no hand-back to the full one"
+  },
+  {
+   "t": 1796509566.021,
+   "svc": "flashhead",
+   "event": "held_for_pictures",
+   "line": "r6534-0-p7",
+   "n": 3,
+   "est_s": 41.76,
+   "held_s": 60.582,
+   "after_first_s": 0.001,
+   "in_hand_s": 4.48,
+   "why": "scheduled before the hold ended"
+  },
+  {
+   "t": 1796509566.021,
+   "svc": "flashhead",
+   "event": "loop_start_error",
+   "line": "r6534-0-p7",
+   "error_s": 21.885,
+   "frames": 525.2,
+   "bias_now_s": 0.627,
+   "kind": "plain",
+   "bias_kind_s": 1.211,
+   "aimed_error_s": 21.483,
+   "aimed_frames": 515.6
+  },
+  {
+   "t": 1796509566.021,
+   "svc": "flashhead",
+   "event": "scheduled",
+   "line": "r6534-0-p7",
+   "first_sound_heard_at": 1796509566.169,
+   "ahead_s": 0.148,
+   "drawn_s": 4.48
+  },
+  {
+   "t": 1796509566.463,
+   "svc": "flashhead",
+   "event": "loop_start_error",
+   "line": "r6534-0-p7",
+   "error_s": 21.973,
+   "frames": 527.3,
+   "bias_now_s": 2.019,
+   "kind": "plain",
+   "bias_kind_s": 2.019,
+   "aimed_error_s": 21.571,
+   "aimed_frames": 517.7
+  },
+  {
+   "t": 1796509566.463,
+   "svc": "flashhead",
+   "event": "scheduled",
+   "line": "r6534-0-p7",
+   "first_sound_heard_at": 1796509566.257,
+   "ahead_s": -0.206,
+   "drawn_s": 5.6
+  },
+  {
+   "t": 1796509582.7,
+   "svc": "flashhead",
+   "event": "line_done",
+   "line": "r6534-0-p7",
+   "why": "let go by the player",
+   "chunks": 15,
+   "draw_s_median": 1.488,
+   "draw_s_max": 1.512,
+   "chunk_video_s": 1.12,
+   "card": {
+    "peak_reserved_gib": 10.01,
+    "peak_allocated_gib": 7.62,
+    "limit_gib": 14.0
+   }
+  },
+  {
+   "t": 1796509582.7,
+   "svc": "flashhead",
+   "event": "line_let_go",
+   "line": "r6534-0-p7",
+   "chunks_drawn": 16,
+   "next": null,
+   "why": "the player let it go: nothing more is drawn for it"
+  }
+ ],
+ "player": [
+  {
+   "event": "drawn",
+   "line": "r6534-0-p5",
+   "t0": 1796509458.575,
+   "now": 1796509458.809,
+   "since_t0_s": 0.233,
+   "pictures": 28,
+   "k_first": 0,
+   "k_last": 27,
+   "why": "",
+   "_tag": "[flashhead-slot]"
+  },
+  {
+   "event": "let_go",
+   "line": "r6534-0-p5",
+   "t0": 1796509458.575,
+   "now": 1796509467.853,
+   "since_t0_s": 9.277,
+   "pictures": 40,
+   "k_first": 156,
+   "k_last": 195,
+   "why": "picture late (pictures reach 7.84 s of the line, this frame is at 9.24 s)",
+   "_tag": "[flashhead-slot]"
+  },
+  {
+   "event": "line_closed",
+   "line": "r6534-0-p5",
+   "why": "its drawn tail ended",
+   "now": 1796509503.402,
+   "row_pts": null,
+   "end_used": null,
+   "t0": 1796509458.575,
+   "own_end": 1796509500.415,
+   "svc_end": 0.0,
+   "svc_line_end": 1796509503.375,
+   "gap_s": 0.5,
+   "_tag": "[flashhead-slot]"
+  },
+  {
+   "line": "r6534-0-p5",
+   "t0": 1796509458.575,
+   "end": 1796509500.415,
+   "result": "drawn then tiles",
+   "drawn_frames": 84,
+   "tile_frames": 1653,
+   "held_frames": 16,
+   "state": "let_go",
+   "announced": true,
+   "why_closed": "its drawn tail ended",
+   "at": 1796509503.402,
+   "_tag": "[flashhead-piece]"
+  },
+  {
+   "event": "left",
+   "line": "1796509504.074",
+   "t0": 1796509504.074,
+   "now": 1796509504.516,
+   "since_t0_s": 0.442,
+   "pictures": 0,
+   "k_first": null,
+   "k_last": null,
+   "why": "picture late (pictures reach 0.00 s of the line, this frame is at 0.44 s)",
+   "_tag": "[flashhead-slot]"
+  },
+  {
+   "event": "line_closed",
+   "line": "1796509504.074",
+   "why": "the next announced line opens (r6534-0-p7)",
+   "now": 1796509566.465,
+   "row_pts": null,
+   "end_used": null,
+   "t0": 1796509504.074,
+   "own_end": 1796509543.514,
+   "svc_end": 0.0,
+   "svc_line_end": 1796509546.634,
+   "gap_s": 0.5,
+   "_tag": "[flashhead-slot]"
+  },
+  {
+   "line": "1796509504.074",
+   "t0": 1796509504.074,
+   "end": 1796509543.514,
+   "result": "tiles",
+   "drawn_frames": 0,
+   "tile_frames": 1924,
+   "held_frames": 0,
+   "state": "left",
+   "announced": false,
+   "why_closed": "the next announced line opens (r6534-0-p7)",
+   "at": 1796509566.465,
+   "_tag": "[flashhead-piece]"
+  },
+  {
+   "event": "drawn",
+   "line": "r6534-0-p7",
+   "t0": 1796509566.257,
+   "now": 1796509566.594,
+   "since_t0_s": 0.337,
+   "pictures": 112,
+   "k_first": 0,
+   "k_last": 111,
+   "why": "",
+   "_tag": "[flashhead-slot]"
+  },
+  {
+   "event": "let_go",
+   "line": "r6534-0-p7",
+   "t0": 1796509566.257,
+   "now": 1796509582.282,
+   "since_t0_s": 16.025,
+   "pictures": 68,
+   "k_first": 324,
+   "k_last": 391,
+   "why": "picture late (pictures reach 15.68 s of the line, this frame is at 16.00 s)",
+   "_tag": "[flashhead-slot]"
+  },
+  {
+   "event": "line_closed",
+   "line": "r6534-0-p7",
+   "why": "the next announced line opens (r6534-1-p1)",
+   "now": 1796509618.008,
+   "row_pts": null,
+   "end_used": null,
+   "t0": 1796509566.257,
+   "own_end": 1796509566.257,
+   "svc_end": 0.0,
+   "svc_line_end": 1796509611.057,
+   "gap_s": 0.5,
+   "_tag": "[flashhead-slot]"
+  },
+  {
+   "line": "r6534-0-p7",
+   "t0": 1796509566.257,
+   "end": 1796509566.257,
+   "result": "drawn then tiles",
+   "drawn_frames": 649,
+   "tile_frames": 1085,
+   "held_frames": 27,
+   "state": "let_go",
+   "announced": true,
+   "why_closed": "the next announced line opens (r6534-1-p1)",
+   "at": 1796509618.008,
+   "_tag": "[flashhead-piece]"
+  }
+ ]
+}

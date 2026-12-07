@@ -38,7 +38,7 @@ def test_take_down_clears_at_the_conductor_and_says_only_what_happened():
 
 def test_the_bridge_takes_it_down_before_side_talk_and_the_name_rule():
     i = BRIDGE.index("display_call.take_down_heard(text)")
-    assert i < BRIDGE.index("if name_interrupt_hit(", i) < BRIDGE.index("_side_talk_turn(t, text, now):", i)
+    assert i < BRIDGE.index("if name_interrupt_hit(", i) < BRIDGE.index("_side_talk_turn(t, text, now, gate, sess_open):", i)
     body = BRIDGE[BRIDGE.index("def _display_take_down("):BRIDGE.index("def session_board_fields(")]
     assert 'abort_mouth("take_down")' in body and "DOWN_LINE" in body and "NOT_DOWN_LINE" in body
 

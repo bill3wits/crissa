@@ -48,6 +48,7 @@ conversation and speech-tail holds only while they are in flight (Sequencer.wait
 """
 from __future__ import annotations
 
+import math
 import os
 import random
 import threading
@@ -64,6 +65,13 @@ FPS = 24.0
 def on(env=None) -> bool:
     env = os.environ if env is None else env
     return str(env.get(SWITCH, "0")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def hold_on(env=None) -> bool:
+    """(build 26, 12-05) the hold op: {"op": "hold"} keeps her heads-down until {"op": "release"} (Go to text).
+    HOUSE_TOOL_WORK_HOLD (default 0)."""
+    env = os.environ if env is None else env
+    return str(env.get("HOUSE_TOOL_WORK_HOLD", "0")).strip().lower() in ("1", "true", "yes", "on")
 
 
 def _dial(name: str, default: float, lo: float, hi: float) -> float:
@@ -167,6 +175,90 @@ def stall_land_on(env=None) -> bool:
     gaps") {op: land}: she leaves the stall the moment her pictures are ready, by the 0.5 s fade, and lands on her plate
     loop AT THE FRAME the held piece was drawn for: the film goes to the pictures, nothing is redrawn. Off = today."""
     return _is_on(LAND_SWITCH, env)
+
+
+def stall_whole_on(env=None) -> bool:
+    """(2026-12-04, his pause films) a stall clip whose inventory row says "whole": true is left only at its end: {op: land}
+    answers its natural end and moves nothing. Read at call time. Kill HOUSE_STALL_WHOLE=0 = every clip is left as before."""
+    env = os.environ if env is None else env
+    return str(env.get("HOUSE_STALL_WHOLE", "1")).strip().lower() not in ("0", "false", "no", "off")
+
+
+def inreply_chain_on(env=None) -> bool:
+    """(2026-12-05, his "She should not throw a hang on during a brief pause") house-speak's in-reply silent fill asks with
+    {"chain": {"hold", "avoid"}}: inside one hold the gap between stalls does not apply, the wait may pass the one-stall
+    ceiling (the clips are chained, one at a time), and the pick avoids the clips already played in that hold. Same switch
+    as house-speak's half, HOUSE_SPEAK_INREPLY_SILENT_FILL (default 0: a chain is ignored = today)."""
+    env = os.environ if env is None else env
+    return str(env.get("HOUSE_SPEAK_INREPLY_SILENT_FILL", "0")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def relief_valve_on(env=None) -> bool:
+    """(b26 2026-12-05, THE RELIEF VALVE phase 1; share DESIGN-20261205-relief-valve.md) house-speak's valve asks with
+    {"chain": {..., "valve": {"key", "reps", "hold_s"}}}: a PLANNED hold plays the library's hold-at-the-anchor clip
+    (HOUSE_RELIEF_VALVE_HOLD_KEY, default v2-pause-hold) `reps` times, is never refused for the gap between stalls, and may
+    be left at any frame by the land (it is at the anchor all through, so never "whole"); a valve ACTION clip (rungs 2-4)
+    is the in-reply chain's pick, never the hold clip. Same switch as house-speak's half, HOUSE_RELIEF_VALVE (default 0:
+    the "valve" part of a chain is ignored = today)."""
+    env = os.environ if env is None else env
+    on = ("1", "true", "yes", "on")
+    # (the redraw-late hold, HOUSE_STALL_FOLLOW_GLASS_HOLD: the same planned hold, asked by house-speak's stale-start road)
+    return (str(env.get("HOUSE_RELIEF_VALVE", "0")).strip().lower() in on
+            or str(env.get("HOUSE_STALL_FOLLOW_GLASS_HOLD", "0")).strip().lower() in on)
+
+
+START_FOLLOWS_GLASS_SWITCH = "HOUSE_STALL_START_FOLLOWS_GLASS"
+
+
+def start_follows_glass_on(env=None) -> bool:
+    """(b26 2026-12-05, the stale start at a pause's end; share LOOKUP-20261205-eyes-forward-at-resume.md) the play answer
+    says when the clip it started is left only at its end ("whole": true, with the plate it lands on), so house-speak can
+    move the held piece's drawing onto that landing (listen frame 0) while the clip plays. Same switch as house-speak's half
+    (default 0: the answer is today's, byte for byte). Read at call time."""
+    env = os.environ if env is None else env
+    return str(env.get(START_FOLLOWS_GLASS_SWITCH, "0")).strip().lower() in ("1", "true", "yes", "on")
+
+
+FILL_NOT_ROLES = ("look_up", "back_to_work", "tool_work")    # her heads-down round's own moves are never a pause
+
+
+def fill_clips(graph, hub, context: str = "paused") -> list:
+    """(INREPLY chain; his words 12-05 14:33: "I'd prefer it simply runs a flourish for falling behind" / "sips, tucks hair,
+    maybe any of them is fine") the clips a pause may be filled with: EVERY flourish of the library that starts and ends on
+    this hub (the stall pool's and the bag's alike), formal, not a keeper, not one of her heads-down moves. The optional
+    per-clip tag `fill` in its inventory row: "speech" = only while she speaks, "paused" = only in a pause, absent = both;
+    `context` is where the fill is ("paused": a fall-behind wait between pieces)."""
+    if not hub:
+        return []
+    skip = set()
+    for r, ks in (getattr(graph, "roles", None) or {}).items():
+        if r in FILL_NOT_ROLES:
+            skip.update([ks] if isinstance(ks, str) else list(ks or []))
+    out = []
+    for k, row in sorted((getattr(graph, "clips", None) or {}).items()):
+        if (str(row.get("role") or "") != "flourish" or row.get("start") != hub or row.get("end") != hub or k in skip
+                or row.get("keeper") or not graph.compose_ok(k) or graph.casual(k)):
+            continue
+        tag = str(row.get("fill") or "").strip().lower()
+        if tag in ("speech", "paused") and tag != context:
+            continue
+        out.append(k)
+    return out
+
+
+def pause_first(graph) -> tuple:
+    """(INREPLY chain, 14:41: his "that is the one to trigger for pause ... the 50% pause clip as it looks like a swallow") the
+    library's FIRST-CHOICE pause clip and its weight: ONE setting, library.json roles.pause_first (+ roles.pause_first_weight),
+    the env HOUSE_STALL_PAUSE_FIRST / HOUSE_STALL_PAUSE_FIRST_WEIGHT first; defaults v2-stall-glance (4.1 s, from the anchor
+    down to -10.3 and back; his eye 12-05: "okay I like the looks ddown"; v2-fl-bow, 9.3 s, stays in the pool) and 0.5. Flips with no code (a library or drop-in edit, read
+    at the player's start)."""
+    roles = getattr(graph, "roles", None) or {}
+    key = str(os.environ.get("HOUSE_STALL_PAUSE_FIRST") or roles.get("pause_first") or "v2-stall-glance").strip()
+    try:
+        w = float(os.environ.get("HOUSE_STALL_PAUSE_FIRST_WEIGHT") or roles.get("pause_first_weight") or 0.5)
+    except (TypeError, ValueError):
+        w = 0.5
+    return key, max(0.0, min(1.0, w))
 
 
 def stall_gap_s() -> float:
@@ -384,6 +476,9 @@ class ToolWork:
         self._rows: list = []               # queue rows the scripted moves left behind (dropped when the round ends)
         self._seq = None
         self._passed: set = set()           # keys let through the holds while in flight
+        self.held = False                   # (HOUSE_TOOL_WORK_HOLD) Go to text: down until released
+        self._rewant = False                # the current DOWN is the hold's own return, not an asked one
+        self.hold_by = ""
 
     # ---- asked (HTTP thread) ------------------------------------------------
     def ask_down(self, by: str = "", tool: str = "") -> dict:
@@ -391,13 +486,37 @@ class ToolWork:
             if self.film is not None or self.land is not None:
                 return self.status(why="already down")
             self.want, self.since, self.by = True, self.clock(), str(by or tool or "tool")[:60]
-            self.off_air_at = None
+            self.off_air_at, self._rewant = None, False
             self.last = "asked down (%s)" % self.by
             return self.status()
+
+    def ask_hold(self, by: str = "") -> dict:
+        """(HOUSE_TOOL_WORK_HOLD) down, and she stays there: no time-out, a plain "up" does not lift it. Renews."""
+        with self.lock:
+            if not hold_on():
+                return self.status(why="no hold op")
+            self.held, self.hold_by = True, str(by or "hold")[:60]
+            if self.film is not None and self.land is None:
+                self.since = self.clock()
+                self.last = "held (%s)" % self.hold_by
+                return self.status()
+            if self.land is None:
+                self.want, self.since, self.by = True, self.clock(), self.hold_by
+                self.off_air_at = None
+                self.last = "asked down and held (%s)" % self.hold_by
+            return self.status()
+
+    def ask_release(self, ph, why: str, anchors=()) -> dict:
+        """The hold ends: she comes up through the plate, as an "up"."""
+        with self.lock:
+            self.held = False
+        return self.ask_up(ph, why, anchors)
 
     def ask_up(self, ph, why: str, anchors=()) -> dict:
         """The answer is coming (or anything else that ends the round): she comes up now."""
         with self.lock:
+            if self.held:
+                return self.status(why="held")
             self.want = False
             if self.film is None:
                 if self.land is None:
@@ -451,12 +570,20 @@ class ToolWork:
                 if self._on_air(ph, busy):
                     self._up(ph, "on air", anchors)            # she never speaks from the working film
                     return
-                if now - self.since > max_s():
+                if now - self.since > max_s() and not self.held:
                     self._up(ph, "no answer in %.0f s" % max_s(), anchors)
                 return
             if not self.want:
+                if not (self.held and not getattr(getattr(ph, "seq", None), "conversation", False)):
+                    return
+                self.want, self.since, self.off_air_at = True, now, None     # held: back down once off the air
+                self.last = "held: going back down"
+                self._rewant = True
+            if self._rewant and getattr(getattr(ph, "seq", None), "conversation", False):
+                self.want, self._rewant = False, False                     # a conversation opened: its own rules
+                self.last = "held: a conversation is open, she stays up"
                 return
-            if now - self.since > max_s():
+            if now - self.since > max_s() and not self.held:
                 self.want = False
                 self.last = "let go: never off the air in %.0f s" % max_s()
                 return
@@ -497,7 +624,7 @@ class ToolWork:
     def status(self, why: str = "") -> dict:
         with self.lock:
             out = {"ok": True, "want": self.want, "film": self.film, "land": dict(self.land) if self.land else None,
-                   "last": self.last}
+                   "last": self.last, "held": self.held, "hold_op": hold_on()}
             if why:
                 out["why"] = why
             return out
@@ -750,10 +877,13 @@ class Stall:
         self.lander: dict | None = None      # (LAND) {"frame", "at", "plate", "arm_at", "phase", "from", ...}
         self.bias_used = 0.0                 # what the current stall's lands_at added for it
         self.n = 0                           # the current stall's frames
+        self.last_hold: str | None = None    # (INREPLY chain) the hold the last chained stall was played for
+        self.planned: str | None = None      # (b26 relief valve) the planned hold clip in flight (left at the exact time)
 
     # ---- asked (HTTP thread) ------------------------------------------------
-    def ask(self, ph, need_s, line: str = "", anchors=(), busy: bool = False, tool=None, ready=None) -> dict:
-        """Play one stall now, or say plainly why not (played None: the caller carries on as today)."""
+    def ask(self, ph, need_s, line: str = "", anchors=(), busy: bool = False, tool=None, ready=None, chain=None) -> dict:
+        """Play one stall now, or say plainly why not (played None: the caller carries on as today). `chain` (INREPLY,
+        inreply_chain_on): {"hold", "avoid"} from house-speak's in-reply fill."""
         with self.lock:
             now = self.clock()
             try:
@@ -761,13 +891,128 @@ class Stall:
             except (TypeError, ValueError):
                 return self._no("need_s is not a number of seconds")
             self.line = str(line or "")[:80]
-            why = self._refuse(ph, need, now, anchors, busy, tool)
+            ch = chain if (isinstance(chain, dict) and inreply_chain_on()) else None
+            if ch is None and isinstance(chain, dict) and isinstance(chain.get("valve"), dict) and relief_valve_on():
+                ch = chain                              # (b26 relief valve) the valve's own ask, the in-reply fill off
+            if ch is not None and not (isinstance(ch.get("valve"), dict) and relief_valve_on()):
+                ch = {k: v for k, v in ch.items() if k != "valve"}
+            self.planned = None
+            why = self._refuse(ph, need, now, anchors, busy, tool, chain=ch)
             if why:
                 return self._no(why)
-            pick, n, why = self._pick(ph, ready)
+            v = (ch or {}).get("valve") if isinstance((ch or {}).get("valve"), dict) else None
+            bplan = self._breath_plan(ph, ready, v) if (v is not None and v.get("breath")) else None
+            if bplan is not None and bplan.get("loop"):
+                out = self._no("her loop: a %.2f s breath is under the loop rung" % float(bplan["asked_s"]))
+                out["breath"] = {k: bplan[k] for k in ("chain", "clip_s", "remainder", "remainder_s", "chain_s", "asked_s", "rounded_up", "pool", "cold", "last_clip")}
+                return out
+            if bplan is not None:
+                pick, n, why = bplan["first"], bplan["first_n"], ""        # (b26 BREATH CLIPS) his picked clips, whole, chained
+            else:
+                pick, n, why = self._pick(ph, ready, avoid=list((ch or {}).get("avoid") or []), chain=ch)
             if why:
                 return self._no(why)
-            return self._start(ph, pick, n, need, now)
+            reps = 1
+            if v is not None and v.get("key") and pick == str(v.get("key")) and n > 0:
+                # (b26 relief valve) a hold longer than the hold clip: the clip again ("repeat", it starts and ends on the
+                # anchor) or her loop after one ("loop"); the land leaves it at the exact time either way
+                try:
+                    hs = float(v.get("hold_s") or 0.0)
+                except (TypeError, ValueError):
+                    hs = 0.0
+                if str(v.get("long") or "repeat") == "repeat" and hs > 0:
+                    reps = max(1, min(8, int(math.ceil(hs / (n / FPS) - 1e-6))))
+            if bplan is not None:
+                out = self._start(ph, pick, n, need, now, reps=1, then=bplan["then"])
+                if out.get("played"):
+                    out["breath"] = {"chain": bplan["chain"], "clip_s": bplan["clip_s"], "remainder": bplan["remainder"],
+                                     "remainder_s": bplan["remainder_s"], "chain_s": bplan.get("chain_s"), "asked_s": bplan.get("asked_s"),
+                                     "rounded_up": bool(bplan.get("rounded_up")), "pool": bplan.get("pool"), "cold": bplan.get("cold"),
+                                     "last_clip": bplan.get("last_clip")}
+            else:
+                out = self._start(ph, pick, n, need, now, reps=reps)
+            if ch is not None and out.get("played"):
+                self.last_hold = str(ch.get("hold") or "")
+                out["chain"] = True
+                out["first_choice"] = bool(getattr(self, "_first_choice", False))
+                if v is not None and bplan is not None:
+                    self.planned = pick                          # (b26 BREATH CLIPS) the whole chain is the planned hold: left at the exact time
+                    out["valve"] = {"planned": True, "reps": 1, "clip_s": round(n / FPS, 3), "breath": True}
+                    out.pop("whole", None)
+                elif v is not None:
+                    self.planned = pick if (v.get("key") and pick == str(v.get("key"))) else None
+                    out["valve"] = {"planned": bool(self.planned), "reps": reps, "clip_s": round(n / FPS, 3)}
+                    out.pop("whole", None)                  # (b26 relief valve) the hold is left at the exact time
+            return out
+
+    def _breath_plan(self, ph, ready, v):
+        """(b26 BREATH CLIPS, HOUSE_RELIEF_VALVE_BREATH_CLIPS; his words 06:30 'those 4 or 5 i picked') the breath's fill: whole action
+        clips of the library's `breath` role (else its stall role), chained pin to pin on the anchor, never the same twice running; what
+        is left under every clip is her loop (< loop_max) or the plain hold clip again. None = not on / no clip fits whole: the plain
+        hold as today. {"first","first_n","then":[(key,n)...],"chain","clip_s","remainder","remainder_s"}. Never raises."""
+        try:
+            import relief_valve as rvl
+            if not rvl.breath_clips_on():
+                return None
+            g = ph.seq.graph
+            hub = g.start(ph.key) or ph.seq.here
+            keys = role_clips(g, "breath", hub) or role_clips(g, ROLE_STALL, hub)
+            hold_key = str(v.get("key") or "")
+            lens = {}
+            cold = []                                    # (b26 12-06) the keys left out because their film was not decoded yet
+            for k in keys:
+                if k == hold_key:
+                    continue
+                if _hooked() and not _is_warm(k, ready):
+                    _want_warm([k])
+                    cold.append(k)
+                    continue
+                arr = ph.lib.frames(k)
+                if arr is not None and len(arr) > 0:
+                    lens[k] = len(arr) / FPS
+            hs = float(v.get("hold_s") or 0.0)
+            ru = rvl.breath_round_up_on()
+            plan = rvl.plan_breath_chain(hs, lens, hold_key=hold_key, last=str(self.last_key or ""), rng=self.rng,
+                                         loop_max=rvl.loop_max_s(), lead_s=(STALL_FADE_S if ru else 0.0),
+                                         round_up_min_s=(rvl.breath_min_s() if ru else 0.0),
+                                         nearest=bool(ru and rvl.breath_nearest_on()))
+            def _pi(d):
+                return dict(d, pool=sorted(lens), cold=list(cold), last_clip=str(self.last_key or ""))
+            if not plan["chain"]:
+                if not ru:
+                    return None
+                # (t3, cb's read-back) a breath's ask NEVER reaches the ordinary pick (it may play any stall clip, t2's +8.8 s):
+                # <= loop_max = her loop, no clip; under the minimum = the plain hold ONCE, whole; the true length goes back
+                if hs <= rvl.loop_max_s():
+                    return _pi({"loop": True, "chain": [], "clip_s": [], "remainder": "loop", "remainder_s": round(hs, 3),
+                                "chain_s": round(hs, 3), "asked_s": round(hs, 3), "rounded_up": False, "then": []})
+                hn = 0
+                try:
+                    hn = len(ph.lib.frames(hold_key)) if hold_key else 0
+                except Exception:  # noqa: BLE001
+                    hn = 0
+                if hn <= 0:
+                    return None
+                hl = hn / FPS
+                total = max(hs, hl + STALL_FADE_S)
+                rem = round(max(0.0, total - hl - STALL_FADE_S), 3)
+                return _pi({"chain": [hold_key], "clip_s": [round(hl, 3)], "remainder": "loop" if rem > 0.05 else "none",
+                            "remainder_s": rem, "chain_s": round(total, 3), "asked_s": round(hs, 3), "rounded_up": True,
+                            "first": hold_key, "first_n": hn, "then": []})
+            frames = {k: len(ph.lib.frames(k)) for k in plan["chain"]}
+            then = [(k, frames[k]) for k in plan["chain"][1:]]
+            if plan["remainder"] == "hold" and hold_key:
+                try:
+                    hn = len(ph.lib.frames(hold_key))
+                except Exception:  # noqa: BLE001
+                    hn = 0
+                if hn > 0:
+                    reps = max(1, min(8, int(math.floor(plan["remainder_s"] / (hn / FPS) + 1e-6))))
+                    then += [(hold_key, hn)] * reps
+                    plan = dict(plan, chain_s=round(plan["chain_s"] + max(plan["remainder_s"], reps * hn / FPS), 3))      # (t3) whole holds, the rest on her loop: never shorter than the ask
+            return _pi(dict(plan, first=plan["chain"][0], first_n=frames[plan["chain"][0]], then=then, asked_s=round(hs, 3)))
+        except Exception:  # noqa: BLE001 - the plain hold is the fallback
+            return None
 
     def plan(self, ph, need_s, anchors=(), busy: bool = False, tool=None, ready=None) -> dict:
         """(HOUSE_STALL_PLAN) every check but "she is on the air"; the pick is RESERVED for HOUSE_STALL_RESERVE_S (6) and
@@ -889,13 +1134,22 @@ class Stall:
             return {"ok": True, "lands_at": round(self.plating["at"], 3), "why": "fading to %s frame 0" % plate}
 
     # ---- inside the lock (the stall's pick and start) ---------------------------------
-    def _pick(self, ph, ready=None):
-        """(pick, frames, why): the pool pick, random and never the one just played."""
+    def _pick(self, ph, ready=None, avoid=None, chain=None):
+        """(pick, frames, why): the pool pick, random and never the one just played (INREPLY chain: from every flourish of
+        the hub allowed in a pause, fill_clips, never one in `avoid`)."""
         g = ph.seq.graph
         hub = g.start(ph.key)
-        pool = role_clips(g, ROLE_STALL, hub)
+        short = chain is not None and str(chain.get("rung") or "") == "short"
+        pool = role_clips(g, ROLE_STALL, hub) if chain is None else fill_clips(g, hub, str(chain.get("context") or "paused"))
+        if short:
+            # (THE PAUSE LADDER, rung 2) the short swallow: the library's role pause_short, empty until his take fills it
+            # (b26 relief valve, 95's ruling 12-05 16:3x) the library's pause_short clips ON THEIR OWN (the hold at the anchor,
+            # v2-pause-hold, is not a flourish of the fill pool), never the one just played in this hold
+            pool = [k for k in role_clips(g, "pause_short", hub) if k not in (avoid or [])]
         if not pool:
-            return None, 0, "the library names no stall clip on %s" % hub
+            return None, 0, ("the library names no stall clip on %s" % hub if chain is None
+                             else "the library names no pause_short clip on %s" % hub if short
+                             else "the library names no flourish for a pause on %s" % hub)
         if _hooked():
             # (11-29) WARM films only: a cold one is asked of the warm thread, never decoded here (inside the lock)
             warm = [k for k in pool if _is_warm(k, ready)]
@@ -908,10 +1162,38 @@ class Stall:
         elif ready is not None:
             warm = [k for k in pool if ready(k)]
             pool = warm or pool
-        pick = g.pool_pick(ROLE_STALL, self.rng) if hasattr(g, "pool_pick") else ""
-        if pick not in pool or (pick == self.last_key and len(pool) > 1):
+        pick = (g.pool_pick(ROLE_STALL, self.rng) if hasattr(g, "pool_pick") else "") if chain is None else ""
+        if chain is None and (pick not in pool or (pick == self.last_key and len(pool) > 1)):
             last = (getattr(g, "_pool_last", None) or {}).get(ROLE_STALL) or self.last_key
             pick = self.rng.choice([k for k in pool if k != last] or pool)
+        v = (chain or {}).get("valve") if chain is not None else None
+        if isinstance(v, dict) and v.get("key"):
+            # (b26 relief valve) the PLANNED hold: the library's hold-at-the-anchor clip, never another (no prop: his "without
+            # water or cough"); missing or cold = refused, said plainly (house-speak then holds on her plate)
+            k = str(v["key"])
+            if _hooked() and not _is_warm(k, ready):
+                _want_warm([k])
+                return None, 0, "%s is not warm yet" % k
+            try:
+                arr = ph.lib.frames(k)
+            except Exception:  # noqa: BLE001
+                arr = None
+            n = len(arr) if arr is not None else 0
+            if n <= 0:
+                return None, 0, "the library has no hold clip %s" % k
+            self._first_choice = False
+            return k, n, ""
+        if chain is not None:
+            rest = [k for k in pool if k not in (avoid or [])]
+            if not rest:                                # (INREPLY chain) never one clip twice in a hold
+                return None, 0, "every pause clip has played in this hold (%d)" % len(pool)
+            first, w = pause_first(g)
+            self._first_choice = False
+            if int(chain.get("n") or 1) == 1 and not short and first in rest and self.rng.random() < w:
+                pick, self._first_choice = first, True  # (INREPLY chain) the first-choice pause clip, about w of the time
+            else:
+                others = [k for k in rest if k != first] if int(chain.get("n") or 1) == 1 else rest
+                pick = self.rng.choice(others or rest)  # (INREPLY chain) any other, never one played in this hold
         try:
             arr = ph.lib.frames(pick)
         except Exception:  # noqa: BLE001
@@ -921,7 +1203,7 @@ class Stall:
             return None, 0, "%s has no frames" % pick
         return pick, n, ""
 
-    def _start(self, ph, pick: str, n: int, need: float, now: float) -> dict:
+    def _start(self, ph, pick: str, n: int, need: float, now: float, reps: int = 1, then=()) -> dict:
         seq = ph.seq
         plate = ph.key
         where = self._where if any_listen_on() else {}
@@ -944,12 +1226,19 @@ class Stall:
         cam = getattr(ph, "_cam", None) or {}
         back = seq.insert(plate, now, ttl=0, front=True, by="stall")   # the plate at its end (every stall ends there)
         self.row_id = back.get("id") if back.get("taken") else None
+        for _ in range(max(1, int(reps)) - 1):
+            seq.insert(pick, now, ttl=0, front=True, by="stall")   # (b26 relief valve) the hold clip again, before the plate
+        extra_n = 0
+        for k2, n2 in reversed(list(then)):                         # (b26 BREATH CLIPS) the next whole clips, then the plate: each insert
+            seq.insert(k2, now, ttl=0, front=True, by="stall")      # goes to the FRONT, so the last one is inserted first
+            extra_n += int(n2)
         self.key, self.plate, self.need_s, self.how = pick, plate, need, "playing"
         self.bias_used = self.late_s if stall_learn_late_on() else 0.0
-        self.lands_at = float(cam.get("t0", now)) + float(cam.get("dur", 0.5)) + n / FPS + self.bias_used
+        self.lands_at = (float(cam.get("t0", now)) + float(cam.get("dur", 0.5)) + (max(1, int(reps)) * n + extra_n) / FPS
+                         + self.bias_used)
         self.from_key, self.enter, self.started_at, self.asked_at, self.planned_at = (
             ph.key, "fade %.1f s" % float(cam.get("dur", STALL_FADE_S)), None, now, self.lands_at)
-        self.n, self.landed_at, self.lands_at_now = n, None, self.lands_at
+        self.n, self.landed_at, self.lands_at_now = n * max(1, int(reps)) + extra_n, None, self.lands_at
         self.last = "stall %s for a %.2f s wait (%s): back on %s at %.2f" % (pick, need, self.line or "-", plate,
                                                                             self.lands_at)
         self.last = self._inside(need, now) + self.last
@@ -958,6 +1247,7 @@ class Stall:
                "why": self._inside(need, now) + "a %.1f s wait: %s, then %s frame 0" % (need, pick, plate)}
         if stall_land_on():
             out["land"] = True
+        self._whole_note(ph, pick, plate, out)
         return out
 
     def _start_after_flourish(self, ph, pick: str, n: int, need: float, now: float, plate: str, end_at: float) -> dict:
@@ -988,7 +1278,25 @@ class Stall:
                "why": self._inside(need, now) + "a %.1f s wait: %s at the end of %s, then %s frame 0" % (need, pick, ph.key, plate)}
         if stall_land_on():
             out["land"] = True
+        self._whole_note(ph, pick, plate, out)
         return out
+
+    def _whole_note(self, ph, pick: str, plate: str, out: dict) -> None:
+        """(HOUSE_STALL_START_FOLLOWS_GLASS) the answer carries "follow_glass" (house-speak's half acts only on it, or on its
+        own env), and a clip left only at its end (HOUSE_STALL_WHOLE and its row's "whole"), which lands on `plate` frame 0
+        at lands_at whatever a land asks, says so. Off = nothing added."""
+        if not start_follows_glass_on():
+            return
+        out["follow_glass"] = True
+        if not stall_whole_on():
+            return
+        try:
+            whole = bool((ph.seq.graph.row(pick) or {}).get("whole"))
+        except Exception:  # noqa: BLE001 - unknown: not whole (house-speak learns it from the land answer instead)
+            whole = False
+        if whole:
+            out["whole"] = True
+            out["key"] = plate
 
     def _inside(self, need: float, now: float) -> str:
         """(11-29) a wait longer than the stall itself: ONE stall plays, the rest of the wait she is on the plate."""
@@ -1043,6 +1351,18 @@ class Stall:
                     return no("a move is running on the glass")
                 if g.role(here) != "loop" or not (here == plate or here in listen_pool_keys(g, g.start(here))):
                     return no("she is on %s, not on her listening films" % (here or "nothing"))
+            if in_stall and not from_spoken and stall_whole_on() and self.lands_at is not None \
+                    and not (getattr(self, "planned", None) and self.key == self.planned) \
+                    and (g.row(self.key) or {}).get("whole") and now < float(self.lands_at) - 1.0 / FPS:
+                # (HOUSE_STALL_WHOLE) a pause film that may only be left at its last frame: no lander, the answer is its end
+                self.last = "land asked: %s is a whole clip, left at its end %.2f" % (self.key, float(self.lands_at))
+                self.note("stall", self.last)
+                out = {"ok": True, "lands_at": round(float(self.lands_at), 3), "loop_frame": N, "from": here,
+                       "clip_played_s": round(now - float(self.started_at), 3) if self.started_at is not None else None,
+                       "whole": True, "why": "%s is left only at its end" % self.key}
+                if start_follows_glass_on():
+                    out["follow_glass"] = True              # (HOUSE_STALL_START_FOLLOWS_GLASS) house-speak's half acts
+                return out
             dur, late = STALL_FADE_S, max(0.0, float(self.fade_late_s))
             try:
                 T = float(at) if at is not None else now + dur + late
@@ -1301,7 +1621,7 @@ class Stall:
         return {"ok": True, "pick": None, "frames": 0, "fps": FPS, "why": why}
 
     def _refuse(self, ph, need: float, now: float, anchors, busy: bool, tool, air: bool = True,
-                own_reservation: bool = False) -> str:
+                own_reservation: bool = False, chain=None) -> str:
         if self.key is not None:
             return "a stall is already playing (%s)" % self.key
         o = getattr(self, "other", None)
@@ -1312,9 +1632,11 @@ class Stall:
             return "a stall is reserved (%s) for %.1f s more" % (r["pick"], float(r["until"]) - now)
         if need < stall_min_s():
             return "a %.2f s wait is under %.1f s: a plain pause on her loop" % (need, stall_min_s())
-        if need > stall_max_s():
+        if need > stall_max_s() and chain is None:
             return "a %.2f s wait is over %.1f s: her loop or heads-down, never a chain" % (need, stall_max_s())
-        if self.last_end_at is not None and now - self.last_end_at < stall_gap_s():
+        same_hold = chain is not None and self.last_hold is not None and str(chain.get("hold") or "") == self.last_hold
+        same_hold = same_hold or (chain is not None and isinstance(chain.get("valve"), dict))   # (b26 relief valve) planned
+        if self.last_end_at is not None and now - self.last_end_at < stall_gap_s() and not same_hold:
             return "the last stall ended %.1f s ago (at least %.0f s apart)" % (now - self.last_end_at, stall_gap_s())
         o_end = getattr(o, "last_end_at", None) if o is not None else None
         if o_end is not None and now - o_end < stall_gap_s():   # (SPOKEN) a sequence's stall counts for the gap too

@@ -1,0 +1,156 @@
+[
+ {
+  "kind": "a",
+  "qwen_reply": "{\"done\": true, \"meant\": \"Read Genesis chapters one, two, and three\", \"to_me\": true, \"tone\": \"calm\", \"tag\": \"\", \"unclear\": false}",
+  "her_last": "Hey.",
+  "user": "Please read me Genesis chapters one, two, and three",
+  "qwen_done": true,
+  "qwen_to_me": true
+ },
+ {
+  "kind": "b",
+  "qwen_reply": "Pulling up Genesis chapters one through three for you.",
+  "user": "Please read me Genesis chapters one, two, and three",
+  "note_matches": "(Before you look anything up: say ONE short spoken sentence saying only what you are about to do for him, starting with the action, e.g. \"Looking up the Fresnel lens for you.\" NEVER the answer and no facts: you have not read anything yet. Never start with I'll, I will or Let me. No list, no tool.)"
+ },
+ {
+  "kind": "a",
+  "qwen_reply": "{\"done\": true, \"meant\": \"Continue reading the book of Genesis\", \"to_me\": true, \"tone\": \"calm\", \"tag\": \"\", \"unclear\": false}",
+  "her_last": "Hang on.",
+  "user": "keep reading Genesis, please",
+  "qwen_done": true,
+  "qwen_to_me": true
+ },
+ {
+  "kind": "b",
+  "qwen_reply": "Pulling up Genesis chapters one through three for you.",
+  "user": "keep reading Genesis, please",
+  "note_matches": "(Before you look anything up: say ONE short spoken sentence saying only what you are about to do for him, starting with the action, e.g. \"Looking up the Fresnel lens for you.\" NEVER the answer and no facts: you have not read anything yet. Never start with I'll, I will or Let me. No list, no tool.)"
+ },
+ {
+  "kind": "a",
+  "qwen_reply": "{\"done\": true, \"meant\": \"Continue reading the book of Genesis\", \"to_me\": true, \"tone\": \"calm\", \"tag\": \"\", \"unclear\": false}",
+  "her_last": "Hey.",
+  "user": "keep reading Genesis, please",
+  "qwen_done": true,
+  "qwen_to_me": true
+ },
+ {
+  "kind": "b",
+  "qwen_reply": "Pulling up Genesis chapters one through three for you.",
+  "user": "keep reading Genesis, please",
+  "note_matches": "(Before you look anything up: say ONE short spoken sentence saying only what you are about to do for him, starting with the action, e.g. \"Looking up the Fresnel lens for you.\" NEVER the answer and no facts: you have not read anything yet. Never start with I'll, I will or Let me. No list, no tool.)"
+ },
+ {
+  "kind": "a",
+  "qwen_reply": "{\"done\": true, \"meant\": \"Tell a two hundred word story about a lighthouse keeper and lost ship\", \"to_me\": true, \"tone\": \"calm\", \"tag\": \"story\", \"unclear\": false}",
+  "her_last": "Hey.",
+  "user": "Tell me a story of about two hundred words about a lighthouse keeper and a lost ship",
+  "qwen_done": true,
+  "qwen_to_me": true
+ },
+ {
+  "kind": "a",
+  "qwen_reply": "{\"done\": true, \"meant\": \"Tell me a two hundred word lighthouse story\", \"to_me\": true, \"tone\": \"curious\", \"tag\": \"\", \"unclear\": false}",
+  "her_last": "Hang on.",
+  "user": "Tell me a story of about two hundred words about a lighthouse",
+  "qwen_done": true,
+  "qwen_to_me": true
+ },
+ {
+  "kind": "a",
+  "qwen_reply": "{\"done\": true, \"meant\": \"Tell a two hundred word story about a lighthouse keeper and lost ship\", \"to_me\": true, \"tone\": \"curious\", \"tag\": \"story\", \"unclear\": false}",
+  "her_last": "Hang on.",
+  "user": "Tell me a story of about two hundred words about a lighthouse Keeper and a lost ship.",
+  "qwen_done": true,
+  "qwen_to_me": true
+ },
+ {
+  "kind": "a",
+  "qwen_reply": "{\"done\": true, \"meant\": \"Tell me a two hundred word story about a lighthouse\", \"to_me\": true, \"tone\": \"curious\", \"tag\": \"story\", \"unclear\": false}",
+  "her_last": "Hey.",
+  "user": "! Tell me a story of about two hundred words about a lighthouse",
+  "qwen_done": true,
+  "qwen_to_me": true
+ },
+ {
+  "kind": "a",
+  "qwen_reply": "{\"done\": true, \"meant\": \"Tell me a story about a lighthouse keeper and a lost ship\", \"to_me\": true, \"tone\": \"curious\", \"tag\": \"story\", \"unclear\": false}",
+  "her_last": "Hey.",
+  "user": "! Tell me a story of about two hundred words about a lighthouse Keeper and a lost ship.",
+  "qwen_done": true,
+  "qwen_to_me": true
+ },
+ {
+  "kind": "a",
+  "qwen_reply": "{\"done\": true, \"meant\": \"Tell a two hundred word story about a lighthouse keeper and lost ship\", \"to_me\": true, \"tone\": \"calm\", \"tag\": \"story\", \"unclear\": false}",
+  "her_last": "Hey.",
+  "user": "Tell me a story of about two hundred words about a lighthouse keeper and a lost ship",
+  "qwen_done": true,
+  "qwen_to_me": true
+ },
+ {
+  "kind": "a",
+  "qwen_reply": "{\"done\": true, \"meant\": \"Tell me a two hundred word lighthouse story\", \"to_me\": true, \"tone\": \"curious\", \"tag\": \"\", \"unclear\": false}",
+  "her_last": "Hang on.",
+  "user": "! Tell me a story of about two hundred words about a lighthouse",
+  "qwen_done": true,
+  "qwen_to_me": true
+ },
+ {
+  "kind": "a",
+  "qwen_reply": "{\"done\": true, \"meant\": \"Tell me a story about a lighthouse keeper and a lost ship.\", \"to_me\": true, \"tone\": \"curious\", \"tag\": \"story\", \"unclear\": false}",
+  "her_last": "Hang on.",
+  "user": "! Tell me a story of about two hundred words about a lighthouse Keeper and a lost ship.",
+  "qwen_done": true,
+  "qwen_to_me": true
+ },
+ {
+  "kind": "a",
+  "qwen_reply": "{\"done\": true, \"meant\": \"Tell a two hundred word story about a lighthouse keeper and lost ship\", \"to_me\": true, \"tone\": \"calm\", \"tag\": \"story\", \"unclear\": false}",
+  "her_last": "Hey.",
+  "user": "Tell me a story of about two hundred words about a lighthouse keeper and a lost ship",
+  "qwen_done": true,
+  "qwen_to_me": true
+ },
+ {
+  "kind": "a",
+  "qwen_reply": "{\"done\": true, \"meant\": \"Tell a two hundred word story about a lighthouse keeper and lost ship\", \"to_me\": true, \"tone\": \"curious\", \"tag\": \"story\", \"unclear\": false}",
+  "her_last": "Hang on.",
+  "user": "Tell me a story of about two hundred words about a lighthouse keeper and a lost ship",
+  "qwen_done": true,
+  "qwen_to_me": true
+ },
+ {
+  "kind": "a",
+  "qwen_reply": "{\"done\": true, \"meant\": \"Tell me a two hundred word story about a lighthouse\", \"to_me\": true, \"tone\": \"curious\", \"tag\": \"story\", \"unclear\": false}",
+  "her_last": "Hey.",
+  "user": "! Tell me a story of about two hundred words about a lighthouse",
+  "qwen_done": true,
+  "qwen_to_me": true
+ },
+ {
+  "kind": "a",
+  "qwen_reply": "{\"done\": true, \"meant\": \"Tell me a story about a lighthouse keeper and a lost ship\", \"to_me\": true, \"tone\": \"curious\", \"tag\": \"story\", \"unclear\": false}",
+  "her_last": "Hey.",
+  "user": "! Tell me a story of about two hundred words about a lighthouse Keeper and a lost ship.",
+  "qwen_done": true,
+  "qwen_to_me": true
+ },
+ {
+  "kind": "a",
+  "qwen_reply": "{\"done\": true, \"meant\": \"Tell me a two hundred word lighthouse story\", \"to_me\": true, \"tone\": \"curious\", \"tag\": \"\", \"unclear\": false}",
+  "her_last": "Hang on.",
+  "user": "! Tell me a story of about two hundred words about a lighthouse",
+  "qwen_done": true,
+  "qwen_to_me": true
+ },
+ {
+  "kind": "a",
+  "qwen_reply": "{\"done\": true, \"meant\": \"Tell me a story about a lighthouse keeper and a lost ship.\", \"to_me\": true, \"tone\": \"curious\", \"tag\": \"story\", \"unclear\": false}",
+  "her_last": "Hang on.",
+  "user": "! Tell me a story of about two hundred words about a lighthouse Keeper and a lost ship.",
+  "qwen_done": true,
+  "qwen_to_me": true
+ }
+]

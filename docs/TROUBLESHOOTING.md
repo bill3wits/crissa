@@ -20,16 +20,16 @@ words. It waits for more testing before it is turned on by default.
 **After a short page fetch she may not look down.** When she fetches a page that arrives within a few seconds of her
 lead-in, she can play a short stall film instead of looking down to her work. Nothing is lost; she answers as usual.
 
-**A stall can lengthen a pause a little.** A stall film fills a wait for her pictures; in one case of the release
-test it made the pause 0.34 s longer than a plain pause would have been.
+**Her face can fall behind while other work shares her graphics card.** With a local brain or other work on the same
+card, the drawing of a long answer can run behind her voice. She takes a short silent pause at the end of a sentence
+while it catches up. If pauses would pass the share you set (40 % by default; Priority: Tasks, "Pause up to" in her
+menu), that sentence is shown with the painted mouth instead.
 
-**Pauses between the pieces of a long answer.** A long answer is spoken in pieces, with a short quiet between them:
-about 1 to 2 s, at most 2.8 s measured.
+**Leaving Render** returns her to work at once, without letting her look-around loop reach its rest pose first.
 
-**Her face can fall behind while her brain writes on the same card.** With a local brain on the same graphics card,
-a chunk of her face drawn while the brain is writing a long answer can take longer than the 1.12 s it shows (1.08 s
-was the worst in the release test; up to 1.5 s was seen while testing). She holds or plays a stall film until her
-pictures are ready; a line that still cannot be drawn is painted instead (and keeps Pocket's voice).
+**Keeping the camera lease under Secure** is untried on a real camera.
+
+**A load that arrives after a long piece has already begun** still sends that piece to the painted mouth.
 
 ## Common questions
 

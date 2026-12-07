@@ -78,7 +78,7 @@ def _refusal() -> str:
         return _REFUSAL
 
 
-def _maybe_intrusion(text: str, cmd: str | None, meta: dict, presence: dict | None) -> dict:
+def _maybe_intrusion(text: str, cmd: str | None, meta: dict, presence: dict | None, **kw) -> dict:
     """File an intrusion attempt for an UNKNOWN voice asking for something gated.
 
     Known regulars and today's visitors are refused without a report. Best
@@ -95,7 +95,7 @@ def _maybe_intrusion(text: str, cmd: str | None, meta: dict, presence: dict | No
     try:
         from .intrusion import maybe_report
 
-        return maybe_report(text=text, cmd=cmd, meta=meta, presence=presence)
+        return maybe_report(text=text, cmd=cmd, meta=meta, presence=presence, **kw)   # kw: face (guest stand-ins)
     except Exception as e:
         return {"filed": False, "error": f"{type(e).__name__}: {e}"[:120]}
 

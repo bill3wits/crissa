@@ -1,0 +1,1192 @@
+{
+ "about": "Reply r96778-1 (his reading, 2026-12-05 14:07:45-14:08:53 EST), copied from ~/.crissa/logs on 12-05 14:4x for the held-start replays (b26-held-start-fixes-20261205). flashhead = flashhead.log lines 20825-20919 (p4 arrival to p7 arrival), house_speak = house-speak-lines.jsonl rows 2434/2436/2439 (p4/p5/p6 'end' rows, timing keys only), player = player.log lines 78378-78386 (the slot's p5/p6 rows). No person's id is in these rows (who_tag null); any would read 'owner'.",
+ "flashhead": [
+  {
+   "t": 1796497665.612,
+   "event": "line",
+   "line": "r96778-1-p4",
+   "first_sound_heard_at": 0.0,
+   "arrived_at": 1796497665.612,
+   "ahead_s": -1796497665.612
+  },
+  {
+   "t": 1796497665.613,
+   "event": "loop_start",
+   "line": "r96778-1-p4",
+   "frame": 74,
+   "anchor": "ro072",
+   "expected_at": 1796497666.948,
+   "drawn_ready_at": 1796497666.408
+  },
+  {
+   "t": 1796497665.616,
+   "event": "warm_start_used",
+   "line": "r96778-1-p4",
+   "anchor": "ro072",
+   "route": "small"
+  },
+  {
+   "t": 1796497665.902,
+   "event": "light_head",
+   "line": "r96778-1-p4",
+   "ci": 1,
+   "chunks": 2,
+   "brain_reqs": 1
+  },
+  {
+   "t": 1796497667.345,
+   "event": "sized_hold",
+   "line": "r96778-1-p4",
+   "n": 1,
+   "est_s": 3.44,
+   "why": "its own first chunk took 1.44 s on the light decoder",
+   "where": "its first chunk is drawn",
+   "cap_s": 1.4
+  },
+  {
+   "t": 1796497667.345,
+   "event": "chunk_done",
+   "line": "r96778-1-p4",
+   "ci": 1,
+   "k_first": 0,
+   "k_last": 27,
+   "draw_s": 1.441,
+   "unscheduled": true
+  },
+  {
+   "t": 1796497668.76,
+   "event": "held_for_pictures",
+   "line": "r96778-1-p4",
+   "n": 1,
+   "est_s": 3.44,
+   "held_s": 1.414,
+   "after_first_s": 1.411,
+   "in_hand_s": 1.12,
+   "why": "the cap (1.4 s)"
+  },
+  {
+   "t": 1796497668.763,
+   "event": "loop_start_error",
+   "line": "r96778-1-p4",
+   "error_s": 2.502,
+   "frames": 60.0,
+   "bias_now_s": 0.232,
+   "kind": "ready",
+   "bias_kind_s": 1.521,
+   "aimed_error_s": 1.962,
+   "aimed_frames": 47.1
+  },
+  {
+   "t": 1796497668.763,
+   "event": "scheduled",
+   "line": "r96778-1-p4",
+   "first_sound_heard_at": 1796497668.91,
+   "ahead_s": 0.147,
+   "drawn_s": 2.24
+  },
+  {
+   "t": 1796497668.813,
+   "event": "chunk_done",
+   "line": "r96778-1-p4",
+   "ci": 2,
+   "k_first": 28,
+   "k_last": 55,
+   "draw_s": 1.466,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497668.813,
+   "event": "light_stay",
+   "line": "r96778-1-p4",
+   "ci": 3,
+   "last_light_s": 1.466,
+   "why": "the light decoder is slow (her brain on the card): no hand-back to the full one"
+  },
+  {
+   "t": 1796497670.288,
+   "event": "chunk_done",
+   "line": "r96778-1-p4",
+   "ci": 3,
+   "k_first": 56,
+   "k_last": 83,
+   "draw_s": 1.474,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497670.288,
+   "event": "loop_end",
+   "line": "r96778-1-p4",
+   "frame": 24,
+   "anchor": "pl024",
+   "last_picture_at": 1796497675.63
+  },
+  {
+   "t": 1796497671.757,
+   "event": "chunk_done",
+   "line": "r96778-1-p4",
+   "ci": 4,
+   "k_first": 84,
+   "k_last": 111,
+   "draw_s": 1.468,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497672.99,
+   "event": "loop_start",
+   "line": "r96778-1-p5",
+   "frame": 250,
+   "anchor": "ro248",
+   "expected_at": 1796497674.274,
+   "drawn_ready_at": 1796497674.043
+  },
+  {
+   "t": 1796497672.99,
+   "event": "line",
+   "line": "r96778-1-p5",
+   "next": true,
+   "beside": "r96778-1-p4",
+   "arrived_at": 1796497672.99
+  },
+  {
+   "t": 1796497672.99,
+   "event": "sized_hold",
+   "line": "r96778-1-p5",
+   "n": 3,
+   "est_s": 40.67,
+   "why": "the card is contested (the last chunk took 1.47 s)",
+   "where": "its sound came beside the line on the air",
+   "cap_s": 4.2
+  },
+  {
+   "t": 1796497673.005,
+   "event": "recue_pin",
+   "line": "r96778-1-p5",
+   "for_s": 0.8
+  },
+  {
+   "t": 1796497673.238,
+   "event": "chunk_done",
+   "line": "r96778-1-p4",
+   "ci": 5,
+   "k_first": 112,
+   "k_last": 139,
+   "draw_s": 1.479,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497674.701,
+   "event": "chunk_done",
+   "line": "r96778-1-p4",
+   "ci": 6,
+   "k_first": 140,
+   "k_last": 167,
+   "draw_s": 1.461,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497674.702,
+   "event": "line_done",
+   "line": "r96778-1-p4",
+   "why": "the line ended",
+   "chunks": 6,
+   "draw_s_median": 1.467,
+   "draw_s_max": 1.479,
+   "chunk_video_s": 1.12,
+   "card": {
+    "peak_reserved_gib": 10.01,
+    "peak_allocated_gib": 7.62,
+    "limit_gib": 14.0
+   }
+  },
+  {
+   "t": 1796497675.969,
+   "event": "next_line_promoted",
+   "line": "r96778-1-p5",
+   "chunks_ready": 0,
+   "why": "the line before it ended"
+  },
+  {
+   "t": 1796497675.969,
+   "event": "warm_start_used",
+   "line": "r96778-1-p5",
+   "anchor": "ro248",
+   "route": "small"
+  },
+  {
+   "t": 1796497675.969,
+   "event": "light_head",
+   "line": "r96778-1-p5",
+   "ci": 1,
+   "chunks": 2,
+   "brain_reqs": 1
+  },
+  {
+   "t": 1796497676.883,
+   "event": "chunk_done",
+   "line": "r96778-1-p5",
+   "ci": 1,
+   "k_first": 0,
+   "k_last": 27,
+   "draw_s": 0.911,
+   "unscheduled": true
+  },
+  {
+   "t": 1796497677.814,
+   "event": "chunk_done",
+   "line": "r96778-1-p5",
+   "ci": 2,
+   "k_first": 28,
+   "k_last": 55,
+   "draw_s": 0.929,
+   "unscheduled": true
+  },
+  {
+   "t": 1796497677.814,
+   "event": "light_head_end",
+   "line": "r96778-1-p5",
+   "ci": 3,
+   "ahead_s": 99.0
+  },
+  {
+   "t": 1796497679.018,
+   "event": "chunk_done",
+   "line": "r96778-1-p5",
+   "ci": 3,
+   "k_first": 56,
+   "k_last": 83,
+   "draw_s": 1.203,
+   "unscheduled": true
+  },
+  {
+   "t": 1796497680.214,
+   "event": "chunk_done",
+   "line": "r96778-1-p5",
+   "ci": 4,
+   "k_first": 84,
+   "k_last": 111,
+   "draw_s": 1.194,
+   "unscheduled": true
+  },
+  {
+   "t": 1796497680.292,
+   "event": "held_for_pictures",
+   "line": "r96778-1-p5",
+   "n": 3,
+   "est_s": 40.67,
+   "held_s": 7.302,
+   "after_first_s": 0.0,
+   "in_hand_s": 4.48,
+   "why": "4 chunks are in hand"
+  },
+  {
+   "t": 1796497680.716,
+   "event": "loop_start_error",
+   "line": "r96778-1-p5",
+   "error_s": 6.354,
+   "frames": 152.5,
+   "bias_now_s": 0.232,
+   "kind": "plain",
+   "bias_kind_s": 0.232,
+   "aimed_error_s": 6.167,
+   "aimed_frames": 148.0
+  },
+  {
+   "t": 1796497680.716,
+   "event": "scheduled",
+   "line": "r96778-1-p5",
+   "first_sound_heard_at": 1796497680.441,
+   "ahead_s": -0.275,
+   "drawn_s": 5.6
+  },
+  {
+   "t": 1796497681.228,
+   "event": "loop_start_error",
+   "line": "r96778-1-p5",
+   "error_s": 6.938,
+   "frames": 166.5,
+   "bias_now_s": 2.502,
+   "kind": "plain",
+   "bias_kind_s": 0.232,
+   "aimed_error_s": 6.751,
+   "aimed_frames": 162.0
+  },
+  {
+   "t": 1796497681.228,
+   "event": "scheduled",
+   "line": "r96778-1-p5",
+   "first_sound_heard_at": 1796497681.025,
+   "ahead_s": -0.203,
+   "drawn_s": 5.6
+  },
+  {
+   "t": 1796497681.421,
+   "event": "light_losing",
+   "line": "r96778-1-p5",
+   "ci": 5,
+   "last_s": [
+    1.203,
+    1.194,
+    1.207
+   ],
+   "why": "its last 3 chunks were each drawn slower than they last (1.12 s of video): losing ground"
+  },
+  {
+   "t": 1796497681.421,
+   "event": "chunk_done",
+   "line": "r96778-1-p5",
+   "ci": 5,
+   "k_first": 112,
+   "k_last": 139,
+   "draw_s": 1.207,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497682.618,
+   "event": "chunk_done",
+   "line": "r96778-1-p5",
+   "ci": 6,
+   "k_first": 140,
+   "k_last": 167,
+   "draw_s": 1.195,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497683.824,
+   "event": "chunk_done",
+   "line": "r96778-1-p5",
+   "ci": 7,
+   "k_first": 168,
+   "k_last": 195,
+   "draw_s": 1.205,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497685.012,
+   "event": "chunk_done",
+   "line": "r96778-1-p5",
+   "ci": 8,
+   "k_first": 196,
+   "k_last": 223,
+   "draw_s": 1.186,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497686.192,
+   "event": "chunk_done",
+   "line": "r96778-1-p5",
+   "ci": 9,
+   "k_first": 224,
+   "k_last": 251,
+   "draw_s": 1.178,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497687.376,
+   "event": "chunk_done",
+   "line": "r96778-1-p5",
+   "ci": 10,
+   "k_first": 252,
+   "k_last": 279,
+   "draw_s": 1.183,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497688.557,
+   "event": "chunk_done",
+   "line": "r96778-1-p5",
+   "ci": 11,
+   "k_first": 280,
+   "k_last": 307,
+   "draw_s": 1.179,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497689.746,
+   "event": "chunk_done",
+   "line": "r96778-1-p5",
+   "ci": 12,
+   "k_first": 308,
+   "k_last": 335,
+   "draw_s": 1.188,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497689.746,
+   "event": "light_fallback",
+   "line": "r96778-1-p5",
+   "ci": 13,
+   "why": "a quiet moment",
+   "last_draw_s": 1.188
+  },
+  {
+   "t": 1796497689.746,
+   "event": "reply_light_set",
+   "line": "r96778-1-p5",
+   "reply": "r96778-1",
+   "ci": 13,
+   "why": "it went to the small decoder because it was behind"
+  },
+  {
+   "t": 1796497690.654,
+   "event": "chunk_done",
+   "line": "r96778-1-p5",
+   "ci": 13,
+   "k_first": 336,
+   "k_last": 363,
+   "draw_s": 0.907,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497691.565,
+   "event": "chunk_done",
+   "line": "r96778-1-p5",
+   "ci": 14,
+   "k_first": 364,
+   "k_last": 391,
+   "draw_s": 0.91,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497692.477,
+   "event": "chunk_done",
+   "line": "r96778-1-p5",
+   "ci": 15,
+   "k_first": 392,
+   "k_last": 419,
+   "draw_s": 0.911,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497693.388,
+   "event": "chunk_done",
+   "line": "r96778-1-p5",
+   "ci": 16,
+   "k_first": 420,
+   "k_last": 447,
+   "draw_s": 0.91,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497694.31,
+   "event": "chunk_done",
+   "line": "r96778-1-p5",
+   "ci": 17,
+   "k_first": 448,
+   "k_last": 475,
+   "draw_s": 0.918,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497695.226,
+   "event": "chunk_done",
+   "line": "r96778-1-p5",
+   "ci": 18,
+   "k_first": 476,
+   "k_last": 503,
+   "draw_s": 0.915,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497696.141,
+   "event": "chunk_done",
+   "line": "r96778-1-p5",
+   "ci": 19,
+   "k_first": 504,
+   "k_last": 531,
+   "draw_s": 0.913,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497697.061,
+   "event": "chunk_done",
+   "line": "r96778-1-p5",
+   "ci": 20,
+   "k_first": 532,
+   "k_last": 559,
+   "draw_s": 0.919,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497697.985,
+   "event": "chunk_done",
+   "line": "r96778-1-p5",
+   "ci": 21,
+   "k_first": 560,
+   "k_last": 587,
+   "draw_s": 0.922,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497698.911,
+   "event": "chunk_done",
+   "line": "r96778-1-p5",
+   "ci": 22,
+   "k_first": 588,
+   "k_last": 615,
+   "draw_s": 0.924,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497699.831,
+   "event": "chunk_done",
+   "line": "r96778-1-p5",
+   "ci": 23,
+   "k_first": 616,
+   "k_last": 643,
+   "draw_s": 0.919,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497700.756,
+   "event": "chunk_done",
+   "line": "r96778-1-p5",
+   "ci": 24,
+   "k_first": 644,
+   "k_last": 671,
+   "draw_s": 0.924,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497701.677,
+   "event": "chunk_done",
+   "line": "r96778-1-p5",
+   "ci": 25,
+   "k_first": 672,
+   "k_last": 699,
+   "draw_s": 0.919,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497702.602,
+   "event": "chunk_done",
+   "line": "r96778-1-p5",
+   "ci": 26,
+   "k_first": 700,
+   "k_last": 727,
+   "draw_s": 0.924,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497703.536,
+   "event": "chunk_done",
+   "line": "r96778-1-p5",
+   "ci": 27,
+   "k_first": 728,
+   "k_last": 755,
+   "draw_s": 0.932,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497704.475,
+   "event": "chunk_done",
+   "line": "r96778-1-p5",
+   "ci": 28,
+   "k_first": 756,
+   "k_last": 783,
+   "draw_s": 0.937,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497705.395,
+   "event": "chunk_done",
+   "line": "r96778-1-p5",
+   "ci": 29,
+   "k_first": 784,
+   "k_last": 811,
+   "draw_s": 0.919,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497706.317,
+   "event": "chunk_done",
+   "line": "r96778-1-p5",
+   "ci": 30,
+   "k_first": 812,
+   "k_last": 839,
+   "draw_s": 0.921,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497707.235,
+   "event": "chunk_done",
+   "line": "r96778-1-p5",
+   "ci": 31,
+   "k_first": 840,
+   "k_last": 867,
+   "draw_s": 0.916,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497708.164,
+   "event": "chunk_done",
+   "line": "r96778-1-p5",
+   "ci": 32,
+   "k_first": 868,
+   "k_last": 895,
+   "draw_s": 0.927,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497709.094,
+   "event": "chunk_done",
+   "line": "r96778-1-p5",
+   "ci": 33,
+   "k_first": 896,
+   "k_last": 923,
+   "draw_s": 0.929,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497710.019,
+   "event": "chunk_done",
+   "line": "r96778-1-p5",
+   "ci": 34,
+   "k_first": 924,
+   "k_last": 951,
+   "draw_s": 0.924,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497710.935,
+   "event": "chunk_done",
+   "line": "r96778-1-p5",
+   "ci": 35,
+   "k_first": 952,
+   "k_last": 979,
+   "draw_s": 0.914,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497710.935,
+   "event": "loop_end",
+   "line": "r96778-1-p5",
+   "frame": 139,
+   "anchor": "pl140",
+   "last_picture_at": 1796497723.585
+  },
+  {
+   "t": 1796497711.861,
+   "event": "chunk_done",
+   "line": "r96778-1-p5",
+   "ci": 36,
+   "k_first": 980,
+   "k_last": 1007,
+   "draw_s": 0.925,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497712.78,
+   "event": "chunk_done",
+   "line": "r96778-1-p5",
+   "ci": 37,
+   "k_first": 1008,
+   "k_last": 1035,
+   "draw_s": 0.917,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497713.713,
+   "event": "chunk_done",
+   "line": "r96778-1-p5",
+   "ci": 38,
+   "k_first": 1036,
+   "k_last": 1063,
+   "draw_s": 0.932,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497713.714,
+   "event": "line_done",
+   "line": "r96778-1-p5",
+   "why": "the line ended",
+   "chunks": 38,
+   "draw_s_median": 0.924,
+   "draw_s_max": 1.207,
+   "chunk_video_s": 1.12,
+   "card": {
+    "peak_reserved_gib": 10.01,
+    "peak_allocated_gib": 7.62,
+    "limit_gib": 14.0
+   }
+  },
+  {
+   "t": 1796497721.949,
+   "event": "line",
+   "line": "r96778-1-p6",
+   "first_sound_heard_at": 0.0,
+   "arrived_at": 1796497721.949,
+   "ahead_s": -1796497721.949
+  },
+  {
+   "t": 1796497721.95,
+   "event": "loop_start",
+   "line": "r96778-1-p6",
+   "frame": 158,
+   "anchor": "ro156",
+   "expected_at": 1796497723.279,
+   "drawn_ready_at": 1796497722.773
+  },
+  {
+   "t": 1796497721.953,
+   "event": "warm_start_used",
+   "line": "r96778-1-p6",
+   "anchor": "ro156",
+   "route": "small"
+  },
+  {
+   "t": 1796497722.214,
+   "event": "light_head",
+   "line": "r96778-1-p6",
+   "ci": 1,
+   "chunks": 2,
+   "brain_reqs": 1
+  },
+  {
+   "t": 1796497723.148,
+   "event": "chunk_done",
+   "line": "r96778-1-p6",
+   "ci": 1,
+   "k_first": 0,
+   "k_last": 27,
+   "draw_s": 0.923,
+   "unscheduled": true
+  },
+  {
+   "t": 1796497723.157,
+   "event": "loop_start_error",
+   "line": "r96778-1-p6",
+   "error_s": 0.258,
+   "frames": 6.2,
+   "bias_now_s": 2.502,
+   "kind": "plain",
+   "bias_kind_s": 0.258,
+   "aimed_error_s": 0.026,
+   "aimed_frames": 0.6
+  },
+  {
+   "t": 1796497723.157,
+   "event": "scheduled",
+   "line": "r96778-1-p6",
+   "first_sound_heard_at": 1796497723.305,
+   "ahead_s": 0.147,
+   "drawn_s": 2.24
+  },
+  {
+   "t": 1796497724.078,
+   "event": "chunk_done",
+   "line": "r96778-1-p6",
+   "ci": 2,
+   "k_first": 28,
+   "k_last": 55,
+   "draw_s": 0.928,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497725.006,
+   "event": "chunk_done",
+   "line": "r96778-1-p6",
+   "ci": 3,
+   "k_first": 56,
+   "k_last": 83,
+   "draw_s": 0.926,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497725.006,
+   "event": "light_head_end",
+   "line": "r96778-1-p6",
+   "ci": 4,
+   "ahead_s": 1.658
+  },
+  {
+   "t": 1796497726.221,
+   "event": "chunk_done",
+   "line": "r96778-1-p6",
+   "ci": 4,
+   "k_first": 84,
+   "k_last": 111,
+   "draw_s": 1.214,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497727.424,
+   "event": "chunk_done",
+   "line": "r96778-1-p6",
+   "ci": 5,
+   "k_first": 112,
+   "k_last": 139,
+   "draw_s": 1.202,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497728.642,
+   "event": "light_losing",
+   "line": "r96778-1-p6",
+   "ci": 6,
+   "last_s": [
+    1.214,
+    1.202,
+    1.216
+   ],
+   "why": "its last 3 chunks were each drawn slower than they last (1.12 s of video): losing ground"
+  },
+  {
+   "t": 1796497728.642,
+   "event": "chunk_done",
+   "line": "r96778-1-p6",
+   "ci": 6,
+   "k_first": 140,
+   "k_last": 167,
+   "draw_s": 1.216,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497728.643,
+   "event": "light_fallback",
+   "line": "r96778-1-p6",
+   "ci": 7,
+   "why": "the next chunk would be late",
+   "last_draw_s": 1.216
+  },
+  {
+   "t": 1796497728.643,
+   "event": "reply_light_set",
+   "line": "r96778-1-p6",
+   "reply": "r96778-1",
+   "ci": 7,
+   "why": "it went to the small decoder because it was behind"
+  },
+  {
+   "t": 1796497729.584,
+   "event": "chunk_done",
+   "line": "r96778-1-p6",
+   "ci": 7,
+   "k_first": 168,
+   "k_last": 195,
+   "draw_s": 0.94,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497730.533,
+   "event": "chunk_done",
+   "line": "r96778-1-p6",
+   "ci": 8,
+   "k_first": 196,
+   "k_last": 223,
+   "draw_s": 0.946,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497731.483,
+   "event": "chunk_done",
+   "line": "r96778-1-p6",
+   "ci": 9,
+   "k_first": 224,
+   "k_last": 251,
+   "draw_s": 0.948,
+   "unscheduled": false
+  },
+  {
+   "t": 1796497732.092,
+   "event": "loop_start",
+   "line": "r96778-1-p7",
+   "frame": 251,
+   "anchor": "ro252",
+   "expected_at": 1796497759.533,
+   "drawn_ready_at": 1796497732.93
+  },
+  {
+   "t": 1796497732.092,
+   "event": "line",
+   "line": "r96778-1-p7",
+   "next": true,
+   "beside": "r96778-1-p6",
+   "arrived_at": 1796497732.092
+  },
+  {
+   "t": 1796497732.42,
+   "event": "chunk_done",
+   "line": "r96778-1-p6",
+   "ci": 10,
+   "k_first": 252,
+   "k_last": 279,
+   "draw_s": 0.936,
+   "unscheduled": false
+  }
+ ],
+ "house_speak": [
+  {
+   "fh_line": "r96778-1-p4",
+   "chars": 56,
+   "t_first_bytes": 1796497665.611,
+   "air_at": 1796497669.201,
+   "pieces": [
+    [
+     1,
+     -0.39,
+     0.0,
+     3.44
+    ]
+   ],
+   "pocket_pace": 3.84,
+   "busy_at_start": 0,
+   "drawn_wait_s": 3.146,
+   "drawn_wait_why": "drawn",
+   "first_piece_hold_s": 1.4,
+   "ts": 1796497672.792,
+   "event": "end",
+   "who_tag": null
+  },
+  {
+   "fh_line": "r96778-1-p5",
+   "chars": 671,
+   "t_first_bytes": 1796497672.989,
+   "air_at": 1796497680.732,
+   "pieces": [
+    [
+     1,
+     0.2,
+     0.0,
+     2.4
+    ],
+    [
+     2,
+     0.2,
+     2.4,
+     7.6
+    ],
+    [
+     3,
+     0.2,
+     7.6,
+     10.96
+    ],
+    [
+     4,
+     0.2,
+     10.96,
+     13.52
+    ],
+    [
+     5,
+     0.2,
+     13.52,
+     15.76
+    ],
+    [
+     6,
+     0.2,
+     15.76,
+     19.28
+    ],
+    [
+     7,
+     0.2,
+     19.28,
+     22.56
+    ],
+    [
+     8,
+     0.34,
+     22.56,
+     27.28
+    ],
+    [
+     9,
+     1.27,
+     27.28,
+     32.56
+    ],
+    [
+     10,
+     1.68,
+     32.56,
+     33.76
+    ],
+    [
+     11,
+     2.32,
+     33.76,
+     35.84
+    ],
+    [
+     12,
+     3.28,
+     35.84,
+     39.2
+    ]
+   ],
+   "pocket_pace": 3.46,
+   "busy_at_start": 0,
+   "drawn_wait_s": 7.3,
+   "drawn_wait_why": "cap; the stall left for the pictures",
+   "stall_program": "P2",
+   "stall_need_s": 7.33,
+   "stored_said": [
+    {
+     "line": "stored:crissa-desk-v2/hang-on-for-me-c4465038",
+     "air_at": 1796497673.957
+    },
+    {
+     "line": "stored:crissa-desk-v2/okay-thanks-ca518354",
+     "air_at": 1796497678.738
+    }
+   ],
+   "first_piece_hold_s": 4.2,
+   "ts": 1796497721.711,
+   "event": "end",
+   "who_tag": null
+  },
+  {
+   "fh_line": "r96778-1-p6",
+   "chars": 579,
+   "t_first_bytes": 1796497721.948,
+   "air_at": 1796497723.596,
+   "pieces": [
+    [
+     1,
+     0.13,
+     0.0,
+     5.92
+    ],
+    [
+     2,
+     0.48,
+     5.92,
+     7.2
+    ],
+    [
+     3,
+     1.74,
+     7.2,
+     11.52
+    ],
+    [
+     4,
+     2.35,
+     11.52,
+     13.6
+    ],
+    [
+     5,
+     4.7,
+     13.6,
+     20.8
+    ],
+    [
+     6,
+     4.9,
+     20.8,
+     21.92
+    ],
+    [
+     7,
+     6.96,
+     21.92,
+     29.68
+    ],
+    [
+     8,
+     7.56,
+     29.68,
+     31.68
+    ],
+    [
+     9,
+     8.65,
+     31.68,
+     35.2
+    ]
+   ],
+   "pocket_pace": 3.52,
+   "busy_at_start": 0,
+   "drawn_wait_s": 1.204,
+   "drawn_wait_why": "drawn",
+   "ts": 1796497758.965,
+   "event": "end",
+   "who_tag": null
+  }
+ ],
+ "player": [
+  {
+   "event": "drawn",
+   "line": "r96778-1-p5",
+   "t0": 1796497681.025,
+   "now": 1796497681.357,
+   "since_t0_s": 0.332,
+   "pictures": 112,
+   "k_first": 0,
+   "k_last": 111,
+   "why": "",
+   "_tag": "[flashhead-slot]"
+  },
+  {
+   "event": "line_closed",
+   "line": "r96778-1-p5",
+   "why": "no rows on the sheet",
+   "now": 1796497720.237,
+   "row_pts": null,
+   "end_used": null,
+   "t0": 1796497681.025,
+   "own_end": 1796497720.225,
+   "svc_end": 0.0,
+   "svc_line_end": 1796497723.585,
+   "gap_s": 0.5,
+   "_tag": "[flashhead-slot]"
+  },
+  {
+   "line": "r96778-1-p5",
+   "t0": 1796497681.025,
+   "end": 1796497720.225,
+   "result": "drawn",
+   "drawn_frames": 1848,
+   "tile_frames": 0,
+   "held_frames": 0,
+   "state": "drawn",
+   "announced": true,
+   "why_closed": "no rows on the sheet",
+   "at": 1796497720.237,
+   "_tag": "[flashhead-piece]"
+  },
+  {
+   "event": "drawn",
+   "line": "r96778-1-p6",
+   "t0": 1796497723.305,
+   "now": 1796497723.475,
+   "since_t0_s": 0.17,
+   "pictures": 28,
+   "k_first": 0,
+   "k_last": 27,
+   "why": "",
+   "_tag": "[flashhead-slot]"
+  },
+  {
+   "event": "line_closed",
+   "line": "r96778-1-p6",
+   "why": "no rows on the sheet",
+   "now": 1796497758.517,
+   "row_pts": null,
+   "end_used": null,
+   "t0": 1796497723.305,
+   "own_end": 1796497758.505,
+   "svc_end": 0.0,
+   "svc_line_end": 1796497761.385,
+   "gap_s": 0.5,
+   "_tag": "[flashhead-slot]"
+  },
+  {
+   "line": "r96778-1-p6",
+   "t0": 1796497723.305,
+   "end": 1796497758.505,
+   "result": "drawn",
+   "drawn_frames": 1635,
+   "tile_frames": 0,
+   "held_frames": 0,
+   "state": "drawn",
+   "announced": true,
+   "why_closed": "no rows on the sheet",
+   "at": 1796497758.517,
+   "_tag": "[flashhead-piece]"
+  }
+ ]
+}

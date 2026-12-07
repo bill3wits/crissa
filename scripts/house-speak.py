@@ -2551,6 +2551,13 @@ class _Prepared:
             if d.get("start_frame") is not None:
                 self.start_frame = int(d.get("start_frame"))            # (the land op) the loop frame its drawing starts on
                 self.start_loop = str(d.get("start_loop") or "")
+            if isinstance(d.get("valve"), dict):
+                self.valve_state = d["valve"]                           # (RELIEF VALVE) the service's runway figures
+            try:                                                         # (b26 V4) the pictures really drawn, past the quiet lead
+                self.drawn_bank = max(0.0, float(d.get("drawn_s") or 0.0) - float(d.get("lead_chunks") or 0) * 1.12)
+            except (TypeError, ValueError):
+                self.drawn_bank = 0.0
+            self.in_hand = bool(d.get("in_hand", True))                 # (b26 true open) promoted: its pictures are counted
             return float(d.get("shown_drawn_s", d.get("drawn_s")) or 0.0) if d.get("in_hand", True) else 0.0
         except Exception:  # noqa: BLE001
             return 0.0
@@ -2938,13 +2945,14 @@ def _speak_offset_s() -> float:
     return LEAD_SILENCE_MS / 1000.0 + MOUTH_LATENCY_MS / 1000.0 - sheet_lead_s()
 
 
-def _land_post(prep, clock=time.time, why: str = "") -> None:
-    """Post the land for this held piece (once): she leaves the clip onto the piece's own start frame."""
+def _land_post(prep, clock=time.time, why: str = "", follow: bool = True, due_in: float | None = None) -> None:
+    """Post the land for this held piece (once): she leaves the clip onto the piece's own start frame. due_in (the relief
+    valve): the seconds until the release, from the valve's own bank forecast instead of the service's hold forecast."""
     st = getattr(prep, "_stall_land", None)
     if not st or st.get("posted"):
         return
     now = clock()
-    fc = _land_forecast(prep)
+    fc = _land_forecast(prep) if due_in is None else max(0.0, float(due_in))
     due = now + (fc or 0.0) if not st.get("ready") else now
     st.setdefault("due_at", due)                  # the forecast of the pictures (the loop keeps the last one it saw)
     if not st.get("ready"):
@@ -2958,7 +2966,7 @@ def _land_post(prep, clock=time.time, why: str = "") -> None:
     except Exception as e:  # noqa: BLE001
         d = {"why": "%s: %s" % (type(e).__name__, str(e)[:80])}
     la = d.get("lands_at") if isinstance(d, dict) else None
-    if isinstance(la, (int, float)) and not isinstance(la, bool) and not (isinstance(d, dict) and d.get("ok") is False):
+    if isinstance(la, (int, float)) and not isinstance(la, bool) and not (isinstance(d, dict) and (d.get("ok") is False or d.get("whole"))):
         late = min(0.5, max(0.0, float(la) - at))
         _LAND_LATE["s"] = round(0.5 * _LAND_LATE["s"] + 0.5 * late, 3)     # the player's fade lateness, learned
     if (isinstance(d, dict) and d.get("ok") is False) or not isinstance(la, (int, float)) or isinstance(la, bool):
@@ -2988,10 +2996,161 @@ def _land_post(prep, clock=time.time, why: str = "") -> None:
               if st["refused"] == "end" else "no clip in flight, released with the pictures"), file=sys.stderr, flush=True)
         return
     st.update(posted=True, posted_at=now, at=at, lands_at=float(la), frame=body["loop_frame"])
+    if follow and isinstance(d, dict) and d.get("whole"):
+        _follow_glass(prep, float(la), None, clock, "the land answer: %s" % str(d.get("why") or "left only at its end")[:80],
+                      said=bool(d.get("follow_glass")))
     if isinstance(d, dict) and d.get("clip_played_s") is not None:
         _LINE["stall_left_at_s"] = round(float(d["clip_played_s"]), 3)
     _LINE["stall_land"] = {"loop_frame": body["loop_frame"], "at": round(at, 3), "lands_at": round(st["lands_at"], 3),
                            "why": why}
+
+
+# THE DRAWING'S START FOLLOWS THE GLASS AT A PAUSE'S END (crissa-28's builder for foreman 95, 2026-12-05; share
+# LOOKUP-20261205-eyes-forward-at-resume.md). With the land op a held piece keeps the start still predicted when it ARRIVED
+# (no re-cue: "the film goes to the pictures"). A clip that may only be left at its last frame (the player's "whole" pause
+# films: the sip, the hair tuck; and every clip of the in-reply silent fill) cannot go to the pictures: it lands on her
+# plate, listen frame 0, and the piece was drawn from another still (12:30 r90989-1-p2: ro076 over the glass at f000;
+# 13:57:59 r96778-0-p3: ro196), a face jump of 4.3-5.7 at the hand-over. HOUSE_STALL_START_FOLLOWS_GLASS=1 (default 0 =
+# today; the switch lives in the PLAYER's environment (one drop-in): its stall answers then carry "follow_glass", and a
+# whole clip's play answer "whole"; house-speak acts on that word or on the same switch in its own environment): the moment house-speak knows the
+# clip lands on frame 0 at lands_at (the play answer's "whole", else the land answer's, else a fill clip), the held piece is
+# re-cued onto that landing, its drawn chunks thrown away and drawn again from the landed frame's rest-open still
+# (/line/recue {"redraw", "whole_land"}: the service's redraw from the plate, no stall_redraw needed), aimed at the frame on
+# the glass when its first picture is shown: max(lands_at, the redraw's forecast + the speak offset). Never when the redraw's
+# forecast ends more than HOUSE_STALL_FOLLOW_GLASS_LATE_S (1.0) past the landing (logged follow_glass_kept): then today.
+# Once per piece. Logged follow_glass {lands_at, aim, frame, anchor, recued, redrawn, why}.
+def start_follows_glass_on() -> bool:
+    return os.environ.get("HOUSE_STALL_START_FOLLOWS_GLASS", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def follow_glass_late_s() -> float:
+    try:
+        return max(0.0, float(os.environ.get("HOUSE_STALL_FOLLOW_GLASS_LATE_S", "1.0") or 1.0))
+    except (TypeError, ValueError):
+        return 1.0
+
+
+# THE REDRAW-LATE HOLD (b26 2026-12-05, foreman 95's yes; his p7 record under load 17:26: follow_glass_kept "the redraw
+# (7.41 s) would end 3.94 s past the landing (> 0.0 s): the start stays", the wrong start after the drink stayed, the land
+# went to frame 212). HOUSE_STALL_FOLLOW_GLASS_HOLD=1 (default 0 = today: the start stays): when the redraw would end N s
+# past the landing and N <= HOUSE_STALL_FOLLOW_GLASS_HOLD_MAX_S (4.0), the wrong start is NOT kept: the piece is re-cued
+# onto her plate's frame 0 at the landing + N, the clip lands on the plate, the plain hold at the anchor (the relief valve's
+# HOUSE_RELIEF_VALVE_HOLD_KEY, v2-pause-hold, repeated) plays for N s and is left by a land onto frame 0 at that moment,
+# and the piece starts from the right frame. Above the cap the relief valve's tiles rule decides (its next piece).
+# Logged follow_glass {hold: {from, hold_s, aim, asked, played, land}}. Needs the player to take the planned hold (its
+# HOUSE_STALL_FOLLOW_GLASS_HOLD or HOUSE_RELIEF_VALVE).
+def follow_glass_hold_on() -> bool:
+    return os.environ.get("HOUSE_STALL_FOLLOW_GLASS_HOLD", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def follow_glass_hold_max_s() -> float:
+    try:
+        return max(0.0, float(os.environ.get("HOUSE_STALL_FOLLOW_GLASS_HOLD_MAX_S", "4.0") or 4.0))
+    except (TypeError, ValueError):
+        return 4.0
+
+
+def _redraw_hold_tick(prep, clock=time.time) -> None:
+    """(REDRAW-LATE HOLD) once the clip has landed on her plate: ask the planned hold for what is left of N, and post its
+    land onto frame 0 at the aim. Once. Never raises."""
+    h = getattr(prep, "_redraw_hold", None)
+    if not h or h.get("asked") is not None:
+        return
+    now = clock()
+    if now < float(h["from"]):
+        return
+    line = str(getattr(prep, "line", "") or "")
+    try:
+        key = _rv().hold_key()
+    except Exception:  # noqa: BLE001
+        key = "v2-pause-hold"
+    left = max(0.0, float(h["aim"]) - now)
+    h["asked"] = round(now, 3)
+    try:
+        d = _stall_post({"chain": {"hold": line, "avoid": [], "n": 1, "context": "paused", "rung": "redraw_hold",
+                                   "valve": {"key": key, "hold_s": round(left, 3), "long": "repeat"}},
+                         "need_s": round(left, 3), "hold": line}) or {}
+    except Exception as e:  # noqa: BLE001
+        d = {"why": "%s: %s" % (type(e).__name__, str(e)[:80])}
+    h["played"] = d.get("played") if isinstance(d, dict) else None
+    if h["played"]:
+        try:
+            ld = _stall_post({"op": "land", "loop_frame": 0, "at": round(float(h["aim"]), 3), "line": line}) or {}
+        except Exception as e:  # noqa: BLE001
+            ld = {"why": "%s: %s" % (type(e).__name__, str(e)[:80])}
+        h["land"] = ld.get("lands_at") if isinstance(ld, dict) else None
+    else:
+        h["why"] = str((d or {}).get("why") or "no hold played")[:120]      # her plate runs on: the frame 0 start is late
+    _LINE.setdefault("follow_glass", {})["hold"] = dict(h)
+
+
+def _follow_glass(prep, lands, key=None, clock=time.time, why: str = "", late_s: float | None = None,
+                  said: bool = False) -> bool:
+    """(HOUSE_STALL_START_FOLLOWS_GLASS) re-cue this held piece onto the clip's landing (her plate, frame 0 at `lands`).
+    `said` = the player's answer carried "follow_glass" (the switch in the PLAYER's environment: one drop-in). True when the
+    service moved its start. Never raises; once per piece."""
+    if not (said or start_follows_glass_on()) or getattr(prep, "_follow_glass", None) is not None:
+        return False
+    try:
+        lands = float(lands)
+    except (TypeError, ValueError):
+        return False
+    prep._follow_glass = {"lands_at": round(lands, 3), "why": why}
+    rec = prep._follow_glass
+    recue = getattr(prep, "recue", None)
+    plate = _plate_clock()
+    if not callable(recue) or plate is None:
+        rec["kept"] = "no drawing to move" if not callable(recue) else "the player names no loop clock"
+        _LINE["follow_glass_kept"] = rec["kept"]
+        return False
+    now = clock()
+    n = int(getattr(prep, "hold_n", 0) or 0)
+    per = float(getattr(prep, "hold_per_s", 0.0) or 0.0) or CHUNK_S
+    redraw_s = (n + 2) * per                      # the redraw's arithmetic of the S4 road: (N + 2) chunks
+    ready = now + redraw_s + _speak_offset_s()    # her first picture after the redraw, at the earliest
+    late = follow_glass_late_s() if late_s is None else max(0.0, float(late_s))
+    hold_n = None
+    if ready > lands + late:
+        if follow_glass_hold_on() and ready - lands <= follow_glass_hold_max_s():
+            hold_n = ready - lands                    # (REDRAW-LATE HOLD) the hold at the anchor buys the N s
+        else:
+            rec["kept"] = ("the redraw (%.2f s) would end %.2f s past the landing (> %.1f s): the start stays"
+                           % (redraw_s, ready - lands, late))
+            _LINE["follow_glass_kept"] = rec["kept"]
+            print("drawn head: %s" % rec["kept"], file=sys.stderr, flush=True)
+            return False
+    if isinstance(key, str) and key:
+        plate["key"] = key
+    aim = max(lands, ready)
+    plate.update(frame=0, at=round(aim if hold_n is not None else lands, 3))   # the hold ends on frame 0 at the aim
+    try:
+        r = recue({"loop_clock": plate, "expected_t0": round(aim, 4), "redraw": True, "whole_land": True}) or {}
+    except Exception as e:  # noqa: BLE001 - the service's trouble never touches her voice
+        r = {"why": "%s: %s" % (type(e).__name__, str(e)[:80])}
+    _note_redraw(prep, r)
+    rec.update(aim=round(aim, 3), redraw_s=round(redraw_s, 3), recued=bool(r.get("recued")), anchor=r.get("anchor"),
+               redrawn=r.get("redrawn"))
+    if not r.get("recued"):
+        rec["kept"] = str(r.get("why") or "no answer")[:120]
+    else:
+        f = r.get("frame") if isinstance(r.get("frame"), int) else None
+        if f is None:
+            f = int(round((aim - lands) * 24.0)) if aim > lands else 0
+        prep.start_frame = f                            # the land op names the frame the glass is on (state reads it again)
+        rec["frame"] = f
+        prep._follow_glass_until = aim + STALL_REDRAW_EXTRA_S
+        prep._follow_glass_fresh = True                 # the pictures in hand were thrown away: the wait polls again
+        if hold_n is not None:
+            prep.start_frame = 0                        # the hold lands her on frame 0 at the aim
+            rec["frame"] = 0
+            prep._redraw_hold = {"from": round(lands, 3), "hold_s": round(hold_n, 3), "aim": round(aim, 3),
+                                 "asked": None, "played": None, "land": None}
+            rec["hold"] = dict(prep._redraw_hold)
+    _LINE["follow_glass"] = rec
+    print("drawn head: the start follows the glass: %s at %.3f (%s)" % (
+        "re-cued to %s" % r.get("anchor") if r.get("recued") else "kept", aim, rec.get("kept") or why),
+        file=sys.stderr, flush=True)
+    return bool(r.get("recued"))
 
 
 def _land_release(prep, t0: float, t_drawn: float | None, clock=time.time, sleep=time.sleep) -> None:
@@ -2999,7 +3158,7 @@ def _land_release(prep, t0: float, t_drawn: float | None, clock=time.time, sleep
     st = getattr(prep, "_stall_land", None)
     if not st:
         return
-    _land_post(prep, clock, "released before the forecast")
+    _land_post(prep, clock, "released before the forecast", follow=False)   # (FOLLOW GLASS) the wait is over: no redraw
     if st.get("refused") == "end":
         # her sound at the plate's real landing after the end (landed_at), at most 1.0 s past the fade's end
         fade_end = float(st["fade_end"])
@@ -3186,6 +3345,9 @@ def _ask_stall(prep, need_s: float, clock=time.time) -> float | None:
         # (the land op) no floor, no re-cue: her sound waits for the piece's pictures and the land posted for them
         prep._stall_land = {"posted": False, "played_at": t_call, "clip_lands": lands}
         _LINE["stall_lands_at"] = round(lands, 3)
+        if isinstance(d, dict) and d.get("whole"):
+            _follow_glass(prep, lands, d.get("key"), clock, "the play answer: %s is left only at its end" % d.get("played"),
+                          said=bool(d.get("follow_glass")))
         print("drawn head: held %.1f s; stall %s, she leaves it for the pictures" % (need_s, _LINE.get("stall_played")),
               file=sys.stderr, flush=True)
         return None
@@ -3486,6 +3648,818 @@ def _stored_sequence(prep, need_s: float, clock=time.time, sleep=time.sleep) -> 
     return clock()
 
 
+# INSIDE A REPLY HER FACE FILLS THE WAIT (crissa-28's builder for foreman 95, 2026-12-05; his words "She should not
+# throw a hang on during a brief pause" / "did we ever get her to pause and swallow or sip when loaded?"; the 14:07:53 reading:
+# a 7.3 s hold on a later page of Genesis got P2, "Hang on for me." + "Okay, thanks.", and no clip; share
+# RESULT-20261205-tiles-in-ghost-read.md item d). HOUSE_SPEAK_INREPLY_SILENT_FILL=1 (default 0 = today, byte for byte; the
+# player's half reads the same switch): a held piece that is NOT its reply's first is filled ONLY by her silent pause clips
+# (AMENDED 14:33, his "I'd prefer it simply runs a flourish for falling behind" / "sips, tucks hair, maybe any of them is
+# fine": ANY flourish of the library on her hub, the player's fill_clips; a clip whose row says fill: "speech" is never a
+# pause), chained when one does not cover the wait: each clip is asked
+# with {"chain": {"hold": <this piece>, "avoid": [the clips already played in this hold]}}, so the player picks a different
+# one each time and its gap between stalls (HOUSE_STALL_GAP_S) does not apply inside the hold; the next is asked only when the
+# one before has landed, and nothing (no land, no end) leaves a clip before its last frame: each ends on the anchor (her
+# plate, frame 0). AMENDED 14:29 (his words: "Could have a toggle for spoken pause. Some may want the silent pauses alwyas.
+# Maybe that is how we have it"): THE PAUSES DIAL, HOUSE_SPEAK_PAUSES=silent|spoken (the env first, else the key "pauses" in
+# the Wall's prefs file, HOUSE_WALL_PREFS or <home>/house-wall-ascii.prefs.json, the file the Control Panel's slice is to
+# write; else silent). SILENT: no spoken line inside a reply at any length; the chain is bounded (his 11-29 "don't just loop
+# the one finger"): never the same clip twice in one hold, and no clip started past HOUSE_SPEAK_INREPLY_FILL_MAX_S (20) of
+# the wait; after that she rests on her plate (her listening loop) until the pictures come, silent (logged
+# inreply_fill_done). SPOKEN: today's rule inside a reply too. Before a reply's FIRST piece: today's 6 s rule either way.
+# "Not the first": the piece name r<boot>-<token>-p<order> (announced lines) has a sub-piece -s2.. of one line, or an earlier
+# piece of the same r<boot>-<token> was still running when this one started, or ended at most HOUSE_SPEAK_INREPLY_GAP_S (1.0)
+# before (a reply's pieces follow each other within 0.1 s; a new reply starts after his words, seconds later). Each piece
+# notes its start and end in <logs>/speak-reply-pieces.json (only with the switch on). AMENDED 14:41: the first clip is the
+# library's FIRST-CHOICE pause clip about half the time (player: library.json roles.pause_first, weight
+# roles.pause_first_weight; env HOUSE_STALL_PAUSE_FIRST / _WEIGHT win; defaults v2-stall-glance, 0.5); a second only when the
+# buffer is still short at the first one's landing; never a third (INREPLY_MAX_CLIPS 2); the ready cap counts from the
+# last landing. THE PAUSE LADDER (14:5x), judged once at the piece boundary on the forecast wait: under
+# HOUSE_SPEAK_PAUSE_RUNG1_S (1.5) no clip; up to HOUSE_SPEAK_PAUSE_RUNG2_S (3.0) the short swallow (library role pause_short;
+# empty: HOUSE_SPEAK_PAUSE_SHORT_FALLBACK loop (default) | long); longer the first-choice clip. One line per stall in
+# <logs>/tiles-bench.jsonl. Logged: pauses, inreply, inreply_fill, inreply_fill_done,
+# inreply_stall_log.
+INREPLY_KEEP_S = 600.0
+
+
+def inreply_fill_on(env=None) -> bool:
+    env = os.environ if env is None else env
+    return str(env.get("HOUSE_SPEAK_INREPLY_SILENT_FILL", "0")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def pauses_mode() -> str:
+    """The Pauses dial: "silent" (the default) or "spoken"; the env, else the Wall's prefs file, else silent."""
+    v = str(os.environ.get("HOUSE_SPEAK_PAUSES", "") or "").strip().lower()
+    if v not in ("silent", "spoken"):
+        try:
+            f = os.environ.get("HOUSE_WALL_PREFS") or str(_crissa_home() / "house-wall-ascii.prefs.json")
+            v = str((json.loads(Path(f).read_text(encoding="utf-8")) or {}).get("pauses") or "").strip().lower()
+        except Exception:  # noqa: BLE001 - no file, a bad file: the default
+            v = ""
+    return v if v in ("silent", "spoken") else "silent"
+
+
+def inreply_fill_max_s() -> float:
+    try:
+        return max(0.0, float(os.environ.get("HOUSE_SPEAK_INREPLY_FILL_MAX_S", "20") or 20.0))
+    except (TypeError, ValueError):
+        return 20.0
+
+
+def _dial_s(name: str, default: float) -> float:
+    try:
+        return max(0.0, float(os.environ.get(name, str(default)) or default))
+    except (TypeError, ValueError):
+        return default
+
+
+def pause_rung1_s() -> float:
+    """(THE PAUSE LADDER, 14:5x) under this the wait gets NO clip: her loop."""
+    return _dial_s("HOUSE_SPEAK_PAUSE_RUNG1_S", 1.5)
+
+
+def pause_rung2_s() -> float:
+    """(THE PAUSE LADDER) from rung 1 up to this: the short swallow clip (library role pause_short); longer: rung 3."""
+    return _dial_s("HOUSE_SPEAK_PAUSE_RUNG2_S", 3.0)
+
+
+def pause_short_fallback() -> str:
+    """(THE PAUSE LADDER) rung 2 with no pause_short clip in the library: "loop" (rung 1: no clip; the default, from his
+    week of waits: 12 of 187 later-piece waits fell in 1.5-3 s, mean 2.35 s; rung 3's 4.1 s glance would add 2.25 s each and
+    the 9.3 s bow 7.45 s, the loop adds nothing) or "long" (rung 3)."""
+    v = str(os.environ.get("HOUSE_SPEAK_PAUSE_SHORT_FALLBACK", "loop") or "loop").strip().lower()
+    return v if v in ("loop", "long") else "loop"
+
+
+CHUNK_S = 1.12                 # one drawn chunk of her pictures (the log counts chunks in hand)
+
+
+def inreply_gap_s() -> float:
+    try:
+        return max(0.0, float(os.environ.get("HOUSE_SPEAK_INREPLY_GAP_S", "1.0") or 1.0))
+    except (TypeError, ValueError):
+        return 1.0
+
+
+def _reply_pieces_path() -> Path:
+    return LINE_LOG.parent / "speak-reply-pieces.json"
+
+
+def _piece_parts(name) -> tuple | None:
+    """r<boot>-<token>-p<order>[-r][-s<n>] -> (turn, order, sub); None when it is not a piece name."""
+    name = str(name or "")
+    if "-p" not in name:
+        return None
+    turn, _, rest = name.rpartition("-p")
+    order_s, _, sub_s = rest.partition("-s")
+    order_s = order_s.split("-")[0]
+    sub_s = sub_s.split("-")[0]
+    if not turn or not order_s.isdigit():
+        return None
+    return turn, int(order_s), int(sub_s) if sub_s.isdigit() else 1
+
+
+def _pid_alive(pid) -> bool:
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+def reply_piece_note(phase: str, name=None, now=None, pid=None, path=None) -> None:
+    """(INREPLY) this piece's start or end in the small record the next piece reads. Never raises."""
+    if not inreply_fill_on() and not relief_valve_on():
+        return
+    name = _FH_NAME.get("name") if name is None else name
+    if not _piece_parts(name):
+        return
+    now = time.time() if now is None else float(now)
+    f = _reply_pieces_path() if path is None else Path(path)
+    try:
+        import fcntl  # noqa: PLC0415
+        f.parent.mkdir(parents=True, exist_ok=True)
+        with open(str(f) + ".lock", "w") as lk:
+            fcntl.flock(lk, fcntl.LOCK_EX)
+            try:
+                rows = json.loads(f.read_text(encoding="utf-8"))
+                rows = rows if isinstance(rows, list) else []
+            except (OSError, ValueError):
+                rows = []
+            rows = [r for r in rows if isinstance(r, dict) and now - float(r.get("started") or 0) < INREPLY_KEEP_S]
+            row = next((r for r in rows if r.get("name") == name and r.get("pid") == (pid or os.getpid())), None)
+            if phase == "start" or row is None:
+                row = {"name": name, "pid": int(pid or os.getpid()), "started": round(now, 3), "ended": None}
+                rows.append(row)
+            if phase == "end":
+                row["ended"] = round(now, 3)
+            tmp = f.with_name(f.name + ".tmp")
+            tmp.write_text(json.dumps(rows[-24:]), encoding="utf-8")
+            os.replace(tmp, f)
+    except Exception:  # noqa: BLE001 - a record never costs her a line
+        pass
+
+
+def inreply_why(name=None, started=None, path=None, alive=None) -> tuple:
+    """(True, why) when this piece is not its reply's first (see above), else (False, why)."""
+    name = _FH_NAME.get("name") if name is None else name
+    me = _piece_parts(name)
+    if not me:
+        return False, "no piece name (announced lines off?)"
+    turn, order, sub = me
+    if sub >= 2:
+        return True, "part %d of one piece" % sub
+    started = float(_LINE.get("t_process") or time.time()) if started is None else float(started)
+    alive = _pid_alive if alive is None else alive
+    try:
+        rows = json.loads((_reply_pieces_path() if path is None else Path(path)).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        rows = []
+    gap = inreply_gap_s()
+    for r in rows if isinstance(rows, list) else []:
+        p = _piece_parts(r.get("name")) if isinstance(r, dict) else None
+        if not p or p[0] != turn or p[1] >= order:
+            continue
+        ended = r.get("ended")
+        if ended is None:
+            if started - float(r.get("started") or 0) < INREPLY_KEEP_S and alive(r.get("pid")):
+                return True, "%s was still running when this piece started" % r.get("name")
+            continue
+        if float(ended) >= started - gap:
+            return True, "%s ended %.2f s before this piece started" % (r.get("name"), started - float(ended))
+    return False, "no earlier piece of this reply within %.1f s" % gap
+
+
+def _inreply(prep) -> bool:
+    """True = this later piece's wait is the silent fill's (the dial on silent); a first piece, or spoken: today's road."""
+    got = getattr(prep, "_inreply", None)
+    if got is None:
+        got, why = inreply_why()
+        _LINE["inreply"] = why[:120] if got else "first piece: " + why[:100]
+        if got:
+            _LINE["pauses"] = pauses_mode()
+            got = _LINE["pauses"] == "silent"
+        prep._inreply = got
+    return bool(got)
+
+
+INREPLY_MAX_CLIPS = 2           # (14:41, his "Maybe cap those at two in a row")
+
+
+def _fill_base(prep, t0: float) -> float:
+    """(INREPLY) the ready cap counts from the last clip's landing (a clip's own length is not the drawing's lateness)."""
+    f = getattr(prep, "_fill", None)
+    return max(float(t0), float(f.get("landed_at") or t0)) if f else float(t0)
+
+
+def _fill_holds(prep, now: float) -> bool:
+    """(INREPLY) a clip is on the glass: nothing releases her sound or leaves it before its last frame."""
+    f = getattr(prep, "_fill", None)
+    return bool(f and f.get("lands") is not None and now < float(f["lands"]))
+
+
+def _inreply_tick(prep, t0: float, got: float = 0.0, need: float = 0.0, clock=time.time, sleep=time.sleep) -> None:
+    """(INREPLY) one poll of a later piece's wait. AMENDED 14:41 (his words: "a pause clip that she simply from neutral anchor
+    looks down and up ... could be the 50% pause clip as it looks like a swallow ... then if needed more time run any other
+    from its anchor chain them until buffer clears ... chain two but only if that is needed ... Maybe cap those at two in a
+    row"): the FIRST clip is asked at once (the player picks the library's first-choice pause clip about half the time); a
+    SECOND only when that one has landed and the pictures in hand (got) are still under what this piece needs; never a
+    third. Never a land or an end: each clip is left at its last frame, on the anchor."""
+    f = getattr(prep, "_fill", None)
+    now = clock()
+    if f is None:
+        f = prep._fill = {"played": [], "clips": [], "lands": None, "landed_at": None, "next_try": 0.0, "pinned": False,
+                          "skip": None, "t0": now, "need_s": round(float(_land_forecast(prep) or 0.0), 3),
+                          "got_before": round(float(got), 3), "second_why": None, "rung": None, "fallback": None}
+        prep._stall_asked = True                      # no spoken program and no other stall for this piece
+    if f["lands"] is not None:
+        if now < f["lands"]:
+            return                                    # a clip in flight runs to its last frame
+        f["landed_at"], f["lands"] = f["lands"], None     # back on the anchor
+    if f["skip"] or now < f["next_try"]:
+        return
+    n = len(f["played"])
+    if n >= INREPLY_MAX_CLIPS:
+        f["skip"] = _LINE["inreply_fill_done"] = ("two clips in a row: no third; the piece waits for its pictures by the "
+                                                  "ready cap from the last landing, as any held piece")
+        return
+    if now - t0 >= inreply_fill_max_s():
+        f["skip"] = _LINE["inreply_fill_done"] = ("the %.0f s cap: no new clip, her plate for the rest of the wait"
+                                                  % inreply_fill_max_s())
+        return
+    left = _land_forecast(prep)
+    if n == 0:
+        # THE PAUSE LADDER (his words 14:5x: "how short *can* the pause be for maximal benefit" / "maybe we are needing only
+        # a swallow at nearest period" / "or revert to loop for the second"), judged once, at this piece boundary
+        if f["rung"] is None:
+            w = float(left or 0.0)
+            f["rung"] = 1 if w < pause_rung1_s() else (2 if w < pause_rung2_s() else 3)
+        if f["rung"] == 1:
+            f["skip"] = _LINE["inreply_fill_done"] = "rung 1: a %.2f s wait: no clip, her loop" % float(left or 0.0)
+            return
+    if n == 1:
+        if got + 1e-6 >= need:
+            return                                    # the buffer cleared: no second clip (the loop releases her)
+        f["second_why"] = "pictures in hand %.2f s < %.2f s needed after the first clip (forecast %s)" % (
+            got, need, "%.2f s" % left if left is not None else "none")
+    line = str(getattr(prep, "line", "") or "")
+    land = stall_land_on()
+    recue = getattr(prep, "recue", None)
+    if not land and not f["pinned"]:
+        try:
+            pin = recue({"pin": True, **_redraw_kw()}) if callable(recue) else {}
+        except Exception:  # noqa: BLE001
+            pin = {}
+        if not (isinstance(pin, dict) and pin.get("recuable")):
+            f["skip"] = str((pin or {}).get("why") or "the drawing's start cannot move")[:120]
+            _LINE["inreply_fill_skipped"] = f["skip"]
+            return
+        f["pinned"] = True
+    body = {"need_s": round(max(float(left or 0.0), stall_min_s()), 3), "line": line,
+            "chain": {"hold": line, "avoid": list(f["played"]), "n": n + 1, "context": "paused",
+                      "rung": "short" if (n == 0 and f["rung"] == 2) else "long"}}
+    try:
+        d = _stall_post(body) or {}
+    except Exception as e:  # noqa: BLE001 - the player's trouble never touches her voice
+        d = {"why": "%s: %s" % (type(e).__name__, str(e)[:80])}
+    lands = d.get("lands_at") if isinstance(d, dict) and d.get("played") else None
+    if not isinstance(lands, (int, float)) or isinstance(lands, bool) or lands <= 0:
+        if n == 0 and f["rung"] == 2 and "no pause_short clip" in str((d or {}).get("why") or ""):
+            f["fallback"] = pause_short_fallback()     # (THE PAUSE LADDER) the empty role: rung 1 or rung 3, by the dial
+            if f["fallback"] == "long":
+                f["rung"] = 3
+            else:
+                f["rung"] = 1
+                f["skip"] = _LINE["inreply_fill_done"] = "rung 2 with no pause_short clip: her loop (fallback loop)"
+            return
+        if "every pause clip" in str((d or {}).get("why") or ""):
+            f["skip"] = _LINE["inreply_fill_done"] = str(d.get("why"))[:120] + ": her plate for the rest of the wait"
+            return
+        f["next_try"] = now + STALL_RETRY_S
+        f["refused"] = int(f.get("refused") or 0) + 1
+        _LINE["inreply_fill_refused"] = {"n": f["refused"], "why": str((d or {}).get("why") or "not played")[:120]}
+        return
+    f["lands"] = float(lands)
+    f["played"].append(str(d.get("played")))
+    f["clips"].append({"clip": str(d.get("played")), "len_s": round(float(lands) - now, 3), "at": round(now, 3),
+                       "lands_at": round(float(lands), 3), "first_choice": bool(d.get("first_choice"))})
+    _LINE["inreply_fill"] = f["clips"]
+    _program("P1", "inside a reply: silent clip %d (%s) for a %.1f s wait" % (n + 1, d.get("played"), float(left or 0.0)))
+    if land:
+        # (HOUSE_STALL_START_FOLLOWS_GLASS) a fill clip runs to its anchor: the drawing starts there, if it is in hand by
+        # then (a redraw past the landing would chain a second clip)
+        _follow_glass(prep, float(lands), d.get("key"), clock, "a fill clip runs to its anchor (%s)" % d.get("played"),
+                      late_s=0.0, said=bool(d.get("follow_glass")))
+    if not land:
+        plate = _plate_clock()
+        if plate is not None:
+            if isinstance(d.get("key"), str) and d.get("key"):
+                plate["key"] = d["key"]
+            plate.update(frame=0, at=round(float(lands), 3))
+            exp = float(lands) + LEAD_SILENCE_MS / 1000.0 + MOUTH_LATENCY_MS / 1000.0 - sheet_lead_s()
+            r = recue({"loop_clock": plate, "expected_t0": round(exp, 4), **_redraw_kw()}) if callable(recue) else {}
+            _note_redraw(prep, r)
+    print("drawn head: inside a reply, silent clip %s, back on the anchor at %.3f" % (d.get("played"), float(lands)),
+          file=sys.stderr, flush=True)
+
+
+def _stall_log_path() -> Path:
+    return LINE_LOG.parent / "tiles-bench.jsonl"
+
+
+def _inreply_log(prep, got_after: float, clock=time.time) -> None:
+    """(INREPLY) ONE line per stall in the stall log the tiles bench reads (share DESIGN-20261205-tiles-off-the-bench.md
+    section 6: ev, t, line, reply, need_s; the bench's own state fields are the player's): the clip(s) and their lengths,
+    the buffer gained (pictures in hand before / after), whether a second clip was chained and why. Never raises."""
+    f = getattr(prep, "_fill", None)
+    if not f:
+        return
+    line = str(getattr(prep, "line", "") or "")
+    parts = _piece_parts(line)
+    rec = {"ev": "stall", "t": round(clock(), 3), "line": line, "reply": parts[0] if parts else None, "by": "house-speak",
+           "fill": "silent", "need_s": f["need_s"], "wait_s": round(clock() - float(f["t0"]), 3), "rung": f["rung"],
+           "fallback": f["fallback"], "chunks_before": round(float(f["got_before"]) / CHUNK_S, 2),
+           "chunks_after": round(float(got_after) / CHUNK_S, 2),
+           "clips": [{"clip": c["clip"], "len_s": c["len_s"], "first_choice": c["first_choice"]} for c in f["clips"]],
+           "buffer_before_s": f["got_before"], "buffer_after_s": round(float(got_after), 3),
+           "buffer_gained_s": round(float(got_after) - float(f["got_before"]), 3),
+           "second": len(f["clips"]) >= 2, "second_why": f["second_why"] if len(f["clips"]) >= 2 else None,
+           "done": f.get("skip")}
+    if f.get("valve"):
+        try:
+            rec.update(_rv().log_fields(f["valve"]), planned=f["valve"].get("act") == "hold",
+                       decoder=f["valve"].get("decoder"), hold_done=f.get("valve_done"), refused=f.get("refused"))
+        except Exception:  # noqa: BLE001
+            rec["by"] = "valve"
+    _LINE["inreply_stall_log"] = rec
+    try:
+        p = _stall_log_path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with open(p, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(rec) + "\n")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _inreply_release(prep, clock=time.time, sleep=time.sleep) -> str:
+    """(INREPLY) the pictures are in hand (or the cap): a clip in flight first runs to the anchor; then, with the land op,
+    she leaves her plate for the piece's own start frame as with any stall. Returns a note for drawn_wait_why."""
+    f = getattr(prep, "_fill", None)
+    if not f:
+        return ""
+    if f["lands"] is not None:
+        _await_landing(f["lands"], clock, sleep)
+        f["landed_at"], f["lands"] = f["lands"], None
+    try:
+        got_after = float(prep.shown_s())
+    except Exception:  # noqa: BLE001
+        got_after = 0.0
+    _inreply_log(prep, got_after, clock)
+    if not f["played"] and not f.get("valve"):
+        return "; inside a reply, no clip played (her plate)"
+    if f.get("valve") and f["valve"].get("act") == "loop":
+        return "; the relief valve's loop (%s): no clip" % (f.get("valve_done") or "released")
+    if stall_land_on() and not (getattr(prep, "_stall_land", None) or {}).get("posted"):
+        prep._stall_land = {"posted": False}
+    if f.get("valve"):
+        return "; the relief valve's %s (%s) ran to the anchor" % (f["valve"].get("act"), f.get("valve_done") or "released")
+    return "; inside a reply, %d silent clip(s) ran to the anchor" % len(f["played"])
+
+
+# THE RELIEF VALVE, PHASE 1 (build 26, 2026-12-05; share DESIGN-20261205-relief-valve.md and
+# its 16:xx block; lib/relief_valve.py holds the arithmetic and the one decision). HOUSE_RELIEF_VALVE=1 (default 0 = today,
+# byte for byte; the drawing service's and the player's halves read the same switch). At a later piece's OPEN (the only
+# place a pause can be taken: a piece on the air is one stream of her voice) the valve reads the runway: the pictures in
+# hand, the drawing's forecast rate for the decoder that will draw the piece (the service's /line/state "valve"), and the
+# speech ahead. A known text (a reading from a source: the bridge's record relief-valve-known.json, written with
+# EAR_BRIDGE_READ_SOURCE) is PREDICTED to its next paragraph end; a brain-written one is forecast one piece ahead and
+# otherwise reacts. The decision (lib/relief_valve.decide): at a paragraph or chapter end the PLAIN HOLD at the anchor
+# (HOUSE_RELIEF_VALVE_HOLD_KEY, v2-pause-hold; never water, a cough or a prop), for exactly the time the next paragraph
+# needs (never rounded to a clip: the hold is left by the land at the moment the bank is back over the floor; a hold
+# longer than the clip repeats it, HOUSE_RELIEF_VALVE_LONG repeat | loop), capped at HOUSE_RELIEF_VALVE_MAX_S; else
+# nothing while the next paragraph end is in reach; else at the nearest period, then comma, then anywhere: an ACTION clip
+# (the in-reply chain's pick, never the hold clip) when the shortfall was reacted to, the hold again on a known text.
+# Spacing: a REACTED pause at most one per HOUSE_RELIEF_VALVE_SPACING_S (the tiles bench's window, 180 s); a known text's
+# predicted holds are planned and exempt. One line per pause in <logs>/tiles-bench.jsonl (by "valve", at, how). Logged in
+# the line log: relief_valve. Needs the land op (HOUSE_SPEAK_STALL_LAND): without it no valve pause (exact time needs it).
+def relief_valve_on() -> bool:
+    return os.environ.get("HOUSE_RELIEF_VALVE", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _rv():
+    lib = Path(__file__).resolve().parent.parent / "lib"
+    if str(lib) not in sys.path:
+        sys.path.insert(0, str(lib))
+    import relief_valve  # noqa: PLC0415
+    return relief_valve
+
+
+VALVE_KNOWN_MAX_AGE_S = 900.0
+
+
+def _valve_known_path() -> Path:
+    return LINE_LOG.parent / "relief-valve-known.json"
+
+
+def _valve_state_path() -> Path:
+    return LINE_LOG.parent / "relief-valve-state.json"
+
+
+def _valve_known(name=None, now=None, path=None) -> tuple:
+    """(text, True) for this piece's reply when the bridge recorded a known text for it (same r<boot>-<token>, or no name
+    and fresh), else (None, False)."""
+    now = time.time() if now is None else float(now)
+    try:
+        rec = json.loads((_valve_known_path() if path is None else Path(path)).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None, False
+    if not isinstance(rec, dict) or not rec.get("text") or now - float(rec.get("t") or 0) > VALVE_KNOWN_MAX_AGE_S:
+        return None, False
+    name = _FH_NAME.get("name") if name is None else name
+    me = _piece_parts(name)
+    if me and rec.get("turn") and str(rec["turn"]) != me[0]:
+        return None, False
+    return str(rec["text"]), bool(rec.get("known", True))
+
+
+def _valve_load_path() -> Path:
+    return LINE_LOG.parent / "relief-valve-load.json"
+
+
+def _valve_load_note(vs, piece: str, now: float, path=None) -> None:
+    """(b26 PERIODS UNDER LOAD, HOUSE_RELIEF_VALVE_SHARE > 0) the bridge cuts a loaded reading into sentence-sized pieces, so it
+    must know the valve reads load: at every piece's open this writes {t, loaded, until}; `until` = this piece's own time (it may
+    sit whole on the tiles for 40 s) plus the stand rule (20 s), so the cut for the piece AFTER it still sees the load. A quiet
+    open writes loaded false (the very next cut is large again). Never raises."""
+    try:
+        rv = _rv()
+        if rv.share_dial() <= 0.0 or not isinstance(vs, dict):
+            return
+        loaded = rv.loaded_now(float(vs.get("rho_quiet") or 1.0), vs.get("recent_rho"))
+        until = now + (rv.speech_s(len(piece)) + rv.load_stand_s() if loaded else 0.0)
+        p = _valve_load_path() if path is None else Path(path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_name(p.name + ".tmp")
+        tmp.write_text(json.dumps({"t": round(now, 3), "loaded": bool(loaded), "until": round(until, 3)}), encoding="utf-8")
+        os.replace(tmp, p)
+    except Exception:  # noqa: BLE001 - the signal never costs a line
+        pass
+
+
+def _valve_last(path=None) -> float | None:
+    try:
+        d = json.loads((_valve_state_path() if path is None else Path(path)).read_text(encoding="utf-8"))
+        return float(d.get("last_reacted_at")) if d.get("last_reacted_at") is not None else None
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def _valve_note(d: dict, now: float, path=None) -> None:
+    if d.get("how") != "reacted":
+        return
+    p = _valve_state_path() if path is None else Path(path)
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_name(p.name + ".tmp")
+        tmp.write_text(json.dumps({"last_reacted_at": round(now, 3), "line": d.get("line")}), encoding="utf-8")
+        os.replace(tmp, p)
+    except OSError:
+        pass
+
+
+def _valve_plan(prep, got: float, clock=time.time, text=None, known_rec=None) -> dict:
+    """(RELIEF VALVE) the one decision for this piece, once, at its first poll. Never raises: trouble = no pause."""
+    d = getattr(prep, "_valve", None)
+    if d is not None:
+        return d
+    d = {"act": "none"}
+    try:
+        rv = _rv()
+        now = clock()
+        vs = getattr(prep, "valve_state", None)
+        later, why_first = inreply_why()
+        piece = str(_PIECE_TEXT.get("text") or "") if text is None else str(text)
+        if getattr(prep, "_valve_first", None) is None:
+            prep._valve_first = now
+            _valve_load_note(vs, piece, now)             # (b26 periods under load) the bridge's cut reads this
+        if (isinstance(vs, dict) and rv.share_dial() > 0.0 and getattr(prep, "in_hand", True) is False
+                and rv.loaded_now(float(vs.get("rho_quiet") or 1.0), vs.get("recent_rho"))
+                and now - float(prep._valve_first) < rv.load_defer_s()):
+            # (b26 TRUE OPEN) under load the hold is sized with the bank in hand at the open: the line is not promoted yet
+            # (shown 0.0 here is not the bank), so no decision and nothing cached; asked again at the next poll
+            return {"act": "none", "defer": True, "why": "the line is not in hand yet (the bank is counted at the true open)"}
+        if not later:
+            d["why"] = "the reply's first piece keeps its own guards (" + why_first[:80] + ")"
+        elif not isinstance(vs, dict):
+            d["why"] = "the drawing service gives no valve state (its switch is off)"
+        elif not stall_land_on():
+            d["why"] = "the land op is off: a hold cannot end at its exact time"
+        elif not piece.strip():
+            d["why"] = "no text for this piece"
+        else:
+            ktext, known = _valve_known(now=now) if known_rec is None else known_rec
+            pts = rv.points_for(piece, ktext, known=bool(ktext) and known)
+            known = bool(ktext) and known and pts["located"]
+            speech = float(pts["points"][1]["t"]) if len(pts["points"]) > 1 else float(pts["piece_s"])
+            shown0 = float(got)
+            loaded_ = rv.loaded_now(float(vs.get("rho_quiet") or 1.0), vs.get("recent_rho"))
+            if loaded_ and rv.share_dial() > 0.0:
+                got = max(float(got), float(getattr(prep, "drawn_bank", 0.0) or 0.0))     # (V4) the pictures drawn
+            rho, rho_why = rv.forecast_rho(float(vs.get("rho_quiet") or 1.0), vs.get("recent_rho"),
+                                           writing=bool(vs.get("writing")) and not known, speech=speech)
+            cap = max(0.0, float(vs.get("cap_bank_s") or 10.0) - CHUNK_S * 0.5)
+            d = None
+            if rv.trigger_on() and loaded_:
+                # (b26 PAUSE TRIGGER) the service's flag decides: down = no pause, up = one breath (None = no record: as before)
+                d = rv.decide_trigger(vs.get("trigger"), float(got), rho, at=str((pts["points"][0] or {}).get("kind") or "period"),
+                                      cap_bank_s=cap, piece_s=float(pts["piece_s"]))
+            if d is None:
+                d = rv.decide(pts["points"], float(got), rho, known=known, para_s=pts["para_s"], cap_bank_s=cap,
+                              piece_s=float(pts["piece_s"]),
+                              loaded=rv.loaded_now(float(vs.get("rho_quiet") or 1.0), vs.get("recent_rho")))
+            d.update(bank_basis="drawn" if (loaded_ and rv.share_dial() > 0.0) else "shown",
+                     decided_at=round(now, 3), in_hand=bool(getattr(prep, "in_hand", True)),
+                     shown_s=round(float(shown0), 3))
+            d.update(rho_why=rho_why, decoder=vs.get("dec"), located=pts["located"], known=known,
+                     points=pts["points"][:6], line=str(getattr(prep, "line", "") or ""))
+            if d["act"] in ("hold", "clip") and d.get("how") == "reacted":
+                last = _valve_last()
+                if last is not None and now - last < rv.spacing_s():
+                    d = dict(d, act="none", skip="spacing", why="a reacted pause %.0f s ago (at least %.0f s apart): "
+                             "not now (%s)" % (now - last, rv.spacing_s(), d.get("why")))
+            if d["act"] in ("hold", "clip", "loop") and float(d.get("hold_s") or 0.0) < 0.05:
+                d = dict(d, act="none", why="the pause would buy nothing (%s)" % d.get("why"))
+    except Exception as e:  # noqa: BLE001 - the valve never costs her a line
+        d = {"act": "none", "why": "%s: %s" % (type(e).__name__, str(e)[:100])}
+    prep._valve = d
+    _LINE["relief_valve"] = {k: d.get(k) for k in ("act", "at", "how", "why", "bank_s", "bank_basis", "decided_at", "in_hand", "shown_s", "gap_credit_s", "rho", "rho_why", "decoder",
+                                                    "margin_s", "need_s", "hold_s", "target_bank_s", "short_s", "skip",
+                                                    "known", "located", "carry_s", "piece_s", "buys_s", "buys_ratio",
+                                                    "buys_min_ratio", "rule", "was", "bound", "trigger_flag", "slow", "armings", "breaths", "cooling", "open_threshold_s", "need_s_open") if d.get(k) is not None}
+    return d
+
+
+def _valve_tiles(prep, v: dict, got: float, clock=time.time) -> None:
+    """(RELIEF VALVE, his 3-minute rule: "if stall buys > 3min then run else run&revert to tiles") no stall can buy this
+    piece its drawn face: the service declines it (/line/valve tiles: nothing more is drawn for it, her tiles paint it from
+    its start) and house-speak releases her sound at once (the wait loop's declined road). Once per piece; one line in
+    the tiles bench (by "valve", at, how, tiles: true, why). Never raises."""
+    if getattr(prep, "_valve_tiles_done", False):
+        return
+    prep._valve_tiles_done = True
+    line = str(getattr(prep, "line", "") or "")
+    why = str(v.get("why") or "the relief valve")
+    try:
+        prep._post("/line/valve", {"line": line, "tiles": why})
+    except Exception:  # noqa: BLE001 - an older service: her tiles paint it anyway (house-speak does not wait)
+        pass
+    prep.declined = "the relief valve: " + why
+    parts = _piece_parts(line)
+    rec = {"ev": "stall", "t": round(clock(), 3), "line": line, "reply": parts[0] if parts else None, "fill": "tiles",
+           "need_s": v.get("need_s"), "wait_s": 0.0, "rung": "valve", "fallback": "tiles", "clips": [],
+           "buffer_before_s": round(float(got), 3), "chunks_before": round(float(got) / CHUNK_S, 2),
+           "decoder": v.get("decoder")}
+    try:
+        rec.update(_rv().log_fields(v))
+    except Exception:  # noqa: BLE001
+        rec.update(by="valve", tiles=True, why=why)
+    _LINE["inreply_stall_log"] = rec
+    try:
+        p = _stall_log_path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with open(p, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(rec) + "\n")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _valve_holds(prep, got: float, now: float, clock=time.time) -> bool:
+    """(RELIEF VALVE) a valve pause is on and its bank is not yet back over the floor (nor its cap reached)."""
+    v = getattr(prep, "_valve", None)
+    f = getattr(prep, "_fill", None)
+    if not v or v.get("act") == "none" or not f or not f.get("valve") or f.get("valve_done"):
+        return False
+    rho = max(float(v.get("rho") or 1.0), 1e-6)
+    if v.get("bank_basis") == "drawn":
+        got = max(float(got), float(getattr(prep, "drawn_bank", 0.0) or 0.0))      # (V4) the same bank the decision counted
+    slack = _rv().breath_hold_slack_s() if (v.get("chain_s") is not None and _rv().breath_round_up_on()) else 0.5   # (t3) a chain-filled hold: chain end + 0.1
+    if now - float(f["t0"]) >= min(float(v.get("hold_s") or 0.0) + slack, _rv().max_s()) \
+            or float(got) + 1e-6 >= float(v.get("target_bank_s") or 0.0):
+        f["valve_done"] = "the bank is back over the floor" if float(got) + 1e-6 >= float(v.get("target_bank_s") or 0.0) \
+            else "the hold's time is up (%.1f s)" % (now - float(f["t0"]))
+        return False
+    left = (float(v.get("target_bank_s") or 0.0) - float(got)) * rho
+    if v.get("act") == "hold" and left <= _land_post_within_s() and not getattr(prep, "_stall_land", None):
+        prep._stall_land = {"posted": False}          # the hold is left by the land at its exact time
+        _land_post(prep, clock, "the valve's hold reaches its bank", due_in=left)
+    return True
+
+
+VALVE_PREV_END_MAX_S = 1.5       # the first ask waits at most this long for the previous sound's end (the retry is the safety net)
+
+
+def _valve_wait_prev_end(resp, v: dict, clock=time.time, sleep=time.sleep) -> float:
+    """(b26 K1T1, cb's ruling c) The breath's first ask is timed to the service's `prev_end_at` (the previous piece's sound end + tail), so it
+    is accepted first time instead of refused 'she is on the air' and won by a retry 0.4-0.6 s late. Only for a hold; waits at most
+    VALVE_PREV_END_MAX_S; a missing or past end waits not at all (the retry stays as the safety net). Returns the seconds waited."""
+    try:
+        if not isinstance(resp, dict) or v.get("act") != "hold":
+            return 0.0
+        end = resp.get("prev_end_at")
+        if isinstance(end, bool) or not isinstance(end, (int, float)):
+            return 0.0
+        w = float(end) - clock()
+        if w <= 0.0:
+            return 0.0
+        w = min(w, VALVE_PREV_END_MAX_S)
+        sleep(w)
+        return w
+    except Exception:  # noqa: BLE001
+        return 0.0
+
+
+def _valve_retry(prep, v: dict, f: dict, clock=time.time) -> None:
+    """(b26 PERIODS UNDER LOAD, the twin's film: p14 and p15 showed her loop, not the plain hold) the hold was asked once, at
+    the open, while the piece before was still drawn out (its tail), and the player answered "she is on the air": no clip, her
+    loop ran (a stretch, a doze) for the whole hold. Now the ask is repeated every STALL_RETRY_S, for the hold that is LEFT
+    (key and length as the first ask), and never once less than the loop rung is left (her loop holds the rest). Never raises."""
+    try:
+        if (v.get("act") != "hold" or f.get("clips") or f.get("retry_over")
+                or not any(k in str(f.get("refused") or "").lower() for k in ("on the air", "is not a loop"))):
+            return
+        rv = _rv()
+        now = clock()
+        if now < float(f.get("next_try") or 0.0):
+            return
+        f["next_try"] = now + STALL_RETRY_S
+        left = float(v.get("hold_s") or 0.0) - (now - float(f["t0"]))
+        if left < max(rv.loop_max_s(), 0.05):
+            f["retry_over"] = True                    # too little left for a clip: her loop holds the rest
+            return
+        line = str(getattr(prep, "line", "") or "")
+        key = rv.hold_key()
+        chain = {"hold": line, "avoid": [], "n": 1, "context": "paused", "rung": "long",
+                 "valve": {"key": key, "hold_s": round(left, 3), "long": rv.long_mode(),
+                           # (b26 K1T1 t1: the retry is the ask that PLAYS, the first is refused 'on the air'; it dropped the breath
+                           # flag, so the plain hold played instead of his clips)
+                           **({"breath": True} if (v.get("rule") in ("trigger", "trigger-need") and rv.breath_clips_on()) else {})}}
+        d = _stall_post({"need_s": round(max(left, stall_min_s()), 3), "line": line, "chain": chain}) or {}
+        f["tries"] = int(f.get("tries") or 1) + 1
+        lands = d.get("lands_at") if isinstance(d, dict) and d.get("played") else None
+        if isinstance(lands, (int, float)) and not isinstance(lands, bool) and lands > 0:
+            f["played"].append(str(d.get("played")))
+            f["clips"].append({"clip": str(d.get("played")), "len_s": round(float(lands) - now, 3), "at": round(now, 3),
+                               "lands_at": round(float(lands), 3), "first_choice": bool(d.get("first_choice")), "retry": True})
+            f.pop("refused", None)
+            _valve_chain_adopt(prep, v, f, d, now, clock)
+            _valve_note(v, now)
+        else:
+            f["refused"] = str((d or {}).get("why") or "not played")[:120]
+    except Exception:  # noqa: BLE001 - the valve never costs her a line
+        pass
+
+
+def _valve_chain_adopt(prep, v: dict, f: dict, d: dict, now: float, clock=time.time) -> None:
+    """(b26 t3, cb's ruling 12-06: the breath is ROUNDED UP to the chain actually taken) the player says which clips it chained and where the
+    chain lands (`breath.chain_s`, `lands_at`): the hold becomes that long (the speech waits for the last clip, never starts mid-clip) and the
+    drawing service is told so (ahead_s + the extra seconds drawn at the forecast rate, up to its cap), so the extra seconds are banked, not
+    lost. The valve record gets asked_s, chain_s and the clips by name. Off (round-up switch) or no breath answer: nothing. Never raises."""
+    try:
+        b = d.get("breath") if isinstance(d, dict) else None
+        if not isinstance(b, dict) or not _rv().breath_round_up_on():
+            return
+        lands = float(d.get("lands_at") or 0.0)
+        asked = float(v.get("asked_s") or v.get("hold_s") or 0.0)
+        total = max(float(b.get("chain_s") or 0.0), lands - float(f["t0"])) if lands > 0 else float(b.get("chain_s") or 0.0)
+        v["asked_s"] = round(asked, 3)
+        v["chain_s"] = round(total, 3)
+        v["chain"] = list(b.get("chain") or []) + ([("hold:" + str(b.get("remainder_s")))] if b.get("remainder") == "hold" else [])
+        for _k, _src in (("pool", "pool"), ("cold", "cold"), ("last_clip", "last_clip")):      # (b26 12-06) why a breath had no clip
+            if b.get(_src) is not None:
+                v[_k] = b.get(_src)
+        if total > float(v.get("hold_s") or 0.0):
+            extra = total - float(v.get("hold_s") or 0.0)
+            v["hold_s"] = round(total, 3)
+            f["need_s"] = round(total, 3)
+        else:
+            extra = 0.0
+        if extra > 0.05:
+            vs = getattr(prep, "valve_state", None) or {}
+            cap = float(vs.get("cap_bank_s") or 10.0)
+            rho = max(1.0, float(v.get("rho") or 1.0))
+            ahead = min(cap, float(v.get("target_bank_s") or 0.0) + extra / rho) + CHUNK_S
+            prep._post("/line/valve", {"line": str(getattr(prep, "line", "") or ""), "ahead_s": round(ahead, 3)})
+            v["ahead_raised_s"] = round(ahead, 3)
+    except Exception:  # noqa: BLE001 - the breath never costs a line
+        pass
+
+
+def _valve_mark_pause_on() -> bool:
+    """(b26 SERVICE ROAD, 12-06) HOUSE_RELIEF_VALVE_MARK_PAUSE=1 (default 0 = today, the request body byte for byte): the
+    valve's post to /line/valve also says the planned hold FOLLOWS the piece on the air (pause_before), so the drawing
+    service's three service-road switches (no tail, promote early, skip a near-empty last chunk) may act on that piece."""
+    return os.environ.get("HOUSE_RELIEF_VALVE_MARK_PAUSE", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _valve_mark_own(prep) -> None:
+    """(b26 SERVICE ROAD, cb's rule 1) HOUSE_RELIEF_VALVE_MARK_PAUSE=1: this piece is marked at its OWN open (POST /line/valve
+    {line, pause: true}), early enough that the drawing service knows a pause follows it before its last sound chunk is handed
+    out. THE PREDICTOR: the valve reads LOAD at this open (rv.loaded_now: the median of the service's recent chunk rates is more
+    than 10 % over the quiet rate) or this piece's own plan is already a hold. Why that one: under load the periods layer holds
+    at every piece's open (steady state S x (rho - 1) of pause per piece of speech), so a loaded piece is followed by a hold at
+    the next open; a quiet piece is followed by none. Wrong when the load ends between the mark and the next open: the service
+    acts only while a next piece waits, and the join then runs without a tail (see the result page). Once per piece; retried
+    each poll until the service has the piece. Never raises."""
+    if getattr(prep, "_pause_marked", False) or not _valve_mark_pause_on():
+        return
+    try:
+        vs = getattr(prep, "valve_state", None)
+        plan = getattr(prep, "_valve", None) or {}
+        rv = _rv()
+        loaded = isinstance(vs, dict) and rv.loaded_now(float(vs.get("rho_quiet") or 1.0), vs.get("recent_rho"))
+        if not (loaded or plan.get("act") == "hold"):
+            return
+        d = prep._post("/line/valve", {"line": str(getattr(prep, "line", "") or ""), "pause": True})
+        if isinstance(d, dict) and d.get("ok") is not False:
+            prep._pause_marked = True
+    except Exception:  # noqa: BLE001 - an older service, or no answer: no mark
+        pass
+
+
+def _valve_tick(prep, t0: float, got: float, clock=time.time) -> bool:
+    """(RELIEF VALVE) one poll; True when the valve owns this wait (a hold or an action clip is asked or on)."""
+    _valve_mark_own(prep)
+    v = _valve_plan(prep, got, clock)
+    if v.get("act") == "none":
+        return False
+    if v.get("act") == "tiles":
+        _valve_tiles(prep, v, got, clock)              # his 3-minute rule: no stall, the tiles paint the piece whole
+        return True
+    f = getattr(prep, "_fill", None)
+    if f is not None:
+        _valve_retry(prep, v, f, clock)                # (b26) a hold refused "on the air" is asked again, for what is left
+        return True
+    rv = _rv()
+    now = clock()
+    line = str(getattr(prep, "line", "") or "")
+    try:
+        body = {"line": line, "ahead_s": round(float(v.get("target_bank_s") or 0.0) + CHUNK_S, 3)}
+        if v.get("act") == "hold" and _valve_mark_pause_on():
+            body["pause_before"] = True      # (b26 service road) the piece on the air is followed at once by this hold
+            if v.get("rule") in ("trigger", "trigger-need"):
+                body["breath"] = True        # (b26 breath tail) a trigger breath, not a plain pause: the piece before keeps one tail
+        resp = prep._post("/line/valve", body)
+        if _valve_wait_prev_end(resp, v, clock) > 0.0:
+            now = clock()                      # the hold starts when the sound ends: its clock (t0, the need) is read now
+    except Exception:  # noqa: BLE001 - an older service: drawn ahead as before
+        pass
+    hold = v["act"] == "hold"
+    key = rv.hold_key()
+    if v["act"] == "loop":
+        # (THE WORTH OF A PAUSE) under the ladder's rung 1: her loop runs on for the few tenths, no clip, no land op
+        prep._fill = {"played": [], "clips": [], "lands": None, "landed_at": None, "next_try": 0.0, "pinned": True,
+                      "skip": "her loop", "t0": now, "need_s": round(float(v.get("hold_s") or 0.0), 3),
+                      "got_before": round(float(got), 3), "second_why": None, "rung": "valve", "fallback": None,
+                      "valve": v}
+        prep._stall_asked = True
+        _program("P1", "the relief valve: her loop at a %s (%s), %.2f s" % (v.get("at"), v.get("how"),
+                                                                           float(v.get("hold_s") or 0.0)))
+        print("drawn head: relief valve loop at a %s (%s): %s" % (v.get("at"), v.get("how"), v.get("why")),
+              file=sys.stderr, flush=True)
+        return True
+    f = prep._fill = {"played": [], "clips": [], "lands": None, "landed_at": None, "next_try": 0.0, "pinned": True,
+                      "skip": None, "t0": now, "need_s": round(float(v.get("hold_s") or 0.0), 3),
+                      "got_before": round(float(got), 3), "second_why": None, "rung": "valve", "fallback": None,
+                      "valve": v}
+    prep._stall_asked = True                          # no spoken program and no other stall for this piece
+    chain = {"hold": line, "avoid": [] if hold else [key], "n": 1, "context": "paused", "rung": "long",
+             "valve": {"key": key, "hold_s": round(float(v.get("hold_s") or 0.0), 3), "long": rv.long_mode(),
+                       **({"breath": True} if (v.get("rule") in ("trigger", "trigger-need") and rv.breath_clips_on()) else {})}
+             if hold else {"key": "", "hold_s": 0.0}}
+    body = {"need_s": round(max(float(v.get("hold_s") or 0.0), stall_min_s()), 3), "line": line, "chain": chain}
+    try:
+        d = _stall_post(body) or {}
+    except Exception as e:  # noqa: BLE001
+        d = {"why": "%s: %s" % (type(e).__name__, str(e)[:80])}
+    lands = d.get("lands_at") if isinstance(d, dict) and d.get("played") else None
+    if isinstance(lands, (int, float)) and not isinstance(lands, bool) and lands > 0:
+        f["played"].append(str(d.get("played")))
+        f["clips"].append({"clip": str(d.get("played")), "len_s": round(float(lands) - now, 3), "at": round(now, 3),
+                           "lands_at": round(float(lands), 3), "first_choice": bool(d.get("first_choice"))})
+        _valve_chain_adopt(prep, v, f, d, now, clock)
+        if not hold:
+            f["lands"] = float(lands)                 # an action clip runs to its anchor (a prop is left at its end)
+    else:
+        f["refused"] = str((d or {}).get("why") or "not played")[:120]    # she holds on her plate (her loop)
+        _valve_chain_adopt(prep, v, f, d, now, clock)                      # (t3) a breath under the loop rung still records asked_s / chain_s
+    _program("P1", "the relief valve: %s at a %s (%s), %.1f s" % ("the hold" if hold else "an action clip", v.get("at"),
+                                                                    v.get("how"), float(v.get("hold_s") or 0.0)))
+    if f["clips"] or hold:
+        _valve_note(v, now)
+    print("drawn head: relief valve %s at a %s (%s): %s" % (v["act"], v.get("at"), v.get("how"), v.get("why")),
+          file=sys.stderr, flush=True)
+    return True
+
+
 # HER SPOKEN STALL FILMS (builder S for foreman ff, 2026-11-29; his ruling: her scripted lines "Hang on for me.", "Okay,
 # thanks." and the work warning are RENDERED FILMS of her with their own sound, bought from Imagine, not lines drawn by the
 # drawn head). HOUSE_SPEAK_STALL_SOUND=1 (default 0 = today; the player's half is HOUSE_STALL_SPOKEN): where a stall would be
@@ -3742,7 +4716,24 @@ def _wait_drawn(prep, cap_s: float | None = None, chunk_s: float = 1.12, poll_s:
             _fl["due_at"] = clock() + _fc                # the last forecast seen (a post at the release is judged on it)
             if _fc <= _land_post_within_s():
                 _land_post(prep, clock, "the pictures are due within %.2f s" % _land_post_within_s())
-        if (stall_post_on() and not getattr(prep, "_stall_asked", False)
+        _vown = False
+        if relief_valve_on() and stall_post_on() and (getattr(prep, "_fill", None) is None
+                                                        or (prep._fill or {}).get("valve")):
+            _vown = _valve_tick(prep, t0, got, clock)    # (RELIEF VALVE) a planned pause at this piece's open
+            if getattr(prep, "_valve_tiles_done", False):
+                why = "declined (%s)" % (getattr(prep, "declined", "") or "the relief valve")
+                break                                    # (his 3-minute rule) no stall at all: the tiles paint it whole
+        if _vown:
+            pass
+        elif (inreply_fill_on() and stall_post_on() and (getattr(prep, "_fill", None) is not None or (
+                getattr(prep, "hold_wait_s", None) is not None and not getattr(prep, "_stall_asked", False)
+                and _inreply(prep)))):
+            # (INREPLY) a later piece: silent clips only, by the pause ladder; under rung 1 nothing (her loop)
+            if getattr(prep, "_fill", None) is not None or float(prep.hold_wait_s) >= pause_rung1_s():
+                _fl_full = getattr(prep, "full_chunks", None)
+                _inreply_tick(prep, t0, got, need if _fl_full is None else min(need, chunk_s * max(1, _fl_full)), clock,
+                              sleep)
+        elif (stall_post_on() and not getattr(prep, "_stall_asked", False)
                 and getattr(prep, "hold_wait_s", None) is not None and float(prep.hold_wait_s) >= stall_min_s()):
             spoken_pending = False
             if stall_sound_on() and not (getattr(prep, "_spoken_wait", None) or {}).get("done"):
@@ -3762,8 +4753,15 @@ def _wait_drawn(prep, cap_s: float | None = None, chunk_s: float = 1.12, poll_s:
                 redraw_until = floor + STALL_REDRAW_EXTRA_S
                 sleep(poll_s)
                 continue
+        if getattr(prep, "_redraw_hold", None) is not None:
+            _redraw_hold_tick(prep, clock)              # (REDRAW-LATE HOLD) the hold at the anchor once the clip is down
+        if getattr(prep, "_follow_glass_fresh", False):
+            prep._follow_glass_fresh = False            # (FOLLOW GLASS) redrawn: what `got` counted is gone
+            sleep(poll_s)
+            continue
         full = getattr(prep, "full_chunks", None)
-        if got + 1e-6 >= (need if full is None else min(need, chunk_s * max(1, full))):
+        if (got + 1e-6 >= (need if full is None else min(need, chunk_s * max(1, full)))
+                and not (_vown and _valve_holds(prep, got, clock(), clock))):
             t_drawn = clock()
             if _fl:
                 _fl["ready"] = True
@@ -3773,11 +4771,15 @@ def _wait_drawn(prep, cap_s: float | None = None, chunk_s: float = 1.12, poll_s:
             break
         # (e4 11-29) a piece the service holds for one more chunk (its first piece hold) gets that hold on top of the cap;
         # a piece without one (no hold_s in /line/state: the hold off, or not held) waits exactly as before
-        if (clock() - t0 >= cap + float(getattr(prep, "hold_s", 0.0) or 0.0)
-                and (redraw_until is None or clock() >= redraw_until)):
+        if (clock() - _fill_base(prep, t0) >= cap + float(getattr(prep, "hold_s", 0.0) or 0.0)
+                and (redraw_until is None or clock() >= redraw_until) and not _fill_holds(prep, clock())
+                and not (_vown and _valve_holds(prep, got, clock(), clock))
+                and clock() >= float(getattr(prep, "_follow_glass_until", 0.0) or 0.0)):
             why = "cap"
             break
         sleep(poll_s)
+    if getattr(prep, "_fill", None) is not None:
+        why += _inreply_release(prep, clock, sleep)       # (INREPLY) the clip in flight runs to the anchor first
     if getattr(prep, "_stall_land", None):
         _land_release(prep, t0, t_drawn, clock, sleep)    # (the land op) she leaves the clip onto the piece's frame
         why += "; the stall left for the pictures"
@@ -6782,6 +7784,7 @@ def main() -> int:
     _pc = str(os.environ.get("HOUSE_SPEAK_PIECE") or "")
     if _FH_NAME["name"] and _pc.count("/") == 1 and _pc.replace("/", "").isdigit() and not _pc.startswith("1/"):
         _FH_NAME["name"] += "-s" + _pc.split("/")[0]  # (ANNOUNCED) a line this script cut into pieces: NAME-s1, NAME-s2 ...
+    reply_piece_note("start", now=_LINE.get("t_process"))     # (INREPLY, with its switch only)
     prime_sheet_lead()   # resolve the lead before any sound: never a wait inside the hop stream
     prime_tune()         # and the rest of the tune, off the same answer (2026-09-27)
     prime_flashhead_lead()   # her sound later for the drawn head, only when the player says it is on and answering
@@ -7149,6 +8152,7 @@ def _line_end(rc, ended: str) -> None:
     if _LINE.get("_ended"):
         return
     _LINE["_ended"] = True
+    reply_piece_note("end")                          # (INREPLY, with its switch only) the next piece reads it
     t0 = _LINE.get("_t0")
     _line_log("end", rc=rc, ended=ended, clock=_CLOCK_HOW or "letter",
               ms=round((time.time() - t0) * 1000) if t0 else None)

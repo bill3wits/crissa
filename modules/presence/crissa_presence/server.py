@@ -863,6 +863,18 @@ def make_handler():
                 self.end_headers()
                 self.wfile.write(raw)
                 return
+            if path in ("/v1/faceid/unplaced.jpg", "/faceid/unplaced.jpg"):
+                # build 26 (guest stand-ins): the face no one could place, in memory only (service._note_unplaced)
+                raw = svc.unplaced_face() if hasattr(svc, "unplaced_face") else None
+                if not raw:
+                    return self._json(404, {"ok": False, "error": "no unplaced face"})
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(raw)
+                return
             if path in ("/v1/faceid/frame.jpg", "/faceid/frame.jpg"):
                 raw = getattr(svc, "_faceid_frame", None)
                 if not raw:

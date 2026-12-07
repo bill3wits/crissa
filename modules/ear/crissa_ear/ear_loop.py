@@ -609,7 +609,9 @@ class EarLoop:
             return None, "mic_busy"
         try:
             try:
-                wav = audio_mod.record_seconds(
+                # CRISSA_EAR_ONE_RECORDER=1: the frame comes from ONE long-lived parec (audio.record_frame, 12-05);
+                # off = record_seconds, a fresh parec a frame, as before. The lock above stays per frame either way.
+                wav = audio_mod.record_frame(
                     seconds, mic=cfg.mic, sample_rate=cfg.sample_rate
                 )
                 # Rolling security cache. Tapped HERE rather than at utterance
@@ -1111,6 +1113,10 @@ class EarLoop:
                     self.close(reason="idle_timeout")
                     return
         finally:
+            try:
+                audio_mod.close_frame_recorders()        # the one recorder ends with the loop (12-05; none when off)
+            except Exception:
+                pass
             with self._lock:
                 self._state["open"] = False
                 if not self._state.get("closed_reason"):

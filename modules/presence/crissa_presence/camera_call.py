@@ -58,6 +58,15 @@ RESUME_PATHS = frozenset(
     }
 )
 
+# LEASES NOTHING TAKES (12-05, his install: Setup's door step lost its lease to the Secure door dwell's facelock pause,
+# so every turn he made was homed within 1 to 3 s). A named lease held by one of these owners is never stolen by a
+# pause and never homed by presence, forced or not, until its holder releases it or it lapses. Read by the camera
+# (grabber.pause_watchdogs) and by presence (service._ensure_door_aim). RAIL_CAMERA_LEASE_KEEP= (empty) = the old steal.
+def lease_keep_owners() -> frozenset:
+    raw = os.environ.get("RAIL_CAMERA_LEASE_KEEP", "setup-door")
+    return frozenset(x.strip() for x in raw.split(",") if x.strip())
+
+
 _DEFAULT_TTL = {
     "look_around": 15.0,
     "sweep": 15.0,

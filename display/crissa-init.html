@@ -520,6 +520,8 @@ function connectPlate(p) {
           act("connect_later", { by: "page" });
       } } })),
     el("div", { class: "msg", id: "c-last" }),
+    el("p", { class: "small", id: "c-sleep-note", text: "Serving a model on this computer with SGLang? Start it with --sleep-on-idle: " +
+       "the server then rests at about 1 % of a processor core when nobody is talking, instead of a whole core." }),
     el("p", { class: "small" }, "Or use the full ", el("a", { href: "/connect", text: "Connect page" }),
        " (her personality, a session header). A test that passes there, of the agent you save, counts here."),
   ];
@@ -829,6 +831,22 @@ function idsDial(d) {
     el("p", { class: "hint", text: "Tap the hour where " + who + " usually sits; tap it again to clear. Others already on the clock stay as they are." }),
     box);
 }
+// THE PLACE ON EVERY ROOM SCREEN (12-05, found on his install: the box was drawn only on the marks screen of the old
+// card, and never on the one page, so the place could not be typed in Setup). One builder for the card and the one page.
+function weatherBox(r) {
+  const wx = (r || {}).weather || {};
+  if (!wx.on) return null;
+  return el("div", { class: "row", id: "rm-weather" },
+    el("p", { class: "hint", id: "rm-weather-ask", text: wx.state === "saved" && wx.place
+      ? "Weather for " + wx.place + (wx.text ? ": " + wx.text : "") + ". Type another town to change it."
+      : (wx.state === "skipped" ? "Skipped. Type a town or postcode to set it after all." : (wx.ask || "")) }),
+    el("input", { type: "text", id: "rm-weather-in", placeholder: "Town or postcode", maxlength: "80", value: wx.place || "" }),
+    el("button", { type: "button", id: "rm-weather-save", text: "Save place",
+      on: { click: () => act("room", { verb: "place", place: ($("rm-weather-in") || {}).value || "" }) } }),
+    el("button", { type: "button", class: "quiet", id: "rm-weather-skip", text: "Skip",
+      on: { click: () => act("room", { verb: "place_skip" }) } }),
+    wx.error ? el("p", { class: "hint", id: "rm-weather-err", text: wx.error }) : el("span"));
+}
 function roomPlate(p) {
   const r = p.room || {};
   const st = r.state || "";
@@ -843,17 +861,7 @@ function roomPlate(p) {
     chips.appendChild(el("button", { type: "button", id: "rm-computer", text: "Speakers: this computer",
       on: { click: () => act("room", { verb: "computer", mark: "speakers" }) } }));
     const d = r.defaults || {};
-    const wx = r.weather || {};
-    const wxBox = !wx.on ? null : el("div", { class: "row", id: "rm-weather" },
-      el("p", { class: "hint", id: "rm-weather-ask", text: wx.state === "saved" && wx.place
-        ? "Weather for " + wx.place + (wx.text ? ": " + wx.text : "") + ". Type another town to change it."
-        : (wx.ask || "") }),
-      el("input", { type: "text", id: "rm-weather-in", placeholder: "Town or postcode", maxlength: "80", value: wx.place || "" }),
-      el("button", { type: "button", id: "rm-weather-save", text: "Save place",
-        on: { click: () => act("room", { verb: "place", place: ($("rm-weather-in") || {}).value || "" }) } }),
-      el("button", { type: "button", class: "quiet", id: "rm-weather-skip", text: "Skip",
-        on: { click: () => act("room", { verb: "place_skip" }) } }),
-      wx.error ? el("p", { class: "hint", id: "rm-weather-err", text: wx.error }) : el("span"));
+    const wxBox = weatherBox(r);
     return [
       el("h2", { id: "p-title", text: p.title || "Your room" }),
       el("p", { id: "p-body", text: p.body || "" }),
@@ -872,6 +880,7 @@ function roomPlate(p) {
                   el("p", { id: "p-body", text: p.body || "" })];
     if (r.camera_url) kids.push(el("div", { class: "cam" }, el("img", { id: "rm-cam", alt: "The camera's picture" })));
     kids.push(el("p", { class: "hint", id: "rm-hint", text: p.hint || "" }));
+    kids.push(weatherBox(r) || el("span"));
     kids.push(keysRow(p.keys, "room"));
     kids.push(el("div", { class: "row" }, el("button", { type: "button", class: "quiet", id: "rm-back",
       text: "Back to the clock", on: { click: () => act("room", { verb: "back" }) } })));
@@ -882,6 +891,7 @@ function roomPlate(p) {
                   el("p", { id: "p-body", text: p.body || "" }),
                   el("p", { class: "hint", id: "rm-hint", text: st === "wave_again" ? (p.hint || "") : "" })];
     if (r.camera_url) kids.push(el("div", { class: "cam" }, el("img", { id: "rm-cam", alt: "The camera's picture" })));
+    kids.push(weatherBox(r) || el("span"));
     kids.push(keysRow(p.keys, "room"));
     kids.push(el("div", { class: "row" }, el("button", { type: "button", class: "quiet", id: "rm-back",
       text: "Back to the clock", on: { click: () => act("room", { verb: "back" }) } })));
@@ -1253,7 +1263,7 @@ function opBuild(snap) {
   if ($("op-body-room")) $("op-body-room").append(          // round 39 (N9): absent on a new person's run (the seat is the dial)
     el("p", { class: "hint", text: "The clock is your room seen from above: the camera is the middle of the clock and you are at 6 o'clock. Tap " +
       "the hour where your TV or speakers play, or tick Internal; then tap your door." }),
-    el("div", { id: "op-clock" }), el("p", { class: "hint", id: "op-room-ask" }));
+    el("div", { id: "op-clock" }), el("p", { class: "hint", id: "op-room-ask" }), el("div", { id: "op-weather" }));
   if ($("op-body-files")) {                                 // 2026-11-01: Your files (the knowledge module's approval)
     const fd = (snap.one_page || {}).files_defaults || {};
     const fc = filesControls(fd.folders || [], fd.folders || [], fd.every_days || 7, "op-fl");
@@ -1271,7 +1281,7 @@ function opBuild(snap) {
     el("p", { class: "hint", text: "When may Crissa restart, render and work on her own? Six in the evening to two in " +
       "the morning unless you change it." }),
     el("div", { class: "hours-row" }, "from", from, "to", to),
-    el("div", { class: "row" }, el("button", { type: "button", class: "primary", id: "op-keep", text: "Keep these",
+    el("div", { class: "row" }, el("button", { type: "button", class: "primary", id: "op-keep", text: "Keep these", "data-verb": "save",
       on: { click: () => act("hours", { verb: "save", overnight: [Number(from.value), Number(to.value)] }) } })));
   for (const ev of ["pointerdown", "keydown"]) document.addEventListener(ev, () => { S.op.lastInput = Date.now(); });
   $("op-cancel").addEventListener("click", () => $("cancel").click());
@@ -1581,9 +1591,43 @@ function opVidKeys(snap) {
   hint.textContent = r.hint || "";
   box.append(keysRow(p.keys, "register"));
 }
+// EVERY CARD THE WALK WAITS ON SHOWS ITS KEYS (fault (bb), 12-05, his re-run of Your room: "I clicked speaker and door
+// and rentered zip saved no progression" - the kit waited for Done and the one page drew no Done key). The live section
+// gets the kit's keys (plate.keys) that it does not already show (a button with that data-verb); the one page's own
+// controls stand in for a few (OP_KIT_KEYS_BY_PAGE: the hour selects are the hours card's Change). The stepped plate
+// draws its keys itself. Checked for every waiting state by tests/test_setup_keys_every_state_20261205.py.
+const OP_KIT_KEYS_BY_PAGE = { hours: ["change"] };
+const OP_KIT_ACTION = { room: "room", hours: "hours", face: "face", register: "register", knowledge: "files" };
+function opKitKeys(snap) {
+  const p = snap.plate || {};
+  const sec = snap.status === "running" ? opServerSec(snap) : "";
+  // the step's own section; with none shown (an IDs run hides Voice ID's body; no face section when the counts carry the
+  // photos) the first one on screen: Voice ID's, then the IDs card's
+  const seen = (b) => b && !b.hidden && !b.closest("[hidden]") && !b.closest("[inert]") && getComputedStyle(b).display !== "none";
+  let body = sec ? [$("op-body-" + sec), $("op-body-vid"), $("op-body-you")].find(seen) || null : null;
+  const lone = !body && sec && $("op-secs");             // none on screen (an IDs run's face step): a small card of its own
+  if (lone) body = $("op-secs");
+  const action = OP_KIT_ACTION[p.kind || ""] || "";
+  let strip = $("op-kk");
+  const own = (verb) => body && [...body.querySelectorAll("[data-verb]")].some((x) => x.dataset.verb === verb &&
+                                                                            !(strip && strip.contains(x)));
+  const keys = (body && action && idsPre(snap) !== true) ? (p.keys || []).filter(([verb]) =>
+    !(OP_KIT_KEYS_BY_PAGE[p.kind] || []).includes(verb) && !own(verb)) : [];
+  const sig = keys.length ? JSON.stringify([sec, action, keys, lone ? [p.title, p.body] : 0]) : "";
+  if (sig === S.op.kkSig && (!sig || (strip && body.contains(strip)))) return;
+  S.op.kkSig = sig;
+  if (strip) strip.remove();
+  if (!sig) return;
+  strip = lone ? el("section", { id: "op-kk", class: "op-sec op-kk" },
+                    el("div", { class: "head" }, el("h2", { text: p.title || "" })),
+                    p.body ? el("p", { class: "hint", text: p.body }) : el("span"), keysRow(keys, action))
+               : el("div", { id: "op-kk", class: "op-kk" }, keysRow(keys, action));
+  if (lone) body.prepend(strip); else body.append(strip);
+}
 function opPaint() {
   const snap = S.snap || {};
   opVidKeys(snap);
+  opKitKeys(snap);
   const secs = (S.op.view.sections || {});
   const done = snap.status === "done" || S.op.now === "done" || !!S.op.view.ending;
   let live = snap.status === "running" ? opServerSec(snap) : "";
@@ -1705,6 +1749,11 @@ function opUpdate(snap) {
       camRefresh(snap);                           // it refreshes itself every 700 ms from S.snap
     }
     $("op-room-ask").textContent = p.hint || "";
+  }
+  // THE PLACE ON THE ONE PAGE (12-05): beside the clock on every room screen, drawn again only when its view changes
+  if (snap.step_id === "room" && $("op-weather")) {
+    const wsig = JSON.stringify(r.weather || {});
+    if (wsig !== S.op.wxSig) { S.op.wxSig = wsig; $("op-weather").textContent = ""; const wb = weatherBox(r); if (wb) $("op-weather").append(wb); }
   }
   const h = p.hours || {};
   if (snap.step_id === "hours" && h.overnight && !S.op.hoursSet) {
@@ -1849,6 +1898,15 @@ function faceBox(snap) {
     if (!img.getAttribute("src")) img.src = "/frame.mjpg";
   }
 }
+// fault (c) fix-forward (12-05): the page names each card it draws, once per change, so a blank names its last card
+function drewReport(snap, card, op) {
+  const sig = [card, snap.status, snap.step_id, snap.run_id, op ? 1 : 0].join("|");
+  if (sig === S.drewSig) return;
+  S.drewSig = sig;
+  fetch("/v1/init", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "drew", card, status: snap.status || "", step: snap.step_id || "",
+                           run: snap.run_id || "", op: !!op }) }).catch(() => {});
+}
 function render(snap) {
   S.snap = snap;
   if (window.agentText) agentText.set(snap && snap.worn_agent);
@@ -1871,6 +1929,7 @@ function render(snap) {
     if (!S.op.built) { opBuild(snap); opGlassPoll(); }
     $("op-cancel").hidden = snap.status !== "running";
     opUpdate(snap);
+    drewReport(snap, "op/" + (((snap.ids || {}).stage) || snap.step_id || snap.status || ""), true);
     if (endWhy) say(endWhy, "bad");
     return;
   }
@@ -1907,6 +1966,9 @@ function render(snap) {
     Object.entries(kept).forEach(([id, v]) => { if ($(id)) $(id).value = v; });
     if (had && kept[had] !== undefined && $(had)) $(had).focus();
     if (p.kind === "register" && (p.register || {}).state === "name" && $("r-name")) $("r-name").focus();
+    const sub = (p[p.kind] || {}).state;
+    drewReport(snap, snap.status === "running" ? (p.kind || "none") + (sub ? "/" + sub : "") + (body.childElementCount ? "" : " EMPTY")
+                                                : String(snap.status || (snap.needed ? "starting" : "idle")), false);
   }
   if ($("b-build")) $("b-build").textContent = snap.status === "done" ? ((snap.build || {}).line || "") : "";
   if (snap.status === "running") {

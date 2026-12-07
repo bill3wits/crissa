@@ -1,14 +1,16 @@
 # Crissa render module (optional)
 
-Local picture and clip generation on your own ComfyUI, the way the reference install does it. The light Wall
-install skips it; nothing here is needed to watch her, talk to her, or connect an agent. With no NVIDIA GPU the
+The Render key opens a page where a picture is made from a brief. Nothing is shipped: the runner (ComfyUI, GPL-3.0)
+and the image model's files are fetched only when you press the button, after a licence tick, or found if they are
+already on the disk. The light Wall install skips this module; nothing here is needed to watch her, talk to her, or
+connect an agent. With no NVIDIA GPU the
 module says so (the mark `○ no GPU`) and every Render key on the Control Panel stays greyed with that note.
 
 - `scripts/crissa-render.py`: the GPU mode switch (`render` flags the card and starts Comfy, `normal` / `off`
   stop it), one still from a recipe and a prompt, the written list of render orders, and what Comfy draws
   right now. `--install` makes its small env (`~/.crissa/render/env`, one hash-pinned package,
   websocket-client, for the work-in-progress watcher). `--configure --comfy-dir <folder>` writes
-  `~/.crissa/render.json`; ComfyUI itself is yours, installed your way, never from here.
+  `~/.crissa/render.json` (these scripts use a ComfyUI you installed your way: your own still works).
 - `crissa_render/settings.py`: `render.json` (Comfy folder, interpreter, URL, workflows / models / input /
   output, the recipes file, the orders folder) and the mark.
 - `crissa_render/comfy.py`: cut from the reference install's mode switch: the flag file, free VRAM, Comfy up

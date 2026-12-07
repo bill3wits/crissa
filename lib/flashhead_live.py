@@ -158,10 +158,60 @@ def announce_on() -> bool:
     return os.environ.get("HOUSE_FLASHHEAD_ANNOUNCE", "0") == "1"
 
 
+def open_tick_on() -> bool:
+    """(b26 2026-12-05, E5: arm-v2-drop, the load dropped mid-reply) HOUSE_FLASHHEAD_OPEN_TICK=1 (with HOUSE_FLASHHEAD_ANNOUNCE=1):
+    a pending announced line is opened by Live.tick(), which the player calls on EVERY frame and every poll of the mouth, not
+    only from feed() (non-empty sound rows) and paint() (a paintable frame of a line in hand). In the arm the piece announced
+    for t0 328.021 opened at 332.004: the glass was on a flourish whose frames never reach the slot, and the line in hand had
+    ended, so in_line() was False and nothing ticked. Dark: today = 0."""
+    return os.environ.get("HOUSE_FLASHHEAD_OPEN_TICK", "0") == "1"
+
+
+def late_join_on() -> bool:
+    """(b26 2026-12-05, E5) HOUSE_FLASHHEAD_LATE_JOIN=1 (with HOUSE_FLASHHEAD_TAKEOVER_AFTER_FETCH=1): a line that OPENS late is
+    not judged by 'this frame is at X s' before its first fetch has come back. The wait for that first fetch (TAKEOVER_FETCH_S)
+    counts from the moment the line opened when that is later than its t0, so the pictures the service already drew are fetched
+    and the line joins at its own current time; a line with nothing to show, or a silent service, is left as before. Dark: today = 0."""
+    return os.environ.get("HOUSE_FLASHHEAD_LATE_JOIN", "0") == "1"
+
+
 def empty_sheet_keeps_on() -> bool:
     """(e4 2026-11-28, JOB 1) HOUSE_FLASHHEAD_EMPTY_SHEET_KEEPS=1: an empty read of the sheet never closes a line whose own
     sound end is still ahead of now (a line whose sound has ended still closes on it, as before). Dark: today = 0."""
     return os.environ.get("HOUSE_FLASHHEAD_EMPTY_SHEET_KEEPS", "0") == "1"
+
+
+def tail_shown_on() -> bool:
+    """(fault nn, 12-05, crissa-28 for foreman 95; share RESULT-20261205-nn-drawn-line-tail-cut.md) HOUSE_FLASHHEAD_TAIL_SHOWN=1:
+    with loop anchors on and the service's tail end known (line_end_at), a line is KEPT through its drawn tail - the quiet
+    pictures after her sound where her mouth closes and her face settles onto the loop frame (B1-B3) - and dissolves out over
+    DISSOLVE_S before it, instead of being closed by the first empty sheet at her sound's end (49 of 51 lines on his Wall 12-05).
+    The tail is NOT her speaking: in_line() reads False in it, in_tail() True. The next line's start (announced at its own t0, or
+    a row of another line), his speech (the ear's VAD, ear_round) and a stop (tail_cut) end it at once; a mailbox cut as before.
+    Dark: today = 0 (a line ends at its sound, e4's JOB 1 keep unchanged)."""
+    return os.environ.get("HOUSE_FLASHHEAD_TAIL_SHOWN", "0") == "1"
+
+
+TAIL_EAR_GRACE_S = float(os.environ.get("HOUSE_FLASHHEAD_TAIL_EAR_GRACE_S", "0.4") or 0.4)   # her own last sound may reach the ear
+TAIL_EAR_POLL_S = 0.1
+
+
+def _tail_ear_url() -> str:
+    """The ear's /health (its VAD's in_utterance / user_speaking), from the one port table; HOUSE_FLASHHEAD_TAIL_EAR_URL wins."""
+    u = os.environ.get("HOUSE_FLASHHEAD_TAIL_EAR_URL")
+    if u:
+        return u
+    try:
+        import crissa_ports as _zp  # noqa: PLC0415
+        return _zp.url("stt").rstrip("/") + "/health"
+    except Exception:  # noqa: BLE001 - no table: no ear watch (the next line and a stop still cut a tail)
+        return ""
+
+
+def ear_hears_him(health) -> bool:
+    """The ear's /health answer says a person is speaking now (its VAD), the same fields the bridge reads."""
+    e = health.get("ear") if isinstance(health, dict) else None
+    return bool(isinstance(e, dict) and (e.get("in_utterance") or e.get("user_speaking") is True))
 
 
 def dead_line_on() -> bool:
@@ -170,6 +220,16 @@ def dead_line_on() -> bool:
     /line/let_go {"line"}, so no card goes to a line nobody paints (pre-check B: 15 s of card for piece 3 after its let-go,
     while piece 4 waited and fell to tiles). Never a cancel: a cancel drops the queued piece too. Dark: today = 0."""
     return os.environ.get("HOUSE_FLASHHEAD_DEAD_LINE", "0") == "1"
+
+
+def left_let_go_on() -> bool:
+    """(b26 2026-12-05, fault B of his load test 17:23-17:27) HOUSE_FLASHHEAD_LEFT_LET_GO=1 (with HOUSE_FLASHHEAD_DEAD_LINE=1):
+    A LINE LEFT TO THE TILES IS NOT DRAWN. A line whose first asks find no picture for TAKEOVER_S is left to the tiles for
+    good ('left', never back and forth), but the service was not told, so it drew that line unseen to its end (his 17:25:04
+    line 1796509504.074: left at 0.44 s, about 52 s of card) while the piece queued beside it (p7) waited, started 20.6 s
+    late with 4 chunks in hand and fell to tiles at 16 s. With this switch a 'left' line is let go at the service as a
+    let-go line is (R2, POST /line/let_go): nothing more is drawn for it and the card draws the NEXT piece. Dark: today = 0."""
+    return dead_line_on() and os.environ.get("HOUSE_FLASHHEAD_LEFT_LET_GO", "0") == "1"
 
 
 # HER STORED LINES (builder S for foreman ff, 2026-11-29; share DESIGN-20261129-stored-lines.md). HOUSE_SPEAK_STORED_NOTICE=1
@@ -422,14 +482,22 @@ class Live:
         self._cut_at = None           # wall time her line was cut (paint stops the drawn head from here)
         self._first_ask = None        # when the painter first asked for this line (the takeover window starts there)
         self._fetched = False         # (takeover after fetch) the slot has had the service's first answer for this line
+        self._opened_at = 0.0         # (E5, LATE_JOIN) the clock time this line was opened in the slot
         self._pics: dict = {}         # k -> BGR picture
         self._pic_fps = 25.0
         self._after = -1              # the last picture index fetched
         # the service
         self._up = None               # None = not asked yet, True / False = the last answer
         self._refused_line = None     # (HOUSE_FLASHHEAD_REFUSED_NOT_DOWN) the line the service refused (400), never re-sent
+        # (CRISSA_RENDER_FACE_HOLD, 12-05) set by the player only with that switch on: () -> '' or why the card is busy (a
+        # Render page picture is drawing). Read ONCE, when a line opens: a held line is left to the tiles whole (never sent to
+        # the service); the line in hand when the hold starts keeps its road. None = today.
+        self.card_held_fn = None
+        self._card_held_line = None   # the line opened under the hold: no sound sent, no pictures asked
         self._ann = None              # (HOUSE_FLASHHEAD_ANNOUNCE) the line in hand when it was opened by its announcement
         self._ann_pending = None      # (name, t0) announced, not yet open (another line still sounding, or its t0 not come)
+        self._tail_kept = False       # (HOUSE_FLASHHEAD_TAIL_SHOWN) the line in hand is past its sound, kept for its drawn tail
+        self._ear_get = None          # (tail) the ear's /health reader, made on first use
         self._down_why = ""
         self._retry_at = 0.0
         self._health_at = 0.0
@@ -441,6 +509,8 @@ class Live:
         if start:
             self._thread = threading.Thread(target=self._run, name="flashhead-live", daemon=True)
             self._thread.start()
+            if tail_shown_on():
+                threading.Thread(target=self._ear_run, name="flashhead-tail-ear", daemon=True).start()
 
     # ---- sound in (never blocks) -----------------------------------------------------------------------------------
     def feed(self, rows: list, sr: int) -> None:
@@ -457,6 +527,20 @@ class Live:
                         # (e4 11-28, JOB 1, his traced run ~11:02) ONE empty read of the sheet - the mailbox wipes its rows
                         # when a post carries another air_at - closed a DRAWN line with 39 s of its sound still ahead, and
                         # her tiles painted the rest. Its own sound end is ahead: the line is kept; its rows come back.
+                        return
+                    if (tail_shown_on() and self._tail_kept and self._cut_at is not None
+                            and self._clock() < self._cut_at + stop_dissolve_s()):
+                        return                  # (fault nn) a cut tail is kept while the stop dissolve (A4) runs
+                    if self._in_tail(self._clock()):
+                        # (fault nn, HOUSE_FLASHHEAD_TAIL_SHOWN) her sound has ended, her drawn tail has not: kept to its last
+                        # tail picture; the next line, his speech or a stop end it at once
+                        self._tail_kept = True
+                        return
+                    if tail_shown_on() and self._tail_kept:
+                        # (fault nn) the log says how a kept tail ended
+                        self._why_closed(self._close_why if self._cut_at is not None and self._close_why
+                                         else "its drawn tail ended", None, None)
+                        self._close_line()
                         return
                     self._why_closed("no rows on the sheet", None, None)
                     self._close_line()
@@ -489,6 +573,14 @@ class Live:
                 return
             fresh.sort(key=lambda r: r[0])
             for pts, blob, key, name in fresh:
+                if (self._line is not None and self._in_tail(now)
+                        and (not name or not (name == self._line or name.startswith(self._line + "-s")))
+                        and (name or pts >= self._sound_end() - 0.05)):
+                    # (fault nn, contract row 7) the next line's start cuts the tail at once: a row of another line (by name),
+                    # or an unnamed row past her sound, never waits behind the old line's drawn tail
+                    self._why_closed("the next line's sound cuts the tail (%s)" % (name or "%.3f" % pts)[:40], pts,
+                                     self._line_end())
+                    self._close_line()
                 if self._ann is not None and self._line == self._ann:
                     # (contract row 8, ONE ROAD 11-28) an ANNOUNCED line: rows never open, close or extend it (its sound goes
                     # to the service on house-speak's own road, its end comes with its announcement); the next announced line
@@ -516,6 +608,7 @@ class Live:
         self._line = name
         self._t0 = t0
         self._end = t0
+        self._tail_kept = False
         self._svc_end = 0.0
         self._svc_line_end, self._first_paint = 0.0, None
         self._after = -1
@@ -526,9 +619,12 @@ class Live:
         self._cut_at = None
         self._first_ask = None
         self._fetched = False
+        self._opened_at = float(self._clock())
         self._piece0 = (self.gens, self.misses, self.frames_after, self.holds)   # (e4 11-28) the piece's own counts start here
         self._close_why = ""
         st = self._stored.get(name) if is_stored(name) else None
+        if self.card_held_fn is not None and st is None:
+            self._hold_line(name)
         if st is not None:
             # (stored lines) its pictures are on disk: in hand from the start, nothing is asked of the service
             self._pics = dict(st["pics"])
@@ -537,6 +633,23 @@ class Live:
             self._fetched = True
             if loop_on():
                 self._svc_line_end = t0 + st["n"] / float(st["fps"])      # the dissolve out at its last picture
+
+    def _hold_line(self, name: str) -> None:
+        """Lock held. (CRISSA_RENDER_FACE_HOLD, 95's ruling 12-05) THE CARD IS DRAWING A PICTURE: the line that opens now is
+        left to the tiles from its first frame, the slot's own whole-line state ('left', as a line the drawn head was not
+        there for), so it is never drawn and then let go. Its sound is not sent and no picture is asked; a line the service
+        already holds (prepared by house-speak) is let go there. Never raises."""
+        try:
+            why = str(self.card_held_fn() or "")
+        except Exception:  # noqa: BLE001 - a hold that cannot be read is no hold
+            why = ""
+        if not why:
+            return
+        self._ln = "left"
+        self.lines_left += 1
+        self._count(self.left_why, "the card is drawing a picture (%s)" % why[:80])
+        self._card_held_line = name
+        self._let_go_tx.append(name)
 
     # ---- announced lines (e4 11-28, contract rows 6-9; HOUSE_FLASHHEAD_ANNOUNCE) ---------------------------------------
     def announce(self, name: str, t0=None, state: str = "scheduled", end=None) -> dict:
@@ -589,6 +702,17 @@ class Live:
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "why": "%s: %s" % (type(e).__name__, str(e)[:80])}
 
+    def tick(self, now=None) -> None:
+        """(E5, HOUSE_FLASHHEAD_OPEN_TICK) The player's clock reaches the slot on every frame, paintable or not: a pending announced
+        line opens at its own t0 once the line in hand has stopped sounding. Cheap (one lock, one test); never raises."""
+        try:
+            if self._ann_pending is None or not (open_tick_on() and announce_on()):
+                return
+            with self._lock:
+                self._open_due(self._clock() if now is None else float(now))
+        except Exception:  # noqa: BLE001
+            pass
+
     def _open_due(self, now: float) -> None:
         """Lock held. The announced line opens: at once when no line is in hand; otherwise at its own t0 once the line in hand
         has stopped sounding (its tail pictures end at that instant; never earlier, so a tail is not cut in her silence)."""
@@ -638,6 +762,16 @@ class Live:
             e = max(e, self._svc_line_end)
         return e
 
+    def _in_tail(self, now: float) -> bool:
+        """Lock held. (HOUSE_FLASHHEAD_TAIL_SHOWN) `now` is past the line's sound and before its last tail picture, the
+        service said where that is (loop anchors on), and the line was not cut. Off: never."""
+        if not tail_shown_on() or self._line is None or self._cut_at is not None:
+            return False
+        if not (loop_on() and self._svc_line_end):
+            return False
+        se = self._sound_end()
+        return se > self._t0 and se <= float(now) < self._line_end()
+
     def _piece_line(self) -> None:
         """Lock held. (e4 11-28, ae's ask; log only, always on) ONE line per piece when it closes: drawn / tiles / bare, its own
         frame counts and why it closed, so his own logs say which pieces she spoke with the drawn head."""
@@ -662,6 +796,7 @@ class Live:
             self._ended.append(self._line)
         self._line = None
         self._ann = None
+        self._tail_kept = False
         self._svc_end = 0.0
         self._svc_line_end, self._first_paint = 0.0, None
         self._seen.clear()
@@ -685,7 +820,63 @@ class Live:
         """Is a line in hand for wall-time `now`: between its first sound and the end of the sound fed so far. The slot's own
         answer (its line, its stamps), not the clock alone; cheap. Between lines, before her first sound: False."""
         with self._lock:
+            if tail_shown_on():
+                # (fault nn) the drawn tail is not her speaking: "in a line" ends at her sound; in_tail() covers the rest
+                return self._line is not None and self._t0 <= float(now) < self._sound_end()
             return self._line is not None and self._t0 <= float(now) < self._line_end()
+
+    def in_tail(self, now: float) -> bool:
+        """(HOUSE_FLASHHEAD_TAIL_SHOWN) her sound has ended and the drawn tail of the line is still to be shown at `now`: the
+        conductor keeps asking paint(); nothing reads it as her speaking. Off: always False."""
+        with self._lock:
+            return self._in_tail(float(now))
+
+    def tail_dissolving(self, now: float) -> bool:
+        """(HOUSE_FLASHHEAD_TAIL_SHOWN) a tail was cut by a stop or his speech and the stop dissolve (A4) is still running."""
+        return tail_shown_on() and self.stop_dissolving(now)
+
+    def tail_cut(self, now: float, why: str) -> bool:
+        """(HOUSE_FLASHHEAD_TAIL_SHOWN) A stop, a barge or his speech: the drawn tail ends at `now` (the stop dissolve, A4, as for
+        any cut). Never a cancel to the service (its queued next piece stays). True when a tail was cut."""
+        try:
+            with self._lock:
+                if not self._in_tail(float(now)):
+                    return False
+                self._cut_at = float(now)
+                self._tail_kept = True
+                line, t0 = self._line, self._t0
+                self._close_why = "the tail was cut: %s" % str(why or "")[:60]
+            self._trace("tail_cut", line, t0, now, str(why or ""))
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
+    def ear_round(self, get=None) -> bool:
+        """(HOUSE_FLASHHEAD_TAIL_SHOWN) One look at the ear while a tail is shown: his speech (its VAD) ends the tail at once,
+        past TAIL_EAR_GRACE_S after her sound (her own last sound may still be reaching the ear). `get` () -> the ear's /health
+        answer (tests); None = the ear's own address. True when this round cut the tail. Never raises."""
+        try:
+            now = self._clock()
+            with self._lock:
+                if not self._in_tail(now) or now - self._sound_end() < TAIL_EAR_GRACE_S:
+                    return False
+            if get is None:
+                if self._ear_get is None:
+                    url = _tail_ear_url()
+                    if not url:
+                        return False
+                    self._ear_get = lambda: HttpTransport(url.rsplit("/", 1)[0], timeout=0.25).get("/" + url.rsplit("/", 1)[1])
+                get = self._ear_get
+            if ear_hears_him(get()):
+                return self.tail_cut(self._clock(), "his speech")
+        except Exception:  # noqa: BLE001 - an ear that does not answer cuts nothing
+            pass
+        return False
+
+    def _ear_run(self) -> None:
+        while not self._stop.is_set():
+            self.ear_round()
+            self._stop.wait(TAIL_EAR_POLL_S)
 
     def stop_dissolving(self, now: float) -> bool:
         """The line was cut on the air, a drawn picture was painted before it, and `now` is inside the stop dissolve window
@@ -826,8 +1017,9 @@ class Live:
             # voice's own silence, and lines with 56-84 pictures in hand were left to the tiles though nothing had painted
             # them yet). A line whose first ask finds a picture is drawn; one whose asks find none for TAKEOVER_S while
             # today's paint carries it stays on the tiles (never back and forth).
+            _wait_from = max(t0, self._opened_at) if late_join_on() else t0      # (E5) a late open waits for its first fetch too
             if self._first_ask is None and float(now) >= t0 and (
-                    not takeover_after_fetch_on() or self._fetched or float(now) - t0 >= TAKEOVER_FETCH_S):
+                    not takeover_after_fetch_on() or self._fetched or float(now) - _wait_from >= TAKEOVER_FETCH_S):
                 self._first_ask = float(now)
             late_start = self._first_ask is not None and (float(now) - self._first_ask) > TAKEOVER_S
             if state == "waiting":
@@ -841,6 +1033,8 @@ class Live:
                     with self._lock:
                         if self._line == line:
                             self._ln = "left"
+                            if left_let_go_on():
+                                self._let_go_tx.append(line)   # (b26 fault B) the card draws the next piece, not this one
                     self.lines_left += 1
                     self._count(self.left_why, why or "the drawn head started too late")
                     self._trace("left", line, t0, now, (why or "the drawn head started too late")
@@ -898,6 +1092,15 @@ class Live:
         """One round with the service: tell it about ended lines, send new sound, fetch new pictures, drop old ones.
         Called by the helper thread every POLL_S; tests call it by hand. Never raises."""
         now = self._clock()
+        if tail_shown_on():
+            with self._lock:
+                if self._line is not None and self._tail_kept and (
+                        now >= self._line_end()
+                        or (self._cut_at is not None and now >= self._cut_at + stop_dissolve_s())):
+                    # (fault nn) the helper ends a kept tail, so no painter frame is needed to close it
+                    if self._cut_at is None:
+                        self._why_closed("its drawn tail ended", None, None)
+                    self._close_line()
         if self._up is False and now < self._retry_at:
             return
         with self._lock:
@@ -945,8 +1148,8 @@ class Live:
                     if isinstance(c, dict):
                         body["loop_clock"] = c
                     self._clock_sent.add(line)
-                if line == self._refused_line:
-                    rows = []                           # refused by the service (switch on): never sent again
+                if line == self._refused_line or (line is not None and line == self._card_held_line):
+                    rows = []                           # refused by the service (switch on), or held for a picture: never sent
                 else:
                     try:
                         self._tx.post("/line/feed", body)
@@ -955,7 +1158,8 @@ class Live:
                             raise
                         self._refused(line, e)
                     rows = []
-            if line is not None and line != self._refused_line and not is_stored(line):
+            if (line is not None and line != self._refused_line and not is_stored(line)
+                    and line != self._card_held_line):
                 got = self._tx.get("/pictures?line=%s&after=%d" % (line, after))
                 self._take(line, got)
             self._up, self._down_why, self._heard_at = True, "", now

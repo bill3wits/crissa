@@ -55,13 +55,13 @@ except ImportError:  # imported by path from a test or a tool
 SHIPPED = Path(__file__).resolve().parent.parent / "config" / "crissa-talk.json"
 FALLBACK = {
     "reply": {"max_chars": 0, "timeout_s": 0, "stream_sentences": True, "min_sentence_chars": 12,
-              "working_filler": ["One moment."], "working_every_s": 20,
+              "working_filler": ["One moment."], "working_every_s": 20, "tool_working": ["Working on it.", "On it.", "Be right back with that."],
               "max_tokens": 4096, "reading_tokens": 1000, "context_tokens": 10000},
     "speak": {"max_chars": 0, "piece_chars": 760},
     "announce": {"queue_max": 20, "roundup_over": 3, "dedup_s": 45, "speech_pause_s": 12, "max_wait_s": 0,
                  "quiet_hours": None, "voice": ""},
     "ear": {"wake": [], "variants": [], "gather_s": 1.2, "tail_s": 1.5, "follow_s": 20, "barge": True,
-            "body_cues": True, "poll_s": 0.3},
+            "body_cues": True, "poll_s": 0.3, "wake_ready": ["Okay. What's up?"]},
     "turn": {"speculate": True, "end_s": 0.6, "final_s": 1.0, "gap_s": 0.3},
     "barge": {"words_only": True, "words": ["stop", "wait", "hold on", "hang on", "one second", "one sec", "pause",
                                             "quiet", "enough", "cancel", "never mind", "excuse me"],
@@ -195,7 +195,7 @@ def validate(update: dict) -> dict:
                         raise ValueError("announce.quiet_hours is {\"from\": H, \"to\": H} or null")
                     v = {"from": int(_num(v.get("from"), 0, 23, "quiet_hours.from")),
                          "to": int(_num(v.get("to"), 0, 23, "quiet_hours.to"))}
-            elif k in ("wake", "variants", "working_filler", "words", "names"):
+            elif k in ("wake", "variants", "working_filler", "words", "names", "tool_working", "wake_ready"):
                 if not isinstance(v, list) or any(not isinstance(x, str) or len(x) > 80 for x in v):
                     raise ValueError("%s must be a list of short words" % what)
                 v = [x.strip() for x in v if x.strip()]

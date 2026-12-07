@@ -93,7 +93,7 @@ import crissa_ports  # noqa: E402
 
 ROUTE = "/v1/menu"
 ACTIONS = ("mic", "voice_id", "lip_sync", "security", "stop", "wall_close", "wall_open", "agent_close", "agent_open",
-           "add_visitor", "visitor_remove", "face", "desk", "face_again", "look")
+           "add_visitor", "visitor_remove", "face", "desk", "face_again", "look", "krew_open")
 ROOT = Path(__file__).resolve().parent.parent
 
 # The words, one place for both Walls. NO "…" ON A LABEL (round 29, the User 2026-10-17 on .101: "Why are there three
@@ -657,8 +657,20 @@ def _presence() -> dict:
 
 def view(home: Path | None = None, *, ear_up=None, presence=None, lead_base_ms: float | None = None) -> dict:
     """The menu's view with the worn agent's name and pronouns in its lines (crissa_home.agent_tree: untouched with no agent)."""
-    return crissa_home.agent_tree(one_picture_view(
-        _view_raw(home, ear_up=ear_up, presence=presence, lead_base_ms=lead_base_ms), home))
+    v = one_picture_view(_view_raw(home, ear_up=ear_up, presence=presence, lead_base_ms=lead_base_ms), home)
+    if _v2_actions() and isinstance(v, dict):
+        try:
+            import crissa_menu_v2                    # the new menu's controls the player owns (build 26); off: absent
+            v = dict(v, v2=crissa_menu_v2.view(home))
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        import crissa_menu_v2                        # the browser Wall's new menu and states (build 26); off: absent
+        if crissa_menu_v2.page_on() and isinstance(v, dict):
+            v = dict(v, page_v2=True, her_name=str(crissa_home.her_name() or "Crissa"))
+    except Exception:  # noqa: BLE001
+        pass
+    return crissa_home.agent_tree(v)
 
 
 # ONE PICTURE OF HER, ONE BUTTON PER ACTION (build 25, the User 2026-12-04: "Brave Wall will need the same button
@@ -744,11 +756,39 @@ def _view_raw(home: Path | None = None, *, ear_up=None, presence=None, lead_base
             "wall": wall_state(home),
             "agent_only": agent_only_view(home),    # 2026-10-28: the Wall closes, her face stays (one key)
             "krew": krew_view(panel, cap),          # the places row's third key: the panel's add-on slot, greyed if absent
+            **render_view(player, home),            # build 26 (CRISSA_RENDER_PAGE): the Render key and its presence
             "agent": agent_state(home),
             "start": start_view(home),
             "build": build_view(home),
             "glass": glass_view(),
             "launcher": L}
+
+
+def _worn_name() -> str:
+    """The worn agent's name for a visible line (never 'her'); 'the agent' when unknown."""
+    try:
+        import crissa_home
+        return " ".join(str(crissa_home.her_name() or "").split())[:40] or "the agent"
+    except Exception:  # noqa: BLE001
+        return "the agent"
+
+
+def render_view(player: str, home=None) -> dict:
+    """THE RENDER KEY (build 26, lib/crissa_render_page): {} with the switch off (the view as before); else the key's
+    address on the player and the page's presence (open / full / left) that the glass and the Wall page obey."""
+    try:
+        import crissa_render_page as rp
+    except Exception:  # noqa: BLE001
+        return {}
+    if not rp.on():
+        return {}
+    try:
+        pres = rp.presence(rp.load(home))
+    except Exception:  # noqa: BLE001
+        pres = {"state": "left", "place": None}
+    return {"render": {"label": "Render", "url": str(player or "").rstrip("/") + "/render",
+                       "hover": "Make pictures with %s. You watch every version." % _worn_name()},
+            "render_presence": pres}
 
 
 def version_on() -> bool:
@@ -919,7 +959,8 @@ NAME_ONLY_HELP = ("Type your own name to record your voice again, or the name of
 # Ready, on the page, never here. Kill CRISSA_IDS_FLOW=0 (round 34's three items).
 IDS_LABEL = "Add/Edit IDs and Room"
 IDS_HELP = ("Type your own name to open your file (redo your voice, your room or your hours with a click), or the name "
-            "of the person to add. The page opens in Crissa's window and waits for Ready before anything is recorded.")
+            "of the person to add. The page opens in Crissa's window and waits for Ready before anything is recorded. "
+            "Lila takes the Wall while it runs.")
 
 
 def ids_flow_on(env=None) -> bool:
@@ -1016,8 +1057,29 @@ def guests_view(gate: dict | None = None) -> dict:
     except Exception:  # noqa: BLE001
         return {}
     busy = str((gate or {}).get("why") or "") if str((gate or {}).get("why") or "").startswith("Setup is running") else ""
-    return {"label": LABELS["guests"], "ok": not busy, "why": busy, "list": rows, "access": levels,
-            "user_access": user_access}
+    out = {"label": LABELS["guests"], "ok": not busy, "why": busy, "list": rows, "access": levels,
+           "user_access": user_access}
+    me = edit_user_row()
+    if me:
+        out["user"] = me
+    return out
+
+
+# EDIT OFFERS THE USER (12-05, his words: "Edit names should offer User also not only guests. Makes no sense I had to Add
+# me to edit me. Edit should get me toi my edit"): the Edit list names the User first; a menu takes that row to the same
+# screen Add > It's me reaches (Voice ID on his own file). Kill CRISSA_EDIT_LISTS_USER=0.
+def edit_user_row() -> dict:
+    if str(os.environ.get("CRISSA_EDIT_LISTS_USER", "1")).strip().lower() in ("0", "off", "false", "no"):
+        return {}
+    try:
+        import crissa_init
+        pid = crissa_init._owner_id()
+        if not pid:
+            return {}
+        name = str(crissa_init._load_json(crissa_init.user_path()).get("name") or "").strip() or pid
+    except Exception:  # noqa: BLE001
+        return {}
+    return {"person_id": pid, "display": name, "label": "%s (you)" % name}
 
 
 SECURITY_ON_NO_PRINT = ("Security is On. You have no voice print yet, so until Voice ID again records one she treats "
@@ -1277,6 +1339,17 @@ def krew_view(panel_url: str, cap: dict | None = None, env: dict | None = None) 
     """The places row's Krew key: krew's tiles (or its placeholder) live in the Control Panel's add-on slot, so the key
     opens the panel; with krew not installed it stands greyed with the capability's reason."""
     na = {str(x.get("id") or ""): x for x in ((cap or {}).get("unavailable") or []) if isinstance(x, dict)}
+    try:
+        import crissa_krew_button as kb
+    except Exception:  # noqa: BLE001
+        kb = None
+    if kb is not None and kb.on(env):
+        # THE KREW BUTTON (build 26): offered only with the pack installed; the press starts its board, then opens it
+        b = {} if "krew" in na else kb.board()
+        if not b:
+            return {"label": LABELS["krew"], "url": "", "why": "krew is not installed", "hide": True}
+        return {"label": LABELS["krew"], "url": b["url"], "why": "", "action": kb.ACTION,
+                "hover": "Krew's board. Starts it first if it is not running."}
     hide = {"hide": True} if website_on(env) else {}
     if "krew" in na:
         return {"label": LABELS["krew"], "url": "", "why": str(na["krew"].get("why") or "krew is not installed"), **hide}
@@ -1591,6 +1664,15 @@ def _run_quiet(argv: list, timeout: float = 30.0) -> "tuple[int, str, str]":
         return 1, "", str(e)
 
 
+def _v2_actions() -> tuple:
+    """The new menu's player routes when CRISSA_MENU_V2 is on (lib/crissa_menu_v2), else none: off = this menu as it was."""
+    try:
+        import crissa_menu_v2
+        return crissa_menu_v2.ACTIONS if crissa_menu_v2.on() else ()
+    except Exception:  # noqa: BLE001
+        return ()
+
+
 def act(action: str, body: dict | None = None, home: Path | None = None, lead_base_ms: float | None = None) -> dict:
     """The menu's action result with the worn agent's name and pronouns in its lines (untouched with no agent)."""
     return crissa_home.agent_tree(_act_raw(action, body, home, lead_base_ms))
@@ -1602,6 +1684,12 @@ def _act_raw(action: str, body: dict | None = None, home: Path | None = None, le
     if crissa_home.is_house():
         return {"ok": False, "error": "the house has its own panels"}
     pres = None
+    if action == "krew_open":
+        # THE KREW BUTTON (build 26, lib/crissa_krew_button): start the pack's board if it is not up, then open it
+        import crissa_krew_button
+        if not crissa_krew_button.on():
+            return {"ok": False, "error": "The Krew key is off here (CRISSA_KREW_BUTTON)."}
+        return crissa_krew_button.press()
     if action == "desk":
         if not desk_item_on():
             return {"ok": False, "error": "Back to her desk is off here (CRISSA_MENU_DESK=0)"}
@@ -1661,6 +1749,17 @@ def _act_raw(action: str, body: dict | None = None, home: Path | None = None, le
                 out["security"] = security_view(home, refused.get("presence") or pres)
             out.pop("presence", None)
             return out
+    if action in _v2_actions():
+        # THE NEW MENU'S PLAYER ROUTES (build 26, lib/crissa_menu_v2): Flourish, the Day bar and Folders are display
+        # dials, open as the Wall's own dials are; the Face bar restarts how she is drawn, so it asks for his face first.
+        import crissa_menu_v2
+        if action == "face_size":
+            refused = face_gate("face_size", home=home)
+            if refused is not None:
+                out = dict(refused)
+                out.pop("presence", None)
+                return out
+        return crissa_menu_v2.act(action, body, home)
     if action == "look":
         return look_wear(str(body.get("key") or ""), home, by=str(body.get("by") or "the Crissa menu")[:40])
     if action == "mic":
@@ -1761,8 +1860,12 @@ def _act_raw(action: str, body: dict | None = None, home: Path | None = None, le
         return out
     if action == "security":
         pw = str(body.pop("password", "") or "")
-        return set_security(str(body.get("mode") or ""), home, by=str(body.get("by") or "the Crissa menu")[:40],
-                            presence=pres, password=pw)
+        out = set_security(str(body.get("mode") or ""), home, by=str(body.get("by") or "the Crissa menu")[:40],
+                           presence=pres, password=pw)
+        if out.get("ok") and _v2_actions():
+            import crissa_menu_v2                    # the level the new menu's Security switch puts back (build 26)
+            crissa_menu_v2.remember_security(str(body.get("mode") or ""), home)
+        return out
     if action == "wall_close":
         return wall_close(home, by=str(body.get("by") or "the Crissa menu")[:40])
     if action == "wall_open":

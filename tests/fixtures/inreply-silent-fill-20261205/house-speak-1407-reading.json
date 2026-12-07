@@ -1,0 +1,45 @@
+{
+ "source": "~/.crissa/logs/house-speak-lines.jsonl lines 2434 (p4) and 2436 (p5), 2026-12-05 14:07:45-14:08:41, copied read-only; no user id was present in these rows (who_tag null); 'who' set to 'owner'",
+ "who": "owner",
+ "previous_piece": {
+  "fh_line": "r96778-1-p4",
+  "t_process": 1796497665.494,
+  "chars": 56,
+  "stall_program": null,
+  "stall_program_why": null,
+  "stall_need_s": null,
+  "stored_said": null,
+  "drawn_wait_s": 3.146,
+  "drawn_wait_why": "drawn",
+  "first_piece_hold_s": 1.4,
+  "event": "end",
+  "ts": 1796497672.792,
+  "by": "crissa-bridge.py",
+  "who_tag": null
+ },
+ "held_piece": {
+  "fh_line": "r96778-1-p5",
+  "t_process": 1796497672.885,
+  "chars": 671,
+  "stall_program": "P2",
+  "stall_program_why": "notice + thanks, no clip: P3 is 9.4 s, over the wait + 1.0; the wait 7.3 s is 6.0 s or more",
+  "stall_need_s": 7.33,
+  "stored_said": [
+   {
+    "line": "stored:crissa-desk-v2/hang-on-for-me-c4465038",
+    "air_at": 1796497673.957
+   },
+   {
+    "line": "stored:crissa-desk-v2/okay-thanks-ca518354",
+    "air_at": 1796497678.738
+   }
+  ],
+  "drawn_wait_s": 7.3,
+  "drawn_wait_why": "cap; the stall left for the pictures",
+  "first_piece_hold_s": 4.2,
+  "event": "end",
+  "ts": 1796497721.711,
+  "by": "crissa-bridge.py",
+  "who_tag": null
+ }
+}

@@ -144,7 +144,7 @@ def test_b_continue_queues_his_words_behind_her_line(tmp_path, monkeypatch):
 def test_b_over_her_line_goes_to_the_model_before_any_house_command():
     src = (ROOT / "modules/ear/crissa_bridge/ear_bridge.py").read_text(encoding="utf-8")
     i = src.index("def schedule_dispatch(")
-    body = src[i:i + 3000]
+    body = src[i:src.index("\ndef ", i + 10)]        # (fold4) the whole function: it outgrew the old 3000-character window
     assert body.index("_over_line_run") < body.index("match_control(user)")
     assert "not wake_match(user).get(\"hit\") and _over_line_owner(presence, stamp, meta)" in body
 

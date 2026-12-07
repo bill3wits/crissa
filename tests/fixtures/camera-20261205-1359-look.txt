@@ -1,0 +1,9 @@
+[cam-http] 13:59:27 /v1/lease pan=432000 client=Python-urllib/3.12 
+[cam-http] 13:59:27 /v1/lease pan=432000 client=Python-urllib/3.12 
+[cam-http] 13:59:27 /v1/aim pan=432000 client=Python-urllib/3.12 
+[cam-http] 13:59:29 /v1/facefinder pan=0 client=Python-urllib/3.12 
+[fw-audit] 13:59:29 track True via server.py:440:handle
+[cam-http] 13:59:33 /v1/lease pan=0 client=Python-urllib/3.12 
+[cam-http] 13:59:35 /v1/lease pan=0 client=Python-urllib/3.12 
+[cam-http] 13:59:37 /v1/lease pan=0 client=Python-urllib/3.12 
+[cam-http] 13:59:39 /v1/lease pan=0 client=Python-urllib/3.12 

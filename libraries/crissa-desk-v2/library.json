@@ -32,12 +32,27 @@
   "stall": [
    "v2-stall-keys",
    "v2-stall-glance",
-   "v2-stall-smile"
+   "v2-stall-smile",
+   "v2-stall-sip",
+   "v2-pause-hair",
+   "v2-pause-fist",
+   "v2-pause-sip-quick",
+   "v2-pause-swallow"
+  ],
+  "pause_short": [
+   "v2-pause-hold"
+  ],
+  "breath": [
+   "v2-pause-fist",
+   "v2-pause-sip-quick",
+   "v2-pause-swallow",
+   "v2-pause-hair",
+   "v2-stall-sip"
   ]
  },
  "_roles": "the named moments by role (the User 2026-10-29, 'substitute titles and locations'): the house code's classic moment keys (lib/conductor MOMENT_ROLES) play these v2 clips; no hello and no close-up - those moments are not played, she talks where she is",
  "_roles_pools_20261113": "the User 2026-11-13: 'randomize from all when secure and randomize from only refs when not'; 'walk-out-5-ref should be normal stock version'. walk_in / walk_out = the formal refs (the first = the stock key); *_casual = Secure-only; lib/conductor role pools (HOUSE_ROLE_POOLS). A carried library keeps the clips it has. house-rails-75",
- "_roles_stall_20261129": "build 23's wait bridge (foreman ff 2026-11-29; his eye on the three: 'looks perfect to me'): the stall pool, short plate-to-plate films the player plays for a 1.2-4.5 s wait (HOUSE_STALL_PLAY, lib/tool_work_down.Stall). No look_up / back_to_work in 23. stall_rows = the three films' inventory rows as the cut's library folder holds them (crissa-desk-v2-cut23-20261129, slide-intake-20261129-0735): scripts/kit-carry-library.py copies the library folder's own inventory.json byte for byte, so the cut folder's inventory.json must carry these rows; a film named here but missing there is no stall clip to the player (role_clips needs its row) and nothing plays",
+ "_roles_stall_20261129": "build 23's wait bridge (foreman ff 2026-11-29; his eye on the three: 'looks perfect to me'): the stall pool, short plate-to-plate films the player plays for a 1.2-4.5 s wait (HOUSE_STALL_PLAY, lib/tool_work_down.Stall). No look_up / back_to_work in 23. stall_rows = the three films' inventory rows as the cut's library folder holds them (crissa-desk-v2-cut23-20261129, slide-intake-20261129-0735): scripts/kit-carry-library.py copies the library folder's own inventory.json byte for byte, so the cut folder's inventory.json must carry these rows; a film named here but missing there is no stall clip to the player (role_clips needs its row) and nothing plays 26 (cb 12-06, blocker D): roles.stall is the eight films as on his Wall (keys, glance, smile, sip, pause-hair, fist, sip-quick, swallow), roles.pause_short = [v2-pause-hold] (the plain hold), roles.breath = his five picked clips; stall_rows carries the inventory row of each of the six new films, from the cut26 library snapshot.",
  "stall_rows": {
   "v2-stall-keys": {
    "file": "clip-v2-stall-keys.mp4",
@@ -107,6 +122,142 @@
    "minted": "slide-intake-20261129-0735",
    "note": "Bought from Imagine 2026-11-29 (grok-imagine-video-1.5, 10 s 720p, the plate pinned at 0 / 3.33 / 6.67 / 10 s), order class stall-segments, take sha256 aa4ad820 (request 0d5fe68e); cut losslessly at frames 160-240 of the take's 0-240 (24 fps) and taken in by pose-slide-intake.py (as is 1280x720, own ends 0.999/0.999 vs the plate, 8-frame ease + the hub still each end); passed by the owner's eye 2026-11-29.",
    "speech": false
+  },
+  "v2-stall-sip": {
+   "file": "clip-v2-stall-sip.mp4",
+   "role": "flourish",
+   "label": "stall: she sips water",
+   "start": "down",
+   "end": "down",
+   "scheduled": true,
+   "element": true,
+   "idle": false,
+   "preload": "auto",
+   "rack": "crissa-desk-v2",
+   "category": "formal",
+   "mouth": [
+    350,
+    202,
+    42,
+    15
+   ],
+   "mouth_sidecar": "clip-v2-stall-sip.mouth.json",
+   "minted": "intake-20261204 (pose-slide-intake.py; the Master Prompt intake)",
+   "note": "clip-v2-stall-sip.mp4: as is 1280\u00d7720, own ends 0.996/0.996 vs the plates, dissolve 8/8 frames + the hub still (pose-slide-intake). \u00b7 Local Wan 2.2 first-and-last-frame take B of 2026-12-04 (not an order; free; 768x432 scaled to 1280x720, 89 frames at 24; the keeper by the owner's eye 'the sip is the keeper'), taken in by pose-slide-intake.py as is (own ends 0.996/0.996 vs the plate, 8-frame ease + the hub still each end).",
+   "whole": true,
+   "speech": false
+  },
+  "v2-pause-hair": {
+   "file": "clip-v2-pause-hair.mp4",
+   "role": "flourish",
+   "label": "pause: she tucks her hair",
+   "start": "down",
+   "end": "down",
+   "scheduled": true,
+   "element": true,
+   "idle": false,
+   "preload": "auto",
+   "rack": "crissa-desk-v2",
+   "category": "formal",
+   "mouth": [
+    350,
+    202,
+    42,
+    15
+   ],
+   "mouth_sidecar": "clip-v2-pause-hair.mouth.json",
+   "minted": "intake-20261204 (pose-slide-intake.py; the Master Prompt intake)",
+   "note": "pause-hair-cut-48-192.mp4: as is 1280\u00d7720, own ends 0.999/0.999 vs the plates, dissolve 8/8 frames + the hub still (pose-slide-intake). \u00b7 Bought from Imagine 2026-12-04 (grok-imagine-video-1.5, 10 s 720p, the plate pinned at 0 / 2 / 8 / 10 s), order class pause-hair (form: fl-hair-tuck's words + 'while pausing for a breath, then continues'), cut losslessly at frames 48-192 of the take's 0-240 (24 fps), taken in by pose-slide-intake.py (as is 1280x720, own ends 0.999/0.999 vs the plate, 8-frame ease + the hub still each end); looks judge PASS on her brain 'ops'; passed by the owner's eye 2026-12-04 ('hair tuck is fine. Include in the mix').",
+   "whole": true,
+   "speech": false
+  },
+  "v2-pause-fist": {
+   "file": "clip-v2-pause-fist.mp4",
+   "role": "flourish",
+   "label": "pause: throat clear behind a fist",
+   "start": "down",
+   "end": "down",
+   "scheduled": true,
+   "element": true,
+   "idle": false,
+   "preload": "auto",
+   "rack": "working",
+   "category": "formal",
+   "mouth": [
+    350,
+    202,
+    42,
+    15
+   ],
+   "mouth_sidecar": "clip-v2-pause-fist.mouth.json",
+   "minted": "slide-intake-20261205-1612",
+   "note": "pause-fist-cut-24-81.mp4: as is 1280\u00d7720, own ends 0.999/0.999 vs the plates, dissolve 8/8 frames + the hub still (pose-slide-intake). \u00b7 Bought from Imagine 2026-12-05 (grok-imagine-video-1.5, 5 s 720p, the plate pinned at 1.0 / 3.5 s), order class pause-throat-fist-quick; cut losslessly at frames 24-81 of the take's 0-120 (24 fps; 81 not 84: the pin frame 84 already drifts off the plate, face diff 4.30 vs 2.84 at 81)"
+  },
+  "v2-pause-hold": {
+   "file": "clip-v2-pause-hold.mp4",
+   "role": "flourish",
+   "label": "pause: a held breath on the anchor",
+   "start": "down",
+   "end": "down",
+   "scheduled": true,
+   "element": true,
+   "idle": false,
+   "preload": "auto",
+   "rack": "working",
+   "category": "formal",
+   "mouth": [
+    350,
+    202,
+    42,
+    15
+   ],
+   "mouth_sidecar": "clip-v2-pause-hold.mouth.json",
+   "minted": "slide-intake-20261205-1612",
+   "note": "pause-hold-cut-24-84.mp4: as is 1280\u00d7720, own ends 1.000/0.999 vs the plates, dissolve 8/8 frames + the hub still (pose-slide-intake). \u00b7 Bought from Imagine 2026-12-05 (grok-imagine-video-1.5, 5 s 720p, the plate pinned at 1.0 / 3.5 s), order class pause-breath-quick (the hold on the anchor); cut losslessly at frames 24-84 of the take's 0-120 (24 fps)"
+  },
+  "v2-pause-sip-quick": {
+   "file": "clip-v2-pause-sip-quick.mp4",
+   "role": "flourish",
+   "label": "pause: a quick sip of water",
+   "start": "down",
+   "end": "down",
+   "scheduled": true,
+   "element": true,
+   "idle": false,
+   "preload": "auto",
+   "rack": "working",
+   "category": "formal",
+   "mouth": [
+    350,
+    202,
+    42,
+    15
+   ],
+   "mouth_sidecar": "clip-v2-pause-sip-quick.mouth.json",
+   "minted": "slide-intake-20261205-1612",
+   "note": "pause-sip-quick-cut-25-83.mp4: as is 1280\u00d7720, own ends 0.999/0.999 vs the plates, dissolve 8/8 frames + the hub still (pose-slide-intake). \u00b7 Bought from Imagine 2026-12-05 (grok-imagine-video-1.5, 5 s 720p, the plate pinned at 1.0 / 3.5 s), order class pause-sip-quick; cut losslessly at frames 25-83 of the take's 0-120 (24 fps; one frame inside each pin: face diff 2.84 / 2.99 vs 3.30 / 3.08 at the pins)"
+  },
+  "v2-pause-swallow": {
+   "file": "clip-v2-pause-swallow.mp4",
+   "role": "flourish",
+   "label": "pause: a look down and a swallow",
+   "start": "down",
+   "end": "down",
+   "scheduled": true,
+   "element": true,
+   "idle": false,
+   "preload": "auto",
+   "rack": "working",
+   "category": "formal",
+   "mouth": [
+    350,
+    202,
+    42,
+    15
+   ],
+   "mouth_sidecar": "clip-v2-pause-swallow.mouth.json",
+   "minted": "slide-intake-20261205-1613",
+   "note": "pause-swallow-cut-50-120.mp4: as is 1280\u00d7720, own ends 0.999/0.999 vs the plates, dissolve 8/8 frames + the hub still (pose-slide-intake). \u00b7 Bought from Imagine 2026-12-05 (grok-imagine-video-1.5, 10 s 720p, the plate pinned at 2.0 / 5.0 s), order class pause-hello-swallow, the silent middle only (no Hello, no thank you); cut losslessly at frames 50-120 of the take's 0-240 (24 fps; 50 not 48: frame 48 is still settling from the Hello look, face diff 3.08 vs 2.88 at 50)"
   }
  }
 }

@@ -1,0 +1,65 @@
+{
+ "source": "bench twin floor145 ARM ON, 2026-12-05 19:45-19:50 (share RESULT-20261205-drawn-ahead-kept-bench-twin.md): home-ear-bridge.jsonl speak_stamps t_enter + home-house-speak-lines.jsonl end air_at, joined by process; no person ids",
+ "wait_air_s": 8.0,
+ "skipped_in_log": 5,
+ "pieces": [
+  {
+   "piece": 1,
+   "chars": 749,
+   "held_s": 9.667,
+   "drawn_wait_s": 9.049,
+   "stall": "v2-pause-hair",
+   "spoke_s": 52.55
+  },
+  {
+   "piece": 2,
+   "chars": 705,
+   "held_s": 9.857,
+   "drawn_wait_s": 9.241,
+   "stall": [
+    "v2-stall-sip"
+   ],
+   "spoke_s": 49.6
+  },
+  {
+   "piece": 3,
+   "chars": 649,
+   "held_s": 9.397,
+   "drawn_wait_s": 8.733,
+   "stall": [
+    "v2-stall-glance"
+   ],
+   "spoke_s": 44.49
+  },
+  {
+   "piece": 4,
+   "chars": 692,
+   "held_s": 9.389,
+   "drawn_wait_s": 8.722,
+   "stall": [
+    "v2-stall-glance"
+   ],
+   "spoke_s": 49.05
+  },
+  {
+   "piece": 5,
+   "chars": 529,
+   "held_s": 16.399,
+   "drawn_wait_s": 15.727,
+   "stall": [
+    "v2-fl-bow"
+   ],
+   "spoke_s": 47.2
+  },
+  {
+   "piece": 6,
+   "chars": 758,
+   "held_s": 16.394,
+   "drawn_wait_s": 15.74,
+   "stall": [
+    "v2-fl-glance-door"
+   ],
+   "spoke_s": 60.13
+  }
+ ]
+}

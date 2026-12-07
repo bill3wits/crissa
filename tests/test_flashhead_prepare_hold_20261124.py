@@ -299,7 +299,7 @@ def test_take_releases_only_the_same_text_in_the_same_turn(monkeypatch, tmp_path
 def test_the_bridge_hooks_keep_todays_gate():
     run = BRIDGE.split("    def _kick_clause(clause: str) -> None:", 1)[1].split("\n    def _on_tool_info", 1)[0]
     assert run.index("prepare_hold.PREP.start(") < run.index("if not _wait_speak_quiet(token):")
-    assert "if prepare_hold.wanted(" in run                   # 2026-11-25: drawn, or tiles (its own switch)
+    assert "if not typed_turn.TURN.text_only(token) and prepare_hold.wanted(" in run                   # 2026-11-25: drawn, or tiles (its own switch)
     after_gate = run.split("if not _wait_speak_quiet(token):", 1)[1]
     assert after_gate.index("prepare_hold.PREP.drop()") < after_gate.index('"why": "no_quiet"')
     assert after_gate.index("prepare_hold.PREP.drop()      # his continuation") < after_gate.index('"why": "continuation"')

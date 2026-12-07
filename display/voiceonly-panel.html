@@ -3665,6 +3665,7 @@ function setScript(body){
     /* a refusal says what to do (CP audit B10): the face gate's own line, never a bare code */
     if(d && (d.face==="refused" || d.ok===false)){ toast((d.error||"Look at the camera for a moment."), true); pollScript(); return; }
     paintScript(d);
+    if(body.demo===true && d && d.refused){ toast(String(d.refused), true); return; }   /* fault (a) 12-05: say why */
     if(body.mode===true) toast("Dev mode on. The demo stays off until you start it.");
     else if(body.mode===false) toast("Dev mode off. The scripted lap stays off.");
     else if(body.demo===true) toast("Demo on. The questions play on the speakers: your recording, else your cloned voice.");

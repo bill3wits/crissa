@@ -48,12 +48,16 @@ DEFAULTS = {
     # HER FILM'S ZOOM under the whole frame (the User 2026-10-12, lib/wall_frame.py): 1.0 = the whole film, up to 3.0
     # about her face, in quarter steps. Shared by both glasses; the kiosk frame ignores it.
     "frame_zoom": 1.0,
+    # her opened window's look and size past the dial (build 26: one record for the Qt glass and the browser Wall's
+    # page): FULL = her render in colour, no veil; MAX = as tall as the glass. The window's place stays per surface.
+    "ft_full": False,
+    "ft_max": False,
 }
 # the keys that are ONE setting on both glasses (docs/glass-contract.yaml
 # prefs.shared); the house holds the record, this file keeps engine extras
 SHARED_KEYS = ("ft_mode", "ft_size", "blur", "ft_fade", "log_board", "log_room", "log_tools",
                "vitals_folded", "pip_bar", "ft_bar", "oracle_dot", "density",
-               "brightness", "frame_zoom")
+               "brightness", "frame_zoom", "ft_full", "ft_max")
 
 
 def merge_shared(p: dict, rec: dict | None) -> dict:
@@ -236,8 +240,21 @@ def load() -> dict:
     return _clip(raw)
 
 
+# (fold4, 12-06) the face-first settings share this file with the dials (ONE writer, ONE file: lib/face_first_gate.priority_path); _clip() knows
+# only the dials, so save() carries these keys through from what is on disk, or the next Display step would reset Priority to Speech
+PASSTHROUGH = ("priority", "pause_share_pct")
+
+
 def save(d: dict) -> dict:
     out = _clip(d)
+    try:
+        old = json.loads(PATH.read_text(encoding="utf-8"))
+        if isinstance(old, dict):
+            for k in PASSTHROUGH:
+                if k in old and k not in out:
+                    out[k] = old[k]
+    except (OSError, ValueError, TypeError):
+        pass
     PATH.parent.mkdir(parents=True, exist_ok=True)
     tmp = PATH.with_suffix(".tmp")
     tmp.write_text(json.dumps(out), encoding="utf-8")

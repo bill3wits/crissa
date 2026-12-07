@@ -41,6 +41,131 @@ def menu_on(env=None) -> bool:
     return raw not in ("0", "off", "false", "no")
 
 
+# NO BLIND SETUP FROM THIS GLASS (12-05, his words: "it is authing me instead of editing my setup" / "taking my voice
+# embeds with old voice no init screen" / "can't cancel voice as there is no GUI"; 95's faults (q) (r) (s)). This glass
+# draws none of Setup's cards, so (s) Edit > his own row, and Add > It's me, open HIS page in Crissa's window (the kit's
+# Add/Edit IDs run, POST /v1/menu {action voice_id, who name, name}: nothing walks until he picks a section and presses
+# Ready) instead of the spoken Voice ID again, which starts a take at once and draws nothing on any Wall; and (r) while
+# a Setup run is on, the menu's first row says so with Cancel (POST /v1/init {action cancel}). Kills:
+# HOUSE_WALL_QT_EDIT_ME_PAGE=0 (his row as before), HOUSE_WALL_QT_SETUP_CANCEL=0 (no row).
+def edit_me_page_on(env=None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get("HOUSE_WALL_QT_EDIT_ME_PAGE", "1")).strip().lower() not in ("0", "off", "false", "no")
+
+
+def setup_cancel_on(env=None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get("HOUSE_WALL_QT_SETUP_CANCEL", "1")).strip().lower() not in ("0", "off", "false", "no")
+
+
+def me_page_body(view, proof: str = "") -> dict | None:
+    """His own page: the Add/Edit IDs run on his name (the kit's guests.user display). None = the name is unknown."""
+    me = ((view or {}).get("guests") or {}).get("user") or {}
+    name = str(me.get("display") or me.get("person_id") or "").strip()
+    if not name:
+        return None
+    return {"action": "voice_id", "who": "name", "name": name, "again": True, "proof": proof or "",
+            "page": "ids", "by": "the desk Wall"}
+
+
+def setup_run_of(init: dict) -> dict:
+    """GET /v1/init's answer -> {} or {"running": True, "label": "Cancel", "what": ...}. Pure."""
+    d = init if isinstance(init, dict) else {}
+    if str(d.get("status") or "") != "running":
+        return {}
+    what = "Voice ID again" if d.get("only") else "Setup"
+    return {"running": True, "label": str(d.get("exit_label") or "Cancel"), "what": what,
+            "run_id": str(d.get("run_id") or "")}
+
+
+def fetch_setup_run(feed: str, timeout: float = 2.0) -> dict:
+    import urllib.request
+    try:
+        with urllib.request.urlopen(feed.rstrip("/") + "/v1/init", timeout=timeout) as r:
+            return setup_run_of(json.loads(r.read(400000).decode("utf-8", "replace") or "{}"))
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def setup_cancel(feed: str, timeout: float = 10.0) -> dict:
+    import urllib.request
+    req = urllib.request.Request(feed.rstrip("/") + "/v1/init", method="POST",
+                                 data=json.dumps({"action": "cancel", "by": "the desk Wall"}).encode(),
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read(200000).decode("utf-8", "replace") or "{}")
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": "the player did not answer (%s)" % type(e).__name__}
+
+
+# THE FOLDERS SWITCH ACTS ON THE QT GLASS (fault (x), 12-05, his words: "hide/show folders not working"). The Qt glass's
+# Folders row only wrote the pref; the Tk Wall's _ding (lib/house_wall_ascii.py) was what showed or hid the desktop
+# icons. Here the same: on the house the desktop-icons extension (the house copy when the shell knows it, else stock) is
+# disabled for Hidden, and for Shown cycled so its icons map AFTER the glass, then the glass is lowered every half second
+# for FOLDERS_LOWER_S so the last lower is the glass's; a pack never touches the person's extensions, it only lowers the
+# glass under the icons. At the glass's start a Shown pref is applied once (a glass restart mapped over the icons).
+# Kill HOUSE_WALL_QT_FOLDERS=0 (the pref only, as before).
+FOLDERS_LOWER_S = 7.0
+DING_STOCK = "ding@rastersoft.com"
+
+
+def folders_on(env=None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get("HOUSE_WALL_QT_FOLDERS", "1")).strip().lower() not in ("0", "off", "false", "no")
+
+
+def ding_house_uuid() -> str:
+    raw = (os.environ.get("HOUSE_WALL_DING_UUID") or "").strip()
+    if raw:
+        return raw
+    try:
+        import crissa_home
+        return str(crissa_home.house_value("wall_ding_uuid") or DING_STOCK)
+    except Exception:  # noqa: BLE001
+        return DING_STOCK
+
+
+def ding_plan(on: bool, house_uuid: str, info: str, stock_info: str = "") -> list:
+    """The gnome-extensions calls for Shown (on) / Hidden, as the Tk Wall made them. Pure. `info` is `gnome-extensions
+    info <house_uuid>`'s text ('' = unknown to the shell: stock is used)."""
+    known = bool(house_uuid) and house_uuid != DING_STOCK and "State:" in str(info or "")
+    uuid = house_uuid if known else DING_STOCK
+    state = str(info or "") if known else str(stock_info or "")
+    if not on:
+        return [["disable", uuid]]
+    calls = []
+    if uuid != DING_STOCK:
+        calls.append(["disable", DING_STOCK])          # two copies enabled would be two icon sets
+    if "State: ACTIVE" in state:
+        calls.append(["disable", uuid])                # already up (under the glass): cycle it
+        calls.append(["sleep", 0.6])
+    calls.append(["enable", uuid])
+    return calls
+
+
+def ding_apply(on: bool, log, run=None) -> list:
+    """Run ding_plan's calls (gnome-extensions). Returns the plan run. Never raises."""
+    import subprocess
+    import time as _t
+    run = run or (lambda argv: subprocess.run(argv, capture_output=True, text=True, timeout=6, check=False))
+    try:
+        hu = ding_house_uuid()
+        info = run(["gnome-extensions", "info", hu]).stdout if hu != DING_STOCK else ""
+        sinfo = run(["gnome-extensions", "info", DING_STOCK]).stdout
+        plan = ding_plan(on, hu, info, sinfo)
+        for verb, arg in plan:
+            if verb == "sleep":
+                _t.sleep(float(arg))
+            else:
+                run(["gnome-extensions", verb, str(arg)])
+        log("qt glass: folders %s: %s" % ("shown" if on else "hidden", " ".join("%s %s" % (v, a) for v, a in plan)))
+        return plan
+    except Exception as e:  # noqa: BLE001
+        log(("qt glass: folders: %s: %s" % (type(e).__name__, e))[:160])
+        return []
+
+
 def kit_view(view) -> dict:
     """The player's menu. A house flag on the view would shorten that list."""
     got = dict(view or {})
@@ -80,7 +205,9 @@ def trim_places(rows, view, env=None) -> list:
     out = []
     for row in rows:
         if row and row[0] == "places":
-            places = [p for p in row[1] if not (p[1] == "krew" and (not krew_url or krew_url == panel_url))]
+            krew_key = str((v.get("krew") or {}).get("action") or "") == "krew_open"   # the Krew button (build 26)
+            places = [p for p in row[1] if not (p[1] == "krew" and not krew_key
+                                                 and (not krew_url or krew_url == panel_url))]
             row = (row[0], places) + tuple(row[2:])
         out.append(row)
     return out
@@ -316,6 +443,17 @@ def _plan(verb: str, v: dict, *, fullscreen: bool, key) -> dict:
             "yes": "All OS Off",
             "body": {"action": "stop", "confirm": True},
         }
+    if verb == "krew" and str((v.get("krew") or {}).get("action") or "") == "krew_open":
+        # THE KREW BUTTON (build 26, lib/crissa_krew_button): the player starts the board if it is down, then it opens
+        return {"kind": "post_open", "title": str((v.get("krew") or {}).get("label") or "Krew"),
+                "body": {"action": "krew_open", "by": "the desk Wall"}}
+    if verb == "render":
+        # THE RENDER PAGE (build 26, lib/crissa_render_page): opens in her page window; while it is full screen the
+        # glass goes BLACK and her floating window is hidden; her one picture is the page's own box (wall_qt_render_presence)
+        r = v.get("render") or {}
+        if r.get("url"):
+            return {"kind": "open", "url": str(r["url"]), "title": str(r.get("label") or "Render")}
+        return {"kind": "note", "title": "Render", "lines": ["Render is off here."]}
     if verb in ("composer", "panel", "krew", "skin"):
         slot = trim_view(v).get(verb) or {}
         url = str(slot.get("url") or "")
@@ -433,7 +571,10 @@ class MenuHost:
         import wall_qt_glass
         self.floating = wall_qt_glass.float_on()
         self.panel = QWidget(None if self.floating else win)
-        if self.floating:
+        self._float_once = bool(self.floating and wall_qt_glass.float_once_on())
+        if self._float_once:
+            wall_qt_glass.make_float(self.panel, focus=True)   # item j: made ONCE, focus-capable; never re-flagged
+        elif self.floating:
             wall_qt_glass.make_float(self.panel)     # the opened menu is above everything; focus only for a typed field
         self.panel.setObjectName("qtMenu")
         self.panel.setAutoFillBackground(True)
@@ -527,6 +668,9 @@ class MenuHost:
         self.panel.show()
         self.panel.raise_()
         self.key.raise_()
+        if getattr(self, "_float_once", False):
+            import wall_qt_glass
+            wall_qt_glass.front(self.panel)          # his click on the key: the panel is stacked above his window
         self._show_main()
         self._refresh()
 
@@ -552,11 +696,33 @@ class MenuHost:
             self.key.raise_()
             if self.floating:
                 self._idle_check()
+        self._say_sync()
+
+    def _say_sync(self) -> None:
+        """The say bar (lib/wall_qt_say.py, HOUSE_WALL_QT_SAY_BAR): built on the first sync, kept up by this one."""
+        say = getattr(self, "say", False)
+        if say is False:
+            try:
+                import wall_qt_say
+                say = wall_qt_say.attach(self, self.feed, self.log)
+            except Exception as e:  # noqa: BLE001  the glass goes on without it
+                self.log(("qt glass: the say bar did not come up (%s: %s)" % (type(e).__name__, e))[:200])
+                say = None
+            self.say = say
+        if say is not None:
+            try:
+                say.sync()
+            except Exception as e:  # noqa: BLE001  one fault: the bar goes away whole, never left up on its own
+                self.log(("qt glass: say bar: %s: %s" % (type(e).__name__, e))[:200])
+                self.say = None
+                import wall_qt_say
+                wall_qt_say.discard(say)
 
     def _idle_check(self) -> None:
         import time
         try:
-            over = bool(self.panel.underMouse() or self.panel.isActiveWindow())
+            # item j: the panel is active whenever it is open, so only the pointer counts as use (a field keeps it open by _typing)
+            over = bool(self.panel.underMouse() or (self.panel.isActiveWindow() and not getattr(self, "_float_once", False)))
         except Exception:  # noqa: BLE001
             over = False
         if idle_should_close(self.page, time.time() - self._idle_at, close_idle_s(),
@@ -615,6 +781,14 @@ class MenuHost:
 
     def _keys(self, on: bool, edit=None) -> None:
         self._typing = bool(on)
+        if getattr(self, "_float_once", False):
+            # item j: no flags change on a shown window; the field takes the keyboard on the page his click opened
+            if on and self.panel.isVisible():
+                import wall_qt_glass
+                wall_qt_glass.front(self.panel)
+                if edit is not None:
+                    edit.setFocus()
+            return
         if self.floating:
             # the floating panel takes the keyboard only while a field is typed in; the glass never does
             import wall_qt_glass
@@ -642,7 +816,10 @@ class MenuHost:
     def _refresh(self) -> None:
         def run():
             import crissa_wall_key as key
-            return key._get(self.feed)
+            got = key._get(self.feed)
+            if setup_cancel_on() and isinstance(got, dict):
+                got["setup_run"] = fetch_setup_run(self.feed)
+            return got
 
         def back(got):
             if not self.open:
@@ -690,6 +867,23 @@ class MenuHost:
 
         self._worker(run, back)
 
+    def _post_open(self, plan: dict) -> None:
+        """POST the plan's body to the menu route, then open the page it answers with (the Krew button)."""
+        title = str(plan.get("title") or "Menu")
+
+        def run():
+            import crissa_wall_key as key
+            return key._post(self.feed, dict(plan.get("body") or {}), timeout=45.0)   # a start waits up to 20 s
+
+        def back(got):
+            got = got if isinstance(got, dict) else {}
+            if got.get("ok") and got.get("url"):
+                self._open({"kind": "open", "url": str(got["url"]), "title": title})
+            else:
+                self._deliver(title, [str(got.get("error") or got.get("why") or "The player did not take that.")])
+
+        self._worker(run, back)
+
     def _deliver(self, title: str, lines: list) -> None:
         if not self.open:
             text = lines[-1] if lines else title
@@ -714,6 +908,8 @@ class MenuHost:
                 black.press(plan["state"])
         elif kind == "post":
             self._send(plan)
+        elif kind == "post_open":
+            self._post_open(plan)
         elif kind == "confirm":
             self._show_confirm(plan)
         elif kind == "open":
@@ -806,6 +1002,7 @@ class MenuHost:
             qt.post_glass({key: out[key]})
         if key == "folders" and isinstance(out, dict):
             self.log("qt glass: folders %s" % ("shown" if out.get("folders") else "hidden"))
+            folders_apply(self.win, bool(out.get("folders")), self.log)
         if key == "leaves_at_end" and isinstance(out, dict):
             self.log("qt glass: leaves at end of day %s" % ("on" if out.get("leaves_at_end") else "off"))
         self._show_main()
@@ -1042,9 +1239,20 @@ class MenuHost:
         self.lay.addStretch(1)
         self._finish()
 
-    def _who_me(self) -> None:
+    def _edit_me(self) -> None:
+        body = me_page_body(self.view, self.proof)
+        if body is None:
+            self._who_me(spoken=True)
+            return
+        self._send({"kind": "post", "title": "Your page", "body": body,
+                    "ok_note": "Your page is open in Crissa's window. Pick what to change there; nothing starts until you do."})
+
+    def _who_me(self, spoken: bool = False) -> None:
         import crissa_wall_key as key
 
+        if not spoken and edit_me_page_on():
+            self._edit_me()
+            return
         vi = self.view.get("voice_id") or {}
         me = (vi.get("who") or {}).get("me") or {}
         if me.get("ok") is False and not me.get("password") and me.get("why"):
@@ -1137,6 +1345,11 @@ class MenuHost:
         self._keys(False)
         self._clear()
         self._label("Edit guest list", emph=True)
+        me = gv.get("user") or {}
+        if me.get("label") and self.view.get("voice_id"):
+            # EDIT OFFERS THE USER (12-05, his words: "Makes no sense I had to Add me to edit me. Edit should get me to my
+            # edit"): his own row first, to the same screen Add > It's me reaches. The kit names him (guests.user).
+            self._row(str(me["label"]), self._edit_me if edit_me_page_on() else self._who_me)
         for line in key.guest_lines(gv):
             self._label(line)
         for row in rows:
@@ -1392,6 +1605,9 @@ class MenuHost:
             self._place_panel()
             self.panel.raise_()
             self.key.raise_()
+            if getattr(self, "_float_once", False):
+                import wall_qt_glass
+                wall_qt_glass.front(self.panel)      # each page his click opens comes to the front
         self._dump_soon()
 
     def _dump_soon(self) -> None:
@@ -1437,11 +1653,80 @@ class MenuHost:
             pass
 
 
+def menu_v2_on(env=None) -> bool:
+    """The redesigned panel (lib/wall_qt_menu_v2.py, build 26). OFF unless HOUSE_WALL_QT_MENU_V2=1: unset, that file
+    is never imported and this menu is the one it was."""
+    e = os.environ if env is None else env
+    return str(e.get("HOUSE_WALL_QT_MENU_V2", "")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _attach_v2(win, ui, feed: str, log, open_url):
+    """The redesigned panel's host, bound, or None: the menu as it was then comes up, so the key is never lost."""
+    host = None
+    try:
+        import wall_qt_menu_v2
+        host = wall_qt_menu_v2.build(win, ui, feed, log, open_url)
+        if host is not None:
+            host.bind()
+    except Exception as e:  # noqa: BLE001
+        log(("qt glass: the new menu did not come up (%s: %s); the menu as it was" % (type(e).__name__, e))[:200])
+        try:
+            if host is not None:
+                host.discard()
+        except Exception:  # noqa: BLE001
+            pass
+        return None
+    return host
+
+
+def folders_apply(win, on: bool, log, *, house: bool | None = None) -> None:
+    """Show or hide the desktop folders under the Qt glass (above). Call on the glass's own thread."""
+    if not folders_on():
+        return
+    if house is None:
+        try:
+            import crissa_home
+            house = bool(crissa_home.is_house())
+        except Exception:  # noqa: BLE001
+            house = False
+    if house:
+        threading.Thread(target=ding_apply, args=(bool(on), log), daemon=True, name="qt-folders").start()
+    if not on:
+        return
+    from PySide6.QtCore import QTimer
+    import time as _t
+    end = _t.time() + FOLDERS_LOWER_S + (1.2 if house else 0.0)
+    timer = QTimer(win)
+
+    def tick():
+        try:
+            win.lower()
+        except Exception:  # noqa: BLE001
+            pass
+        if _t.time() >= end:
+            timer.stop()
+            timer.deleteLater()
+    timer.timeout.connect(tick)
+    timer.start(500)
+    tick()
+
+
 def attach(win, ui, feed: str, log, open_url):
     """Put the Menu key on the glass. None when the key is hidden or the build fails."""
+    try:                                          # fault (x): a Shown pref is applied once after the glass is up
+        import house_wall_prefs as _prefs
+        if folders_on() and bool((_prefs.load() or {}).get("folders")):
+            from PySide6.QtCore import QTimer
+            QTimer.singleShot(3000, lambda: folders_apply(win, True, log))
+    except Exception as e:  # noqa: BLE001
+        log(("qt glass: folders at start: %s" % type(e).__name__)[:120])
     if not menu_on():
         log("qt glass: the Menu key is hidden")
         return None
+    if menu_v2_on():
+        host = _attach_v2(win, ui, feed, log, open_url)
+        if host is not None:
+            return host
     try:
         host = MenuHost(win, ui, feed, log, open_url)
         host.bind()

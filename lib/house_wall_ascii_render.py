@@ -983,6 +983,9 @@ def fit_note(d, text, f, max_w, u, spacing_em=0.06, min_size_u=0.26):
 # NOT ON THIS COMPUTER (2026-10-10, lib/crissa_capability): HUD keys this computer cannot use (krew's Board and Tools
 # tapes without krew) are drawn greyed and take no click; the Wall fills this from the capability answer
 NA_HUD: set = set()
+# HIDDEN HUD KEYS (2026-12-04, his words: "People don't like buttons that have no effect"): the Qt glass fills this with
+# the log chips that would do nothing here (Board without krew). A key in it is not drawn at all and has no hotspot.
+HIDE_HUD: set = set()
 
 
 def _chip(d, x, y, label, f, kind="", pad_x=None, pad_y=None):
@@ -1795,6 +1798,37 @@ def face_named_alone(presence: dict | None) -> dict | None:
     return {"sim": sim, "age_s": round(age, 2)}
 
 
+# THE WALL'S WORD AGREES WITH WHAT THE BRIDGE SERVES (12-07, his words 'cam 81 voice 51 still guest' / 'cam 78 voice 51 stack 51?'): on a
+# swivel / visor camera presence's user_auth is minted only by a FaceFinder look (Law 1, untouched), yet the bridge answers him as the User while
+# his face is named and a session is open, and the row said Guest. DISPLAY ONLY: a fresh named face of the User, one face, a camera that is not
+# the fixed one (that has its own phrase above), presence's own speaker block saying user (name_gold, face_ok, not guest) and a User present
+# inside the session (presence's `user` block), reads "User (face)". A stale face, another named face, a guest-level speaker or no open
+# session stays Guest. camera_authed (the joystick's rule) is NOT touched. Kill HOUSE_HUD_FACE_VISOR=0.
+def face_named_visor(presence: dict | None) -> dict | None:
+    if str(os.environ.get("HOUSE_HUD_FACE_VISOR", "1")).strip().lower() in ("0", "off", "false", "no"):
+        return None
+    p = presence or {}
+    sp = p.get("speaker") if isinstance(p.get("speaker"), dict) else {}
+    u = p.get("user") if isinstance(p.get("user"), dict) else {}
+    f = p.get("face") if isinstance(p.get("face"), dict) else {}
+    uid = str(p.get("user_id") or u.get("user_id") or "").strip().lower()
+    if not uid or f.get("fixed") or str(f.get("source") or "") == "fixed_look":
+        return None                                           # the fixed camera has its own phrase (face_named_alone)
+    if not (sp.get("user") is True and sp.get("name_gold") is True and sp.get("face_ok") is True) or sp.get("guest"):
+        return None
+    if str(sp.get("person_id") or "").strip().lower() != uid or sp.get("n_faces") not in (1, None):
+        return None
+    if not (u.get("user_present") is True and (u.get("session_held") is True or u.get("session_opened"))):
+        return None                                           # no open session: nothing is being served
+    try:
+        age = float(sp.get("age_s"))
+    except (TypeError, ValueError):
+        return None
+    if age > FACE_USER_MAX_AGE_S:
+        return None
+    return {"age_s": round(age, 2), "sim": sp.get("face")}
+
+
 def face_decides() -> bool:
     """The bridge's "the face decides" rule (HOUSE_ORACLE_FACE_WINS): this process's environment, else the ear's own
     settings file (<state home>/ear.json, bridge.oracle_face_wins), else on (a pack's default)."""
@@ -1812,11 +1846,17 @@ def face_decides() -> bool:
 def hud_1203_on() -> bool:
     """The three 12-03 glass fixes (Secure shows User, the speaker row reads /v1/speaker's stack, the WALL chip lights by
     its pref) came with the Qt glass. HOUSE_WALL_HUD_1203=1/0 forces them; unset = on with the Qt glass
-    (HOUSE_WALL_QT=1) and off on the Tk glass, so a kit's Tk glass draws what 1.0.24 drew (build 25 parity)."""
+    (HOUSE_WALL_QT=1) and off on the Tk glass, so a kit's Tk glass draws what 1.0.24 drew (build 25 parity).
+    B1 (12-05): "with the Qt glass" = the glass wall_backend.qt_glass_wanted() chooses, so the kit's shipped "auto" (the
+    Qt glass on a drawn-head desktop) counts too, not only a literal 1."""
     v = os.environ.get("HOUSE_WALL_HUD_1203", "").strip().lower()
     if v:
         return v in ("1", "true", "yes", "on")
-    return os.environ.get("HOUSE_WALL_QT", "").strip().lower() in ("1", "true", "yes", "on")
+    try:
+        import wall_backend
+        return bool(wall_backend.qt_glass_wanted())
+    except Exception:  # noqa: BLE001 - no adapter: the literal switch, as before
+        return os.environ.get("HOUSE_WALL_QT", "").strip().lower() in ("1", "true", "yes", "on")
 
 
 def who_label(house: dict | None, presence: dict | None) -> tuple[str, bool]:
@@ -1837,6 +1877,8 @@ def who_label(house: dict | None, presence: dict | None) -> tuple[str, bool]:
         return "User", True
     if face_named_alone(presence) is not None:
         return ("User (face; next turn full)" if face_decides() else "User (face; voice decides)"), True
+    if face_named_visor(presence) is not None:
+        return "User (face)", True
     return "Guest", False
 
 
@@ -2497,6 +2539,9 @@ def render_hud(house: dict, presence: dict, cam: Image.Image | None, g: Geom,
             for name, key, on in (("Board", "log_board", bool(lp.get("log_board", True))),
                                   ("ROOM" if room_on else "UserOnly", "log_room", True),
                                   ("Tools", "log_tools", bool(lp.get("log_tools", True)))):
+                if key in HIDE_HUD:                 # no krew: no Board chip, no hotspot
+                    HOTSPOTS.pop(key, None)
+                    continue
                 if key in NA_HUD:                   # krew's tape on a computer without krew: greyed, no click
                     cw = _chip(d, xx, yy - f_chip.size * 0.2, name, f_chip, "na")
                     HOTSPOTS.pop(key, None)
@@ -5660,7 +5705,8 @@ class Roll:
 
     def draw(self, g: Geom, now: float | None = None, prefs: dict | None = None,
              gradual: bool = False, wrap_frac: float | None = None,
-             tones: bool = False) -> Image.Image:
+             tones: bool = False, said_px: float | None = None) -> Image.Image:
+        """said_px: the words' size in px (the Qt glass's Go to text: the system's text size); None = the room size."""
         now = time.time() if now is None else now
         W, H, u = g.W, g.H, g.u
         layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
@@ -5671,8 +5717,9 @@ class Roll:
         if not lines_shown:
             return layer
         d = ImageDraw.Draw(layer)
-        f_who = font("mono", 0.85 * u)
-        f_said = font("mono", 1.0 * u)
+        su = float(said_px) if said_px else u
+        f_who = font("mono", 0.85 * su)
+        f_said = font("mono", 1.0 * su)
         left = g.page_left
         if ROLL_CLEAR_DIAL:
             # the 10-10 rule, opt-in since 2026-10-12: every line right of the oracle dial's column

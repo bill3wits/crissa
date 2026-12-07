@@ -1,0 +1,24 @@
+{
+  "_about": "The Render page's engines (build 26, lib/crissa_render_page.py). Grouped by what they need. vram_gib = the card memory a job takes. open = shown on a stranger's install (an openly licensed engine); house_only / eval_only rows show only with CRISSA_RENDER_HOUSE_ENGINES=1. Weights are never in the kit. In this version every engine but the stub answers 'not wired here yet', except a kind 'comfy' row with CRISSA_RENDER_COMFY=1 and a runner set (lib/crissa_render_comfy.py: ComfyUI started per job on the row's port, its workflow posted, stopped after). beside_her = it fits beside her drawn head: her face stays as it is while it draws.",
+  "headroom_gib": 4,
+  "_headroom": "An engine fits only when free card memory is at least its need + headroom_gib (with her face on tiles: free + her face's share). 95's ruling 12-05.",
+  "groups": [
+    {"id": "light", "title": "Fits beside the agent", "hover": "Small enough to run while the agent keeps talking, when the card has room."},
+    {"id": "heavy", "title": "Needs the card", "hover": "Too big to run beside the agent's face: it asks first, and the agent's face rests while it draws."}
+  ],
+  "engines": [
+    {"id": "stub", "label": "Placeholder", "group": "light", "vram_gib": 0, "license": "the kit's own", "open": true, "stub": true,
+     "hover": "Numbered test pictures, no card. For trying the page."},
+    {"id": "sdxl", "label": "SDXL", "group": "light", "vram_gib": 10, "license": "CreativeML Open RAIL++-M", "open": true,
+     "hover": "Open and publishable. A good first picture."},
+    {"id": "qwen-image-2512", "label": "Qwen image", "group": "light", "vram_gib": 30, "license": "Apache-2.0", "open": true,
+     "kind": "comfy", "workflow": "config/crissa-render-workflows/qwen-image-2512.json", "port": 8462, "beside_her": true,
+     "hover": "Sharp text and layout in a picture. Apache-2.0."},
+    {"id": "wan22-t2i", "label": "Wan 2.2 still", "group": "heavy", "vram_gib": 40, "license": "Apache-2.0", "open": true,
+     "hover": "Wan 2.2's still picture. Needs most of the card."},
+    {"id": "flux2-turbo", "label": "FLUX.2 turbo", "group": "light", "vram_gib": 24, "license": "BFL (not for shipping)", "house_only": true,
+     "hover": "Fast photoreal. Stays on the reference machine."},
+    {"id": "nemotron-labs-image", "label": "Nemotron image 30B", "group": "heavy", "vram_gib": 60, "license": "NVIDIA research / evaluation only", "eval_only": true,
+     "hover": "Slides and document pictures. Evaluation only: never for a sold pack or a paid deliverable."}
+  ]
+}

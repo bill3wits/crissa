@@ -100,6 +100,11 @@ What this turn says:
      longer waits are her normal loop, never a chain of stalls.
    - The moment the ear hears you, the stall ends and she is back on her plate within half a second.
    - The stall films are made ready when the player starts, so a stall never waits for a film to be read.
+   - New in 1.0.26, a pause instead of a stutter: when other work on the same card slows the drawing, a long reply is
+     spoken in sentence-sized pieces and, at a sentence end, she takes one silent pause clip (a sip of water, a swallow,
+     a hair tuck, a small cough into the hand or a still hold) while the drawing catches up. If the pauses would take
+     more than the set share of the speech (40 % unless changed in her menu), the sentence is shown with the painted
+     mouth.
 12. **She works heads-down through every tool call.**
    - Once a tool call starts and her lead-in is said, she looks down to her work. A later round of tools in the same
      answer sends her down again.

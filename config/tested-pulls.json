@@ -1,0 +1,30 @@
+{
+ "_about": "THE TESTED LIST (build 26, items 3 and 4 of share PLAN-20261205-render-included-in-26.md): one row per Render engine whose files the Render page may pull (lib/crissa_render_pull.py, scripts/render-pull.py; switch CRISSA_RENDER_PULL, default off). A row is pinned: the hub repo at one revision, each file with its path in the repo, the model subfolder it goes into, its size in bytes and its sha256. A file is used only when its size and sha256 match; a pull never writes past a file's listed size. Nothing here ships a weight: the person pulls them at their own press, after the licence tick. url = <hub>/<repo>/resolve/<revision>/<path>. margin_gb = the disk room kept free beyond what the pull still needs. need_gb = card memory (the page's fit adds the engine file's headroom).",
+ "margin_gb": 2,
+ "pulls": [
+  {
+   "id": "qwen-image-2512",
+   "engine": "qwen-image-2512",
+   "label": "Qwen image",
+   "hub": "https://huggingface.co",
+   "repo": "Comfy-Org/Qwen-Image",
+   "revision": "1f12b17be14c89b026c51a91d67c32f84bb047bc",
+   "_repo": "Comfy-Org's ComfyUI repackage of Qwen-Image (the ComfyUI v0.46.2 blueprint 'Text to Image (Qwen-Image)' names Comfy-Org/Qwen-Image_ComfyUI, which the hub now redirects to Comfy-Org/Qwen-Image). Sizes and sha256 read 2026-12-05 from the three files on the reference machine (its own models folder) and equal the hub's own LFS records at this revision (checked by the hub's file list, no download).",
+   "license": "Apache-2.0",
+   "license_text": "https://www.apache.org/licenses/LICENSE-2.0",
+   "license_card": "https://huggingface.co/Qwen/Qwen-Image-2512",
+   "need_gb": 30,
+   "files": [
+    {"name": "qwen_image_2512_fp8_e4m3fn.safetensors", "path": "split_files/diffusion_models/qwen_image_2512_fp8_e4m3fn.safetensors",
+     "subfolder": "diffusion_models", "size": 20430679144,
+     "sha256": "5dc80554d5d83390046a2f4a94ece06afb7700bf7b0aaf8bde9769793875876b"},
+    {"name": "qwen_2.5_vl_7b_fp8_scaled.safetensors", "path": "split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors",
+     "subfolder": "text_encoders", "size": 9384670680,
+     "sha256": "cb5636d852a0ea6a9075ab1bef496c0db7aef13c02350571e388aea959c5c0b4"},
+    {"name": "qwen_image_vae.safetensors", "path": "split_files/vae/qwen_image_vae.safetensors",
+     "subfolder": "vae", "size": 253806246,
+     "sha256": "a70580f0213e67967ee9c95f05bb400e8fb08307e017a924bf3441223e023d1f"}
+   ]
+  }
+ ]
+}

@@ -197,12 +197,16 @@ def pause_watchdogs(
     global _pause_until, _pause_owner, _pause_reason, _hold_until, _lease
     ttl = max(1.0, min(float(ttl_sec or 0) or 15.0, PAUSE_TTL_MAX))
     now = time.time()
-    stolen = None
+    stolen = kept = None
     if steal:
+        from .camera_call import lease_keep_owners
         with _lease_lock:
             if _lease and float(_lease.get("until") or 0) > now:
-                stolen = dict(_lease)
-                _lease = None
+                if str(_lease.get("owner") or "") in lease_keep_owners():
+                    kept = str(_lease.get("owner"))  # Setup's door step: never stolen (12-05)
+                else:
+                    stolen = dict(_lease)
+                    _lease = None
     _pause_until = now + ttl
     _pause_owner = str(owner or "tool")[:40]
     _pause_reason = str(reason or "")[:80]
@@ -217,6 +221,8 @@ def pause_watchdogs(
     }
     if stolen:
         out["stole_lease"] = stolen.get("owner")
+    if kept:
+        out["kept_lease"] = kept
     return out
 
 

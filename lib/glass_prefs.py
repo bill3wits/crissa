@@ -44,6 +44,8 @@ SHARED_KEYS: tuple[str, ...] = (
     "brightness",
     # her film's zoom under the whole frame (the User 2026-10-12, lib/wall_frame.py): one number, both glasses
     "frame_zoom",
+    # her opened window's FULL look and MAX size (build 26): one choice on the Qt glass and the browser Wall's page
+    "ft_full", "ft_max",
 )
 DEFAULTS: dict = {k: wall_prefs.DEFAULTS[k] for k in SHARED_KEYS}
 # VO_GLASS_STATE, else this machine's own record (config/house-machine.json `glass_prefs`), else the
