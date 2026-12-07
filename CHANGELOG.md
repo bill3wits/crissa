@@ -9,7 +9,7 @@ release's own notes and its record test, before the release is cut: the docs che
 installing it will notice, in plain words, then what is known not to work; a number in it carries its date. Versions
 that were built but never published are named, not described one by one.
 
-## 1.0.26 (2026-12-06)
+## 1.0.26 (2026-12-07)
 
 - **A pause instead of a stutter when the drawing falls behind.** When other work on the same graphics card slows the
   drawn face, Crissa takes one short silent pause at the end of a sentence (a sip of water, a swallow, a hair tuck, a
@@ -85,7 +85,14 @@ that were built but never published are named, not described one by one.
     (`CRISSA_PANEL_PARKED_GREY=0`). The brain card, on a kit with no brain switcher, greys and disables its keys, says
     so in one line and says what the model server answers (`CRISSA_PANEL_BRAIN_NOPICKER=0`).
 
-## 1.0.25 (2026-12-05)
+## 1.0.25 (2026-12-04)
+
+- **The Wall is the Qt glass on a desktop with a card.** Where Setup chose the drawn face, the Wall is a Qt window that sits
+  as the desktop's background; her face window and the opened menu stay in front of everything. A laptop install keeps
+  the Tk Wall, and the Tk Wall draws by itself if the Qt glass cannot start (`install.sh --no-qt` leaves PySide6 out).
+- **The same controls on her opened face** wherever it is the centre: on the Wall, in Face only, and when she shows a page.
+- **A document she shows appears once,** in her own page window; the Wall no longer paints a second copy under it.
+- **Asked to read something, she fetches it** instead of reciting it from memory.
 
 - **She answers her name at once.** Say her name and she answers with a short "Hey" or "Hang on" (chosen at random)
   within about a second, before she has worked out who is speaking; a name said with a request gets the same short
