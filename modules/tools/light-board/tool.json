@@ -1,0 +1,26 @@
+{
+  "schema": "crissa-tool/v1",
+  "id": "light-board",
+  "title": "Skill: split a small job into pieces and hand them to the team",
+  "version": "1.0.25",
+  "provides": [
+    "light-board"
+  ],
+  "kind": "skill",
+  "needs": {
+    "wall": [
+      "display_window"
+    ],
+    "hardware": [],
+    "services": [],
+    "env": [
+      "CRISSA_TEAM_URL"
+    ]
+  },
+  "switch": {
+    "env": "CRISSA_SKILLS",
+    "default": "on"
+  },
+  "test": "tests/test_her_skills_20261203.py::test_the_shipped_light_board_example_uses_her_team_and_no_shell",
+  "licence": "Apache-2.0"
+}

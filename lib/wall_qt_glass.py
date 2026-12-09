@@ -36,10 +36,18 @@ def _on(name: str) -> bool:
     return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
 
 
+def _default_on(name: str) -> bool:
+    """Linux glass default (2026-12-08): unset is on. 0 / false / no / off turns that piece off."""
+    raw = os.environ.get(name)
+    if raw is None or str(raw).strip() == "":
+        return True
+    return str(raw).strip().lower() in ("1", "true", "yes", "on")
+
+
 def black_modes_on() -> bool:
-    """HOME / BLACK / FACE (2026-12-04, his redesign). OFF unless HOUSE_WALL_QT_BLACK_MODES=1. When on, tile mode is
+    """HOME / BLACK / FACE (2026-12-04, his redesign). On unless HOUSE_WALL_QT_BLACK_MODES=0. When on, tile mode is
     ignored: never both."""
-    return _on("HOUSE_WALL_QT_BLACK_MODES")
+    return _default_on("HOUSE_WALL_QT_BLACK_MODES")
 
 
 def next_state(state: str, press: str) -> str:
@@ -55,9 +63,9 @@ def next_state(state: str, press: str) -> str:
 
 def uniform_on() -> bool:
     """Her OPENED render on the Wall wears her face window's panel (the same five hover keys, frame, lower-left corner and
-    drag). OFF unless HOUSE_WALL_QT_UNIFORM=1, and only with the black modes (the panel is theirs). Off = the opened
+    drag). On unless HOUSE_WALL_QT_UNIFORM=0, and only with the black modes (the panel is theirs). Off = the opened
     render is the big tile it was."""
-    return _on("HOUSE_WALL_QT_UNIFORM") and black_modes_on()
+    return _default_on("HOUSE_WALL_QT_UNIFORM") and black_modes_on()
 
 
 def uniform_open(chrome, pref=None) -> bool:
@@ -96,10 +104,10 @@ def face_look(chrome) -> tuple:
 
 
 def background_on() -> bool:
-    """THE BACKGROUND GLASS (2026-12-04, his words: clicking the desktop must not front the glass). OFF unless
-    HOUSE_WALL_QT_BACKGROUND=1 and the start is --wallpaper: an X11 desktop-type window that takes clicks everywhere,
+    """THE BACKGROUND GLASS (2026-12-04, his words: clicking the desktop must not front the glass). On unless
+    HOUSE_WALL_QT_BACKGROUND=0. With the --wallpaper start: an X11 desktop-type window that takes clicks everywhere,
     is never fullscreen, has no upper-edge bump and no 'Full screen' row."""
-    return _on("HOUSE_WALL_QT_BACKGROUND")
+    return _default_on("HOUSE_WALL_QT_BACKGROUND")
 
 
 def float_on() -> bool:
@@ -274,7 +282,14 @@ def tile_cache_on() -> bool:
 class _TileCache:
     """Least-recently-used (picture bytes, geometry, prefs) -> render_ft's (RGBA tile, (x, y)), within a byte budget
     (HOUSE_WALL_QT_TILE_CACHE_MB, 384). The bytes themselves are compared on a hit, so a hash collision cannot hand out
-    another frame's tile. The tile is shared, never drawn on: the glass only reads it."""
+    another frame's tile. The tile is shared, never drawn on: the glass only reads it.
+
+    HOUSE_WALL_QT_TILE_SLIM=1 (dark; off = keep the whole RGBA tile): a kept tile is held as its
+    shadow frame (one per geometry + prefs, shared), the grey picture inside the box as 8-bit grey, and the four edge
+    bands of the box (the rounded corners and the hairline) as RGBA. On a hit the tile is put back together. A tile is
+    kept slim only if the put-back tile is byte-equal to the drawn one (checked on every miss), else it is kept whole."""
+
+    FRAMES = 4          # shadow frames kept (one per geometry + prefs); the oldest goes first
 
     def __init__(self, mb: float | None = None):
         import collections
@@ -286,7 +301,9 @@ class _TileCache:
         self.cap = int(max(0.0, mb) * 2 ** 20)
         self.held = 0
         self.d = collections.OrderedDict()
+        self.frames = collections.OrderedDict()
         self.hits = self.misses = 0
+        self.slim = os.environ.get("HOUSE_WALL_QT_TILE_SLIM", "0").strip().lower() in ("1", "on", "true", "yes")
 
     @staticmethod
     def _key(jpeg: bytes, g, show: dict):
@@ -296,21 +313,97 @@ class _TileCache:
             return None
         return (hash(jpeg), len(jpeg), int(g.W), int(g.H), float(g.density), prefs)
 
+    # ---- the slim form ---------------------------------------------------------------------------------------------
+    @staticmethod
+    def _boxes(g, size):
+        """render_ft's box inside its tile: the shadow margin M (60) on every side, and the edge band B (the corner
+        radius + 2) that holds the rounded corners and the hairline."""
+        M = 60
+        w, h = size[0] - 2 * M, size[1] - 2 * M
+        B = int(0.45 * float(g.u)) + 2
+        if w <= 2 * B or h <= 2 * B:
+            return None
+        return M, w, h, B
+
+    def _build(self, frame, parts, M, w, h, B):
+        from PIL import Image
+        core, bands = parts
+        t = frame.copy()
+        t.paste(Image.frombytes("L", (w - 2 * B, h - 2 * B), core).convert("RGBA"), (M + B, M + B))
+        for (x, y, bw, bh), raw in bands:
+            t.paste(Image.frombytes("RGBA", (bw, bh), raw), (x, y))
+        return t
+
+    def _pack(self, k, g, out):
+        """(entry, bytes held) for a drawn tile in the slim form, or None to keep it whole."""
+        tile, pos = out
+        if getattr(tile, "mode", None) != "RGBA":
+            return None
+        bx = self._boxes(g, tile.size)
+        if bx is None:
+            return None
+        M, w, h, B = bx
+        fk = (k[2:], tile.size, tuple(pos))
+        frame = self.frames.get(fk)
+        new_frame = frame is None
+        if new_frame:
+            frame = tile.copy()
+        core_rgba = tile.crop((M + B, M + B, M + w - B, M + h - B))
+        r, gg, b, a = core_rgba.split()
+        core = r.tobytes()
+        if gg.tobytes() != core or b.tobytes() != core or a.getextrema() != (255, 255):
+            return None                                     # not a grey picture (colour, or the Fade veil): kept whole
+        bands = []
+        for x, y, bw, bh in ((M, M, w, B), (M, M + h - B, w, B), (M, M + B, B, h - 2 * B),
+                             (M + w - B, M + B, B, h - 2 * B)):
+            bands.append(((x, y, bw, bh), tile.crop((x, y, x + bw, y + bh)).tobytes()))
+        parts = (core, bands)
+        if self._build(frame, parts, M, w, h, B).tobytes() != tile.tobytes():
+            return None                                     # the put-back tile must be byte-equal, or it is kept whole
+        if new_frame:
+            n_f = tile.width * tile.height * 4
+            self.frames[fk] = frame
+            self.held += n_f
+            while len(self.frames) > self.FRAMES:
+                _fk, old = self.frames.popitem(last=False)
+                self.held -= old.width * old.height * 4
+        else:
+            self.frames.move_to_end(fk)
+        n = len(core) + sum(len(raw) for _b, raw in bands)
+        return ("slim", fk, parts, (M, w, h, B), tuple(pos)), n
+
+    def _unpack(self, kept):
+        if kept[0] != "slim":
+            return kept[1]
+        _tag, fk, parts, bx, pos = kept
+        frame = self.frames.get(fk)
+        if frame is None:
+            return None                                     # its frame was let go: drawn again
+        self.frames.move_to_end(fk)
+        return self._build(frame, parts, *bx), pos
+
     def get(self, jpeg: bytes, g, show: dict, draw):
         """The tile for this picture: from the cache, else draw() and keep it."""
         k = self._key(jpeg, g, show) if self.cap else None
         if k is not None:
             got = self.d.get(k)
             if got is not None and got[0] == jpeg:
-                self.d.move_to_end(k)
-                self.hits += 1
-                return got[1]
+                out = self._unpack(got[1])
+                if out is not None:
+                    self.d.move_to_end(k)
+                    self.hits += 1
+                    return out
         self.misses += 1
         out = draw()
         if k is None or out is None:
             return out
         try:
-            n = len(jpeg) + int(out[0].width) * int(out[0].height) * 4
+            packed = self._pack(k, g, out) if self.slim else None
+            if packed is not None:
+                kept, n = packed
+            else:
+                kept, n = ("whole", out), int(out[0].width) * int(out[0].height) * 4
+            n += len(jpeg)
         except Exception:  # noqa: BLE001
             return out
         if n > self.cap:
@@ -318,7 +411,7 @@ class _TileCache:
         old = self.d.pop(k, None)
         if old is not None:
             self.held -= old[2]
-        self.d[k] = (jpeg, out, n)
+        self.d[k] = (jpeg, kept, n)
         self.held += n
         while self.held > self.cap and self.d:
             _k, (_j, _o, m) = self.d.popitem(last=False)

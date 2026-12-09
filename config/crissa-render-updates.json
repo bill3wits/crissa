@@ -1,0 +1,34 @@
+{
+  "_about": "The open-source PROGRAMS the Render page can offer to update (build 27, lib/crissa_render_updates.py). One unit each; a later program is another row here. Model files (Qwen image, SDXL, Wan) are not programs and are not rows. The latest is the newest vMAJOR.MINOR.PATCH tag of the repo (GitHub's /releases/latest lags the code). Reading the latest fetches nothing of the program: the kit's tested pull stays config/crissa-render-runner.json (v0.46.2, hash-locked).",
+  "units": [
+    {
+      "id": "comfyui",
+      "title": "ComfyUI",
+      "repo": "https://github.com/Comfy-Org/ComfyUI",
+      "license": "GPL-3.0"
+    }
+  ],
+  "engines": [
+    {
+      "id": "sdxl",
+      "title": "SDXL",
+      "hf_repo": "stabilityai/stable-diffusion-xl-base-1.0",
+      "pinned": "46216598",
+      "license": "CreativeML Open RAIL++-M"
+    },
+    {
+      "id": "qwen-image-2512",
+      "title": "Qwen image",
+      "hf_repo": "Comfy-Org/Qwen-Image",
+      "pinned": "1f12b17b",
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "wan22-t2i",
+      "title": "Wan 2.2 still",
+      "hf_repo": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
+      "pinned": "main",
+      "license": "Apache-2.0"
+    }
+  ]
+}

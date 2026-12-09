@@ -358,7 +358,7 @@ def view_to_multitask(why: str = "request", post=None, sleep=time.sleep, spawn=T
 # preferred for reading?"): an ask to read aloud keeps her on the close-up she opened the call on ("close", the default)
 # unless the person's preference is "multitask". Read at the moment of the move, so a start costs nothing: env
 # EAR_BRIDGE_READING_VIEW, else <home>/reading-view.json {"view": "close"|"multitask"}. Kill: EAR_BRIDGE_READING_VIEW=multitask.
-READING_VIEWS = ("close", "multitask")
+READING_VIEWS = ("close", "multitask", "down")   # (build 27, item 15) "down": a shown reading is read heads-down (read_down)
 
 
 def reading_view(env=None, home: Path | None = None) -> str:
@@ -379,6 +379,40 @@ def view_for_request(user: str, env=None, home: Path | None = None) -> bool:
         _log({"event": "view_kept_close", "why": "reading view: close"})
         return False
     return True
+
+
+# A HEADS-DOWN READING (build 27, after-26 item 15; dark: the reading view "down", default "close" = nothing here runs): a
+# shown reading is read heads-down, her voice over her working film. The player's hold op keeps her there, each piece's
+# house-speak gets HOUSE_SPEAK_VOICE_OVER=1, his stop and the reading's end release her. Optional occasional glance up:
+# set EAR_BRIDGE_READ_GLANCE_S > 0 (default 0 = no forced pauses at paragraphs; spaced by EAR_BRIDGE_READ_GLANCE_EVERY_S).
+# Only while the player answers held AND on a working film: the op off (HOUSE_TOOL_WORK_HOLD), no such film in the library
+# or no player = the reading as today.
+READ_GLANCE_S = float(os.environ.get("EAR_BRIDGE_READ_GLANCE_S", "0") or 0)        # 0 = no glance: down to the end
+READ_GLANCE_EVERY_S = float(os.environ.get("EAR_BRIDGE_READ_GLANCE_EVERY_S", "45.0") or 0)
+_READ_DOWN: dict = {"want": False, "on": False, "token": None}
+
+
+def read_down(on_: bool, why: str = "reading", wait_s: float = 2.0) -> bool:
+    """Hold her heads-down for a reading's next piece (True = held on a working film: a voice-over), or release her."""
+    was, _READ_DOWN["on"] = _READ_DOWN["on"], False
+    r: dict = {}
+    try:
+        end = time.time() + wait_s
+        while on_:                            # asked until the fade down is armed (she may be on the air or landing)
+            r = _post_json(CONDUCTOR_TOOL_WORK, {"op": "hold", "by": "reading"}, timeout=2.0) or {}
+            if not r.get("held") or (r.get("film") and not r.get("land")) or time.time() >= end:
+                break
+            time.sleep(0.2)
+        _READ_DOWN["on"] = bool(on_ and r.get("held") and r.get("film") and not r.get("land"))
+        if (was or r.get("held")) and not _READ_DOWN["on"]:
+            _post_json(CONDUCTOR_TOOL_WORK, {"op": "release", "why": why, "by": "reading"}, timeout=2.0)
+    except Exception as e:  # noqa: BLE001 - no player, or its route off (404): the reading as today
+        r = {"error": type(e).__name__}
+    if on_ or was:
+        _log({"event": "read_down", "on": _READ_DOWN["on"], "why": why, "film": r.get("film"), "error": r.get("error")})
+    if not on_:
+        _READ_DOWN["want"] = False
+    return _READ_DOWN["on"]
 
 
 CONDUCTOR_COMMS = os.environ.get("EAR_BRIDGE_CONDUCTOR_COMMS", _PLAYER + "/v1/comms")
@@ -2237,6 +2271,7 @@ def _read_source_turn(payload, user_text: str, gw, session_id, rm: dict, stop, o
             _log({"event": "reading_source_lead_error", "error": type(e).__name__})
     lead = reading_source.clean_lead_in(line, doc) or reading_source.lead_in_fallback(doc)
     rm["read_from_shown"] = True
+    _READ_DOWN["want"] = reading_view() == "down"     # (item 15) this turn's long reading may be read heads-down
     rm["reading_source"] = doc["step"]
     rm["finish_reason"] = "stop"
     reading_source.recital_clear()
@@ -2349,6 +2384,7 @@ def _display_round(payload: dict, said: str, calls, gw: dict, session_id, meta: 
                 _log({"event": "read_from_shown", "profile": gw["profile"], "chars": len(_voice), "title": _title[:80],
                       "lead_in": head[:80], "numbers_dropped": _nums, "round": rounds})
                 meta["read_from_shown"] = True
+                _READ_DOWN["want"] = reading_view() == "down"     # (item 15) read heads-down under the view "down"
                 meta["finish_reason"] = "stop"
                 sheet_down.opened_for_reading(_title)     # build 26 (mm): her page for this reading
                 if SHOWN_READ_HEAD_CLEAN:
@@ -3636,7 +3672,7 @@ def crissa_reply(
     elif _d_tools:
         payload["messages"][0]["content"] += display_call.NO_SCREEN_LINE
     if self_tools.on() and self_tools.asks_about_own_tools(user_text):
-        # 12-03 (CRISSA_SELF_TOOLS_ANSWER, dark): 'what are your tools?' is answered from THIS turn's own tool table, not
+        # 12-08 (CRISSA_SELF_TOOLS_ANSWER, on unless 0): 'what are your tools?' is answered from THIS turn's own tool table, not
         # from recall (12-02 12:41: recall found a docs page with no tool list and she read it out)
         payload["messages"][0]["content"] += self_tools.note(payload.get("tools") or [], own_tools.TOOL_GLOSS)
         _log({"event": "self_tools_note", "tools": [((x or {}).get("function") or {}).get("name") for x in payload.get("tools") or []],
@@ -5452,6 +5488,9 @@ def _spawn_speak(spoken: str, pin: str, not_before: float | None = None, hold: b
     if fs_env is not None:
         env_kw["env"] = fs_env
         _log({"event": "flashhead_want_size", "size": fs_env.get(flashhead_size.WANT_ENV)})
+    if _READ_DOWN["on"] and _READ_DOWN["token"] == _cancel_token and not hold:
+        # (item 15) a piece of a heads-down reading: her voice over the working film (house-speak: no sheet, no drawn line)
+        env_kw["env"] = dict(env_kw.get("env") or os.environ, HOUSE_SPEAK_VOICE_OVER="1")
     _fh = ""
     if announced_on():
         _tok = int(_cancel_token)
@@ -6244,6 +6283,12 @@ def next_reading_piece(rest: str, pos: int, *, target: int, chunk: int, done: bo
     if not tail:
         return None, pos
     start = pos + lead
+    if chunk != chunk0 and paragraph_cut_on():
+        # (the User 2026-12-09) runtime fallback UNDER LOAD ONLY: never cut at paragraphs when quiet.
+        # Under load, a piece may end at its first paragraph end so the valve can catch up cleanly.
+        pe = _paragraph_end_in(tail[:chunk], tail, done)
+        if pe is not None:
+            return tail[:pe].strip(), start + pe
     if chunk != chunk0 and sentence_ends_on() and not (done and len(tail) <= chunk):
         # (b26 12-06, A) loaded: a piece ends ONLY at a sentence end (the window grows to the first one, up to the cap); a longer single
         # sentence is one piece. Nothing here cuts at a word, so no resume ever falls inside a sentence.
@@ -6254,12 +6299,6 @@ def next_reading_piece(rest: str, pos: int, *, target: int, chunk: int, done: bo
             return tail[:e].strip(), start + e
         if e == -1 and len(tail) <= 2 * sentence_cap_chars():
             return None, pos                              # the sentence is still arriving
-    if paragraph_cut_on():
-        # (b26 relief valve, HOUSE_RELIEF_VALVE_PARAGRAPH_CUT) a piece ends at its first paragraph end (a blank line, or
-        # before a chapter heading): a paragraph end is then always a piece's open, where the valve's hold is taken
-        pe = _paragraph_end_in(tail[:chunk], tail, done)
-        if pe is not None:
-            return tail[:pe].strip(), start + pe
     if done and len(tail) <= chunk:
         return tail.strip(), len(rest)
     if not done and len(tail) < target:
@@ -7445,6 +7484,9 @@ def speak_long(text: str, *, voice: str | None = None, chalk_title: str = "criss
         return Said(t)
     pos, total, said, stopped = 0, 0, [], False
     pin = (voice or CRISSA_VOICE).strip() or CRISSA_VOICE
+    _READ_DOWN["token"] = token
+    down = bool(_READ_DOWN["want"]) and not typed_turn.TURN.text_only(token)    # (item 15) a shown reading, view "down"
+    last_glance = time.time()
     while True:
         piece, pos = next_reading_piece(t, pos, target=READ_CHUNK, chunk=READ_CHUNK, done=True)
         if piece is None:
@@ -7455,6 +7497,7 @@ def speak_long(text: str, *, voice: str | None = None, chalk_title: str = "criss
         if _cancel_token != token:
             stopped = True
             break
+        down = down and read_down(True)       # held on her working film (again after a glance): this piece is a voice-over
         t0 = time.time()
         if prespeak_pieces_on():
             # (opus 11-27, case 8) the NEXT piece's house-speak starts once this one is on the air: its voice's first audio
@@ -7474,6 +7517,12 @@ def speak_long(text: str, *, voice: str | None = None, chalk_title: str = "criss
             break
         said.append(piece)
         total += len(piece)
+        if (down and READ_GLANCE_S > 0 and _PARA_BREAK.match(t[pos:].lstrip(" \t"))
+                and (time.time() - last_glance) >= READ_GLANCE_EVERY_S):
+            read_down(False, "paragraph end")     # optional occasional glance up, never at every paragraph
+            time.sleep(READ_GLANCE_S)
+            last_glance = time.time()
+    read_down(False, "his stop" if stopped else "the reading's end")     # (item 15) up through the plate; a no-op when not held
     _log({"event": "speak_pieces", "chars": len(t), "pieces": len(said), "said": sum(len(x) for x in said),
           "stopped": stopped})
     out = Said(" ".join(said))
@@ -8592,6 +8641,7 @@ def _finish_dispatch(*, reply: str = "") -> None:
     global _dispatch_busy, _pending
     thinking.stop("done")  # K: the turn is over (the wall stops the pulse at her line, or now if none came)
     tool_work.turn_end("done")   # 2026-11-29: down at her work: up to the plate (dark)
+    read_down(False, "turn end")    # (item 15) a heads-down reading's hold never outlives its turn (a no-op when not held)
     turn_lines.turn_end()        # build 26 (hh): no working line after the turn
     work_warning.STATE.turn_end()   # 2026-11-29: no turn of hers in flight: no warning (one held is let go)
     speculate.finished()   # round 17: her turn in flight is over (a cancelled one's refusals end with it)

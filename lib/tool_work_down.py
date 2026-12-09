@@ -93,6 +93,20 @@ def play_on_s() -> float:
     return _dial("HOUSE_TOOL_WORK_PLAY_ON_S", 1.0, 0.0, 5.0)
 
 
+def down_at_seam(env=None) -> str:
+    """(After-26 item 1, R5) HOUSE_TOOL_WORK_DOWN_AT_SEAM: the way DOWN waits for the seam (the anchor) of the loop she is
+    on instead of the 0.5 s fade from wherever that loop stands. '' (unset / 0, the default) = today byte for byte;
+    'hold' = only the hold's downs (Go to text, which is what leaving Render re-asks); 'all' (1) = a tool round's too."""
+    env = os.environ if env is None else env
+    v = str(env.get("HOUSE_TOOL_WORK_DOWN_AT_SEAM", "0")).strip().lower()
+    return "all" if v in ("1", "true", "yes", "on", "all") else ("hold" if v == "hold" else "")
+
+
+def down_seam_s() -> float:
+    """The longest wait for that seam (default 11 s: one pass of a 259-frame desk loop); a seam further off = today's fade."""
+    return _dial("HOUSE_TOOL_WORK_DOWN_SEAM_S", 11.0, 0.0, 60.0)
+
+
 ROLES_SWITCH = "HOUSE_TOOL_WORK_ROLES"
 ROLE_LOOK_UP = "look_up"           # played for the UP from heads-down when the library names it
 ROLE_BACK_TO_WORK = "back_to_work"  # played for the DOWN when the library names it
@@ -479,6 +493,7 @@ class ToolWork:
         self.held = False                   # (HOUSE_TOOL_WORK_HOLD) Go to text: down until released
         self._rewant = False                # the current DOWN is the hold's own return, not an asked one
         self.hold_by = ""
+        self.seam: dict | None = None       # (DOWN_AT_SEAM) the working film queued for the seam of the loop she is on
 
     # ---- asked (HTTP thread) ------------------------------------------------
     def ask_down(self, by: str = "", tool: str = "") -> dict:
@@ -518,6 +533,7 @@ class ToolWork:
             if self.held:
                 return self.status(why="held")
             self.want = False
+            self._seam_drop("up asked before the seam (%s)" % why)
             if self.film is None:
                 if self.land is None:
                     self.last = "up asked, she was not down (%s)" % why
@@ -573,6 +589,8 @@ class ToolWork:
                 if now - self.since > max_s() and not self.held:
                     self._up(ph, "no answer in %.0f s" % max_s(), anchors)
                 return
+            if self.seam is not None and self._seam_pass(ph, now, busy, ready):
+                return
             if not self.want:
                 if not (self.held and not getattr(getattr(ph, "seq", None), "conversation", False)):
                     return
@@ -603,9 +621,12 @@ class ToolWork:
 
     def clock_for(self, ph, frames_of, anchors=()) -> dict | None:
         """The loop clock for a line starting now, when she is down or landing: the plate, frame 0, at the landing.
-        A line's clock read while she is down IS the answer: she comes up now. None = the glass's own clock is right."""
+        A line's clock read while she is down IS the answer: she comes up now; never while HELD (a hold is lifted by its
+        release or her mouth on the air, so a voice-over's read moves nothing). None = the glass's own clock is right."""
         with self.lock:
             if self.film is not None and self.land is None:
+                if self.held:
+                    return None                             # (build 27, item 15) held: a plain "up", refused as ask_up's
                 self.want = False
                 self._up(ph, "a line's loop clock", anchors)
             land = self.land
@@ -625,6 +646,8 @@ class ToolWork:
         with self.lock:
             out = {"ok": True, "want": self.want, "film": self.film, "land": dict(self.land) if self.land else None,
                    "last": self.last, "held": self.held, "hold_op": hold_on()}
+            if self.seam is not None:
+                out["seam"] = {"film": self.seam["film"], "at": round(float(self.seam["at"]), 2)}
             if why:
                 out["why"] = why
             return out
@@ -638,9 +661,43 @@ class ToolWork:
 
     def _clear(self, why: str) -> None:
         self.want, self.film, self.left, self.land, self.off_air_at = False, None, None, None, None
+        self._seam_drop(why)
         self._scripted_done()
         self.last = why
         self.note("tool-work", why)
+
+    def _seam_drop(self, why: str) -> None:
+        """(DOWN_AT_SEAM) the wait for the seam is over without her going down: its queue row goes."""
+        s, self.seam = self.seam, None
+        if s is None:
+            return
+        _drop_rows(s.get("seq"), [s.get("id")])
+        self.off_air_at = None                              # a new settle before any new way down
+        self.last = "seam wait ended: %s" % why
+        self.note("tool-work", self.last)
+
+    def _seam_pass(self, ph, now: float, busy: bool, ready=None) -> bool:
+        """(DOWN_AT_SEAM) one render pass while the working film waits in the queue for the seam of the loop she is on
+        (Playhead._advance takes a queued row there: Sequencer.take_cue, then play). True = this pass is done (still
+        waiting, or she is down now); False = the wait ended and the rules below decide as they do today."""
+        s = self.seam
+        if ph.key == s["film"]:                             # the seam took it: she is down, by her loop's own anchor
+            self.left, self.film, self.down_at, self.last_film = s["left"], s["film"], now, s["film"]
+            self.want, self.seam = False, None
+            self.last = "down at the seam: %s -> %s (%s)" % (self.left, self.film, self.by)
+            self.note("tool-work", self.last)
+            return True
+        conv = self._rewant and getattr(getattr(ph, "seq", None), "conversation", False)
+        if conv or self._on_air(ph, busy) or getattr(ph, "_cam", None) or ph.key != s["left"]:
+            self._seam_drop("a line, a conversation or another move came first")
+            return False
+        wrapped = int(ph.i) < int(s["i"])                   # the loop came round and the row was not played
+        s["i"] = int(ph.i)
+        if wrapped or now > float(s["cap"]):
+            # never left up by a seam that did not take her (a row someone cleared, a refused play, a held film): today's fade
+            self._seam_drop("the seam passed and she stayed on %s" % s["left"] if wrapped else "no seam in time")
+            self._down(ph, now, ready, at_seam=False)
+        return True
 
     def _scripted_done(self) -> None:
         """(HOUSE_TOOL_WORK_ROLES) the round is over: rows it queued go, its clips stop passing the holds."""
@@ -684,7 +741,7 @@ class ToolWork:
         if rec.get("taken"):
             self._rows.append(rec.get("id"))
 
-    def _down(self, ph, now: float, ready=None) -> None:
+    def _down(self, ph, now: float, ready=None, at_seam: bool = True) -> None:
         seq = ph.seq
         g = seq.graph
         if g.role(ph.key) != "loop":
@@ -713,6 +770,21 @@ class ToolWork:
             self.last = "down: %s -> %s -> %s (%s)" % (self.left, via, film, self.by)
             self.note("tool-work", self.last)
             return
+        mode = down_at_seam() if at_seam else ""
+        if mode == "all" or (mode == "hold" and self.held):
+            # (After-26 item 1, R5) HER LOOP RUNS ON TO ITS ANCHOR: the working film is queued for the seam of the loop she
+            # is on (Sequencer.insert never cuts; Playhead._advance takes it at the wrap), not faded to from mid-loop
+            arr = ph.lib.frames(ph.key)
+            n = len(arr) if arr is not None else 0
+            left_s = (n - int(ph.i)) / FPS if n else 0.0
+            if n and left_s <= down_seam_s():
+                rec = seq.insert(film, now, ttl=0, front=True, by="tool-work")
+                if rec.get("taken"):
+                    self.seam = {"film": film, "left": ph.key, "id": rec.get("id"), "seq": seq, "i": int(ph.i),
+                                 "at": float(ph.i_at) + left_s, "cap": now + left_s + 2.0}
+                    self.last = "down at the seam in %.1f s: %s -> %s (%s)" % (left_s, ph.key, film, self.by)
+                    self.note("tool-work", self.last)
+                    return
         rec = seq.insert(film, now, ttl=0, front=True, by="tool-work")
         if not rec.get("taken"):
             self.want = False

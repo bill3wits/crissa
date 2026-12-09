@@ -113,11 +113,15 @@ class H(BaseHTTPRequestHandler):
 
     def _json(self, code: int, obj: dict) -> None:
         raw = json.dumps(obj).encode()
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(raw)))
-        self.end_headers()
-        self.wfile.write(raw)
+        try:
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            # The caller hung up while MFA was still working. The error reply then fails the same way.
+            return
 
     def do_GET(self):
         if self.path.split("?")[0] == "/health":
@@ -133,6 +137,8 @@ class H(BaseHTTPRequestHandler):
                 return self._json(413, {"ok": False, "error": "too large"})
             body = json.loads(self.rfile.read(n) or b"{}")
             return self._json(200, align(body))
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            return
         except Exception as e:  # noqa: BLE001
             return self._json(200, {"ok": False, "error": "%s: %s" % (type(e).__name__, str(e)[:200]), "engine": "mfa"})
 

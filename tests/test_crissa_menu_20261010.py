@@ -53,7 +53,7 @@ def test_the_menu_shows_every_item_both_walls_need(pack):
     assert v["voice_id"]["ok"] is True
     assert any("Ctrl+Q" in ln and "F11" in ln for ln in v["help"]["lines"])
     assert any("background" in ln for ln in v["help"]["lines"])
-    assert any("Start her again" in ln for ln in v["help"]["lines"])
+    assert any("Start Crissa again" in ln for ln in v["help"]["lines"])
     assert v["stop"]["ok"] is True and v["stop"]["ask"].startswith("All OS Off?")   # was Stop Crissa (2026-10-12)
     # EE (round 4): the label follows the desk Wall's own state - no note, or the wallpaper: nothing to exit
     assert v["fullscreen"] == {"on": False, "label": "", "mode": ""}

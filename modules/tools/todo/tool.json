@@ -1,0 +1,22 @@
+{
+  "schema": "crissa-tool/v1",
+  "id": "todo",
+  "title": "Her own to-do list",
+  "version": "1.0.25",
+  "provides": [
+    "todo"
+  ],
+  "kind": "tool",
+  "needs": {
+    "wall": [],
+    "hardware": [],
+    "services": [],
+    "env": []
+  },
+  "switch": {
+    "env": "CRISSA_TODO",
+    "default": "off"
+  },
+  "test": "tests/test_todo_tool_20261203.py::test_add_list_done_round_trip_in_a_plain_file",
+  "licence": "Apache-2.0"
+}

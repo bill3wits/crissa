@@ -153,6 +153,30 @@ def _server_module():
     return m
 
 
+def test_a_hung_up_caller_does_not_raise_from_the_reply():
+    m = _server_module()
+
+    class Hung:
+        def send_response(self, code):
+            return None
+
+        def send_header(self, k, v):
+            return None
+
+        def end_headers(self):
+            return None
+
+        def write(self, raw):
+            raise BrokenPipeError("hung up")
+
+    h = m.H.__new__(m.H)
+    h.wfile = Hung()
+    # send_response logs requestline and writes the status line before the body.
+    h.requestline = "POST /align HTTP/1.1"
+    h.request_version = "HTTP/1.1"
+    assert h._json(200, {"ok": False}) is None
+
+
 def test_the_server_keeps_rail_aligns_contract():
     m = _server_module()
     assert m.norm_words("Okay, so I'm 42 here") == (["okay", "so", "i'm", "here"], [0, 1, 2, 4])

@@ -142,7 +142,15 @@ def tools(url: str = "") -> list:
     from . import todo                                  # build 25 (CRISSA_TODO=1, dark): her own to-do list
     from . import skills                                # build 25 (CRISSA_SKILLS=1, dark): her written skills
     from . import render_call                           # build 26 (CRISSA_RENDER_PAGE=1, dark): her Render page
-    return out + own_tools.tools() + team.tools() + todo.tools() + skills.tools() + render_call.tools()
+    out = out + own_tools.tools() + team.tools() + todo.tools() + skills.tools() + render_call.tools()
+    if str(os.environ.get("CRISSA_TOOL_LOADER", "0")).strip().lower() in ("1", "true", "yes", "on"):
+        # build 27 (DARK, CRISSA_TOOL_LOADER=1): a tool whose manifest says this computer cannot run it is not offered
+        try:
+            from . import tool_loader
+            out = tool_loader.offered(out)
+        except Exception:  # noqa: BLE001 - a loader that fails leaves her tools as they were
+            pass
+    return out
 
 
 # EAR_BRIDGE_WEB_READ_SHOW=1 (2026-11-29, own_tools.py): the display tool's closing rule. "never read the whole page
@@ -173,7 +181,7 @@ def refused(url: str) -> None:
     _REFUSED.add(url)
 
 
-# HER WORDS BEFORE THE SHEET (2026-11-25, crissa-09; dd's go after the measurement: on her brain the display call came
+# HER WORDS BEFORE THE SHEET (2026-11-25, builder 09; the foreman's go after the measurement: on her brain the display call came
 # FIRST, before any word, on 9 of 15 display turns with today's description, and her whole document is the call's
 # arguments, so her first clause waited 4-13 s). When a display call streams in before she has said anything, the bridge
 # gets her one short spoken line at once: B1 asks her brain for it on the side (one sentence, no tool), B2 falls back to

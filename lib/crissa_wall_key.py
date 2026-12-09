@@ -148,8 +148,10 @@ def drain(root, every_ms: int = DRAIN_MS) -> int:
             break
         try:
             fn()
-        except Exception:  # noqa: BLE001  one follow-up that fails never stops the next
-            pass
+        except Exception as e:  # noqa: BLE001  one follow-up that fails never stops the next
+            lg = _S.get("log")
+            if lg:                               # it may already have closed the pop-up that was up (_host closes first)
+                lg(("crissa key: a queued follow-up failed (%s: %s)" % (type(e).__name__, e))[:200])
         n += 1
     try:
         root.after(int(every_ms), drain, root, every_ms)
@@ -221,7 +223,7 @@ def voice_id_words(opened: bool, url: str, own: bool) -> str:
     except Exception:  # noqa: BLE001
         none_here = False
     if none_here:
-        return ("%s opens Voice ID in her own window, in Brave, Chromium or Google Chrome, and none of them is on this "
+        return ("Voice ID opens in %s's own window, in Brave, Chromium or Google Chrome, and none of them is on this "
                 "computer. Open this address in your web browser to do it there: %s" % (_her_name(), url))
     return "%s's window did not open. Open this address in a web browser: %s" % (_her_name(), url)
 
@@ -425,7 +427,7 @@ def plate_state(view: dict | None, now: float, mem: dict) -> dict:
 # bar of how much is built (the build's own count: loops built of total, or the last lap's pictures not drawn fresh)
 # and says why she may lag. Kill CRISSA_BUILD_BAR=0 (the one line as before).
 BUILD_BAR_CELLS = 24
-BUILD_LAG_LINE = "Her timing sharpens as she finishes building."
+BUILD_LAG_LINE = "The timing sharpens as the building finishes."
 
 
 def building_text(b: dict) -> str:
@@ -616,7 +618,7 @@ def menu_items(view: dict, fullscreen: bool, advanced: bool = False, display: di
     items = [*place_items(v),
              (None, None, False),
              (str(mic.get("label") or "Microphone"), "mic", bool(mic.get("ear", True)) or bool(mic.get("on"))),
-             *([(str(v["desk"].get("label") or "Back to her desk"), "desk", True)]
+             *([(str(v["desk"].get("label") or "Back to %s's desk" % _her_name()), "desk", True)]
                if isinstance(v.get("desk"), dict) else []),             # round 33: out of the close view
              *([(str(ao.get("label") or "Agent only"), "agent_only", bool(ao.get("ok", True)))]
                if isinstance(v.get("agent_only"), dict) and ao.get("label") else []),   # 2026-10-28: the Wall closes, she stays
@@ -773,10 +775,10 @@ def name_popup(root, title: str, lines: list, on_text, ok_label: str = "Begin", 
     return body
 
 
-VISITOR_ASK = ["Who is the visitor? Crissa learns their voice and face so she can name them on the log.",
+VISITOR_ASK = ["Who is the visitor? Crissa learns their voice and face to name them on the log.",
                "They sit in front of the camera, listen, and count to six at each beep."]
 # ONE BUTTON (round 21): "Someone new" under Voice ID / add a person…
-PERSON_ASK = ["Who is it? Crissa learns their voice and face so she can name them on the log. They are never you.",
+PERSON_ASK = ["Who is it? Crissa learns their voice and face to name them on the log. They are never you.",
               "They sit in front of the camera, listen to Lila, and count to six at each beep."]
 PERSON_PW = "Crissa did not see your face at the camera: type this computer's login password, or look at the camera."
 
@@ -1139,17 +1141,23 @@ def _host(root, title: str | None, *, anchor: str = "center", key=None, minw: in
         tk.Label(body, text=title, fg=INK, bg=GROUND2, font=TITLE_FONT, anchor="w", padx=MENU_PAD_X,
                  pady=MENU_PAD_Y).pack(fill="x")
     rec = {"frame": outer, "box": None, "keys": {}, "on_wall": on_wall, "closed": False,
-           "kbd": bool(on_wall and front and keyboard), "title": title or "menu"}
+           "kbd": bool(on_wall and front and keyboard), "title": title or "menu", "shown_at": 0.0, "why": ""}
+    trace = os.environ.get("CRISSA_POPUP_CLOSE_TRACE", "0") != "0"      # .101 round 31 probe: who closed the pop-up (on: =1)
 
     def close(*_a):
         if rec["closed"]:
             return
-        if os.environ.get("CRISSA_POPUP_CLOSE_TRACE", "0") != "0":     # .101 round 31 probe: who closed the pop-up (on: =1)
+        if trace:
             import traceback as _tb
             lg = _S.get("log")
             if lg:
-                lg("crissa key: pop-up %r closed by %s" % (rec.get("title"), " <- ".join(
-                    "%s:%d" % (f.name, f.lineno) for f in _tb.extract_stack()[-6:-1][::-1])))
+                ev = _a[0] if _a else None           # a bound key hands its event in: which one, and whether it was sent
+                lg("crissa key: pop-up %r closed %d ms after it showed%s%s by %s" % (
+                    rec.get("title"), int((time.time() - rec["shown_at"]) * 1000) if rec["shown_at"] else -1,
+                    (" (%s)" % rec["why"]) if rec["why"] else "",
+                    (" (event %s, serial %s, sent %s)" % (getattr(ev, "type", "?"), getattr(ev, "serial", "?"),
+                                                          getattr(ev, "send_event", "?"))) if ev is not None else "",
+                    " <- ".join("%s:%d" % (f.name, f.lineno) for f in _tb.extract_stack()[-10:-1][::-1])))
         rec["closed"] = True
         if _S.get("panel") is rec:
             _S["panel"] = None
@@ -1224,6 +1232,7 @@ def _host(root, title: str | None, *, anchor: str = "center", key=None, minw: in
                     if base is None:
                         base = now if now is not None else -1
                     elif now not in (None, 0, base):
+                        rec["why"] = "the active window went from 0x%x to 0x%x" % (base, now) if isinstance(base, int) and base >= 0 else "active window 0x%x (base=%r)" % (now, base)
                         close()
                         return
                     try:
@@ -1231,6 +1240,13 @@ def _host(root, title: str | None, *, anchor: str = "center", key=None, minw: in
                     except tk.TclError:
                         pass
                 outer.after(400, _watch)
+                if trace:                                # the one way a pop-up goes that close() cannot name
+                    def _gone(ev, what):
+                        lg_ = _S.get("log")
+                        if ev.widget is outer and not rec["closed"] and lg_:
+                            lg_("crissa key: pop-up %r was %s without close() (not this file's doing)" % (rec["title"], what))
+                    outer.bind("<Destroy>", lambda ev: _gone(ev, "destroyed"), add="+")
+                    outer.bind("<Unmap>", lambda ev: _gone(ev, "unmapped"), add="+")
             else:
                 outer.place(x=x, y=y, width=w, height=h)
             outer.lift()
@@ -1240,6 +1256,7 @@ def _host(root, title: str | None, *, anchor: str = "center", key=None, minw: in
                 cb()
             if rec["kbd"]:
                 _kbd(True)
+            rec["shown_at"] = time.time()
             lg = _S.get("log")
             if lg:
                 lg("crissa key: pop-up %r on the Wall at %d,%d-%d,%d%s" % (rec["title"], x, y, x + w, y + h,
@@ -1411,7 +1428,7 @@ def lip_sync_dialog(root, feed: str, ls: dict, post=None, speak=None):
         def run():
             got = speak(str(st["ls"].get("test_line") or "Watch my lips meet on every p, b and m."))
             answers.put(lambda: note.configure(text="Saying the test line…" if got.get("ok") else
-                                               str(got.get("error") or "She could not say it.")))
+                                               str(got.get("error") or "%s could not say it." % _her_name())))
         threading.Thread(target=run, daemon=True).start()
     minus, plus = _p_pair(body, [("-  later", lambda: send({"step": -1})), ("+  earlier", lambda: send({"step": 1}))])
     rng = _p_text(body, "")
@@ -1510,7 +1527,7 @@ def _lip_sync_window(root, feed: str, ls: dict, post=None, speak=None):
         def run():
             got = speak(str(st["ls"].get("test_line") or "Watch my lips meet on every p, b and m."))
             answers.put(lambda: note.configure(text="Saying the test line…" if got.get("ok") else
-                                               str(got.get("error") or "She could not say it.")))
+                                               str(got.get("error") or "%s could not say it." % _her_name())))
         threading.Thread(target=run, daemon=True).start()
 
     def drain():
@@ -1573,7 +1590,7 @@ def _lip_sync_window(root, feed: str, ls: dict, post=None, speak=None):
 VERBAL_KEY = os.environ.get("CRISSA_VOICE_ID_KEY_VERBAL", "1").strip().lower() not in ("0", "off", "false", "no")
 VERBAL_LINES = ["Four short recordings, by ear: you hear a count to six, then you count the same way at each beep,",
                 "facing forward, then with your head turned a little to each side. Nothing to read. Your voice",
-                "prints are added to the ones she has."]
+                "prints are added to the ones already kept."]
 
 
 def voice_id_verbal_body(vi: dict, password: str = "") -> dict:
@@ -2220,7 +2237,7 @@ def install(root, *, feed: str, open_url, log=print, W: int | None = None, H: in
         if verb == "mic":
             act({"action": "mic", "on": not bool((v.get("mic") or {}).get("on"))}, fail_title="Microphone")
         elif verb == "desk":
-            act({"action": "desk", "by": "the desk Wall"}, fail_title="Back to her desk")
+            act({"action": "desk", "by": "the desk Wall"}, fail_title="Back to %s's desk" % _her_name())
         elif verb == "face_again":
             fa = v.get("face_again") or {}
             if fa.get("ok") is False and fa.get("password") and panels_on():
@@ -2259,9 +2276,9 @@ def install(root, *, feed: str, open_url, log=print, W: int | None = None, H: in
             # Wall closes on purpose and her face window stays on top (the player's wall_close: lib/crissa_face
             # wall_off). Open the Wall brings the glass back (the Control Panel, the browser Wall's menu).
             ao_ = v.get("agent_only") or {}
-            _dialog(root, "Agent only", [str(ao_.get("ask") or "Agent only: this Wall closes and her face stays on top "
-                                             "of your windows. Open the Wall (Control Panel, or her window's menu) "
-                                             "brings the glass back.")],
+            _dialog(root, "Agent only", [str(ao_.get("ask") or "Agent only: this Wall closes and %s's face stays on top "
+                                             "of your windows. Open the Wall (Control Panel, or the face window's menu) "
+                                             "brings the glass back." % _her_name())],
                     [("Cancel", None), ("Agent only", lambda: act({"action": "wall_close", "by": "the desk Wall (Agent only)"},
                                                                   fail_title="Agent only"))])
         elif verb == "advanced":
@@ -2411,7 +2428,7 @@ def install(root, *, feed: str, open_url, log=print, W: int | None = None, H: in
         elif verb == "help":
             lines = list((v.get("help") or {}).get("lines") or []) or [
                 "Full screen: F11 leaves it; Ctrl+Q closes this Wall window when it has the keyboard.",
-                "Close Agent (in this menu): she stops listening and speaking; the Wall stays.",
+                "Close Agent (in this menu): %s stops listening and speaking; the Wall stays." % _her_name(),
                 "All OS Off (in this menu) stops everything."]
             _dialog(root, "Help", lines, [("Close", None)])
         elif verb == "wall_close":

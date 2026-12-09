@@ -1,0 +1,24 @@
+{
+  "schema": "crissa-tool/v1",
+  "id": "display",
+  "title": "Put a document, page or web search on the sheet",
+  "version": "1.0.25",
+  "provides": [
+    "display"
+  ],
+  "kind": "tool",
+  "needs": {
+    "wall": [
+      "display_window"
+    ],
+    "hardware": [],
+    "services": [],
+    "env": []
+  },
+  "switch": {
+    "env": "CRISSA_DISPLAY_TOOL",
+    "default": "on"
+  },
+  "test": "tests/test_display_tool_20261016.py::test_the_tool_is_one_openai_function",
+  "licence": "Apache-2.0"
+}

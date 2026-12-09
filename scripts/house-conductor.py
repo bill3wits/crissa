@@ -71,6 +71,7 @@ from __future__ import annotations
 
 import collections
 import copy
+import hashlib
 import json
 import os
 import math
@@ -6985,6 +6986,14 @@ VISEMES = os.environ.get("HOUSE_CONDUCTOR_VISEMES", "1") != "0"
 # rollback. The neural mouth is a tenant on that path, never a replacement for
 # it. POST /v1/mouth-tune {"w2l": "off"} flips back live, no restart.
 W2L_MODE = os.environ.get("HOUSE_W2L", "off")
+# THE TILE CHOICE IN GHOST (b26-tiles-ghost-20261205, 95's ruling c(3) 12-05, share RESULT-20261205-tiles-in-ghost-read.md): while the
+# drawn slot DELIVERS a line (its own state "drawn", in line, not cut: Live.delivering) every pass still worked out which tile it would
+# wear and threw the answer away. With HOUSE_FLASHHEAD_TILES_GHOST=1 (and HOUSE_W2L=flashhead) the playlist path asks the slot FIRST
+# (Playhead._flashhead_ghost), right after the class is known: a drawn picture is returned without the tile choice; a missed frame
+# (a hold past its cap, a let-go) runs today's choice and paints tiles on that same pass, the slot asked once a pass either way. A
+# frame the choice would hand over unusable (a carried frame under the floor) or with no mouth box takes today's road whole. DARK
+# (0 = today, byte for byte); tiles / laptop mode never reaches it.
+TILES_GHOST = os.environ.get("HOUSE_FLASHHEAD_TILES_GHOST", "0").strip().lower() in ("1", "true", "yes", "on")
 # THE RENDERER IS NOT THE PLAYER. She plays at 24; the model generates at 8 and
 # the two frames between re-use that jaw over the live face (lib/w2l.Live).
 # Measured 2026-08-30, full pipeline: GPU 10.6 ms, CPU 45 ms a frame. Against a
@@ -11313,6 +11322,8 @@ class Playhead:
         The head-motion guard that follows it there is the same one here; since the owner's NEVER A FLASH rule (2026-11-24) it is
         handed to the slot as `fail`, which holds the last picture up to its cap and then lets the line go once."""
         global W2L_MS, W2L_MISSES, W2L_GENS, W2L_HOLDS
+        if getattr(self, "_fh_spent", False) and TILES_GHOST:
+            return None                     # the ghost asked the slot on this pass and it missed: today's tiles, never a second ask
         live = _w2l_live()
         if live is None or not getattr(live, "is_flashhead", False):
             return None
@@ -11332,6 +11343,31 @@ class Playhead:
         self.painted += 1
         self.skip = ""
         self._head_box = getattr(live, "pasted_box", None)     # X-Head-Box (2026-11-30, wall_frame.head_region_on)
+        return out
+
+    def _flashhead_ghost(self, base: np.ndarray, dt: float, pl: dict, klass):
+        """TILES_GHOST (c(3)): the drawn picture for this pass WITHOUT the tile choice, while the slot delivers a line; None = run
+        today's choice. On a miss the pass is marked spent, so the choice that follows paints tiles and never asks the slot again.
+        Declines (None, slot not asked) where the choice would hand the slot something else: no mouth box, or a carried frame
+        under the floor (MOUTH_CARRY_FADE)."""
+        live = _w2l_live()
+        if live is None or not getattr(live, "is_flashhead", False) or not hasattr(live, "delivering"):
+            return None
+        if not live.delivering(time.time()):
+            return None
+        if MOUTH_CARRY_FADE and klass is not None:
+            _frs = pl.get("frames") or []
+            if _frs:
+                _fr = _frs[min(max(int(self.i), 0), len(_frs) - 1)]
+                _cc = _fr.get("carried") if isinstance(_fr, dict) else None
+                if isinstance(_cc, (int, float)) and float(_cc) < 1.0 and float(_cc) < MOUTH_CARRY_FLOOR:
+                    return None
+        box = self.lib.box(self.key, self.i)
+        if box is None:
+            return None
+        out = self._flashhead_paint(base, box, dt)
+        if out is None:
+            self._fh_spent = True
         return out
 
     def _bow_frame(self) -> bool:
@@ -15901,6 +15937,8 @@ class Playhead:
 
     def _composite(self, base: np.ndarray, dt: float) -> np.ndarray:
         global W2L_MS, W2L_MISSES, W2L_GENS, W2L_HOLDS
+        if TILES_GHOST:
+            self._fh_spent = False
         lvl = self.mouth.tick(dt)
         # The voice on the air holds fidgets. A Composer viseme hold is not a line.
         on_air = bool(self.mouth.painting() and self.mouth.force is None)
@@ -16090,6 +16128,12 @@ class Playhead:
                     if isinstance(_fr, dict):
                         bins = (str(_fr.get("pitch_bin") or ""),
                                 str(_fr.get("yaw_bin") or ""))
+                if TILES_GHOST and W2L_MODE == "flashhead" and not held and self.mouth.force_class is None:
+                    _gh = self._flashhead_ghost(base, dt, pl, klass)      # c(3): the slot delivers; no tile choice on this pass
+                    if _gh is not None:
+                        _dbg["branch"] = "speech: drawn head (tile choice in ghost)"
+                        self._branch_dbg = _dbg
+                        return _gh
                 if (PROFILE_FRONT_FILMED and _frs and str(pl.get("pose") or "") == "profile"
                         and klass is not None):
                     # A PROFILE TAKE FACING FRONT KEEPS ITS FILMED MOUTH (the User 2026-09-29, bench
@@ -21469,6 +21513,108 @@ def _clip_rows_digest(f, field: str, mine, whole_if_none: bool = False) -> str:
     return hashlib.sha1(json.dumps(got, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
+# THE PREBAKE'S DONE STAMP (b26-tiles-ghost-20261205, 95's ruling c(1) 12-05 14:19, share RESULT-20261205-tiles-in-ghost-read.md):
+# after EVERY player start the build child re-walked the whole tile store, calling the real paint for every frame x class job even
+# when its patch was already on disk ("done: 0 written, 137788 on disk already", 155,946 jobs, about 14 CPU-minutes a start, both
+# modes). With HOUSE_MOUTH_PREBAKE_STAMP=1 a clip swept WHOLE (every job walked, no frame failed, not stopped on the budget) leaves
+# <disk dir>/done-stamps/<clip>.json, and the next start skips that clip (none of its paint jobs) while its stamp still matches:
+# the clip's content epoch (clip_bake_epoch: the code print, the paint dials, the cuts, its sidecars and film by content), the
+# tiles its playlist names BY CONTENT (a tile re-cut under the same name re-bakes only the clips that wear it), the patch dials
+# print and its job count. The disk dir is itself named by the code print, so new code starts with no stamps. DARK (0 = today).
+PREBAKE_STAMP = os.environ.get("HOUSE_MOUTH_PREBAKE_STAMP", "0").strip().lower() in ("1", "true", "yes", "on")
+PREBAKE_STAMP_DIR = "done-stamps"
+
+
+def _clip_tiles_digest(key: str, lib) -> str:
+    """The tiles a clip's playlist names (its index, a series list too), each by its content: the part of a clip's bake that
+    clip_bake_epoch leaves out (a tile re-cut without a playlist change)."""
+    try:
+        pl = lib.playlist(key) or {}
+    except Exception:  # noqa: BLE001
+        pl = {}
+    rels: set = set()
+
+    def walk(v):
+        if isinstance(v, str):
+            rels.add(v)
+        elif isinstance(v, (list, tuple)):
+            for x in v:
+                walk(x)
+        elif isinstance(v, dict):
+            for x in v.values():
+                walk(x)
+    walk(pl.get("index") or {})
+    h = hashlib.sha1()
+    for r in sorted(rels):
+        base_rel, _m = _unmirror(r)
+        h.update(("%s=%s;" % (r, _file_digest(bank_dir(base_rel) / base_rel))).encode())
+    return h.hexdigest()[:16]
+
+
+def prebake_stamp(key: str, lib, epoch, jobs) -> str:
+    """A clip's done stamp ('' = none can be made: the clip is never skipped)."""
+    if not epoch:
+        return ""
+    try:
+        parts = [str(epoch), _clip_tiles_digest(key, lib), str(patch_dials_print()), int(jobs or 0)]
+    except Exception:  # noqa: BLE001
+        return ""
+    return hashlib.sha1(json.dumps(parts, default=str).encode()).hexdigest()[:20]
+
+
+def prebake_stamp_path(disk_dir, key: str) -> Path:
+    safe = "".join(c if (c.isalnum() or c in "-_.") else "_" for c in str(key))
+    return Path(disk_dir) / PREBAKE_STAMP_DIR / (safe + "-" + hashlib.sha1(str(key).encode()).hexdigest()[:8] + ".json")
+
+
+def prebake_stamp_fresh(disk_dir, key: str, stamp: str) -> bool:
+    """Was this clip swept whole at exactly this stamp? A missing or unreadable stamp is no stamp."""
+    if not stamp:
+        return False
+    try:
+        return json.loads(prebake_stamp_path(disk_dir, key).read_text(encoding="utf-8")).get("stamp") == stamp
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def prebake_stamp_write(disk_dir, key: str, stamp: str) -> None:
+    """Atomic (a temp file + os.replace): a reader never sees half a stamp. Never raises."""
+    if not stamp:
+        return
+    p = prebake_stamp_path(disk_dir, key)
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_name(p.name + ".%d.tmp" % os.getpid())
+        tmp.write_text(json.dumps({"key": key, "stamp": stamp, "at": time.time()}), encoding="utf-8")
+        os.replace(tmp, p)
+    except OSError:
+        pass
+
+
+# THE DRAWN HEAD'S QUIET STRETCH (b26-tiles-ghost-20261205, 95's ruling c(2)): with the drawn head (HOUSE_W2L=flashhead) the tiles
+# are the fallback only, so what is left of the sweep after the done stamp waits for a quiet stretch: PREBAKE_DRAWN_QUIET_S since her
+# last line (<disk dir>/last-air) AND since the build child started (it starts with the player, so a start is not a quiet moment).
+# His played lines are still baked first (LINE_FIRST); only the sweep waits. DARK (0 = today); tiles mode is never touched.
+PREBAKE_DRAWN_QUIET = os.environ.get("HOUSE_MOUTH_PREBAKE_DRAWN_QUIET", "0").strip().lower() in ("1", "true", "yes", "on")
+PREBAKE_DRAWN_QUIET_S = float(os.environ.get("HOUSE_MOUTH_PREBAKE_DRAWN_QUIET_S", "300") or 300)
+
+
+def drawn_quiet_wait(disk_dir, since: float, now: float | None = None, on: bool | None = None, mode: str | None = None,
+                     quiet_s: float | None = None) -> str:
+    """'' (go) or why the sweep waits for a quiet stretch in drawn mode."""
+    if not (PREBAKE_DRAWN_QUIET if on is None else on) or (W2L_MODE if mode is None else mode) != "flashhead":
+        return ""
+    q = PREBAKE_DRAWN_QUIET_S if quiet_s is None else float(quiet_s)
+    now = time.time() if now is None else float(now)
+    ref = float(since or 0.0)
+    try:
+        ref = max(ref, (Path(disk_dir) / LAST_AIR_FLAG).stat().st_mtime)
+    except OSError:
+        pass
+    left = q - (now - ref)
+    return ("drawn head: waiting for %.0f s of quiet (%.0f s left)" % (q, left)) if left > 0 else ""
+
+
 def _touch_last_air() -> None:
     """The bench, at each on-air change: <disk dir>/last-air, which the build's sweep reads (LINE_FIRST)."""
     if not LINE_FIRST or getattr(mouth_patch.disk, "dir", None) is None:
@@ -22073,6 +22219,17 @@ def mouth_patch_prefill_main() -> None:
             print("%s re-opened (its library content changed): %s" % (tag, ", ".join(back)), flush=True)
         return back
 
+    _sweep_t0 = time.time()                    # PREBAKE_DRAWN_QUIET: the child starts with the player, so a start is not a quiet stretch
+    clip_errs = [0]                            # PREBAKE_STAMP: frames of the clip in hand whose paint failed (such a clip is never stamped)
+    st["stamped"] = 0
+
+    def _stamp_of(k_):
+        """PREBAKE_STAMP: this clip's done stamp now ('' = none)."""
+        try:
+            return prebake_stamp(k_, lib, _epoch(k_), totals.get(k_, 0))
+        except Exception:  # noqa: BLE001
+            return ""
+
     while True:
         while pending:
             reopen_moved()
@@ -22084,6 +22241,16 @@ def mouth_patch_prefill_main() -> None:
                     break
                 time.sleep(5.0)
                 continue
+            if PREBAKE_STAMP and prebake_stamp_fresh(disk.dir, k, _stamp_of(k)):
+                # c(1): swept whole at this very content and code: nothing to walk (its patches are on disk)
+                st["loops_done"].append(k)
+                st.setdefault("epochs", {})[k] = _epoch(k)
+                st["stamped"] += 1
+                if _claims is not None:
+                    _claims.done(k, _epoch(k))
+                print("%s %s: unchanged since its last whole sweep (done stamp): %d jobs skipped" % (tag, k, totals.get(k, 0)), flush=True)
+                continue
+            clip_errs[0] = 0
             arr = lib.frames(k) or []
             if not ph.play(k, force=True) and PREBAKE_ALL and getattr(ph, "key", None) != k:
                 print("%s %s: the player would not enter it (a casual take): skipped" % (tag, k), flush=True)
@@ -22136,7 +22303,7 @@ def mouth_patch_prefill_main() -> None:
                                 if line_jobs_waiting(jobs_path, jobs_pos[0], line_later) and (bake_line_jobs(k) or bake_later(k)):
                                     moved = True                       # his line (then its other contexts) before this sweep frame
                                     continue
-                                why = sweep_wait_reason(disk.dir)
+                                why = sweep_wait_reason(disk.dir) or drawn_quiet_wait(disk.dir, since=_sweep_t0)
                                 if not why:
                                     break
                                 if why != why_was:
@@ -22162,6 +22329,7 @@ def mouth_patch_prefill_main() -> None:
                             try:
                                 ph._composite(arr[i], dt)
                             except Exception as e:  # noqa: BLE001 - one frame is the live paint's to make
+                                clip_errs[0] += 1
                                 print("%s %s f%d %s: %s" % (tag, k, i, c, e), flush=True)
                             if lo_ is not None or sg_ is not None:
                                 ph._look_override = ph._stage_override = None
@@ -22190,6 +22358,8 @@ def mouth_patch_prefill_main() -> None:
                 st.setdefault("epochs", {})[k] = clip_bake_epoch(k, lib)
             except Exception:  # noqa: BLE001
                 pass
+            if PREBAKE_STAMP and not clip_errs[0]:
+                prebake_stamp_write(disk.dir, k, _stamp_of(k))      # c(1): swept whole; the next start skips it while this holds
             if size_room is not None and pending and st["jobs_done"] > 2000:
                 # re-sized on what a job really left on disk this session (written bytes over jobs), never more than the room first given
                 per = max(1.0, (float(disk.used) - float(st.setdefault("used0", 0.0))) / float(st["jobs_done"])) if st.get("used0") else PREBAKE_JOB_KB * 1024.0
@@ -22205,6 +22375,8 @@ def mouth_patch_prefill_main() -> None:
         disk.progress(st)
         print("%s %s: %d written, %d on disk already" % (tag, "done" if st["done"] else "stopped on the disk budget",
                                                         st["painted"], st["had"]), flush=True)
+        if PREBAKE_STAMP:
+            print("%s done stamps: %d clips unchanged, skipped; %d jobs walked" % (tag, st["stamped"], st["jobs_done"]), flush=True)
         if st["stopped"] or (BAKE_SPREAD and _w > 0) or not (PREBAKE_REOPEN or (PREBAKE_ALL and PREBAKE_LINES and _w == 0)):
             break   # BAKE_SPREAD: a sweep worker ends when its sweep does (the controller starts more when there is work)
         t_re = 0.0

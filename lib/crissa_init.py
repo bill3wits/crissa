@@ -7099,13 +7099,13 @@ def room_act(io: CardIO, verb: str, body: dict[str, Any] | None = None) -> dict[
                 return {"ok": False, "error": "The camera cannot turn to %d. Pick the nearest hour it can turn to." % h}
             marks[mark] = h
             changed = sorted(set(m.get("changed") or []) | {mark})
-            io.put(marks=marks, changed=changed, error="")
-            if mark == (m.get("now") or ""):
-                nxt = _room_next_mark(mark, order)
-                if nxt:
-                    _room_move_to(io, io.get() or {}, nxt)
-                else:
-                    io.put(now="")
+            moved = mark == (m.get("now") or "")
+            nxt = _room_next_mark(mark, order) if moved else ""
+            # After-26 item 11: ONE write. Two (the mark, then whose turn) left a half step a read could catch: the mark
+            # set and the same mark still asked - one more picture of the clock for every glass that draws it.
+            io.put(marks=marks, changed=changed, error="", **({"now": nxt} if moved else {}))
+            if moved and nxt:
+                _room_move_to(io, io.get() or {}, nxt)   # its line (the card walk); `now` is already there
             if m.get("one_line") and set(order) <= set(changed):
                 _spawn("room-one-done", _room_one_done, io, getattr(io, "run_id", ""))
             return {"ok": True, "verb": verb, "mark": mark, "hour": h}
@@ -7632,11 +7632,13 @@ def room_view(m: dict[str, Any], cfg: dict[str, Any] | None = None) -> dict[str,
             body = str(cfg.get("body_fixed") or "") or ("The clock is your room seen from above: the camera is the middle "
                                                         "of the clock and you are at 6 o'clock. Where does your sound "
                                                         "come from, and where is the door?")
-        hint = ROOM_ASKS.get(now) or "Change any mark by picking it, then tapping its hour. Next when it looks right."
+        save_word = "Done" if room_rerun_holds() else "Save"
+        # The key is Next only while a wave is still to come. Otherwise it is Save or Done, and the hint says that word.
+        hint = ROOM_ASKS.get(now) or ("Change any mark by picking it, then tapping its hour. %s when it looks right."
+                                      % ("Next" if waves else save_word))
         if internal is not None and now == "speakers":
             hint = ("Tap the hour the speakers sit at, or %s, by %s in the middle, when the sound comes from this "
                     "computer." % (INTERNAL_LABEL, crissa_home.her_name()))
-        save_word = "Done" if room_rerun_holds() else "Save"
         v.update(body=body, hint=hint, keys=[("next", "Next") if waves else ("save", save_word), ("skip", "Skip")])
     elif state in ("wave", "wave_again"):
         v.update(body=str((cfg.get("wave") or {}).get("ask") if isinstance(cfg.get("wave"), dict) else "")

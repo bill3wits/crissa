@@ -90,7 +90,7 @@ def test_the_menus_view_carries_both():
 
 def test_the_browser_wall_mirrors_it():
     for needle in ('id: "m-composer"', 'id: "m-panel"', 'id: "m-krew"', 'places.className = "places"', 'id: "m-agent-only"',
-                   'menuPost({action: ao.action, by: "her window (Agent only)"})', 'id: "m-phone"', 'id: "m-security"'):
+                   'menuPost({action: ao.action, by: "the agent\'s window (Agent only)"})', 'id: "m-phone"', 'id: "m-security"'):
         assert needle in WALL_PAGE, needle
     body = WALL_PAGE.split("async function menuOpen() {", 1)[1].split("box.hidden = false;", 1)[0]
     order = [body.index(x) for x in ('id: "m-composer"', 'id: "m-mic"', 'id: "m-agent-only"', 'id: "m-phone"', 'id: "m-security"',

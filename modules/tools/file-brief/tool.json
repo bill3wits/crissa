@@ -1,0 +1,22 @@
+{
+  "schema": "crissa-tool/v1",
+  "id": "file-brief",
+  "title": "Skill: a one-page brief of a document in his files",
+  "version": "1.0.25",
+  "provides": [
+    "file-brief"
+  ],
+  "kind": "skill",
+  "needs": {
+    "wall": [],
+    "hardware": [],
+    "services": [],
+    "env": []
+  },
+  "switch": {
+    "env": "CRISSA_SKILLS",
+    "default": "on"
+  },
+  "test": "tests/ear/bridge/test_file_brief_skill_20261204.py::test_file_brief_ships_and_needs_no_team",
+  "licence": "Apache-2.0"
+}

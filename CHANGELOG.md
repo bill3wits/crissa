@@ -9,7 +9,33 @@ release's own notes and its record test, before the release is cut: the docs che
 installing it will notice, in plain words, then what is known not to work; a number in it carries its date. Versions
 that were built but never published are named, not described one by one.
 
-## 1.0.26 (2026-12-07)
+## 1.0.27 (2026-12)
+
+- **Desktop Qt glass and browser Wall match by default.** The pinned Qt glass, the new Wall menu, and the browser Wall's
+  matching menu and states are now on by default (`0` switches any piece back off). When PySide6 or `libxcb-cursor0` is
+  missing on Linux, the glass falls back cleanly to the Tk glass. **Priority (Speech | Tasks)** now sits directly under
+  **Face (Tiles | Low | Med | High)** in both menus, and the type bar matches the open camera shot on both the Qt glass
+  and the browser Wall.
+- **Control Panel tabs, Qwen 4 default Ops preset, and pack downloads.** Ops and Crew stay on the Core tab with Qwen 4
+  as the default Ops preset when running solo. **Render** has its own Control Panel tab that opens the Render page, and
+  the **Krew** tab shows which brain connection it uses. Download buttons keep their busy state across refreshes and
+  display clear error reasons when refused.
+- **Render checks local ComfyUI and release tags.** Render names a ComfyUI installation already on this computer and
+  shows when it is behind the latest release tag without downloading on its own.
+- **Smooth quiet readings and reliability fixes.** Paragraph cuts now run only as a catch-up fallback under load, never
+  during quiet readings. Rapid taps on the room clock are queued instead of dropped, standalone `face_first_gate` callers
+  read the player state URL cleanly, and the desktop screen-lock probe (`CRISSA_HOST_UNLOCK_PROBE=1`) drops User auth on
+  lock when `loginctl` is available (failing open safely elsewhere).
+- **Agent-neutral interface wording.** Swept interface text across the Qt glass, menus, Wall, Setup, Control Panel,
+  phone app, and tools README so custom personas and avatars read cleanly, guarded by an automated test.
+- **Three-repo release stack (`crissa`, `crissa-tools`, `krew`).** Standalone `crissa-tools` 1.0.27 carries the 23 tool
+  manifests and memory index schema. **Krew 1.0.27** fixes `krew init` on a fresh config so plugins stay under the
+  single top-level `plugins:` key instead of writing a duplicate section.
+- **Present, off by default:** seam wait when leaving Render (`HOUSE_TOOL_WORK_DOWN_SEAM`); heads-down voice-over
+  reading (`EAR_BRIDGE_READ_VOICE_OVER`, `EAR_BRIDGE_READ_GLANCE_S`); hardened door request/reply framing (`CRISSA_DOOR`);
+  slim Qt tile cache (`HOUSE_WALL_QT_TILE_SLIM`); tiles ghost cache (`HOUSE_FLASHHEAD_TILES_GHOST`).
+
+## 1.0.26 (2026-12-06)
 
 - **A pause instead of a stutter when the drawing falls behind.** When other work on the same graphics card slows the
   drawn face, Crissa takes one short silent pause at the end of a sentence (a sip of water, a swallow, a hair tuck, a
@@ -45,7 +71,7 @@ that were built but never published are named, not described one by one.
   coming back from work, Crissa finishes the look-up pose before speaking. One recorder serves the ear instead of one
   per frame, which removes a steady load from the desktop.
 - **Voice ID.** A voice-registration run that keeps no print now says so.
-- **Krew 1.0.26** ships with this release: it marries a fresh Crissa install (no engine tiles or stack members beside
+- **Krew 1.0.26** shipped alongside 1.0.26: it marries a fresh Crissa install (no engine tiles or stack members beside
   Crissa's brain; panel tiles kept), and its own version file now says 1.0.26.
 - **Known not to work yet.** Leaving Render returns Crissa to work at once, without letting the look-around loop reach
   its rest pose first. Keeping the camera lease under Secure is untried on a
@@ -85,14 +111,7 @@ that were built but never published are named, not described one by one.
     (`CRISSA_PANEL_PARKED_GREY=0`). The brain card, on a kit with no brain switcher, greys and disables its keys, says
     so in one line and says what the model server answers (`CRISSA_PANEL_BRAIN_NOPICKER=0`).
 
-## 1.0.25 (2026-12-04)
-
-- **The Wall is the Qt glass on a desktop with a card.** Where Setup chose the drawn face, the Wall is a Qt window that sits
-  as the desktop's background; her face window and the opened menu stay in front of everything. A laptop install keeps
-  the Tk Wall, and the Tk Wall draws by itself if the Qt glass cannot start (`install.sh --no-qt` leaves PySide6 out).
-- **The same controls on her opened face** wherever it is the centre: on the Wall, in Face only, and when she shows a page.
-- **A document she shows appears once,** in her own page window; the Wall no longer paints a second copy under it.
-- **Asked to read something, she fetches it** instead of reciting it from memory.
+## 1.0.25 (2026-12-05)
 
 - **She answers her name at once.** Say her name and she answers with a short "Hey" or "Hang on" (chosen at random)
   within about a second, before she has worked out who is speaking; a name said with a request gets the same short

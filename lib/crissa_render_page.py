@@ -52,6 +52,11 @@ With CRISSA_RENDER_PULL on as well a row is wired only when BOTH are there: the 
 CRISSA_RENDER_COMFY_RUNNER always wins; else render.json's "runner", which the runner install writes; else the pulled
 one) and its files; "why" names the runner first, then the files. Each switch stands alone; all off = as before.
 
+UPDATES (build 27, lib/crissa_render_updates.py): the view carries "updates", one row per open-source program the page can
+update (today ComfyUI): installed (the copy already on this computer), the newest vMAJOR.MINOR.PATCH tag of its repo
+(cached 6 hours; never read per poll), upgrade / mark / words. POST action "update" {"id"} fetches, clones and starts
+nothing: it answers ok false and one sentence (the latest tag; the kit's tested install is still the pin).
+
 Switch: CRISSA_RENDER_PAGE=1 (default off: no button, no tool, no route answers). Pure stdlib.
 """
 from __future__ import annotations
@@ -69,10 +74,11 @@ from pathlib import Path
 import crissa_render_comfy
 import crissa_render_pull
 import crissa_render_runner
+import crissa_render_updates
 
 ROOT = Path(__file__).resolve().parent.parent
 ENGINES_FILE = ROOT / "config" / "crissa-render-engines.json"
-ACTIONS = ("make", "again", "change", "keep", "pick", "engine", "brief", "arm", "file", "use", "pull", "runner")
+ACTIONS = ("make", "again", "change", "keep", "pick", "engine", "brief", "arm", "file", "use", "pull", "runner", "update")
 STATES = ("open", "full", "left")
 BEAT_S = 2.0
 STALE_S = 6.0
@@ -296,7 +302,10 @@ def engines(free_gib: float | None, env=None, path=None, h=None, wait: bool = Tr
                 why = why or {"pulling": "Pulling its files.", "checking": "Checking its files."}.get(
                     pull["state"], "Its files are not pulled yet.")
         if not wired and not why:
-            if runner_missing:
+            if runner_missing and runner["state"] == "found":
+                why = "ComfyUI %s is here (%s); this page does not start it yet." % (
+                    runner["version"], runner["found"]["dir"])
+            elif runner_missing:
                 why = runner["hover"]
             else:
                 why = crissa_render_comfy.why_not(e, cenv) if comfy else "Not wired here yet."
@@ -704,6 +713,9 @@ def _act(action: str, body: dict | None = None, h=None, env=None, free=None) -> 
     if action not in ACTIONS:
         return {"ok": False, "error": "unknown render action"}
     by = "crissa" if str(body.get("by") or "") == "crissa" else "user"
+    if action == "update":
+        # the Updates section's key (build 27): fetches, clones and starts nothing; one sentence on the row
+        return crissa_render_updates.update_refusal(str(body.get("id") or body.get("unit") or ""), h, env=env)
     with _LOCK:
         d = load(h)
         _clear_stale(d)
@@ -852,8 +864,9 @@ def _act(action: str, body: dict | None = None, h=None, env=None, free=None) -> 
         return {"ok": True, "made": made, "state": d}
 
 
-def view(h=None, env=None, free="read") -> dict:
-    """GET /v1/render: everything the page draws."""
+def view(h=None, env=None, free="read", updates=None, engine_updates=None) -> dict:
+    """GET /v1/render: everything the page draws. "updates" = the Updates section's program rows (lib/crissa_render_updates;
+    a warm cache means no call to GitHub); "engine_updates" = offered render engine rows; a test passes them in."""
     d = load(h)
     if _clear_stale(d):
         with _LOCK:
@@ -866,7 +879,9 @@ def view(h=None, env=None, free="read") -> dict:
             "reason": d["reason"], "engine": d["engine"] or next((e["id"] for e in eng["engines"] if e["wired"]), ""),
             "groups": eng["groups"], "engines": eng["engines"], "card": eng["card"], "agent": _agent_name(), "presence": presence(d),
             "beat_s": BEAT_S, "draws_her": True, "job": d.get("job"), "tiles_words": tiles_words(env),
-            "error": d.get("error") or "", "inbox": inbox(d, h, env), "creative": creative_on(env)}
+            "error": d.get("error") or "", "inbox": inbox(d, h, env), "creative": creative_on(env),
+            "updates": crissa_render_updates.rows(h, env=env) if updates is None else updates,
+            "engine_updates": crissa_render_updates.engine_rows(h, env=env) if engine_updates is None else engine_updates}
 
 
 def qt_glass_is_wall(h=None) -> bool:

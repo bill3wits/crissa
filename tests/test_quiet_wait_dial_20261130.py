@@ -175,7 +175,7 @@ def test_the_panel_page_carries_the_dial_in_ears_and_mouth():
     html = (ROOT / "display" / "crissa-panel.html").read_text(encoding="utf-8")
     ears = html[html.index('<div class="lane" id="ears">'):html.index('<div class="lane" id="security">')]
     assert 'id="qwDial"' in ears and 'type="range"' in ears and 'min="1" max="3"' in ears
-    assert "How long she waits after you stop talking before she answers" in ears
+    assert "How long the agent waits after you stop talking before answering" in ears
     assert '"/v1/quiet-wait"' in html
     drive = (ROOT / "scripts" / "panel-drive.py").read_text(encoding="utf-8")
     assert '"quiet"' in drive and "lib/crissa_talk.py" in drive

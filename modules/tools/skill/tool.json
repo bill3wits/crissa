@@ -1,0 +1,22 @@
+{
+  "schema": "crissa-tool/v1",
+  "id": "skill",
+  "title": "Save, list, show and delete her written skills",
+  "version": "1.0.25",
+  "provides": [
+    "skill"
+  ],
+  "kind": "tool",
+  "needs": {
+    "wall": [],
+    "hardware": [],
+    "services": [],
+    "env": []
+  },
+  "switch": {
+    "env": "CRISSA_SKILLS",
+    "default": "on"
+  },
+  "test": "tests/test_her_skills_20261203.py::test_save_writes_one_file_and_logs_it",
+  "licence": "Apache-2.0"
+}

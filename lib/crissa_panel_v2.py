@@ -2,7 +2,10 @@
 
 Pure: the rows the panel already built go in, tabs come out. One data file (config/crissa-panel-v2.json) says which
 station each unit family is, which tab it sits on, its place in the flow and the one sentence its hover shows; a row
-no station claims lands on the core tab as "not sorted" with its own why, never blank. The page (display/crissa-panel-v2.js)
+no station claims lands on the core tab as "not sorted" with its own why, never blank. The tools pack (crissa-tools)
+loads the Crissa Kit tab: a normal call treats the pack as installed, and a caller that says it is absent drops that
+tab's toolkit rows and marks the tab not loaded. The knowledge lane stays; it is a core service on the tab, not a tool.
+The page (display/crissa-panel-v2.js)
 draws the clean list, the box (Logs | Script | Restart | Diagram) and the minimap from this view and from the panel's own
 routes (/v1/journal, /v1/script, /v1/action): this module adds no way to run anything.
 Kill: CRISSA_PANEL_V2=0 (the default). Off, the page and the server are the old ones byte for byte.
@@ -39,6 +42,21 @@ def layout(cfg: dict, env=None) -> dict:
 
 def load(path) -> dict:
     return json.loads(Path(path).read_text())
+
+
+def pack_present(root) -> dict:
+    """Which named pack this install holds. The Crissa Kit tab loads from crissa-tools, and that pack is here when
+    its recall manifest is (modules/tools/recall/tool.json). A missing root means the pack is not here."""
+    base = Path(root) if root else Path()
+    return {"crissa-tools": (base / "modules" / "tools" / "recall" / "tool.json").is_file()}
+
+
+def _pack_loads(tab_id: str, loaded_by: dict, packs) -> bool:
+    """None means every pack a tab names is installed (a normal Wall). A map says otherwise."""
+    name = loaded_by.get(tab_id) or ""
+    if not name or packs is None:
+        return True
+    return bool(packs.get(name))
 
 
 def _bare(u: str) -> str:
@@ -157,12 +175,123 @@ def fold(items: list) -> list:
     return out
 
 
+_BRAIN_SERVICES = ("ops", "crew")
+
+
+def crew_assigned(unit_dir) -> str:
+    """The model name written for Crew on the Core tab. Empty when that drop-in names none. Starts nothing."""
+    if not unit_dir:
+        return ""
+    path = Path(unit_dir) / "crew.service.d" / "60-brain.conf"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    model = ""
+    for line in text.splitlines():
+        s = line.strip()
+        if not s or s.startswith("#") or "CREW_UNSLOTH_MODEL=" not in s:
+            continue
+        model = s.split("CREW_UNSLOTH_MODEL=", 1)[1].strip().strip('"').strip("'")
+        break
+    if not model or "://" in model or any(ch.isspace() for ch in model) or len(model) > 180:
+        return ""
+    name = Path(model).name
+    if not name or name in (".", "..") or "://" in name:
+        return ""
+    return name[:80]
+
+
+def brain_follow(tab: dict, env=None, crew_model: str = "") -> dict:
+    """Crissa's toolkit uses Ops and shows nothing. Krew's tab says share Ops, or Crew primary and Ops backup."""
+    raw = tab.get("brain")
+    if not isinstance(raw, dict):
+        return {}
+    if str(raw.get("ride") or "") == "ops":
+        line = " ".join(str(raw.get("line") or "").split())
+        return {"ride": "ops", "line": line or "Uses Ops, the same connection as Crissa."}
+    if str(raw.get("follow") or "") == "crew":
+        popup = " ".join(str(raw.get("popup") or "").split())[:500]
+        model = " ".join(str(crew_model or "").split())
+        if "://" in model or len(model) > 80:
+            model = ""
+        primary = str(raw.get("primary") or "crew")
+        backup = str(raw.get("backup") or "ops")
+        if primary not in _BRAIN_SERVICES:
+            primary = "crew"
+        if backup not in _BRAIN_SERVICES or backup == primary:
+            backup = "ops"
+        if model:
+            out = {"follow": "crew", "primary": primary, "backup": backup, "using": "crew", "model": model,
+                   "line": ("Primary Crew (%s), backup Ops. Ops steps down to Inkling or Qwen 27B so Crew has room. "
+                            "Skills stack on Crissa.") % model}
+        else:
+            out = {"follow": "crew", "primary": primary, "backup": backup, "using": "crissa", "model": "",
+                   "line": "Shares Ops with Crissa, so Render keeps the card. Skills stack on Crissa."}
+        if popup:
+            out["popup"] = popup
+        return out
+    service, fallback = str(raw.get("service") or ""), str(raw.get("fallback") or "")
+    if service not in _BRAIN_SERVICES or fallback not in _BRAIN_SERVICES or service == fallback:
+        return {}
+    return {"service": service, "fallback": fallback}
+
+
+def brain_roles(cfg: dict) -> dict:
+    """Hover words for the two core loads. Which one a pack uses is that pack's tab."""
+    raw = cfg.get("brain_roles") if isinstance(cfg.get("brain_roles"), dict) else {}
+    out = {}
+    for name in _BRAIN_SERVICES:
+        text = raw.get(name)
+        if isinstance(text, str) and text.strip():
+            out[name] = " ".join(text.split())
+    return out
+
+
+def brain_service_of(unit: str) -> str:
+    name = _bare(unit)
+    for svc in _BRAIN_SERVICES:
+        if name == svc or name.startswith(svc + "."):
+            return svc
+    return ""
+
+
+def brain_assign(tab: dict, roles: dict | None = None) -> list:
+    """The home page names the services whose models are assigned there. A port stays with the service."""
+    roles = roles or {}
+    out, seen = [], set()
+    for item in tab.get("assign") or []:
+        name = item if isinstance(item, str) else (item.get("service") if isinstance(item, dict) else "")
+        name = str(name or "")
+        if name in _BRAIN_SERVICES and name not in seen:
+            seen.add(name)
+            out.append({"service": name, "hover": roles.get(name, "")})
+    return out
+
+
+def page_url(page: str, player: str) -> str:
+    """A tab's path, joined to the player when that address is loopback. Anything else stays the path."""
+    path = str(page or "")
+    root = str(player or "").rstrip("/")
+    if not path.startswith("/") or "://" in path:
+        return ""
+    if root.startswith("http://127.0.0.1") or root.startswith("http://localhost"):
+        return root + path
+    return path
+
+
 def view(cfg: dict, rows: list, *, unit_dirs=(), root: str = "", settings=None, areas=None, lookup=None,
-         lamps=None, env=None) -> dict:
+         lamps=None, env=None, packs=None, points=None, crew_model: str = "") -> dict:
     """{tabs:[{id,title,icon,sentence,state,items,depends}], stations:[...], edges}. Items: services (a row each) and the
-    kit's tools (no lamp). A dependency that is a core station is marked shared on the tab that names it."""
+    kit's tools (no lamp). A dependency that is a core station is marked shared on the tab that names it.
+    packs=None (the default) means the tools pack is installed, so the Crissa Kit tab loads. A map from pack_present
+    drops that tab's toolkit rows when crissa-tools is absent. Crissa's toolkit uses Ops and shows no chooser. Krew's
+    tab says it shares Ops, or Crew is primary and Ops is the backup, from the Crew model named by crew_model. The
+    home tab may carry assign.
+    A port never comes back out."""
     settings = settings or {}
     stations = {s["id"]: s for s in cfg.get("stations") or []}
+    loaded_by = {t["id"]: t.get("loaded_by") or "" for t in cfg.get("tabs") or []}
     by_tab: dict = {}
     for r in rows or []:
         if not r.get("unit"):
@@ -172,11 +301,20 @@ def view(cfg: dict, rows: list, *, unit_dirs=(), root: str = "", settings=None, 
             it["tab"] = "krew"
         by_tab.setdefault(it["tab"], []).append(it)
     for t in cfg.get("tools") or []:
+        if not _pack_loads(t["tab"], loaded_by, packs):
+            continue
         by_tab.setdefault(t["tab"], []).append(
             {"kind": "tool", "unit": "", "short": t["title"], "label": t["title"], "icon": t["icon"], "station": t["id"],
              "tab": t["tab"], "sorted": True, "health": "", "active": "", "dark": bool(t.get("dark")),
              "hover": {"name": t["full"], "sentence": t["sentence"], "file": t.get("file") or "", "unit_file": ""},
              "depends": list(t.get("depends") or [])})
+    roles = brain_roles(cfg)
+    for items in by_tab.values():
+        for it in items:
+            svc = brain_service_of(it.get("unit") or "") if it.get("kind") == "service" else ""
+            if svc and roles.get(svc):
+                it["hover"]["name"] = "Ops" if svc == "ops" else "Crew"
+                it["hover"]["sentence"] = roles[svc]
     held = 0
     for a in areas or []:
         if a.get("id") == "krew":
@@ -198,11 +336,40 @@ def view(cfg: dict, rows: list, *, unit_dirs=(), root: str = "", settings=None, 
                                          and not stations.get(i["station"], {}).get("not_addon")]:
             hidden = held > 0 and not settings.get("show_krew", False)
             state = "hidden" if hidden else "not loaded"
+        # the tools pack loads the Crissa Kit tab; without it the note is the same "not loaded" the page already draws
+        if t.get("loaded_by") and not _pack_loads(t["id"], loaded_by, packs):
+            state = "not loaded"
         if t.get("hide_empty") and not items:
             state = "empty"
-        tabs.append({"id": t["id"], "title": t["title"], "icon": t.get("icon", ""), "sentence": t["sentence"],
-                     "state": state, "items": items, "depends": deps})
-    return {"ok": True, "tabs": tabs,
+        downs = []
+        for d in cfg.get("downloads") or []:
+            if d.get("tab") == t["id"] and d.get("id"):
+                repo = str(d.get("repo") or "")
+                if not repo:
+                    try:
+                        import crissa_pack_download as _dl
+                        repo = _dl.repo_for(str(d["id"]), root=root or None, env=env)
+                    except Exception:
+                        repo = ""
+                repo = repo or str(d.get("repo_name") or "")
+                if repo:
+                    downs.append({"id": d["id"], "title": d.get("title") or d["id"], "repo": repo,
+                                  "sentence": d.get("sentence") or ""})
+        row = {"id": t["id"], "title": t["title"], "icon": t.get("icon", ""), "sentence": t["sentence"],
+               "state": state, "items": items, "depends": deps, "downloads": downs}
+        page = str(t.get("page") or "")
+        if page.startswith("/") and "://" not in page:
+            row["page"] = page
+        if t.get("loaded_by"):
+            row["loaded_by"] = t["loaded_by"]
+        follow = brain_follow(t, env, crew_model=crew_model)
+        if follow:
+            row["brain"] = follow
+        assign = brain_assign(t, roles)
+        if assign:
+            row["assign"] = assign
+        tabs.append(row)
+    return {"ok": True, "tabs": tabs, "brain_roles": roles,
             "stations": [{k: s.get(k) for k in ("id", "title", "full", "icon", "tab", "stage", "sentence", "path", "col", "file",
                                                 "lamp_from", "hardware")}
                          for s in cfg.get("stations") or []],

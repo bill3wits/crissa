@@ -151,6 +151,6 @@ def test_the_player_serves_them():
 def test_the_desk_walls_tile_carries_the_wall_key():
     src = (ROOT / "lib" / "house_wall_ascii.py").read_text()
     assert 'p["wall_key"] = WALL_KEY_ON' in src and 'elif name == "wall_off":' in src
-    assert '{"action": "wall_close", "by": "her tile"}' in src
+    assert '{"action": "wall_close", "by": "the agent\'s tile"}' in src
     rsrc = (ROOT / "lib" / "house_wall_ascii_render.py").read_text()
     assert 'quiet_chip(cx0 + sw + gap2 + mw + gap2 + bw + gap2, ly, "WALL", "wall_off"' in rsrc

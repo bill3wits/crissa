@@ -1,0 +1,26 @@
+{
+  "schema": "crissa-tool/v1",
+  "id": "team",
+  "title": "Hand a longer job to helper bots in the background",
+  "version": "1.0.25",
+  "provides": [
+    "team"
+  ],
+  "kind": "tool",
+  "needs": {
+    "wall": [],
+    "hardware": [],
+    "services": [
+      "team server"
+    ],
+    "env": [
+      "CRISSA_TEAM_URL"
+    ]
+  },
+  "switch": {
+    "env": "CRISSA_TEAM",
+    "default": "off"
+  },
+  "test": "tests/test_team_tool_20261203.py::test_no_team_server_named_no_tool_and_no_job",
+  "licence": "Apache-2.0"
+}

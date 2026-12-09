@@ -507,16 +507,27 @@ def _bridge():
     return ear_bridge
 
 
-def test_paragraph_cut_ends_a_piece_at_the_paragraph_end(monkeypatch):
+def test_paragraph_cut_only_fires_under_load_never_when_quiet(monkeypatch, tmp_path):
+    """The User 2026-12-09: paragraph cut is a runtime catch-up fallback under load ONLY, never a rule when quiet."""
     eb = _bridge()
-    p1 = ("In the beginning God created the heaven and the earth. " * 4).strip()
+    p1 = ("In the beginning God created the heaven and the earth. " * 3).strip()   # 167 chars (> PARA_CUT_MIN=120, <= 200)
     p2 = ("And the earth was without form, and void. " * 12).strip()
     text = p1 + "\n\n" + p2
+    monkeypatch.setattr(eb, "HOME", tmp_path)
+    monkeypatch.delenv("HOUSE_RELIEF_VALVE_SHARE", raising=False)
     monkeypatch.delenv("HOUSE_RELIEF_VALVE_PARAGRAPH_CUT", raising=False)
     off, _ = eb.next_reading_piece(text, 0, target=760, chunk=760, done=True)
     monkeypatch.setenv("HOUSE_RELIEF_VALVE_PARAGRAPH_CUT", "1")
-    on, npos = eb.next_reading_piece(text, 0, target=760, chunk=760, done=True)
-    assert on == p1 and off != p1 and "And the earth" in off
+    # Quiet (not under load): does NOT cut at paragraph end; reads straight through
+    quiet_on, _ = eb.next_reading_piece(text, 0, target=760, chunk=760, done=True)
+    assert quiet_on == off and "And the earth" in quiet_on
+    # Under load: cuts cleanly at the paragraph end so the valve can catch up
+    monkeypatch.setenv("HOUSE_RELIEF_VALVE_SHARE", "0.40")
+    (tmp_path / "logs").mkdir(exist_ok=True)
+    (tmp_path / "logs" / "relief-valve-load.json").write_text(json.dumps({"t": 1000.0, "loaded": True, "until": 1100.0}))
+    monkeypatch.setattr(eb.time, "time", lambda: 1050.0)
+    loaded_on, npos = eb.next_reading_piece(text, 0, target=760, chunk=760, done=True)
+    assert loaded_on == p1
     nxt, _ = eb.next_reading_piece(text, npos, target=760, chunk=760, done=True)
     assert nxt.startswith("And the earth")
 

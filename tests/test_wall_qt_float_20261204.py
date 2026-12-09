@@ -10,10 +10,10 @@ LIB = ROOT / "lib"
 
 def test_float_needs_the_background_glass_and_has_a_kill(monkeypatch):
     import wall_qt_glass as G
-    monkeypatch.delenv("HOUSE_WALL_QT_BACKGROUND", raising=False)
+    monkeypatch.setenv("HOUSE_WALL_QT_BACKGROUND", "0")
     monkeypatch.delenv("HOUSE_WALL_QT_FLOAT", raising=False)
     assert G.float_on() is False                                   # the fullscreen glass keeps her window a child
-    monkeypatch.setenv("HOUSE_WALL_QT_BACKGROUND", "1")
+    monkeypatch.delenv("HOUSE_WALL_QT_BACKGROUND", raising=False)
     assert G.float_on() is True
     monkeypatch.setenv("HOUSE_WALL_QT_FLOAT", "0")
     assert G.float_on() is False

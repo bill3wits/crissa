@@ -284,6 +284,18 @@ def load_stored(name: str) -> dict | None:
             "mtime": (d / "manifest.json").stat().st_mtime}
 
 
+def paste_cache_on() -> bool:
+    """(b26-tiles-ghost-20261205, 95's ruling c(4)) HOUSE_FLASHHEAD_PASTE_CACHE=1: paste_head's soft-edge mask is made once per box
+    size and border (a GaussianBlur on every drawn frame before; the same box gives the same mask), and an ANNOUNCED line's rows
+    are not walked again on every pass (they were never marked seen, so each feed rebuilt and sorted the whole line's rows only
+    to skip them all). Same pictures, same slot state. Read per call. Dark: today = 0."""
+    return os.environ.get("HOUSE_FLASHHEAD_PASTE_CACHE", "0") == "1"
+
+
+_MASKS: dict = {}          # paste_cache_on: (w, h, edge, solid) -> read-only mask
+_MASKS_CAP = 64
+
+
 def k_log_on() -> bool:
     return os.environ.get("HOUSE_FLASHHEAD_K_LOG", "0") == "1"
 
@@ -388,8 +400,18 @@ def paste_head(frame: np.ndarray, pic: np.ndarray, box: tuple[int, int, int, int
         interp = cv2.INTER_AREA if pic.shape[0] > h else cv2.INTER_LANCZOS4
         pic = cv2.resize(pic, (w, h), interpolation=interp)
     f = FEATHER if feather is None else float(feather)
-    m = feather_mask(w, h, max(1, int(round(f * w))),
-                     solid=(y == 0, y + h >= H, x == 0, x + w >= W))[..., None]
+    edge, solid = max(1, int(round(f * w))), (y == 0, y + h >= H, x == 0, x + w >= W)
+    if paste_cache_on():
+        mk = (int(w), int(h), edge, solid)
+        m = _MASKS.get(mk)
+        if m is None:
+            if len(_MASKS) >= _MASKS_CAP:
+                _MASKS.clear()
+            m = feather_mask(w, h, edge, solid=solid)[..., None]
+            m.flags.writeable = False
+            _MASKS[mk] = m
+    else:
+        m = feather_mask(w, h, edge, solid=solid)[..., None]
     if strength < 1.0:
         m = m * max(0.0, float(strength))
     out = frame.copy()
@@ -549,6 +571,8 @@ class Live:
                 self._sr = int(sr or self._sr)
             except (TypeError, ValueError):
                 pass
+            if paste_cache_on() and self._ann is not None and self._line == self._ann:
+                return                          # c(4): an announced line takes no row (contract row 8 below); nothing to walk
             fresh = []
             now = self._clock()
             by_name = line_by_name_on()
@@ -877,6 +901,13 @@ class Live:
         while not self._stop.is_set():
             self.ear_round()
             self._stop.wait(TAIL_EAR_POLL_S)
+
+    def delivering(self, now: float) -> bool:
+        """(TILES_GHOST, c(3)) the slot is DRAWING the line in hand at `now`: in line, its state 'drawn' (a picture was painted and
+        it was not let go or left), not cut. Cheap; the conductor then asks paint() before any tile choice."""
+        with self._lock:
+            return (self._line is not None and self._ln == "drawn" and self._cut_at is None
+                    and self._t0 <= float(now) < self._line_end())
 
     def stop_dissolving(self, now: float) -> bool:
         """The line was cut on the air, a drawn picture was painted before it, and `now` is inside the stop dissolve window

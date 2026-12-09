@@ -200,8 +200,16 @@ def has_screen(env: dict | None = None, plat: str | None = None) -> bool:
 def screen_size(run=None, env: dict | None = None) -> tuple[int, int] | None:
     """The screen's size from xrandr (X11 / Xwayland), or None. `env`: the session's display (session_x11)."""
     run = run or subprocess.run
+    use_env = dict(env) if env is not None else None
+    if use_env is None:
+        xa = str(os.environ.get("XAUTHORITY") or "").strip()
+        if xa and not os.path.exists(xa):
+            add, _ = session_x11(os.environ)
+            if add:
+                use_env = {**os.environ, **add}
     try:
-        r = run(["xrandr", "--current"], capture_output=True, text=True, timeout=2, **({"env": dict(env)} if env else {}))
+        r = run(["xrandr", "--current"], capture_output=True, text=True, timeout=2,
+                **({"env": use_env} if use_env is not None else {}))
     except (OSError, subprocess.SubprocessError):
         return None
     import re
@@ -251,16 +259,23 @@ def session_x11(env: dict | None = None, plat: str | None = None, read=None, exi
         return {}, "not Linux"
     if _off(e.get(XWAYLAND_SWITCH, "1")):
         return {}, "off (%s=0)" % XWAYLAND_SWITCH
-    if str(e.get("DISPLAY") or "").strip():
-        return {}, "DISPLAY %s" % str(e.get("DISPLAY")).strip()
+    exists = exists or os.path.exists
+    cur_disp = str(e.get("DISPLAY") or "").strip()
+    cur_xa = str(e.get("XAUTHORITY") or "").strip()
+    if cur_disp and (not cur_xa or exists(cur_xa)):
+        return {}, "DISPLAY %s" % cur_disp
     if read is None and _in_test(e):
         return {}, "test"
-    exists = exists or os.path.exists
     got: dict = {}
     for line in str((read or _session_env_text)() or "").splitlines():
         k, sep, v = line.partition("=")
         if sep and k in ("DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "XDG_SESSION_TYPE"):
             got[k] = v.strip()
+    if cur_disp:
+        xa = got.get("XAUTHORITY", "")
+        if xa and exists(xa):
+            return {"XAUTHORITY": xa}, "refreshed XAUTHORITY for %s" % cur_disp
+        return {}, "DISPLAY %s" % cur_disp
     wayland = (str(e.get("WAYLAND_DISPLAY") or "").strip() or got.get("WAYLAND_DISPLAY")
                or str(e.get("XDG_SESSION_TYPE") or got.get("XDG_SESSION_TYPE") or "").strip().lower() == "wayland")
     if not wayland:
@@ -304,7 +319,10 @@ def argv(b: dict, url: str, *, port_: int, profile: Path, plat: str | None = Non
            "--disable-background-timer-throttling"]
     if plat.startswith("linux"):
         out += ["--class=%s" % WM_CLASS, "--name=%s" % WM_CLASS]
-        if str(e.get("DISPLAY") or "").strip():
+        want_wayland = str(e.get("CRISSA_WINDOW_WAYLAND") or "").strip().lower() in ("1", "true", "yes", "on")
+        if want_wayland and str(e.get("WAYLAND_DISPLAY") or "").strip():
+            out.append("--ozone-platform=wayland")
+        elif str(e.get("DISPLAY") or "").strip():
             out.append("--ozone-platform=x11")
     if quiet_on(e):
         out += list(QUIET_FLAGS)
@@ -962,9 +980,12 @@ def pager_raise(env: dict | None = None, run=None, send=None, plat: str | None =
         return "not Linux"
     if _in_test(e) and (run is None or send is None):
         return "test"
-    if not str(e.get("DISPLAY") or "").strip():
+    cur_xa = str(e.get("XAUTHORITY") or "").strip()
+    if not str(e.get("DISPLAY") or "").strip() or (cur_xa and not os.path.exists(cur_xa)):
         add, _why = session_x11(e, plat)
         e = dict(e, **add)
+        if env is None and add.get("XAUTHORITY"):
+            os.environ["XAUTHORITY"] = add["XAUTHORITY"]
     if not str(e.get("DISPLAY") or "").strip():
         return "no X display"
     if run is None and not shutil.which("xprop"):
@@ -1013,9 +1034,12 @@ def raise_until_active(env: dict | None = None, run=None, send=None, plat: str |
         return ["not Linux"]
     if _in_test(e) and (run is None or send is None):
         return ["test"]
-    if not str(e.get("DISPLAY") or "").strip():
+    cur_xa = str(e.get("XAUTHORITY") or "").strip()
+    if not str(e.get("DISPLAY") or "").strip() or (cur_xa and not os.path.exists(cur_xa)):
         add, _why = session_x11(e, plat)
         e = dict(e, **add)
+        if env is None and add.get("XAUTHORITY"):
+            os.environ["XAUTHORITY"] = add["XAUTHORITY"]
     if not str(e.get("DISPLAY") or "").strip():
         return ["no X display"]
     if run is None and not shutil.which("xprop"):
@@ -1227,9 +1251,12 @@ def _frameless(env: dict | None = None, run=None, send=None, sleep=time.sleep, p
         return "not Linux"
     if _in_test(e) and (run is None or send is None):
         return "test"
-    if not str(e.get("DISPLAY") or "").strip():
+    cur_xa = str(e.get("XAUTHORITY") or "").strip()
+    if not str(e.get("DISPLAY") or "").strip() or (cur_xa and not os.path.exists(cur_xa)):
         add, _why = session_x11(e, plat)
         e = dict(e, **add)
+        if env is None and add.get("XAUTHORITY"):
+            os.environ["XAUTHORITY"] = add["XAUTHORITY"]
     if not str(e.get("DISPLAY") or "").strip():
         return "no X display"
     if run is None and not shutil.which("xprop"):
@@ -2045,9 +2072,12 @@ def _keep_above(env: dict | None = None, run=None, send=None, plat: str | None =
         return "not Linux"
     if _in_test(e) and (run is None or send is None):
         return "test"
-    if not str(e.get("DISPLAY") or "").strip():
+    cur_xa = str(e.get("XAUTHORITY") or "").strip()
+    if not str(e.get("DISPLAY") or "").strip() or (cur_xa and not os.path.exists(cur_xa)):
         add, _why = session_x11(e, plat)
         e = dict(e, **add)
+        if env is None and add.get("XAUTHORITY"):
+            os.environ["XAUTHORITY"] = add["XAUTHORITY"]
     if not str(e.get("DISPLAY") or "").strip():
         return "no X display"
     if run is None and not shutil.which("xprop"):

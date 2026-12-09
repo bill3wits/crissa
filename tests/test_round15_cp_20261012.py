@@ -161,7 +161,7 @@ def test_the_browser_wall_dims_under_the_same_plate():
     assert '<div id="agentPlate" role="status"><span>Agent closed</span><button type="button" id="agentOpen">Open Agent' \
            '</button></div>' in page
     assert 'document.body.classList.toggle("agent-closed"' in page and "setInterval(agentWatch, 5000)" in page
-    assert 'menuPost({action: "agent_open", by: "her window"})' in page
+    assert 'menuPost({action: "agent_open", by: "the agent\'s window"})' in page
 
 
 # ── 2. the wake after Open Agent ────────────────────────────────────────────────────────────────────────────────────

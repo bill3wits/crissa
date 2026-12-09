@@ -170,8 +170,44 @@ _lock = threading.Lock()
 _sampler_started = False
 
 
+_live_xa: str | None = None
+
+
+def _session_xauth() -> str | None:
+    """When XAUTHORITY is missing or points to a deleted pre-reboot auth file, read the live one from systemd --user."""
+    global _live_xa
+    if _live_xa and os.path.exists(_live_xa):
+        return _live_xa
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return None
+    try:
+        r = subprocess.run(
+            ["systemctl", "--user", "show-environment"],
+            capture_output=True,
+            text=True,
+            timeout=1.5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0:
+        return None
+    for line in (r.stdout or "").splitlines():
+        if line.startswith("XAUTHORITY="):
+            xa = line.split("=", 1)[1].strip()
+            if xa and os.path.exists(xa):
+                _live_xa = xa
+                return xa
+    return None
+
+
 def _env(display: str | None = None) -> dict[str, str]:
-    return {**os.environ, "DISPLAY": display or os.environ.get("DISPLAY") or ":0"}
+    e = {**os.environ, "DISPLAY": display or os.environ.get("DISPLAY") or ":0"}
+    xa = str(e.get("XAUTHORITY") or "").strip()
+    if not xa or not os.path.exists(xa):
+        live = _session_xauth()
+        if live:
+            e["XAUTHORITY"] = live
+    return e
 
 
 def _run_xwininfo(args: list[str], display: str | None = None) -> str:
@@ -190,8 +226,10 @@ def _screen_size(display: str | None = None) -> tuple[int, int]:
     if _screen:
         return _screen
     parsed = parse_root_size(_run_xwininfo(["-root"], display))
-    _screen = parsed or (2560, 1440)
-    return _screen
+    if parsed:
+        _screen = parsed
+        return _screen
+    return (2560, 1440)
 
 
 def _geom_from_id(xid: str, display: str | None = None) -> tuple[int, int, int, int] | None:

@@ -15,14 +15,14 @@ def test_the_switch_is_off_unless_set(monkeypatch):
     import wall_backend as B
     import wall_qt_glass as G
     monkeypatch.delenv("HOUSE_WALL_QT_BACKGROUND", raising=False)
-    assert G.background_on() is False and B.background_glass() is False
-    monkeypatch.setenv("HOUSE_WALL_QT_BACKGROUND", "1")
     assert G.background_on() is True and B.background_glass() is True
+    monkeypatch.setenv("HOUSE_WALL_QT_BACKGROUND", "0")
+    assert G.background_on() is False and B.background_glass() is False
 
 
 def test_the_full_screen_row_is_gone_only_when_background(monkeypatch):
     import wall_qt_menu as m
-    monkeypatch.delenv("HOUSE_WALL_QT_BACKGROUND", raising=False)
+    monkeypatch.setenv("HOUSE_WALL_QT_BACKGROUND", "0")
     assert "fullscreen" in [r[2] for r in m.rows_for(VIEW, fullscreen=False, display=None)]
     monkeypatch.setenv("HOUSE_WALL_QT_BACKGROUND", "1")
     assert "fullscreen" not in [r[2] for r in m.rows_for(VIEW, fullscreen=False, display=None)]

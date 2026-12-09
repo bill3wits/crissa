@@ -175,7 +175,8 @@ def prompt_line() -> str:
 # HER TOOLS AS THEY ARE (EAR_BRIDGE_PROMPT_CLEAN=1, 2026-11-29, builder B2 for foreman ff): the paragraph names exactly the
 # tools in this turn's schema, display included, one gloss each, and nothing she does not have.
 TOOL_GLOSS = {
-    "display": "display (put something on the sheet beside you: a document, a web page or a web search; or clear it)",
+    "display": ("display (the screen he is looking at: put a document, a web page or a search on the sheet beside you, "
+                "or clear it)"),
     "recall": ("recall (your README and docs, the camera's documentation, this install's files, krew's docs when krew is "
                "installed, the User's approved files, your memories, documents and your recent days)"),
     "read_source": "read_source (one passage whole)",
@@ -208,7 +209,11 @@ def tools_paragraph(names) -> str:
         parts[seen.index("web_read")] = ("web_read (read a web page by its address; with show=true its text goes on "
                                          "the sheet and is read aloud for you)")
     listed = parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
-    return (" Your tools: %s." % listed) + (EXPERT_LINE if "recall" in seen else "") + LOOK_UP_LINE
+    text = (" Your tools: %s." % listed) + (EXPERT_LINE if "recall" in seen else "") + LOOK_UP_LINE
+    if "display" in seen:
+        text += (" When he asks what is on your screen, or to show him something, call display. "
+                 "The sheet beside you is that screen.")
+    return text
 
 
 def on(env=None) -> bool:
@@ -374,6 +379,7 @@ def run(name: str, args: dict) -> str:
 # ---- the index -------------------------------------------------------------------------------------------------------
 
 def _db() -> sqlite3.Connection:
+    """The keyword index. modules/tools/load.py inserts the same two tables when the pack loads."""
     MEM.mkdir(parents=True, exist_ok=True)
     c = sqlite3.connect(str(DB), timeout=5.0)
     c.execute("CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY, mtime REAL, kind TEXT)")

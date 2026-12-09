@@ -85,22 +85,46 @@ HANDLED = ("composer", "panel", "render", "look", "skin", "mic", "security", "vo
 # Rows whose answer is one line under the header and not a page of its own (a switch must not turn into a page).
 QUICK = ("mic", "where", "website", "panel", "dot")
 
-FACE_TIP = "Coming: switches how her face is drawn (restarts her face, asks first)"
-MODEL_TIP = "Coming: pick the model her brain runs. A change restarts her brain and asks first."
+FACE_TIP = "Coming: switches how {A}'s face is drawn (restarts the face, asks first)"
+MODEL_TIP = "Coming: pick the model {A}'s brain runs. A change restarts the brain and asks first."
 HEAVY_TIP = ("Coming: the same model at its largest context; that size shows beside Heavy (for example 1M). "
-             "It restarts her brain and asks first.")
-DAY_TIP = ("Her working day. Drag the left end for when she starts and the right end for when she leaves.\n"
+             "It restarts {A}'s brain and asks first.")
+DAY_TIP = ("{A}'s working day. Drag the left end for the start time and the right end for the leaving time.\n"
            "Max bar length = never leaves!")
 FOLDERS_TIP = "Hides or shows the folders on your desktop."
 FACE_SIZES = (("low", "Low", 384), ("med", "Med", 448), ("high", "High", 512))
-FACE_ASK = "Her drawn face restarts at %d: about 2 to 4 minutes; she uses the painted mouth meanwhile."
-FACE_ASK_FROM_TILES = FACE_ASK + " Her whole stack restarts with it."
-TILES_ASK = ("Her drawn face is switched off: she uses the painted mouth and the graphics card is free. "
-             "Switch it back with Low, Med or High. Her whole stack restarts (a few minutes).")
-TILES_TIP = ("Tiles: the drawn face is off. She speaks with the painted mouth and the graphics card is free "
-             "(her voice is unchanged).")
-OTHER_HOME_TIP = ("Her player keeps its own Flourish dial on this desk, and this glass cannot reach it yet, "
+FACE_ASK = "{A}'s drawn face restarts at %d: about 2 to 4 minutes; the painted mouth is used meanwhile."
+FACE_ASK_FROM_TILES = FACE_ASK + " The whole stack restarts with it."
+TILES_ASK = ("{A}'s drawn face is switched off: the painted mouth is used and the graphics card is free. "
+             "Switch it back with Low, Med or High. The whole stack restarts (a few minutes).")
+TILES_TIP = ("Tiles: the drawn face is off. {A} speaks with the painted mouth and the graphics card is free "
+             "(the voice is unchanged).")
+OTHER_HOME_TIP = ("{A}'s player keeps its own Flourish dial on this desk, and this glass cannot reach it yet, "
                   "so the slider is off here.")
+
+
+def _A(text: str) -> str:
+    """The worn agent's name into a shipped text ({A}); the 'Crissa' fallback when the manifest cannot be read."""
+    if "{A}" not in str(text):
+        return text
+    try:
+        import crissa_wall_key as key
+        name = str(key._her_name() or "Crissa")
+    except Exception:  # noqa: BLE001
+        name = "Crissa"
+    return str(text).replace("{A}", name)
+
+
+def _name_in(o):
+    if isinstance(o, str):
+        return _A(o)
+    if isinstance(o, list):
+        return [_name_in(x) for x in o]
+    if isinstance(o, tuple):
+        return tuple(_name_in(x) for x in o)
+    if isinstance(o, dict):
+        return {k: _name_in(v) for k, v in o.items()}
+    return o
 
 
 def _env_on(name: str, env=None, default: str = "") -> bool:
@@ -113,16 +137,24 @@ def _env_off(name: str, env=None) -> bool:
     return str(e.get(name, "")).strip().lower() in ("0", "false", "no", "off")
 
 
+def _default_on(name: str, env=None) -> bool:
+    """Unset is on. 0 / false / no / off is off."""
+    e = os.environ if env is None else env
+    if name not in e or e.get(name) is None or str(e.get(name)).strip() == "":
+        return True
+    return str(e.get(name)).strip().lower() in ("1", "true", "yes", "on")
+
+
 def v2_on(env=None) -> bool:
-    """OFF unless HOUSE_WALL_QT_MENU_V2=1."""
-    return _env_on("HOUSE_WALL_QT_MENU_V2", env)
+    """On unless HOUSE_WALL_QT_MENU_V2=0."""
+    return _default_on("HOUSE_WALL_QT_MENU_V2", env)
 
 
 def v2_ready(env=None) -> tuple:
     """(usable, why not). The new panel needs the black modes: its View toggle is their state change."""
     if not v2_on(env):
-        return False, "HOUSE_WALL_QT_MENU_V2 is not 1"
-    if not _env_on("HOUSE_WALL_QT_BLACK_MODES", env):
+        return False, "HOUSE_WALL_QT_MENU_V2 is 0"
+    if not _default_on("HOUSE_WALL_QT_BLACK_MODES", env):
         return False, "it needs the black modes (HOUSE_WALL_QT_BLACK_MODES=1)"
     return True, ""
 
@@ -587,10 +619,10 @@ def rows_model(view, *, display=None, glass_state: str = "home", fullscreen: boo
                  "controls": [{"type": "seg", "id": "view", "options": [
                      {"id": "wall", "text": "Wall", "on": glass_state == "home",
                       "act": ("verb", "wall_open") if black and has("wall_open") else None,
-                      "tip": "The Wall: her picture, the headline and the dials."},
+                      "tip": "The Wall: {A}'s picture, the headline and the dials."},
                      {"id": "face", "text": "Face only", "on": glass_state == "face",
                       "act": ("verb", "face") if black and has("face") else None,
-                      "tip": "Her face alone in its own small window on black. The Wall is off."}]}]})
+                      "tip": "{A}'s face alone in its own small window on black. The Wall is off."}]}]})
 
     # 2  Agent Look: her looks in a dropdown; a pick is the old list's post
     lk = v.get("look") or {}
@@ -603,7 +635,7 @@ def rows_model(view, *, display=None, glass_state: str = "home", fullscreen: boo
         if lk.get("more"):
             opts.append({"id": "more", "text": "More looks", "on": False, "link": True,
                          "act": ("open", {"title": "Agent Look", "url": str(lk["more"])})})
-        tip = "Her look. A pick changes her at once; her player restarts for a moment."
+        tip = "{A}'s look. A pick changes it at once; the player restarts for a moment."
         if worn:
             tip = "Now: %s.\n%s" % (str(worn.get("title") or worn.get("key") or ""), tip)
         if lk.get("pending"):
@@ -614,7 +646,7 @@ def rows_model(view, *, display=None, glass_state: str = "home", fullscreen: boo
                                    "text": str((worn or {}).get("title") or lk.get("label") or "Agent Look")}]})
     elif "skin" in off:
         rows.append({"id": "look", "kind": "row", "icon": "look", "label": "Agent Look",
-                     "tip": "Her look is picked in the Control Panel on this computer.",
+                     "tip": "{A}'s look is picked in the Control Panel on this computer.",
                      "controls": [{"type": "drop", "id": "look", "act": ("verb", "skin"), "options": [],
                                    "text": "Control Panel", "link": True}]})
 
@@ -629,7 +661,7 @@ def rows_model(view, *, display=None, glass_state: str = "home", fullscreen: boo
     mic = v.get("mic") or {}
     if "mic" in off:
         on = bool(mic.get("on"))
-        tip = "Her ear. On: she listens. Off: she hears nothing."
+        tip = "{A}'s ear. On: it listens. Off: it hears nothing."
         if not off["mic"][1]:
             tip = "No ear on this computer."
         rows.append({"id": "mic", "kind": "row", "icon": "mic", "label": "Microphone", "tip": tip,
@@ -663,14 +695,14 @@ def rows_model(view, *, display=None, glass_state: str = "home", fullscreen: boo
     # 6  IDs: Add (the old Add/Edit IDs row), Edit (the old guest list)
     if "voice_id" in off or "guests" in off:
         gv = v.get("guests") or {}
-        add_tip = ("Add a person: a name, then their voice and face. A name she already keeps is done again. "
+        add_tip = ("Add a person: a name, then their voice and face. A name {A} already keeps is done again. "
                    "Lila takes the Wall while it runs.")
-        edit_tip = "The people she keeps: do one again, remove one, user or guest. Lila takes the Wall while it runs."
+        edit_tip = "The people {A} keeps: do one again, remove one, user or guest. Lila takes the Wall while it runs."
         if "guests" not in off:
             edit_tip = "This player offers no list of people."
         elif not off["guests"][1]:
             edit_tip = str(gv.get("why") or "The list cannot open now.")
-        rows.append({"id": "ids", "kind": "row", "icon": "ids", "label": "IDs", "tip": "The people she knows.",
+        rows.append({"id": "ids", "kind": "row", "icon": "ids", "label": "IDs", "tip": "The people {A} knows.",
                      "controls": [{"type": "btn", "id": "ids_add", "text": "Add", "tip": add_tip,
                                    "act": ("verb", "voice_id") if has("voice_id") else None},
                                   {"type": "btn", "id": "ids_edit", "text": "Edit", "tip": edit_tip,
@@ -680,10 +712,10 @@ def rows_model(view, *, display=None, glass_state: str = "home", fullscreen: boo
     # 7  Where: Desk | Mobile. The view does not say where she is, so neither side is lit.
     if "desk" in off or "phone" in off:
         ph = v.get("phone") or {}
-        rows.append({"id": "where", "kind": "row", "icon": "phone", "label": "Where", "tip": "Where she is.",
+        rows.append({"id": "where", "kind": "row", "icon": "phone", "label": "Where", "tip": "Where {A} is.",
                      "controls": [{"type": "seg", "id": "where", "options": [
                          {"id": "desk", "text": "Desk", "on": False, "act": ("verb", "desk") if has("desk") else None,
-                          "tip": "Back to her desk." if "desk" in off else "She has no close view to leave."},
+                          "tip": "Back to {A}'s desk." if "desk" in off else "{A} has no close view to leave."},
                          {"id": "mobile", "text": "Mobile", "on": False,
                           "act": ("verb", "phone") if has("phone") else None,
                           "tip": "Your phone: opens the card with the address to open on your phone."
@@ -699,14 +731,14 @@ def rows_model(view, *, display=None, glass_state: str = "home", fullscreen: boo
     if "disp:flourish_pct" in off and d is not None and (same_home or pf is not None):
         val = int(pf if pf is not None else d.get("flourish_pct", prefs.DEFAULTS["flourish_pct"]))
         live = off["disp:flourish_pct"][1]
-        tip = ("How often she fidgets between lines. Left: never. Right: after every loop (at 35 %% every third loop). "
-               "Now %d %%. Her player reads it at once." % val)
+        tip = ("How often {A} fidgets between lines. Left: never. Right: after every loop (at 35 %% every third loop). "
+               "Now %d %%. The player reads it at once." % val)
         rows.append({"id": "flourish", "kind": "row", "icon": "star", "label": "Flourish", "tip": tip,
                      "controls": [{"type": "slider", "id": "flourish", "key": "flourish_pct", "min": 0, "max": 100,
                                    "step": prefs.FLOURISH_STEP, "value": val, "fmt": "%d %%",
                                    "player": pf is not None, "act": ("dial", "flourish_pct") if live else None}]})
     else:
-        why = ("Her player's own dial file cannot be read here, so the slider is off." if not same_home
+        why = ("The player's own dial file cannot be read here, so the slider is off." if not same_home
                else "This Wall keeps no Flourish dial.")
         rows.append({"id": "flourish", "kind": "row", "icon": "star", "label": "Flourish", "tip": why,
                      "controls": [{"type": "slider", "id": "flourish", "key": "flourish_pct", "min": 0, "max": 100,
@@ -727,7 +759,7 @@ def rows_model(view, *, display=None, glass_state: str = "home", fullscreen: boo
     if "disp:density" in off and d is not None:
         val = float(d.get("density", prefs.DEFAULTS["density"]))
         rows.append({"id": "resolution", "kind": "row", "icon": "sliders", "label": "Resolution",
-                     "tip": "The Wall's picture: how many letters make it (the ASCII picture, not her drawn face). "
+                     "tip": "The Wall's picture: how many letters make it (the ASCII picture, not {A}'s drawn face). "
                             "Right: finer. Now %.2f." % val,
                      "controls": [{"type": "slider", "id": "resolution", "key": "density",
                                    "min": prefs.DENSITY_MIN, "max": prefs.DENSITY_MAX, "step": prefs.DENSITY_STEP,
@@ -739,25 +771,40 @@ def rows_model(view, *, display=None, glass_state: str = "home", fullscreen: boo
     #     back and the size written. `face_size` is "tiles", an int, or None.
     drawn_ok = (face_size is not None and face_size != "tiles") if face_drawn_ok is None else bool(face_drawn_ok)
     can = bool(face_tool) and face_size is not None and not face_busy
-    why = face_why or ("Her drawn face is not set up here, so it cannot be switched on." if not drawn_ok
-                       else "The helper that changes her face was not found.")
+    why = face_why or ("The drawn face is not set up here, so it cannot be switched on." if not drawn_ok
+                       else "The helper that changes the face was not found.")
     on_tiles = face_size == "tiles"
-    reason = lambda ok_here: ("" if (can and ok_here) else "\n" + ("Restarting her face now." if face_busy else why))
+    reason = lambda ok_here: ("" if (can and ok_here) else "\n" + ("Restarting the face now." if face_busy else why))
     fopts = [{"id": "tiles", "text": "Tiles", "on": on_tiles,
               "act": ("face", "tiles") if can and not on_tiles else None,
               "tip": TILES_TIP + ("" if on_tiles else reason(True))}]
     for fk, text, n in FACE_SIZES:
         fopts.append({"id": fk, "text": text, "on": face_size == n,
                       "act": ("face", n) if can and drawn_ok and face_size != n else None,
-                      "tip": ("%s: her face drawn at %d." % (text, n)) + ("" if face_size == n else reason(drawn_ok))})
-    ftip = ("Her face: Tiles (the drawn face off, the graphics card free) or the drawn face at Low 384, Med 448, High 512. "
-            "A change asks first and restarts her face (a few minutes; she uses the painted mouth meanwhile). "
+                      "tip": ("%s: {A}'s face drawn at %d." % (text, n)) + ("" if face_size == n else reason(drawn_ok))})
+    ftip = ("{A}'s face: Tiles (the drawn face off, the graphics card free) or the drawn face at Low 384, Med 448, High 512. "
+            "A change asks first and restarts the face (a few minutes; the painted mouth is used meanwhile). "
             "Now %s." % (str(face_size) if face_size is not None else "unknown"))
     if face_busy:
-        ftip = ("Her face is switching off (a few minutes)." if face_busy == "tiles" else
-                "Her drawn face is restarting at %s (a few minutes). She uses the painted mouth meanwhile." % face_busy)
+        ftip = ("{A}'s face is switching off (a few minutes)." if face_busy == "tiles" else
+                "{A}'s drawn face is restarting at %s (a few minutes). The painted mouth is used meanwhile." % face_busy)
     rows.append({"id": "face", "kind": "row", "icon": "grid", "label": "Restarting" if face_busy else "Face",
                  "tip": ftip, "controls": [{"type": "seg", "id": "face", "options": fopts}]})
+
+    # 10b Priority: Speech | Tasks (directly under Face; hover only, no popup); 10c the ceiling slider ONLY while Tasks is the setting
+    ff = ff_read()
+    rows.append({"id": "priority", "kind": "row", "icon": "sliders", "label": "Priority",
+                 "tip": (FF_TIP_TASKS if ff["priority"] == "tasks" else FF_TIP_SPEECH) + "\nClick: switch.",
+                 "controls": [{"type": "val", "text": "Tasks" if ff["priority"] == "tasks" else "Speech"},
+                              {"type": "switch", "id": "priority", "on": ff["priority"] != "tasks",
+                               "act": ("prio", "speech" if ff["priority"] == "tasks" else "tasks")}]})
+    if ff["priority"] == "tasks":
+        rows.append({"id": "pause_share", "kind": "row", "icon": "sliders", "label": "Pause up to",
+                     "tip": "How much of the time the agent may pause to stay drawn before a whole sentence goes to the laptop look. "
+                            "Now %d %%." % ff["pause_share_pct"],
+                     "controls": [{"type": "slider", "id": "pause_share", "key": "pause_share_pct", "min": FF_PAUSE_MIN,
+                                   "max": FF_PAUSE_MAX, "step": FF_PAUSE_STEP, "value": ff["pause_share_pct"], "fmt": "%d %%",
+                                   "act": ("dial", "pause_share_pct")}]})
 
     # 11  Day: the two-ended bar. Full length = never leaves. 12  Folders: today's Desktop folders row as a switch.
     st = day_state(d)
@@ -779,21 +826,6 @@ def rows_model(view, *, display=None, glass_state: str = "home", fullscreen: boo
                               {"type": "switch", "id": "folders", "on": bool(d and d.get("folders")),
                                "act": ("disp", "disp:folders") if fo_ok else None}]})
 
-    # 12b Priority: Speech | Tasks (hover only, no popup); 12c the ceiling slider ONLY while Tasks is the setting
-    ff = ff_read()
-    rows.append({"id": "priority", "kind": "row", "icon": "sliders", "label": "Priority",
-                 "tip": (FF_TIP_TASKS if ff["priority"] == "tasks" else FF_TIP_SPEECH) + "\nClick: switch.",
-                 "controls": [{"type": "val", "text": "Tasks" if ff["priority"] == "tasks" else "Speech"},
-                              {"type": "switch", "id": "priority", "on": ff["priority"] != "tasks",
-                               "act": ("prio", "speech" if ff["priority"] == "tasks" else "tasks")}]})
-    if ff["priority"] == "tasks":
-        rows.append({"id": "pause_share", "kind": "row", "icon": "sliders", "label": "Pause up to",
-                     "tip": "How much of the time the agent may pause to stay drawn before a whole sentence goes to the laptop look. "
-                            "Now %d %%." % ff["pause_share_pct"],
-                     "controls": [{"type": "slider", "id": "pause_share", "key": "pause_share_pct", "min": FF_PAUSE_MIN,
-                                   "max": FF_PAUSE_MAX, "step": FF_PAUSE_STEP, "value": ff["pause_share_pct"], "fmt": "%d %%",
-                                   "act": ("dial", "pause_share_pct")}]})
-
     # 13  Lip sync: the old page's own steps on the row; the middle opens the old page (test line, back to 0)
     ls = v.get("lip_sync") or {}
     if "lip_sync" in off:
@@ -808,12 +840,12 @@ def rows_model(view, *, display=None, glass_state: str = "home", fullscreen: boo
         tip = str(ls.get("value") or "Lip sync") if live else "Lip sync is not on this menu."
         rows.append({"id": "lip", "kind": "row", "icon": "wave", "label": "Lip sync", "tip": tip,
                      "controls": [{"type": "btn", "id": "lip_minus", "text": "−", "act": ("lip", -1) if minus else None,
-                                   "tip": "Later: her lips move half a film frame later."},
+                                   "tip": "Later: {A}'s lips move half a film frame later."},
                                   {"type": "link", "id": "lip_value", "text": halves_text(halves) if live else "",
                                    "act": ("verb", "lip_sync") if live else None,
                                    "tip": (tip + "\nClick: the test line, back to 0, and the range.") if live else tip},
                                   {"type": "btn", "id": "lip_plus", "text": "+", "act": ("lip", 1) if plus else None,
-                                   "tip": "Earlier: her lips move half a film frame earlier."}]})
+                                   "tip": "Earlier: {A}'s lips move half a film frame earlier."}]})
 
     # 14  More: the old menu's rows with no place here yet
     if more:
@@ -833,16 +865,16 @@ def rows_model(view, *, display=None, glass_state: str = "home", fullscreen: boo
     if verb in off:
         closing = verb == "agent_close" and not ag.get("closed")
         rows.append({"id": "agent", "kind": "ask", "icon": "info", "label": off[verb][0], "off": False,
-                     "small": "Asks first. Stops her listening and speaking." if closing
-                     else "Starts her listening and speaking again.",
-                     "tip": str(ag.get("ask") or "") if closing else "Open Agent: she listens and speaks again.",
+                     "small": "Asks first. Listening and speaking stop." if closing
+                     else "Listening and speaking start again.",
+                     "tip": str(ag.get("ask") or "") if closing else "Open Agent: {A} listens and speaks again.",
                      "act": ("verb", verb)})
     if "stop" in off:
         st = v.get("stop") or {}
         rows.append({"id": "stop", "kind": "ask", "icon": "power", "label": off["stop"][0], "off": True,
                      "small": "Asks first. Stops everything of %s." % key._her_name(),
                      "tip": str(st.get("ask") or ""), "act": ("verb", "stop")})
-    return rows
+    return _name_in(rows)
 
 
 def controls(model: list) -> dict:
@@ -1252,7 +1284,7 @@ def _qt():
                 return ""
             o = self.options[i]
             if o.get("on"):
-                return "%s: she wears it now." % o.get("text")
+                return _A("%s: {A} wears it now." % o.get("text"))
             return "Opens the Control Panel's page of looks." if o.get("link") else "Wear %s." % o.get("text")
 
         def paintEvent(self, _ev):
@@ -2206,6 +2238,7 @@ def _host_class():
         def _act(self, act, rid: str = "") -> None:
             if not act:
                 return
+            self._nav_n = getattr(self, "_nav_n", 0) + 1     # his click: an answer still out is late from here on
             kind = act[0]
             if kind == "close":
                 self.close()
@@ -2383,12 +2416,12 @@ def _host_class():
             self.page = "faceask"
             self._keys(False)
             self._clear()
-            self._label("Her face", emph=True)
+            self._label(_A("{A}'s face"), emph=True)
             if target == "tiles":
-                self._label(TILES_ASK)
+                self._label(_A(TILES_ASK))
                 self._row("Switch the drawn face off", lambda: self._face_go("tiles"))
             else:
-                self._label((FACE_ASK_FROM_TILES if face_state() == "tiles" else FACE_ASK) % target)
+                self._label(_A((FACE_ASK_FROM_TILES if face_state() == "tiles" else FACE_ASK) % target))
                 self._row("Restart at %d" % target, lambda n=target: self._face_go(n))
             self._row("Cancel", self._show_main)
             self.lay.addStretch(1)
@@ -2396,8 +2429,8 @@ def _host_class():
 
         def _face_go(self, size) -> None:
             if self._routes():                         # the player runs its own helper, detached (it may restart)
-                self._route_post("face", {"action": "face_size", "size": size}, "Her drawn face")
-                self._say("Her face", "switching off" if size == "tiles" else "restarting at %d" % size)
+                self._route_post("face", {"action": "face_size", "size": size}, "Drawn face")
+                self._say("Face", "switching off" if size == "tiles" else "restarting at %d" % size)
                 return
             import subprocess
             import tempfile
@@ -2407,12 +2440,12 @@ def _host_class():
                 proc = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                         start_new_session=True)
             except Exception as e:  # noqa: BLE001
-                self._show_note("Her drawn face", ["It could not start: %s" % type(e).__name__])
+                self._show_note(_A("{A}'s drawn face"), ["It could not start: %s" % type(e).__name__])
                 return
             self._face_job = {"proc": proc, "size": size, "log": out.name}
             self._pending.add("face")
             self.log("qt glass: her face to %s (helper started)" % size)
-            self._say("Her face", "switching off" if size == "tiles" else "restarting at %d" % size)
+            self._say("Face", "switching off" if size == "tiles" else "restarting at %d" % size)
             self._show_main()
             QTimer.singleShot(5000, self._face_poll)
 
@@ -2437,7 +2470,7 @@ def _host_class():
                 last = []
             line = (last[-1] if last else "")[:120]
             self.log("qt glass: her drawn face helper ended rc=%s %s" % (rc, line))
-            self._say("Her face", ("tiles" if job["size"] == "tiles" else "ready at %d" % job["size"]) if rc == 0
+            self._say("Face", ("tiles" if job["size"] == "tiles" else "ready at %d" % job["size"]) if rc == 0
                       else (line or "not changed"))
 
         def _lip_quick(self, step: int) -> None:

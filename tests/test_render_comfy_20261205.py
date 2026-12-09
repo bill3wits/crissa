@@ -318,3 +318,12 @@ def test_the_page_shows_the_inbox_and_the_error():
     page = (ROOT / "display" / "crissa-render.html").read_text(encoding="utf-8")
     assert 'id="inbox"' in page and 'act("use", {id: x.id})' in page
     assert "v.error" in page
+
+
+def test_sdxl_qwen_and_wan22_workflows_fill_cleanly():
+    import crissa_render_comfy as _rc
+    for rel in ("config/crissa-render-workflows/sdxl.json",
+                "config/crissa-render-workflows/qwen-image-2512.json",
+                "config/crissa-render-workflows/wan22-t2i.json"):
+        g = _rc.graph_for(rel, {"prompt": "a copper kettle on oak", "seed": 42})
+        assert g and "$" not in json.dumps(g), rel

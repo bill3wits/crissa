@@ -11,7 +11,7 @@ text gets NOTE: the tools offered THIS turn, one gloss each (own_tools.TOOL_GLOS
 'answer from this list, do not call recall for it'. A follow-up about a thing ('what can you do with it', 'what can you
 do about the lights') is not such a question and reaches her as before (recall may answer it).
 
-Switch: CRISSA_SELF_TOOLS_ANSWER=1 (default off: build 23's turn byte for byte)."""
+Switch: CRISSA_SELF_TOOLS_ANSWER (unset means on). Set it to 0 for a build-23 turn, byte for byte."""
 from __future__ import annotations
 
 import os
@@ -33,7 +33,10 @@ ASKS = re.compile(
 
 def on(env=None) -> bool:
     e = os.environ if env is None else env
-    return str(e.get("CRISSA_SELF_TOOLS_ANSWER", "0")).strip().lower() in ("1", "on", "true", "yes")
+    raw = e.get("CRISSA_SELF_TOOLS_ANSWER")
+    if raw is None or str(raw).strip() == "":
+        return True
+    return str(raw).strip().lower() in ("1", "on", "true", "yes")
 
 
 def asks_about_own_tools(text: str) -> bool:

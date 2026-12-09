@@ -19,7 +19,7 @@ def argv(env, plat="linux", fullscreen=None, qt=True, setup=True, monkeypatch=No
 
 
 def test_auto_follows_the_tier(monkeypatch):
-    assert argv({"HOUSE_WALL_QT": "auto", "HOUSE_WALL_QT_BACKGROUND": "1"}, monkeypatch=monkeypatch, drawn=True) == []
+    assert argv({"HOUSE_WALL_QT": "auto", "HOUSE_WALL_QT_BACKGROUND": "1"}, monkeypatch=monkeypatch, drawn=True) == ["--wallpaper"]
     # a tiles install keeps the Tk wallpaper wall (no flag either way): told apart by the flag-less Tk start being Tk
     assert not Z.qt_glass_wanted({"HOUSE_WALL_QT": "auto"}, "linux", True, drawn=False)
     assert Z.qt_glass_wanted({"HOUSE_WALL_QT": "auto"}, "linux", True, drawn=True)
@@ -42,7 +42,8 @@ def test_the_tier_record_is_what_decides(monkeypatch):
 
 
 def test_qt_on_no_background_is_fullscreen(monkeypatch):
-    assert argv({"HOUSE_WALL_QT": "1"}, monkeypatch=monkeypatch) == ["--fullscreen"]
+    assert argv({"HOUSE_WALL_QT": "1", "HOUSE_WALL_QT_BACKGROUND": "0"}, monkeypatch=monkeypatch) == ["--fullscreen"]
+    assert argv({"HOUSE_WALL_QT": "1"}, monkeypatch=monkeypatch) == ["--wallpaper"]
 
 
 def test_background_off_is_fullscreen_and_xprop_free_pin_is_there(monkeypatch):
@@ -51,12 +52,12 @@ def test_background_off_is_fullscreen_and_xprop_free_pin_is_there(monkeypatch):
 
 
 def test_qt_on_with_background_has_no_flag(monkeypatch):
-    assert argv({"HOUSE_WALL_QT": "1", "HOUSE_WALL_QT_BACKGROUND": "1"}, monkeypatch=monkeypatch) == []
+    assert argv({"HOUSE_WALL_QT": "1", "HOUSE_WALL_QT_BACKGROUND": "1"}, monkeypatch=monkeypatch) == ["--wallpaper"]
 
 
 def test_kill_switch_is_the_old_tk_wallpaper(monkeypatch):
     assert argv({"HOUSE_WALL_QT": "0"}, monkeypatch=monkeypatch) == []
-    assert argv({}, monkeypatch=monkeypatch) == []
+    assert argv({}, monkeypatch=monkeypatch) == ["--wallpaper"]
 
 
 def test_no_pyside_is_the_tk_wallpaper(monkeypatch):
@@ -78,8 +79,8 @@ def test_chosen_fullscreen_stays(monkeypatch):
 
 def test_defaults_ship_qt_on_and_never_qt_only():
     env = json.loads((ROOT / "config" / "crissa-wall-defaults.json").read_text())["env"]
-    assert env["HOUSE_WALL_QT"] == "auto" and env["HOUSE_WALL_QT_BACKGROUND"] == "1" and env["HOUSE_WALL_QT_UNIFORM"] == "1"
-    assert "HOUSE_WALL_QT_ONLY" not in env
+    assert env["HOUSE_WALL_QT"] == "1" and env["HOUSE_WALL_QT_BACKGROUND"] == "1" and env["HOUSE_WALL_QT_UNIFORM"] == "1"
+    assert env["HOUSE_WALL_QT_ONLY"] == "1"
 
 
 def test_install_sh_installs_qt_by_default_with_an_opt_out():
@@ -93,7 +94,7 @@ def test_missing_pyside_logs_one_line_and_runs_tk(monkeypatch):
     import wall_backend
     logs, ran = [], []
     monkeypatch.setenv("HOUSE_WALL_QT", "1")
-    monkeypatch.delenv("HOUSE_WALL_QT_ONLY", raising=False)
+    monkeypatch.setenv("HOUSE_WALL_QT_ONLY", "0")
     monkeypatch.setattr(W, "_qt_setup_first", lambda: "")
     monkeypatch.setattr(W, "log", lambda m: logs.append(m))
     monkeypatch.setattr(wall_backend, "qt_available", lambda: False)
@@ -102,6 +103,41 @@ def test_missing_pyside_logs_one_line_and_runs_tk(monkeypatch):
     monkeypatch.setattr(W.R, "np", object())
     assert W.main(["--fullscreen"]) == 0 and ran
     assert any("PySide6 is not installed" in m for m in logs)
+
+
+def test_missing_pyside_falls_back_to_tk_even_when_qt_only_is_on(monkeypatch):
+    import house_wall_ascii as W
+    import wall_backend
+    logs, ran = [], []
+    monkeypatch.setenv("HOUSE_WALL_QT", "1")
+    monkeypatch.setenv("HOUSE_WALL_QT_ONLY", "1")
+    monkeypatch.setattr(W, "_qt_setup_first", lambda: "")
+    monkeypatch.setattr(W, "log", lambda m: logs.append(m))
+    monkeypatch.setattr(wall_backend, "qt_available", lambda: False)
+    monkeypatch.setattr(wall_backend, "xcb_cursor_missing", lambda: False)
+    monkeypatch.setattr(W, "run_glass", lambda *a, **k: ran.append(a) or 0)
+    monkeypatch.setattr(W, "_write_glass_state", lambda *a: None)
+    monkeypatch.setattr(W.R, "np", object())
+    assert W.main(["--fullscreen"]) == 0 and ran
+    assert any("PySide6 is not installed" in m for m in logs)
+
+
+def test_qt_only_stops_with_4_when_pyside_is_present_but_qt_fails(monkeypatch):
+    import house_wall_ascii as W
+    import wall_backend
+    import wall_qt_glass
+    logs, ran = [], []
+    monkeypatch.setenv("HOUSE_WALL_QT", "1")
+    monkeypatch.setenv("HOUSE_WALL_QT_ONLY", "1")
+    monkeypatch.setattr(W, "_qt_setup_first", lambda: "")
+    monkeypatch.setattr(W, "log", lambda m: logs.append(m))
+    monkeypatch.setattr(wall_backend, "qt_available", lambda: True)
+    monkeypatch.setattr(wall_backend, "xcb_cursor_missing", lambda: False)
+    monkeypatch.setattr(wall_qt_glass, "run", lambda *a, **k: None)
+    monkeypatch.setattr(W, "run_glass", lambda *a, **k: ran.append(a) or 0)
+    monkeypatch.setattr(W, "_write_glass_state", lambda *a: None)
+    monkeypatch.setattr(W.R, "np", object())
+    assert W.main(["--fullscreen"]) == 4 and not ran
 
 
 def test_qt_glass_writes_the_tk_heartbeat_line(monkeypatch):
@@ -138,6 +174,9 @@ def test_the_wall_says_which_glass_and_why(monkeypatch, tmp_path):
     monkeypatch.setattr(crissa_home, "is_house", lambda: False)
     W._write_glass_state("tk", "tiles tier")
     assert json.loads((tmp_path / "wall-glass.json").read_text())["why"] == "tiles tier"
+    monkeypatch.delenv("HOUSE_WALL_QT", raising=False)
+    monkeypatch.setattr(B, "qt_available", lambda: False)
+    assert W._tk_why() == "PySide6 missing"          # unset is the Qt glass; a blank switch is not "off"
     monkeypatch.setenv("HOUSE_WALL_QT", "0")
     assert W._tk_why() == "switch off"
     monkeypatch.setenv("HOUSE_WALL_QT", "auto")

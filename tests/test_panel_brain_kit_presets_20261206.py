@@ -46,6 +46,14 @@ def test_presets_come_from_the_kit_file_and_resolve_in_the_cache_and_home(monkey
     assert not any(v.startswith("/data") for v in got.values())
 
 
+def test_qwen4_is_the_kit_default_and_names_a_folder(monkeypatch, tmp_path):
+    bp = _bp(monkeypatch, tmp_path / "home", tmp_path / "hf")
+    ps = {p["key"]: p for p in bp.presets("ops")}
+    assert bp.default_key() == "qwen4"
+    assert ps["qwen4"]["env"]["OPS_MODEL"] == "Qwen4-35B-A3B-NVFP4"
+    assert ps["qwen4"]["default"] is True and ps["qwen38-27b"]["default"] is False
+
+
 def test_a_model_nothing_holds_stays_a_name(monkeypatch, tmp_path):
     bp = _bp(monkeypatch, tmp_path / "home", tmp_path / "hf")
     assert {p["key"]: p["env"]["OPS_MODEL"] for p in bp.presets("ops")}["qwen38-27b"] == "Qwen3.8-27B-NVFP4-nvidia"

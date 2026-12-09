@@ -128,7 +128,8 @@ def test_the_hook_sits_on_the_playlist_paths_own_paint_decision():
     assert after.index("return _fh") < after.index("self.head_alpha(box, dt) <= 0.02") \
         < after.index("self._paste_head_kept(") < after.index("self._paste_playlist(")
     # two calls in the whole painter: here, and the pause path (_flashhead_through, inside a line only; 2026-11-24)
-    assert SRC.count("self._flashhead_paint(") == 4      # here + three in _flashhead_through (fresh, lost face, no box)
+    assert SRC.count("self._flashhead_paint(") == 5      # here + three in _flashhead_through (fresh, lost face, no box)
+    #                                                      + one in _flashhead_ghost (HOUSE_FLASHHEAD_TILES_GHOST, b26, dark)
     assert "        return self._flashhead_paint(base, box, dt)" in SRC.split("    def _flashhead_through(", 1)[1].split("\n    def ", 1)[0]
 
 

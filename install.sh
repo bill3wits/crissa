@@ -34,12 +34,14 @@ if [ "$QT" = 1 ]; then
   QTLOCK="config/locks/wall-qt-linux-$(uname -m)-py312.txt"
   if [ -f "$QTLOCK" ]; then
     # pinned with sha256; the wheels need glibc >= 2.34 (x86-64) or 2.39 (Arm). If they cannot be installed here the Wall stays the Tk glass.
-    uv pip install --python .venv/bin/python --require-hashes --no-deps -r "$QTLOCK" \
-      || echo "install.sh: the Qt glass could not be installed on this computer; the Wall will be the Tk glass (docs/TROUBLESHOOTING.md)."
+    if uv pip install --python .venv/bin/python --require-hashes --no-deps -r "$QTLOCK"; then
+      echo "The Qt glass is installed and is her Wall. HOUSE_WALL_QT=0 in ~/.crissa goes back to the Tk glass (docs/CONFIGURATION.md)."
+    else
+      echo "install.sh: the Qt glass could not be installed on this computer; the Wall will be the Tk glass (docs/TROUBLESHOOTING.md)."
+    fi
   else
     echo "install.sh: no Qt lock for $(uname -m) in this folder; the Wall will be the Tk glass."
   fi
-  echo "The Qt glass is installed and is her Wall. HOUSE_WALL_QT=0 in ~/.crissa goes back to the Tk glass (docs/CONFIGURATION.md)."
 fi
 for s in modules/oracle/scripts/crissa-oracle.py modules/presence/scripts/crissa-presence.py modules/id/scripts/crissa-id.py \
          modules/ear/scripts/crissa-stt.py modules/voice/scripts/crissa-asr.py modules/voice/scripts/crissa-tts.py \

@@ -28,6 +28,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -180,8 +181,30 @@ def _clock(s: float) -> str:
     return "%d:%02d" % (s // 60, s % 60)
 
 
+_VERSION_RE = re.compile(r"""^\s*__version__\s*=\s*['"]([^'"\s]+)['"]""", re.M)
+
+
+def found(h=None) -> dict:
+    """A ComfyUI this computer already has, or {}. Where: the parent of the render setting's "models" folder
+    (<home>/render/render.json, crissa_render_pull.setting) when that parent holds main.py and a comfyui_version.py with
+    a __version__ string. The version is read as TEXT: nothing is imported, run or started. Never raises."""
+    try:
+        import crissa_render_pull  # noqa: PLC0415
+        models = str(crissa_render_pull.setting(h or home()).get("models") or "").strip()
+        if not models:
+            return {}
+        parent = Path(models).expanduser().parent
+        if not (parent / "main.py").is_file():
+            return {}
+        with open(parent / "comfyui_version.py", encoding="utf-8", errors="replace") as f:
+            m = _VERSION_RE.search(f.read(8192))
+        return {"dir": str(parent), "version": m.group(1)} if m else {}
+    except (OSError, ValueError, ImportError):
+        return {}
+
+
 def status(h=None, p: dict | None = None) -> dict:
-    """{"state": missing | pulling | failed | ready, "words" (few, for the face), "hover" (the detail), "version",
+    """{"state": missing | found | pulling | failed | ready, "words" (few, for the face), "hover" (the detail), "version",
     "licence", "tick"}. Never raises."""
     h = h or home()
     try:
@@ -216,6 +239,10 @@ def status(h=None, p: dict | None = None) -> dict:
         return dict(out, state="ready", words="Runner ready",
                     hover="ComfyUI %s, pulled %s, in %s. %s" % (cur, d.get("pulled_at", ""), paths(h, cur)["ver"],
                                                                  out["licence"]))
+    have = found(h)
+    if have:                    # this computer already has a ComfyUI the kit did not pull: named, never marked ready
+        return dict(out, state="found", words="ComfyUI %s" % have["version"], version=have["version"], found=have,
+                    hover="ComfyUI %s is in %s: this computer already has it." % (have["version"], have["dir"]))
     if pl.get("state") == "failed":
         return dict(out, state="failed", words="Pull failed", hover=str(pl.get("why") or "The pull did not finish."))
     return dict(out, state="missing", words="Runner missing",

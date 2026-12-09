@@ -50,16 +50,19 @@ def drawn_head_tier() -> bool:
 
 
 def qt_glass_wanted(env=None, plat: str | None = None) -> bool:
-    """HOUSE_WALL_QT: 1 = Qt glass, 0 = Tk glass, "auto" (the kit's shipped default) = Qt glass on a Linux desktop where
-    Setup chose the DRAWN HEAD; a tiles install (a laptop, no card) keeps the Tk Wall until HOUSE_WALL_QT=1."""
+    """HOUSE_WALL_QT: unset or 1 = the Qt glass on Linux, 0 = Tk, "auto" = Qt only where Setup chose the drawn head."""
     e = os.environ if env is None else env
-    raw = str(e.get("HOUSE_WALL_QT") or "").strip().lower()
+    plat = sys.platform if plat is None else plat
+    if "HOUSE_WALL_QT" not in e or e.get("HOUSE_WALL_QT") is None or str(e.get("HOUSE_WALL_QT")).strip() == "":
+        return str(plat).startswith("linux")
+    raw = str(e.get("HOUSE_WALL_QT")).strip().lower()
+    if raw in ("0", "false", "no", "off"):
+        return False
     if raw in ("1", "true", "yes", "on"):
         return True
     if raw != "auto":
         return False
-    plat = sys.platform if plat is None else plat
-    return plat.startswith("linux") and drawn_head_tier()
+    return str(plat).startswith("linux") and drawn_head_tier()
 
 
 def xcb_cursor_missing() -> bool:
@@ -313,8 +316,11 @@ def _x11_shape_input(win_id: int, rects: list[tuple[int, int, int, int]]) -> boo
 
 
 def background_glass() -> bool:
-    """HOUSE_WALL_QT_BACKGROUND=1: the desktop-type glass takes clicks (see wall_qt_glass.background_on)."""
-    return os.environ.get("HOUSE_WALL_QT_BACKGROUND", "").strip().lower() in ("1", "true", "yes", "on")
+    """The desktop-type glass takes clicks (see wall_qt_glass.background_on). On unless HOUSE_WALL_QT_BACKGROUND=0."""
+    raw = os.environ.get("HOUSE_WALL_QT_BACKGROUND")
+    if raw is None or str(raw).strip() == "":
+        return True
+    return str(raw).strip().lower() in ("1", "true", "yes", "on")
 
 
 def _x11_set_atoms(win_id: int, prop: str, atoms: list[str]) -> bool:

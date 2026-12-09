@@ -93,7 +93,7 @@ function lineLeftS() { return line && actx ? line.start + line.sheet.dur - actx.
 // names one. A clip with category "casual" plays only while the room is Secure (the server's beat answer `secure`).
 // Crissa Mobile's show names no tool clip and no casual clip yet, so it plays as before.
 let secure = false, toolDown = false;
-// THE PHONE'S ROUTING (house-rails-6a 2026-10-31, the User: "Nearly all the time we drop to multitasking for conversation.
+// THE PHONE'S ROUTING (crissa-6a 2026-10-31, the User: "Nearly all the time we drop to multitasking for conversation.
 // There you make the flourish loops for down working"), both OFF unless the server says so (/api/show `routing`):
 //   slide_pick - idle at the talk hub picks AT RANDOM among the slides that leave it (a three-hub set: settle down, or to a
 //                side hub); off = the first one, as before (a two-hub set has exactly one, so it plays the same either way)
@@ -260,7 +260,7 @@ function frame() {
 }
 
 async function speak(res) {
-  if (!res.ok) { caption(res.error || "She could not answer."); return; }
+  if (!res.ok) { caption(res.error || "That could not be answered."); return; }
   const buf = await (await fetch(res.audio)).arrayBuffer();
   const audio = await new Promise((ok, bad) => actx.decodeAudioData(buf, ok, bad));
   const item = { audio, sheet: res.sheet };
@@ -317,7 +317,7 @@ async function send(text) {
     let words = text;
     if (mode === "chat") {
       const ans = await post("/api/chat", { text, history, say: false });
-      if (!ans.ok) { caption(ans.error || "She could not answer."); return; }
+      if (!ans.ok) { caption(ans.error || "That could not be answered."); return; }
       words = ans.reply;
       if (show && show.tool && (ans.tools | 0) > 0) toolDown = true;   // the simple rules (above)
       history.push({ role: "user", content: text }, { role: "assistant", content: words });
@@ -349,7 +349,7 @@ const NOT_CONNECTED = "Chat needs your agent. On your computer, open Crissa's Wa
 function setMode(m) {
   mode = m; store.set("mode", m);
   $("mode").textContent = m === "chat" ? "Chat" : (connected ? "Say" : "Say · no agent");
-  $("text").placeholder = m === "chat" ? "Talk to Crissa" : "A line for her to say";
+  $("text").placeholder = m === "chat" ? "Talk to Crissa" : "A line to be said aloud";
 }
 
 $("mode").addEventListener("click", () => {
@@ -490,6 +490,6 @@ function start() {
   checkAgent(); setInterval(checkAgent, 30000);
   beat(); setInterval(beat, 10000);
   load().then(() => { players[cur].play().catch(() => {}); prefetch(); requestAnimationFrame(frame); })
-    .catch(() => { started = false; caption("Could not load her. Is the house server running?"); });
+    .catch(() => { started = false; caption("Could not load the face. Is the house server running?"); });
 }
 checkConnection();

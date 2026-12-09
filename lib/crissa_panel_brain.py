@@ -419,6 +419,49 @@ def nopicker_on() -> bool:
     return os.environ.get("CRISSA_PANEL_BRAIN_NOPICKER", "1").strip().lower() not in ("0", "false", "no", "off")
 
 
+def live_probe_on() -> bool:
+    """When ops.service is stopped (e.g. Qwen4 runs in Docker on :8000), probe /get_model_info once to show which
+    choice is actually serving. Tests set CRISSA_PANEL_BRAIN_LIVE_PROBE=0 in conftest.py."""
+    return os.environ.get("CRISSA_PANEL_BRAIN_LIVE_PROBE", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def _live_served_choice(home, cfg: dict, bp, fetch=None) -> tuple[str | None, str]:
+    """Read-only 0.5 s GET to the local model server's /get_model_info when ops.service has no MainPID.
+    Returns (choice_id, model_path_or_label) if a configured choice matches what is serving, else (None, '')."""
+    if fetch is None and not live_probe_on():
+        return None, ""
+    def _get(url):
+        with urllib.request.urlopen(urllib.request.Request(url), timeout=0.6) as r:  # noqa: S310
+            return json.loads(r.read(200000).decode("utf-8", "replace") or "{}")
+    get = fetch or _get
+    try:
+        base = _base(_agent_cfg(home)).rstrip("/")
+        root = base[: -len("/v1")] if base.endswith("/v1") else base
+        info = get(root + "/get_model_info") if root else {}
+    except Exception:  # noqa: BLE001
+        return None, ""
+    if not isinstance(info, dict) or not info:
+        return None, ""
+    sig = " ".join([
+        str(info.get("model_type") or ""),
+        str(info.get("reasoning_parser") or ""),
+        str(info.get("model_path") or ""),
+        " ".join(str(a) for a in (info.get("architectures") or [])),
+    ]).lower()
+    if not sig.strip():
+        return None, ""
+    for ch in cfg.get("choices") or []:
+        cid = str(ch.get("id") or "").lower()
+        pre = str(ch.get("preset") or "").lower()
+        if (cid == "qwen4" or "qwen4" in pre) and "qwen4" in sig:
+            return ch["id"], _model_of(ch, bp) or str(info.get("served_model_name") or "ops")
+        if ("inkling" in pre or cid == "thinking-machines") and "inkling" in sig:
+            return ch["id"], _model_of(ch, bp) or str(info.get("served_model_name") or "ops")
+        if ("27b" in pre or cid == "qwen") and ("qwen3" in sig or "qwen2" in sig or "27b" in sig) and "qwen4" not in sig:
+            return ch["id"], _model_of(ch, bp) or str(info.get("served_model_name") or "ops")
+    return None, str(info.get("served_model_name") or "")
+
+
 NOPICKER_LINE = "This kit uses the model server you run. Switching here comes later."
 
 
@@ -467,6 +510,12 @@ def served_info(home=None, fetch=None) -> dict:
 def view(home=None) -> dict:
     cfg, bp, am = config(), picker(), agent_mod()
     cur = bp.current("ops") if bp else {"key": None, "model": "", "running": False}
+    live_cid = None
+    if not cur.get("running"):
+        live_cid, live_model = _live_served_choice(home, cfg, bp)
+        if live_cid or live_model:
+            cur = {"key": next((c.get("preset") for c in cfg["choices"] if c["id"] == live_cid), None),
+                   "model": live_model, "running": True}
     port = _port_of_agent(home)
     cur_hold = card_hold_bytes(port) if cur.get("running") else None
     kept = holds(home)

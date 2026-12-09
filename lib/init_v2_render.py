@@ -147,7 +147,7 @@ def cancel_plate(d, hits, W, H, u, ptr=None):
     x0, y0, pw, ph = _panel(d, W, H, u, 32.0, 10.0)
     x, y = x0 + 1.6 * u, y0 + 1.4 * u
     y = _lines(d, x, y, "Cancel Setup?", f_t, R.INK + (255,), pw - 3.2 * u)
-    _lines(d, x, y + 0.4 * u, "%s runs as she is. Nothing Setup saved is kept; it runs again at the next start, or from RUN SETUP."
+    _lines(d, x, y + 0.4 * u, "%s runs as is. Nothing Setup saved is kept; it runs again at the next start, or from RUN SETUP."
            % R.crissa_home.her_name(), f_b, R.INK2 + (255,), pw - 3.2 * u)
     ky = y0 + ph - 2.6 * u
     kx = x + _key(d, hits, "init_cancel", x, ky, "YES, CANCEL SETUP", u, ptr=ptr) + 0.8 * u
@@ -455,7 +455,7 @@ def render(g, snap: dict, hits: dict, *, register_live: bool = False, ptr=None):
         y += 0.6 * u
         for lab, val in (("ADDRESS", cv.get("url") or "—"), ("MODEL", cv.get("model") or "—"),
                          ("KEY", ("•••• " + ("read where it lives" if cv.get("key_ref") else
-                                     "set" if cv.get("source") == "connect" else "from her profile"))
+                                     "set" if cv.get("source") == "connect" else "from the agent's profile"))
                           if cv.get("has_key") else "not set")):
             R._text(d, (x, y), lab, f_n, R.INK3 + (255,), 0.14)
             R._text(d, (x + 6 * u, y), str(val)[:60], f_n, R.INK + (255,), 0.02)
@@ -660,7 +660,7 @@ def render(g, snap: dict, hits: dict, *, register_live: bool = False, ptr=None):
                 y = _lines(d, x, y, str(plate.get("laptop_ask") or ""), f_b, R.INK + (255,), pw - 3.2 * u)
                 ky = y0 + ph - 2.6 * u
                 kx = x + _key(d, hits, "init2_room_room", x, ky, "YOUR ROOM", u, ptr=ptr) + 0.8 * u
-                _key(d, hits, "init2_room_office", kx, ky, "HER OFFICE", u, ptr=ptr)
+                _key(d, hits, "init2_room_office", kx, ky, "THE OFFICE", u, ptr=ptr)
             else:
                 if room.get("error"):
                     y = _lines(d, x, y, str(room["error"]), f_b, R.RUST + (255,), pw - 3.2 * u) + 0.4 * u
@@ -673,7 +673,7 @@ def render(g, snap: dict, hits: dict, *, register_live: bool = False, ptr=None):
                 else:
                     kx += _key(d, hits, "init2_room_retry", kx, ky, "TRY THE CAMERA", u, ptr=ptr) + 0.8 * u
                 kx += _key(d, hits, "init2_room_upload", kx, ky, "UPLOAD A PHOTO", u, ptr=ptr) + 0.8 * u
-                _key(d, hits, "init2_room_office", kx, ky, "HER OFFICE", u, ptr=ptr)
+                _key(d, hits, "init2_room_office", kx, ky, "THE OFFICE", u, ptr=ptr)
 
     elif kind == "overlay":
         ov = plate.get("overlay") or {}

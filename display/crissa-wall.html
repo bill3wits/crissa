@@ -132,7 +132,7 @@ body.glass #glass { display: block; }
 body.glass .stage, body.glass .marks, body.glass #create, body.glass #learn, body.glass #talk, body.glass #mute { display: none; }
 body.glass .bar { position: fixed; left: 140px; right: 16px; bottom: 12px; z-index: 30; padding: 0; justify-content: flex-start;
   flex-wrap: nowrap; }
-body.glass .bar input { width: min(360px, 100%); opacity: .82; }
+body.glass .bar input { width: 16vw; max-width: 100%; opacity: .82; }
 body.glass .bar input:focus { opacity: 1; }
 body.glass .msg { position: fixed; left: 140px; right: 16px; bottom: 56px; z-index: 30; text-align: left;
   color: #ddd; text-shadow: 0 1px 2px #000; }
@@ -148,7 +148,7 @@ body.glass #dockRow { display: flex; position: fixed; left: 50%; bottom: 12px; t
 body.glass #dockRow .ckey { position: static; flex: none; }
 body.glass #dockRow .bar { position: static; padding: 0; flex: 1 1 auto; min-width: 0; justify-content: flex-start;
   flex-wrap: nowrap; }
-body.glass #dockRow .bar input { width: clamp(220px, 26vw, 560px); }
+body.glass #dockRow .bar input { width: 16vw; max-width: 100%; }
 body.glass .msg { left: 50%; right: auto; transform: translateX(-50%); width: min(720px, calc(100vw - 32px));
   text-align: center; bottom: 56px; }
 @media (max-width: 900px) { body.glass #dockRow { --corner: 16px; bottom: 96px; flex-wrap: wrap; justify-content: center; }
@@ -229,7 +229,7 @@ body.page-v2 .msg a, body.page-v2 .msg button { pointer-events: auto; }
   <div class="face">
     <img id="face" alt="The avatar, live" src="/frame.mjpg">
     <div class="air" id="air" role="status" aria-live="polite"><span class="dot"></span><span id="air-t">off air</span></div>
-    <button class="unlock" id="unlock" type="button" hidden>Click to hear her</button>
+    <button class="unlock" id="unlock" type="button" hidden>Click to hear Crissa</button>
     <section class="card" id="card" hidden aria-live="polite">
       <header><span id="card-t"></span><button id="card-x" type="button" title="Take the card down">Close</button></header>
       <div class="body" id="card-b"></div>
@@ -239,8 +239,8 @@ body.page-v2 .msg a, body.page-v2 .msg button { pointer-events: auto; }
 </div>
 <div class="bar">
   <button id="talk" type="button" aria-pressed="false" title="Use this page's microphone">Talk</button>
-  <button id="mute" type="button" aria-pressed="false" title="Mute her voice in this page">Mute</button>
-  <input id="say" type="text" placeholder="Or type to her and press Enter" autocomplete="off" aria-label="Type to her">
+  <button id="mute" type="button" aria-pressed="false" title="Mute Crissa's voice in this page">Mute</button>
+  <input id="say" type="text" placeholder="Or type to Crissa and press Enter" autocomplete="off" aria-label="Type to Crissa">
   <a class="link" id="connect" href="/connect">Connect</a>
   <!-- TODO(crissa-rename 2026-10-09): store.crissa.ai once that host exists; the working link stays store.zoeyos.dev (three places in this file). -->
   <a class="link" id="create" href="https://crissa.ai/" title="Website: crissa.ai">Website</a>
@@ -341,6 +341,18 @@ const W = {
 };
 
 function msg(t) { $("msg").textContent = t || ""; }
+// THE WORN AGENT'S NAME WHERE agentText DOES NOT READ (build 27): agentText converts a title / placeholder / aria-label when
+// its element is added to the page. It never reads an <input>, and never a hover written again on an element that is
+// already here. Those few are written through agentText.text (wornSet), and again after every agentText.set (wornAgain).
+const WORN = [];                 // [element, attribute, the words as shipped]
+function wornText(s) { return window.agentText ? agentText.text(s) : s; }
+function wornSet(el, attr, words) {
+  const row = WORN.find((r) => r[0] === el && r[1] === attr);
+  if (row) row[2] = words; else WORN.push([el, attr, words]);
+  if (el.getAttribute(attr) !== wornText(words)) el.setAttribute(attr, wornText(words));
+}
+function wornAgain() { for (const [el, attr, words] of WORN) wornSet(el, attr, words); }
+for (const a of ["placeholder", "aria-label"]) wornSet($("say"), a, $("say").getAttribute(a));   // the type box: an <input>
 async function getJSON(path, opts) {
   const r = await fetch(path, Object.assign({cache: "no-store"}, opts || {}));
   if (!r.ok) { const e = new Error(path + " " + r.status); e.status = r.status; throw e; }
@@ -431,7 +443,7 @@ async function playLine(line) {
     else { W.heard += 1; W.lastLine = {id: line.id, start_at: startAt, s: buf.duration}; renderMarks(); }
   } catch (e) {
     delete W.playing[line.id];
-    msg("Her line did not play here (" + e.message + "): it plays on the computer instead.");
+    msg("Crissa's line did not play here (" + e.message + "): it plays on the computer instead.");
   }
 }
 function stopLine(id) {
@@ -533,7 +545,7 @@ function micOff() {
 function renderMarks() {
   const out = [];
   if (W.audioAt === "page") {
-    const voice = !W.ctx || W.ctx.state !== "running" ? "click to hear her"
+    const voice = !W.ctx || W.ctx.state !== "running" ? "click to hear Crissa"
       : (!W.clockMoves ? "no sound device here: plays on the computer" : (W.muted ? "muted here" : "plays here"));
     out.push(["voice", voice, !outReady()]);
     out.push(["microphone", {off: "off", on: "this page", denied: "not allowed", none: "none found",
@@ -554,7 +566,7 @@ function renderMarks() {
   $("talk").disabled = !page;
   $("mute").disabled = !page;
   $("talk").title = page ? "Use this page's microphone" : "The computer's own microphone is used (CRISSA_AUDIO_AT=host)";
-  $("mute").title = page ? "Mute her voice in this page" : "Her voice plays on the computer (CRISSA_AUDIO_AT=host)";
+  wornSet($("mute"), "title", page ? "Mute Crissa's voice in this page" : "Crissa's voice plays on the computer (CRISSA_AUDIO_AT=host)");
 }
 async function refreshMarks() {
   try { W.marks = (await getJSON("/v1/marks")).marks || []; } catch (e) { W.marks = []; }
@@ -699,7 +711,7 @@ if (faceEl) faceEl.addEventListener("error", () => setTimeout(() => { faceEl.src
     const c = (v || {}).composer || {};
     if (c.label === "Store") {
       create.textContent = "Store";
-      create.title = "Crissa's store: packs of new loops for her";
+      wornSet(create, "title", "Store — packs of new loops for Crissa");
       create.href = "https://store.zoeyos.dev/store/" + (own ? ("?from=" + encodeURIComponent(own)) : "");
     } else if (c.label && c.label !== "Website" && c.url) {
       create.textContent = c.label; create.title = c.label; create.href = c.url;
@@ -741,6 +753,7 @@ async function agentWatch() {
     const r = await fetch("/v1/menu", {cache: "no-store"});
     const v = await r.json();
     if (window.agentText) agentText.set(v && v.worn_agent);
+    wornAgain();
     const closed = !!((v && v.agent) || {}).closed;
     document.body.classList.toggle("agent-closed", closed);
     // the start bar (round 15): one plate, the same rule as the desk Wall's (lib/crissa_wall_key plate_state)
@@ -771,7 +784,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const b = $("agentOpen");
   if (b) b.addEventListener("click", async () => {
     b.disabled = true;
-    const got = await menuPost({action: "agent_open", by: "her window"});
+    const got = await menuPost({action: "agent_open", by: "the agent's window"});
     msg(got.ok ? (got.note || "Opening the agent.") : (got.error || "The launcher did not answer."));
     b.disabled = false;
     agentWatch();
@@ -852,7 +865,7 @@ function lipSync(box, ls) {
       const r = await fetch("/v1/speak", {method: "POST", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({text: cur.test_line || "Watch my lips meet on every p, b and m.", by: "lip sync"})});
       const j = await r.json();
-      note.textContent = r.ok ? "Saying the test line…" : (j.error || "She could not say it.");
+      note.textContent = r.ok ? "Saying the test line…" : (j.error || "Crissa could not say it.");
     } catch (e) { note.textContent = "The player is not answering."; }
   }, {id: "m-lip-test"}));
   box.appendChild(menuItem("Back to 0", () => send({reset: true}), {id: "m-lip-reset"}));
@@ -911,7 +924,7 @@ function agentLook(box, lk) {
   box.append(Object.assign(document.createElement("div"), {className: "lip-value", id: "m-look-title", textContent: lk.label || "Agent Look"}));
   for (const l of (lk.looks || [])) {
     box.append(menuItem((l.on ? "\u2713 " : "") + (l.title || l.key), async () => {
-      if (l.on) { msg("She wears " + (l.title || l.key) + " already."); menuClose(); return; }
+      if (l.on) { msg("Crissa wears " + (l.title || l.key) + " already."); menuClose(); return; }
       const got = await menuPost({action: "look", key: l.key, by: "browser wall"});
       msg(got.ok ? (got.note || "") : (got.error || "Not changed."));
       menuClose();
@@ -947,12 +960,12 @@ function securityPassword(box, m) {
 // ADD A VISITOR (round 20, the User 2026-10-14: "We need to for added visitors"): the visitor's name, then the same
 // spoken Voice ID for them - a new person kept as a visitor, labels only, never the User. Visitors… lists them, each with
 // Remove. The player applies the face rule (Security On: his face first), as for every change.
-const VISITOR_ASK = "Who is the visitor? Crissa learns their voice and face so she can name them on the log. " +
+const VISITOR_ASK = "Who is the visitor? Crissa learns their voice and face to name them on the log. " +
                     "They sit in front of the camera, listen, and count to six at each beep.";
 // ONE BUTTON (round 21, the User 2026-10-14: "Voice ID and Add a visitor become one button"; "Only the User can register
 // them, but never as the User"): Voice ID / add a person… asks "Is this you, or someone new?". It's me runs his own
 // Voice ID as before; Someone new is the name box below, with the login password while his face is not seen.
-const PERSON_ASK = "Who is it? Crissa learns their voice and face so she can name them on the log. They are never you. " +
+const PERSON_ASK = "Who is it? Crissa learns their voice and face to name them on the log. They are never you. " +
                    "They sit in front of the camera, listen to Lila, and count to six at each beep.";
 function whoAsk(box, vid, me) {
   const who = vid.who || {};
@@ -1120,8 +1133,8 @@ async function menuOpen() {
     msg(got.ok ? (got.mic && got.mic.on ? "Microphone on: say \"Hey Crissa\"." : "Microphone off.") : (got.error || ""));
     menuClose();
   }, {id: "m-mic", cls: mic.on ? "on" : "", disabled: !mic.ear && !mic.on}));
-  if ((v.desk || {}).action) box.appendChild(menuItem(v.desk.label || "Back to her desk", async () => {
-    const got = await menuPost({action: "desk", by: "her window"});   // round 33: out of the close view
+  if ((v.desk || {}).action) box.appendChild(menuItem(v.desk.label || "Back to Crissa's desk", async () => {
+    const got = await menuPost({action: "desk", by: "the agent's window"});   // round 33: out of the close view
     msg(got.ok ? (got.note || "") : (got.error || ""));
     menuClose();
   }, {id: "m-desk"}));
@@ -1129,8 +1142,8 @@ async function menuOpen() {
   // closes on purpose and her face stays on top; Open the Wall (below, or the Control Panel) brings the glass back
   const ao = v.agent_only;
   if (ao && ao.action) box.appendChild(menuItem(ao.label || "Agent only", () => {
-    menuConfirm(box, "Agent only", ao.ask || "Agent only: the desk Wall closes and her face stays on top.", "Agent only", async () => {
-      const got = await menuPost({action: ao.action, by: "her window (Agent only)"});
+    menuConfirm(box, "Agent only", ao.ask || "Agent only: the desk Wall closes and Crissa's face stays on top.", "Agent only", async () => {
+      const got = await menuPost({action: ao.action, by: "the agent's window (Agent only)"});
       msg(got.ok ? (got.note || "") : (got.error || "The launcher did not answer."));
       menuClose();
     });
@@ -1211,7 +1224,7 @@ async function menuOpen() {
   }, {id: "m-wall"}));
   const ag = v.agent || {};         // Close Agent: she stops listening and speaking, this window closes, the Wall stays
   const agentGo = async () => {
-    const got = await menuPost({action: ag.action || "agent_close", by: "her window"});
+    const got = await menuPost({action: ag.action || "agent_close", by: "the agent's window"});
     msg(got.ok ? (got.note || "") : (got.error || "The launcher did not answer."));
     menuClose();
   };
@@ -1244,7 +1257,7 @@ async function menuOpen() {
   box.appendChild(menuItem(st.label || "All OS Off", () => {
     menuConfirm(box, "All OS Off", st.ask || "All OS Off? Everything of Crissa stops.", "All OS Off", async () => {
       const got = await menuPost({action: "stop", confirm: true});
-      msg(got.ok ? "All OS Off: Crissa is stopping. This window closes when she has." : (got.error || "Crissa did not stop."));
+      msg(got.ok ? "All OS Off: Crissa is stopping, then this window closes." : (got.error || "Crissa did not stop."));
       menuClose();
     });
   }, {id: "m-stop"}));
@@ -1354,7 +1367,7 @@ window.crissaWall = W;            // for a test that reads what the page did
 // opens the menu as it was.
 const V2_ICONS = {"globe":[["c",12,12,9],["p","M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"]],"sliders":[["p","M4 7h10M18 7h2M4 17h2M10 17h10"],["c",16,7,2],["c",8,17,2]],"help":[["c",12,12,9],["p","M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7M12 17h.01"]],"close":[["p","M6 6l12 12M18 6L6 18"]],"view":[["r",3,4,18,13,2],["p","M8 21h8"]],"look":[["c",12,8,4],["p","M4 21c1-5 15-5 16 0"]],"model":[["r",5,5,14,14,2],["p","M9 1v4M15 1v4M9 19v4M15 19v4M1 9h4M1 15h4M19 9h4M19 15h4"]],"mic":[["r",9,3,6,11,3],["p","M5 11a7 7 0 0 0 14 0M12 18v3"]],"shield":[["p","M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z"]],"ids":[["c",9,8,3.5],["p","M2 20c1-5 13-5 14 0M17 6v6M14 9h6"]],"phone":[["r",7,2,10,20,2],["p","M11 18h2"]],"star":[["p","M12 3l2 6 6 .5-4.6 4 1.6 6L12 16l-5 3.5 1.6-6L4 9.5 10 9z"]],"sun":[["c",12,12,4],["p","M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"]],"grid":[["r",3,3,18,18,1],["p","M3 9h18M3 15h18M9 3v18M15 3v18"]],"moon":[["p","M20 14a8 8 0 1 1-9-11 6 6 0 0 0 9 11z"]],"folder":[["p","M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"]],"wave":[["p","M3 12h3l2-6 4 12 3-9 2 3h4"]],"info":[["c",12,12,9],["p","M12 7v6M12 16.5h.01"]],"power":[["p","M12 3v9M6.5 6.5a8 8 0 1 0 11 0"]],"more":[["p","M5 12h.01M12 12h.01M19 12h.01"]],"chevron":[["p","M7 10l5 5 5-5"]],"right":[["p","M10 7l5 5-5 5"]],"check":[["p","M5 12.5l4.5 4.5L19 7.5"]],"image":[["r",3,4,18,16,2],["c",9,10,2],["p","M21 16l-5-5-9 9"]]};
 const V2_ORDER = ["view", "look", "model", "sep1", "mic", "security", "ids", "where", "sep2", "flourish", "brightness",
-                  "resolution", "face", "day", "folders", "priority", "pause_share", "lip", "more", "sep3", "agent", "stop"];
+                  "resolution", "face", "priority", "pause_share", "day", "folders", "lip", "more", "sep3", "agent", "stop"];
 const V2_FACE_SIZES = [["low", "Low", 384], ["med", "Med", 448], ["high", "High", 512]];
 const V2_IDLE_MS = 30000;
 const ZW_V2 = {old: false, state: "home", dials: null, page: "main", idle: null, drop: "", idleMs: V2_IDLE_MS};
@@ -1424,15 +1437,15 @@ function v2SecTarget(v) {
 }
 function v2Rows(v) {
   const r = v.v2 && typeof v.v2 === "object" && Object.keys(v.v2).length ? v.v2 : null;
-  const noRoute = "Her player offers no route for this here (CRISSA_MENU_V2 is off).";
+  const noRoute = "The player offers no route for this here (CRISSA_MENU_V2 is off).";
   const rows = [];
   const glass = !!W.glass;
   // 1 View
   rows.push({id: "view", icon: "view", label: "View", tip: "What the glass shows.", controls: [{type: "seg", id: "view", options: [
     {id: "wall", text: "Wall", on: ZW_V2.state === "home", act: glass ? () => v2State("home") : null,
-     tip: "The Wall: her picture, the headline and the dials."},
+     tip: "The Wall: Crissa's picture, the headline and the dials."},
     {id: "face", text: "Face only", on: ZW_V2.state === "face", act: glass ? () => v2State("face") : null,
-     tip: "Her face alone on black, on this page. The Wall is off."}]}]});
+     tip: "Crissa's face alone on black, on this page. The Wall is off."}]}]});
   // 2 Agent Look
   const lk = v.look || {};
   if (lk.action) {
@@ -1441,24 +1454,24 @@ function v2Rows(v) {
     const opts = looks.map(x => ({id: String(x.key || ""), text: String(x.title || x.key || ""), on: !!x.on,
       act: x.on ? null : () => v2Post({action: "look", key: x.key, by: "browser wall"}, "Agent Look")}));
     if (lk.more) opts.push({id: "more", text: "More looks", link: lk.more});
-    let tip = "Her look. A pick changes her at once; her player restarts for a moment.";
+    let tip = "Crissa's look. A pick changes it at once; the player restarts for a moment.";
     if (worn) tip = "Now: " + (worn.title || worn.key) + ".\n" + tip;
     if (lk.pending) tip += " " + lk.pending + (lk.pending === 1 ? " look is" : " looks are") + " still being built.";
     rows.push({id: "look", icon: "look", label: "Agent Look", tip, controls: [{type: "drop", id: "look", text: (worn && (worn.title || worn.key)) || lk.label || "Agent Look", options: opts}]});
   } else if ((v.skin || {}).url) {
-    rows.push({id: "look", icon: "look", label: "Agent Look", tip: "Her look is picked in the Control Panel on this computer.",
+    rows.push({id: "look", icon: "look", label: "Agent Look", tip: "Crissa's look is picked in the Control Panel on this computer.",
                controls: [{type: "drop", id: "look", text: "Control Panel", options: [], link: v.skin.url}]});
   }
   // 3 Model, Heavy: coming
-  rows.push({id: "model", icon: "model", label: "Model", tip: "Coming: pick the model her brain runs. A change restarts her brain and asks first.",
+  rows.push({id: "model", icon: "model", label: "Model", tip: "Coming: pick the model Crissa's brain runs. A change restarts the brain and asks first.",
              controls: [{type: "drop", id: "model", text: "Coming", options: []},
                         {type: "check", id: "heavy", text: "Heavy", small: "max",
-                         tip: "Coming: the same model at its largest context; that size shows beside Heavy (for example 1M). It restarts her brain and asks first."}]});
+                         tip: "Coming: the same model at its largest context; that size shows beside Heavy (for example 1M). It restarts Crissa's brain and asks first."}]});
   rows.push({id: "sep1", sep: true});
   // 4 Microphone
   const mic = v.mic || {};
   const micLive = !!(mic.ear || mic.on);
-  rows.push({id: "mic", icon: "mic", label: "Microphone", tip: micLive ? "Her ear. On: she listens. Off: she hears nothing." : "No ear on this computer.",
+  rows.push({id: "mic", icon: "mic", label: "Microphone", tip: micLive ? "Crissa's ear. On: it listens. Off: it hears nothing." : "No ear on this computer.",
              controls: [{type: "val", text: mic.on ? "On" : "Off"}, {type: "switch", id: "mic", on: !!mic.on,
                act: micLive ? () => v2Post({action: "mic", on: !mic.on}, "Microphone", mic.on ? "Microphone off." : "Microphone on: say \"Hey Crissa\".") : null}]});
   // 5 Security: On / Off; On = the level last used (the player keeps it), else the install's default
@@ -1496,62 +1509,63 @@ function v2Rows(v) {
   const meRow = gs.user && gs.user.label && (vid.label || vid.who) ? {label: gs.user.label, go: async () => {
     const got = await menuPost(vid.who ? {action: "voice_id", who: "me", by: "browser wall"} : {action: "voice_id", by: "browser wall"});
     v2Say("Voice ID", got, "Voice ID is starting."); menuClose(); }} : null;
-  rows.push({id: "ids", icon: "ids", label: "IDs", tip: "The people she knows.", controls: [
-    {type: "btn", id: "ids_add", text: "Add", tip: "Add a person: a name, then their voice and face. A name she already keeps is done again. Lila takes the Wall while it runs.",
+  rows.push({id: "ids", icon: "ids", label: "IDs", tip: "The people Crissa knows.", controls: [
+    {type: "btn", id: "ids_add", text: "Add", tip: "Add a person: a name, then their voice and face. A name Crissa already keeps is done again. Lila takes the Wall while it runs.",
      act: vid.label || vid.who || vid.name_only ? addGo : null},
-    {type: "btn", id: "ids_edit", text: "Edit", tip: people.length || meRow ? "The people she keeps: you first, then remove one. Lila takes the Wall while it runs." : "No one else is kept yet. Lila takes the Wall while it runs.",
+    {type: "btn", id: "ids_edit", text: "Edit", tip: people.length || meRow ? "The people Crissa keeps: you first, then remove one. Lila takes the Wall while it runs." : "No one else is kept yet. Lila takes the Wall while it runs.",
      act: people.length || meRow ? () => { ZW_V2.page = "sub"; visitorList($("cmenu"), people, meRow); } : null}]});
   // 7 Where
   const ph = v.phone || {};
-  if ((v.desk || {}).action || ph.label) rows.push({id: "where", icon: "phone", label: "Where", tip: "Where she is.", controls: [{type: "seg", id: "where", options: [
-    {id: "desk", text: "Desk", on: false, act: (v.desk || {}).action ? () => v2Post({action: "desk", by: "her window"}, "Desk") : null,
-     tip: (v.desk || {}).action ? "Back to her desk." : "She has no close view to leave."},
+  if ((v.desk || {}).action || ph.label) rows.push({id: "where", icon: "phone", label: "Where", tip: "Where Crissa is.", controls: [{type: "seg", id: "where", options: [
+    {id: "desk", text: "Desk", on: false, act: (v.desk || {}).action ? () => v2Post({action: "desk", by: "the agent's window"}, "Desk") : null,
+     tip: (v.desk || {}).action ? "Back to Crissa's desk." : "Crissa has no close view to leave."},
     {id: "mobile", text: "Mobile", on: false, act: ph.url ? () => window.open(ph.url, "_blank", "noopener") : null,
      tip: ph.url ? "Your phone: opens the card with the address to open on your phone." : (ph.how || "No phone module on this computer.")}]}]});
   rows.push({id: "sep2", sep: true});
   // 8 Flourish (the player's route), 9 Brightness, 9b Resolution (the glass page's own dials, by message)
-  rows.push({id: "flourish", icon: "star", label: "Flourish", tip: r ? "How often she fidgets between lines. Left: never. Right: after every loop (at 35 % every third loop). Now " + r.flourish + " %. Her player reads it at once." : noRoute,
+  rows.push({id: "flourish", icon: "star", label: "Flourish", tip: r ? "How often Crissa fidgets between lines. Left: never. Right: after every loop (at 35 % every third loop). Now " + r.flourish + " %. The player reads it at once." : noRoute,
              controls: [{type: "slider", id: "flourish", min: 0, max: 100, step: 5, value: r ? r.flourish : 35, fmt: (x) => Math.round(x) + " %",
                          act: r ? (x) => v2Post({action: "flourish", value: Math.round(x)}, "Flourish") : null}]});
   const dl = ZW_V2.dials;
   rows.push({id: "brightness", icon: "sun", label: "Brightness", tip: dl ? "The Wall's brightness. Past 1.0 the letters turn to bright ink. Now " + Number(dl.brightness).toFixed(2) + "." : "This Wall keeps no Brightness dial.",
              controls: [{type: "slider", id: "brightness", min: dl ? dl.bright_min : 0.22, max: dl ? dl.bright_max : 1.5, step: dl ? dl.bright_step : 0.05,
                          value: dl ? dl.brightness : 0.75, fmt: (x) => Number(x).toFixed(2), act: dl ? (x) => v2Glass({op: "dial", key: "brightness", value: x}) : null}]});
-  rows.push({id: "resolution", icon: "sliders", label: "Resolution", tip: dl ? "The Wall's picture: how many letters make it (the ASCII picture, not her drawn face). Right: finer. Now " + Number(dl.density).toFixed(2) + "." : "This Wall keeps no Resolution dial.",
+  rows.push({id: "resolution", icon: "sliders", label: "Resolution", tip: dl ? "The Wall's picture: how many letters make it (the ASCII picture, not Crissa's drawn face). Right: finer. Now " + Number(dl.density).toFixed(2) + "." : "This Wall keeps no Resolution dial.",
              controls: [{type: "slider", id: "resolution", min: dl ? dl.density_min : 0.55, max: dl ? dl.density_max : 5, step: dl ? dl.density_step : 0.05,
                          value: dl ? dl.density : 1, fmt: (x) => Number(x).toFixed(2), act: dl ? (x) => v2Glass({op: "dial", key: "density", value: x}) : null}]});
   // 10 Face: Tiles | Low | Med | High (asks first; the player runs its helper)
   const fc = r && r.face || null;
   const fNow = fc ? fc.now : null, fBusy = fc ? String(fc.busy || "") : "";
   const fCan = !!fc && fNow !== null && fNow !== undefined && !fBusy;
-  const fWhy = fBusy ? "Restarting her face now." : (fc ? (fc.why || "Her drawn face is not set up here, so it cannot be switched on.") : noRoute);
+  const fWhy = fBusy ? "Restarting the face now." : (fc ? (fc.why || "The drawn face is not set up here, so it cannot be switched on.") : noRoute);
   const fopts = [{id: "tiles", text: "Tiles", on: fNow === "tiles", act: fCan && fNow !== "tiles" ? () => v2FaceAsk(v, "tiles") : null,
-                  tip: "Tiles: the drawn face is off. She speaks with the painted mouth and the graphics card is free (her voice is unchanged)." + (fNow === "tiles" || fCan ? "" : "\n" + fWhy)}];
+                  tip: "Tiles: the drawn face is off. Crissa speaks with the painted mouth and the graphics card is free (the voice is unchanged)." + (fNow === "tiles" || fCan ? "" : "\n" + fWhy)}];
   for (const [fk, text, n] of V2_FACE_SIZES) fopts.push({id: fk, text, on: fNow === n, act: fCan && fNow !== n ? () => v2FaceAsk(v, n) : null,
-                  tip: text + ": her face drawn at " + n + "." + (fNow === n || fCan ? "" : "\n" + fWhy)});
+                  tip: text + ": Crissa's face drawn at " + n + "." + (fNow === n || fCan ? "" : "\n" + fWhy)});
   rows.push({id: "face", icon: "grid", label: fBusy ? "Restarting" : "Face",
-             tip: fBusy ? (fBusy === "tiles" ? "Her face is switching off (a few minutes)." : "Her drawn face is restarting at " + fBusy + " (a few minutes). She uses the painted mouth meanwhile.")
-                        : "Her face: Tiles (the drawn face off, the graphics card free) or the drawn face at Low 384, Med 448, High 512. A change asks first and restarts her face (a few minutes; she uses the painted mouth meanwhile). Now " + (fNow == null ? "unknown" : fNow) + ".",
+             tip: fBusy ? (fBusy === "tiles" ? "Crissa's face is switching off (a few minutes)." : "Crissa's drawn face is restarting at " + fBusy + " (a few minutes). The painted mouth is used meanwhile.")
+                        : "Crissa's face: Tiles (the drawn face off, the graphics card free) or the drawn face at Low 384, Med 448, High 512. A change asks first and restarts the face (a few minutes; the painted mouth is used meanwhile). Now " + (fNow == null ? "unknown" : fNow) + ".",
              controls: [{type: "seg", id: "face", options: fopts}]});
-  // 11 Day, 12 Folders (the player's routes)
-  const day = r ? r.day : {start: 9, end: 17, full: false};
-  rows.push({id: "day", icon: "moon", label: "Day", tip: r ? "Her working day. Drag the left end for when she starts and the right end for when she leaves.\nMax bar length = never leaves!" : noRoute,
-             controls: [{type: "twobar", id: "day", lo: day.full ? 0 : day.start, hi: day.full ? 23 : day.end, full: !!day.full,
-                         act: r ? (s, e) => v2Post({action: "day", start: s, end: e}, "Day") : null}]});
-  rows.push({id: "folders", icon: "folder", label: "Folders", tip: r ? "Hides or shows the folders on your desktop." : noRoute,
-             controls: [{type: "val", text: r ? (r.folders ? "Shown" : "Hidden") : ""},
-                        {type: "switch", id: "folders", on: !!(r && r.folders), act: r ? () => v2Post({action: "folders", on: !r.folders}, "Folders") : null}]});
-  // 12b Priority: Speech | Tasks (his word 12-06 06:38): one stored setting, written by the player's route like Folders
+  // 10b Priority: Speech | Tasks (directly under Face): one stored setting, written by the player's route like Folders
   rows.push({id: "priority", icon: "sliders", label: "Priority",
              tip: (r ? "Speech: Tasks sent through the kit's gate wait while the agent speaks, then resume.\nTasks: Tasks never wait. The agent may pause to stay drawn, then use the laptop look.\nClick: switch." : noRoute),
              controls: [{type: "val", text: r ? (r.priority === "tasks" ? "Tasks" : "Speech") : ""},
                         {type: "switch", id: "priority", on: !!(r && r.priority !== "tasks"), act: r ? () => v2Post({action: "priority", value: (r.priority === "tasks" ? "speech" : "tasks")}, "Priority") : null}]});
 
-  // 12c Pause up to: N % (his word 12-06 "If work is priority then offer slider"; shown only in Tasks): the ceiling after which a whole sentence is painted with tiles
+  // 10c Pause up to: N % (his word 12-06 "If work is priority then offer slider"; shown only in Tasks): the ceiling after which a whole sentence is painted with tiles
   if (r && r.priority === "tasks" && r.pause_share != null) rows.push({id: "pause_share", icon: "sliders", label: "Pause up to",
              tip: (r ? "How much pausing before the laptop look." : noRoute),
              controls: [{type: "slider", id: "pause_share", min: r && r.pause_share_range ? r.pause_share_range.min : 30, max: r && r.pause_share_range ? r.pause_share_range.max : 100, step: r && r.pause_share_range ? r.pause_share_range.step : 10, value: r ? r.pause_share : 40, fmt: (x) => Math.round(x) + " %",
                          act: r ? (x) => v2Post({action: "pause_share", value: Math.round(x)}, "Pause up to") : null}]});
+
+  // 11 Day, 12 Folders (the player's routes)
+  const day = r ? r.day : {start: 9, end: 17, full: false};
+  rows.push({id: "day", icon: "moon", label: "Day", tip: r ? "Crissa's working day. Drag the left end for the start time and the right end for the leaving time.\nMax bar length = never leaves!" : noRoute,
+             controls: [{type: "twobar", id: "day", lo: day.full ? 0 : day.start, hi: day.full ? 23 : day.end, full: !!day.full,
+                         act: r ? (s, e) => v2Post({action: "day", start: s, end: e}, "Day") : null}]});
+  rows.push({id: "folders", icon: "folder", label: "Folders", tip: r ? "Hides or shows the folders on your desktop." : noRoute,
+             controls: [{type: "val", text: r ? (r.folders ? "Shown" : "Hidden") : ""},
+                        {type: "switch", id: "folders", on: !!(r && r.folders), act: r ? () => v2Post({action: "folders", on: !r.folders}, "Folders") : null}]});
 
   // 13 Lip sync
   const ls = v.lip_sync;
@@ -1560,10 +1574,10 @@ function v2Rows(v) {
     const minus = !(ls.min_halves != null && h <= Number(ls.min_halves)), plus = !(ls.max_halves != null && h >= Number(ls.max_halves));
     const step = (d) => v2Post({action: "lip_sync", step: d}, "Lip sync");
     rows.push({id: "lip", icon: "wave", label: "Lip sync", tip: ls.value || "Lip sync", controls: [
-      {type: "btn", id: "lip_minus", text: "−", tip: "Later: her lips move half a film frame later.", act: minus ? () => step(-1) : null},
+      {type: "btn", id: "lip_minus", text: "−", tip: "Later: Crissa's lips move half a film frame later.", act: minus ? () => step(-1) : null},
       {type: "link", id: "lip_value", text: (h ? (h > 0 ? "+" : "") + h : "0") + " half frame" + (Math.abs(h) === 1 ? "" : "s"), tip: (ls.value || "") + "\nClick: the test line, back to 0, and the range.",
        act: () => { ZW_V2.page = "sub"; lipSync($("cmenu"), ls); }},
-      {type: "btn", id: "lip_plus", text: "+", tip: "Earlier: her lips move half a film frame earlier.", act: plus ? () => step(1) : null}]});
+      {type: "btn", id: "lip_plus", text: "+", tip: "Earlier: Crissa's lips move half a film frame earlier.", act: plus ? () => step(1) : null}]});
   }
   // 14 More: the whole menu as it was (every row this panel gives no control keeps its place there)
   rows.push({id: "more", icon: "more", label: "More", tip: "The menu as it was, with every row: Agent only, Face photos again, Version, the view and full screen, and the rest.",
@@ -1573,10 +1587,10 @@ function v2Rows(v) {
   const ag = v.agent || {};
   const agVerb = ag.closed ? (ag.action || "agent_open") : (ag.action || "agent_close");
   rows.push({id: "agent", ask: true, icon: "info", label: ag.label || "Close Agent",
-             small: ag.closed ? "Starts her listening and speaking again." : "Asks first. Stops her listening and speaking.",
-             tip: ag.closed ? "Open Agent: she listens and speaks again." : (ag.ask || ""),
+             small: ag.closed ? "Listening and speaking start again." : "Asks first. Listening and speaking stop.",
+             tip: ag.closed ? "Open Agent: Crissa listens and speaks again." : (ag.ask || ""),
              act: () => {
-               const go = async () => { const got = await menuPost({action: agVerb, by: "her window"}); v2Say("Agent", got); menuClose(); };
+               const go = async () => { const got = await menuPost({action: agVerb, by: "the agent's window"}); v2Say("Agent", got); menuClose(); };
                if (ag.closed) return go();
                ZW_V2.page = "sub";
                menuConfirm($("cmenu"), "Close Agent", ag.ask || "Close Agent? Crissa stops listening and speaking; the Wall stays.", "Close Agent", go);
@@ -1587,7 +1601,7 @@ function v2Rows(v) {
                ZW_V2.page = "sub";
                menuConfirm($("cmenu"), "All OS Off", st.ask || "All OS Off? Everything of Crissa stops.", "All OS Off", async () => {
                  const got = await menuPost({action: "stop", confirm: true});
-                 msg(got.ok ? "All OS Off: Crissa is stopping. This window closes when she has." : (got.error || "Crissa did not stop."));
+                 msg(got.ok ? "All OS Off: Crissa is stopping, then this window closes." : (got.error || "Crissa did not stop."));
                  menuClose();
                });
              }});
@@ -1596,12 +1610,12 @@ function v2Rows(v) {
 function v2FaceAsk(v, size) {
   const fromTiles = ((v.v2 || {}).face || {}).now === "tiles";
   const ask = size === "tiles"
-    ? "Her drawn face is switched off: she uses the painted mouth and the graphics card is free. Switch it back with Low, Med or High. Her whole stack restarts (a few minutes)."
-    : "Her drawn face restarts at " + size + ": about 2 to 4 minutes; she uses the painted mouth meanwhile." + (fromTiles ? " Her whole stack restarts with it." : "");
+    ? "Crissa's drawn face is switched off: the painted mouth is used and the graphics card is free. Switch it back with Low, Med or High. The whole stack restarts (a few minutes)."
+    : "Crissa's drawn face restarts at " + size + ": about 2 to 4 minutes; the painted mouth is used meanwhile." + (fromTiles ? " The whole stack restarts with it." : "");
   ZW_V2.page = "sub";
-  menuConfirm($("cmenu"), "Her face", ask, size === "tiles" ? "Switch to tiles" : "Restart at " + size, async () => {
+  menuConfirm($("cmenu"), "Crissa's face", ask, size === "tiles" ? "Switch to tiles" : "Restart at " + size, async () => {
     const got = await menuPost({action: "face_size", size: size, by: "browser wall"});
-    msg(got.ok ? (size === "tiles" ? "Her face: switching off." : "Her face: restarting at " + size + ".") : (got.error || "Her face was not changed."));
+    msg(got.ok ? (size === "tiles" ? "Face: switching off." : "Face: restarting at " + size + ".") : (got.error || "Crissa's face was not changed."));
     menuClose();
   });
 }
@@ -1748,7 +1762,7 @@ function renderCover(on) {
   if (on && !c) {
     c = document.createElement("div"); c.id = "render-black";
     c.style.cssText = "position:fixed;inset:0;background:#000;z-index:2147483646";
-    c.title = "She is on the Render page.";
+    c.title = "Crissa is on the Render page.";
     document.body.appendChild(c);
   } else if (!on && c) c.remove();
 }

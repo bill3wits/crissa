@@ -121,6 +121,7 @@ def test_a_rerun_with_a_saved_place_and_both_marks_set_waits_and_draws_the_place
     assert wx["on"] and wx["state"] == "saved" and wx["place"] == "Exampleton"
     v = zi.room_view(dict(io.get(), now=""))
     assert ("save", "Done") in [tuple(k) for k in v["keys"]] and ("skip", "Skip") in [tuple(k) for k in v["keys"]]
+    assert "Done when it looks right." in v["hint"]
     assert zi.room_act(io, "place", {"place": "Otherton"})["ok"]            # a new place: kept, the card still waits
     assert home == [] and not io.finished
     zi.room_act(io, "save")
@@ -132,7 +133,9 @@ def test_first_boot_keeps_its_rule(home):
     io = IO()
     zi._room_one_done(io, "r1")
     assert len(home) == 1
-    assert ("save", "Save") in [tuple(k) for k in zi.room_view(dict(io.get(), state="marks", now=""))["keys"]]
+    v = zi.room_view(dict(io.get(), state="marks", now=""))
+    assert ("save", "Save") in [tuple(k) for k in v["keys"]]
+    assert "Save when it looks right." in v["hint"]
 
 
 def test_the_rerun_kill_gives_back_the_close(home, monkeypatch):

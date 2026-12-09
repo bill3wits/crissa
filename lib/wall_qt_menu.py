@@ -16,6 +16,15 @@ import threading
 MENU_IDLE_S = 30.0
 
 
+
+def _agent_name() -> str:
+    """The worn agent's name for a shipped text (the 'Crissa' fallback); never a pronoun."""
+    try:
+        import crissa_wall_key as _k
+        return str(_k._her_name() or "Crissa")
+    except Exception:  # noqa: BLE001
+        return "Crissa"
+
 def close_idle_s(env=None) -> float:
     """Seconds of idle before a floating menu closes; HOUSE_WALL_QT_MENU_IDLE_S=0 turns it off."""
     env = os.environ if env is None else env
@@ -217,12 +226,19 @@ def _flag(e, k) -> bool:
     return str(e.get(k, "")).strip().lower() in ("1", "true", "yes", "on")
 
 
+def _default_on(e, k) -> bool:
+    """Unset is on. 0 / false / no / off is off."""
+    if k not in e or e.get(k) is None or str(e.get(k)).strip() == "":
+        return True
+    return str(e.get(k)).strip().lower() in ("1", "true", "yes", "on")
+
+
 def glass_is_the_wall(env=None) -> bool:
     """On the Qt-only glass this window IS the Wall (2026-12-04, his words: "what is Open the Wall button for? Does
     nothing I see"): Open the Wall started the kit's own Tk Wall BEHIND this glass, two pictures and a second painter.
     The row is not offered there. HOUSE_WALL_MENU_OPEN_WALL=1 brings it back (the house file's name)."""
     e = os.environ if env is None else env
-    return _flag(e, "HOUSE_WALL_QT_ONLY") and not _flag(e, "HOUSE_WALL_MENU_OPEN_WALL")
+    return _default_on(e, "HOUSE_WALL_QT_ONLY") and not _flag(e, "HOUSE_WALL_MENU_OPEN_WALL")
 
 
 ONE_BUTTON_VERBS = ("face", "agent_only")
@@ -236,7 +252,7 @@ def one_button_rows(rows, env=None) -> list:
     never offered on a Qt-only glass). Close Agent, Back to her desk, Exit full screen and All OS Off stay."""
     e = os.environ if env is None else env
     off = str(e.get("HOUSE_WALL_MENU_ONE_BUTTON", "1")).strip().lower() in ("0", "false", "no", "off")
-    if off or not _flag(e, "HOUSE_WALL_QT_ONLY"):
+    if off or not _default_on(e, "HOUSE_WALL_QT_ONLY"):
         return rows
     return [r for r in rows if not (len(r) > 2 and r[0] != "places" and r[2] in ONE_BUTTON_VERBS)]
 
@@ -406,7 +422,7 @@ def _plan(verb: str, v: dict, *, fullscreen: bool, key) -> dict:
         on = not bool((v.get("mic") or {}).get("on"))
         return {"kind": "post", "title": "Microphone", "body": {"action": "mic", "on": on}}
     if verb == "desk":
-        return {"kind": "post", "title": "Back to her desk", "body": {"action": "desk", "by": "the desk Wall"}}
+        return {"kind": "post", "title": "Back to %s's desk" % _agent_name(), "body": {"action": "desk", "by": "the desk Wall"}}
     if verb == "face":
         return {"kind": "post", "title": "Face only", "body": {"action": "face"}}
     if verb == "wall_open":
@@ -429,8 +445,8 @@ def _plan(verb: str, v: dict, *, fullscreen: bool, key) -> dict:
         return {
             "kind": "confirm",
             "title": "Agent only",
-            "ask": str(ao.get("ask") or "Agent only: the desk Wall closes and her face stays on top of your windows. "
-                      "Open the Wall brings that glass back."),
+            "ask": str(ao.get("ask") or ("Agent only: the desk Wall closes and %s's face stays on top of your windows. "
+                                         "Open the Wall brings that glass back." % _agent_name())),
             "yes": "Agent only",
             "body": {"action": "wall_close", "by": "the desk Wall (Agent only)"},
         }
@@ -675,6 +691,10 @@ class MenuHost:
         self._refresh()
 
     def close(self) -> None:
+        if self.open and os.environ.get("CRISSA_POPUP_CLOSE_TRACE", "0") != "0":     # the Tk key's probe, on this glass too
+            import traceback as _tb
+            self.log(("qt glass: menu closed on page %r by %s" % (self.page, " <- ".join(
+                "%s:%d" % (f.name, f.lineno) for f in _tb.extract_stack()[-8:-1][::-1])))[:300])
         self.open = False
         self.page = ""
         self._typing = False
@@ -837,6 +857,8 @@ class MenuHost:
         self._worker(run, back)
 
     def _worker(self, fn, back) -> None:
+        asked = getattr(self, "_nav_n", 0)       # his clicks so far: an answer that lands after a later click is late
+
         def run():
             try:
                 got = fn()
@@ -844,7 +866,14 @@ class MenuHost:
                 got = {"ok": False, "error": "the player did not answer (%s)" % type(e).__name__}
             if not isinstance(got, dict):
                 got = {"ok": False, "error": "the player did not answer"}
-            self.win.call_soon(lambda g=got: back(g))
+
+            def land(g=got):
+                self._late = getattr(self, "_nav_n", 0) != asked
+                try:
+                    back(g)
+                finally:
+                    self._late = False
+            self.win.call_soon(land)
 
         threading.Thread(target=run, daemon=True).start()
 
@@ -885,15 +914,22 @@ class MenuHost:
         self._worker(run, back)
 
     def _deliver(self, title: str, lines: list) -> None:
-        if not self.open:
+        late = bool(self.open and getattr(self, "_late", False))
+        if not self.open or late:
+            # closed, or he has opened another page since he asked (Help after Render: the answer "Opening that page."
+            # was drawn over it): the log, and on the new panel one line in the header, never a page over his page
             text = lines[-1] if lines else title
-            self.log("qt glass: menu %s" % str(text)[:160])
+            self.log("qt glass: menu %s%s" % (str(text)[:160], " (late: not drawn over page %r)" % self.page if late else ""))
+            if late and callable(getattr(self, "_say", None)):
+                self._say(title, str(text))
+                self._title_set()
             return
         self._show_note(title, lines)
 
     def choose(self, verb: str) -> None:
         if not verb or verb == "na":
             return
+        self._nav_n = getattr(self, "_nav_n", 0) + 1
         plan = verb_plan(verb, self.view, fullscreen=bool(self.win.isFullScreen()))
         self._run(plan)
 
@@ -1178,7 +1214,7 @@ class MenuHost:
 
         def back(got):
             if self.open:
-                self._show_lip("Saying the test line." if got.get("ok") else str(got.get("error") or "She could not say it."))
+                self._show_lip("Saying the test line." if got.get("ok") else str(got.get("error") or "%s could not say it." % _agent_name()))
 
         self._worker(run, back)
 
@@ -1654,10 +1690,9 @@ class MenuHost:
 
 
 def menu_v2_on(env=None) -> bool:
-    """The redesigned panel (lib/wall_qt_menu_v2.py, build 26). OFF unless HOUSE_WALL_QT_MENU_V2=1: unset, that file
-    is never imported and this menu is the one it was."""
+    """The redesigned panel (lib/wall_qt_menu_v2.py). On unless HOUSE_WALL_QT_MENU_V2=0."""
     e = os.environ if env is None else env
-    return str(e.get("HOUSE_WALL_QT_MENU_V2", "")).strip().lower() in ("1", "true", "yes", "on")
+    return _default_on(e, "HOUSE_WALL_QT_MENU_V2")
 
 
 def _attach_v2(win, ui, feed: str, log, open_url):

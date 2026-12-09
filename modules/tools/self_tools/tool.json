@@ -1,0 +1,22 @@
+{
+  "schema": "crissa-tool/v1",
+  "id": "self_tools",
+  "title": "Answer 'what are your tools' from this turn's own tool list",
+  "version": "1.0.25",
+  "provides": [
+    "self_tools_answer"
+  ],
+  "kind": "service",
+  "needs": {
+    "wall": [],
+    "hardware": [],
+    "services": [],
+    "env": []
+  },
+  "switch": {
+    "env": "CRISSA_SELF_TOOLS_ANSWER",
+    "default": "on"
+  },
+  "test": "tests/test_self_tools_answer_20261203.py::test_the_note_lists_this_turns_tools_and_keeps_recall_out_of_it",
+  "licence": "Apache-2.0"
+}

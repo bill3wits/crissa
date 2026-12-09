@@ -166,8 +166,8 @@ def test_o_a_crissa_units_tape_is_its_own_log_file(panel, tmp_path, monkeypatch)
 
 def test_g_the_mic_line_reads_the_ear_and_the_lines_box_starts_closed():
     page = (ROOT / "display" / "crissa-panel.html").read_text(encoding="utf-8")
-    assert 'id="micNote"' in page and "MIC.on ? \"on, she hears you.\"" in page
-    assert "The Mic key is her microphone: off, she does not hear you." not in page.split("<script>")[0]
+    assert 'id="micNote"' in page and "MIC.on ? \"on, Crissa hears you.\"" in page
+    assert "The Mic key is the microphone: off, Crissa does not hear you." not in page.split("<script>")[0]
     assert '<details id="lineBox">' in page and "crissa.panel.linesOpen" in page
 
 

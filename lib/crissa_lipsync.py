@@ -444,6 +444,14 @@ def _signed(n: float, unit: str) -> str:
     return ("+" if n > 0 else "") + txt + unit
 
 
+def _who() -> str:
+    """The worn agent's name for a text a person sees (never a pronoun); 'Crissa' when it cannot be read."""
+    try:
+        return " ".join(str(crissa_home.her_name() or "").split()) or "Crissa"
+    except Exception:  # noqa: BLE001
+        return "Crissa"
+
+
 def view(base_ms: float = 0.0, home: Path | None = None, env: dict | None = None) -> dict:
     """What the menu shows: the value in half frames and ms, the reachable range said plainly, the test line."""
     off = offset_ms(home, env)
@@ -452,26 +460,27 @@ def view(base_ms: float = 0.0, home: Path | None = None, env: dict | None = None
     if k == 0:
         value = "0: the library's own timing"
     else:
-        value = "%s half frame%s (%s): her lips move %s" % (_signed(k, ""), "" if abs(k) == 1 else "s",
-                                                            _signed(off, " ms"), "earlier" if k > 0 else "later")
+        who = _who()
+        value = "%s half frame%s (%s): %s's lips move %s" % (_signed(k, ""), "" if abs(k) == 1 else "s",
+                                                             _signed(off, " ms"), who, "earlier" if k > 0 else "later")
     rec = record(home)
     if rec.get("by") == "setup":
         # round 17: say that Setup measured it, and what it heard
         value += ". Setup measured these speakers%s%s" % (
             " on %s" % rec["date"] if rec.get("date") else "",
-            " (her voice reached the microphone in %s ms, %s lines)" % (_num(rec.get("ear_ms")), rec.get("lines"))
+            " (%s's voice reached the microphone in %s ms, %s lines)" % (_who(), _num(rec.get("ear_ms")), rec.get("lines"))
             if rec.get("ear_ms") is not None else "")
-    rng = ("Reachable here: %s to %s half frames (%s to %s). Every line she says is held to %d to +%d ms in total, "
+    rng = ("Reachable here: %s to %s half frames (%s to %s). Every line %s says is held to %d to +%d ms in total, "
            "and this library's own lead is %s." % (_signed(lo, ""), _signed(hi, ""), _signed(ms_of(lo), " ms"),
-                                                   _signed(ms_of(hi), " ms"), LINE_MIN_MS, LINE_MAX_MS,
+                                                   _signed(ms_of(hi), " ms"), _who(), LINE_MIN_MS, LINE_MAX_MS,
                                                    _signed(float(base_ms), " ms")))
     out = {"on": on(env), "lead_ms": round(off, 3), "halves": k, "half_frame_ms": round(HALF_FRAME_MS, 3),
            "base_ms": round(float(base_ms), 3), "total_ms": round(total_ms(base_ms, off), 3),
            "min_halves": lo, "max_halves": hi, "min_ms": ms_of(lo), "max_ms": ms_of(hi),
            "line_min_ms": LINE_MIN_MS, "line_max_ms": LINE_MAX_MS,
            "label": "Lip sync…", "value": value, "range": rng,
-           "how": ("+ moves her lips earlier, - later, half a film frame a step. Speakers that add delay (Bluetooth "
-                   "most of all) usually need -. Say the test line and watch her lips meet on p, b and m."),
+           "how": ("+ moves %s's lips earlier, - later, half a film frame a step. Speakers that add delay (Bluetooth "
+                   "most of all) usually need -. Say the test line and watch the lips meet on p, b and m." % _who()),
            "test_line": TEST_LINE, "file": str(path(home)), "by": str(rec.get("by") or "")}
     if rec.get("by") == "setup":
         out["setup"] = {k2: rec.get(k2) for k2 in ("heard_ms", "ear_ms", "lines", "date")}
@@ -531,7 +540,7 @@ def act(body: dict | None, base_ms: float = 0.0, home: Path | None = None, env: 
         return {"ok": False, "error": "Lip sync was not saved: %s" % e, "lip_sync": view(base_ms, home, env)}
     out = {"ok": True, "lip_sync": view(base_ms, home, env)}
     if held != k:
-        out["note"] = "That is as far as her lines can go here. " + out["lip_sync"]["range"]
+        out["note"] = "That is as far as %s's lines can go here. " % _who() + out["lip_sync"]["range"]
     return out
 
 
@@ -752,8 +761,8 @@ def glass_note_on(env: dict | None = None) -> bool:
 
 def slow_words(total_ms_: float) -> str:
     """What Setup's card and the menu say when the measured path is past the ceiling (the User 2026-10-20)."""
-    return ("This display and speaker path is slow (measured %s). Her mouth may start a little late on each line. "
-            "A wired speaker, or your TV's game mode, usually fixes it." % _signed(float(total_ms_), " ms"))
+    return ("This display and speaker path is slow (measured %s). %s's mouth may start a little late on each line. "
+            "A wired speaker, or your TV's game mode, usually fixes it." % (_signed(float(total_ms_), " ms"), _who()))
 
 
 def from_setup(res: dict, home: Path | None = None, base_ms: float | None = None, env: dict | None = None,

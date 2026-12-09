@@ -3857,9 +3857,9 @@ def render_chrome(g: Geom, p: dict, *, on: bool, menu: bool, rail_top: int = 0) 
         hole_on = bool(p.get("hole_ar", False))
         aw, ah = quiet_chip(lx, ly, "AR", "ar", lit=hole_on)
         if _inside(p.get("ptr"), (lx, ly, lx + aw, ly + ah)):
-            tips.append((lx + aw / 2, ly, ("Window is scanning her slice. Click for her own framing."
+            tips.append((lx + aw / 2, ly, ("Window is scanning the agent's slice. Click for the agent's own framing."
                                             if hole_on else
-                                            "Let the Brave window scan her fixed frame. The dial sets how wide."), True))
+                                            "Let the Brave window scan the agent's fixed frame. The dial sets how wide."), True))
         zx = max(int(round(3.55 * fs)), int(lx + aw + 0.25 * fs))
         # THE HOLE-WIDTH DIAL, right of AR — the page's #arZoom, mirrored (the User
         # 2026-09-07: "add that dial to the wallpaper. Missed it"). − widens the
@@ -3868,9 +3868,9 @@ def render_chrome(g: Geom, p: dict, *, on: bool, menu: bool, rail_top: int = 0) 
         # same. Same ink as AR: one switch, one knob. A shared action now.
         zw, zh = quiet_step(zx, ly, p.get("hole_zoom", 1.0), "ar_zoom")
         if _inside(p.get("ptr"), (zx, ly, zx + zw, ly + zh)):
-            tips.append((zx + zw / 2, ly, ("Zoom on her. 1.00 is her whole film; + comes in on her face, − goes back out. Same number on Brave."
+            tips.append((zx + zw / 2, ly, ("Zoom on the agent. 1.00 is the whole film; + comes in on the face, − goes back out. Same number on Brave."
                                             if p.get("zoom_is_frame") else
-                                            "Hole width — how much of her poster the Brave window scans. − widens, + pushes in. 1.00 is the wall's own scale."), True))
+                                            "Hole width — how much of the agent's poster the Brave window scans. − widens, + pushes in. 1.00 is the wall's own scale."), True))
         dx = int(zx + zw + 0.25 * fs)
         dw, dh = quiet_step(dx, ly, p.get("density", 1.0), "density")
         if _inside(p.get("ptr"), (dx, ly, dx + dw, ly + dh)):
@@ -4589,7 +4589,7 @@ def render_chrome(g: Geom, p: dict, *, on: bool, menu: bool, rail_top: int = 0) 
         row_label(ry, "Leaves at day end")
         menu_key(rx1, ry, "on" if p.get("leaves_at_end") else "off", "leaves_at_end", lit=bool(p.get("leaves_at_end")))
         ry += key_h + 0.12 * u
-        note(ry, "she leaves at day end, back at day start")
+        note(ry, "leaves at day end, back at day start")
         hit("menu_panel", (mx0, my0, mx0 + mw_, my0 + mh_))
 
     note = str(p.get("cam_note") or "").strip()
@@ -5215,9 +5215,9 @@ def _crissa_seat_popup(d, im, snap: dict, W: int, H: int, u: float, f_lab) -> No
     seat = snap.get("crissa_seat") if isinstance(snap.get("crissa_seat"), dict) else {}
     path, lab = "", ""
     if seat.get("hd") and Path(str(seat["hd"])).is_file():
-        path, lab = str(seat["hd"]), "%s IN HER SEAT" % crissa_home.her_name().upper()
+        path, lab = str(seat["hd"]), "%s IN THE SEAT" % crissa_home.her_name().upper()
     elif seat.get("live") and Path(str(seat["live"])).is_file():
-        path, lab = str(seat["live"]), "HER SEAT, LIVE"
+        path, lab = str(seat["live"]), "%s'S SEAT, LIVE" % crissa_home.her_name().upper()
     bw = 0.44 * W
     bh = bw * 9.0 / 16.0
     x0, y0 = (W - bw) / 2.0, 0.08 * H

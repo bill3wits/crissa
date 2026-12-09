@@ -1,0 +1,22 @@
+{
+  "schema": "crissa-tool/v1",
+  "id": "add_document",
+  "title": "Add a file, page or text to what she can recall",
+  "version": "1.0.25",
+  "provides": [
+    "add_document"
+  ],
+  "kind": "tool",
+  "needs": {
+    "wall": [],
+    "hardware": [],
+    "services": [],
+    "env": []
+  },
+  "switch": {
+    "env": "CRISSA_OWN_TOOLS",
+    "default": "on"
+  },
+  "test": "tests/ear/bridge/test_own_tools_20261029.py::test_add_document_from_text_and_a_home_file_only",
+  "licence": "Apache-2.0"
+}

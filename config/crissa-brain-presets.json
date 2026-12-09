@@ -1,8 +1,16 @@
 {
  "_note": "THE KIT'S BRAIN PRESETS (build 26, A27; the Control Panel's brain card). No machine path lives here: OPS_MODEL is a folder NAME that lib/brain_picker resolves against the model folders (CRISSA_PANEL_BRAIN_DIRS, else the Hugging Face cache hub folder, <crissa home>/models, and any folder Setup recorded as a local endpoint's model); a name nothing resolves stays a name (the card shows the choice 'not on this computer'). The house reads config/house-brains.json instead when that file exists. The house's crew lane is not here.",
  "unit": "ops.service",
- "default": "qwen38-27b",
+ "default": "qwen4",
  "presets": {
+  "qwen4": {
+   "label": "Qwen4 35B",
+   "short": "Qwen4",
+   "env": {
+    "OPS_MODEL": "Qwen4-35B-A3B-NVFP4"
+   },
+   "notes": "Qwen4 when she is alone. A folder name, resolved like the 27B. The 27B preset is the fallback when this folder is not on the computer. Nothing is downloaded."
+  },
   "qwen38-27b": {
    "label": "Qwen3.8 27B dense",
    "short": "27B",

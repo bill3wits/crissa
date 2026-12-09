@@ -22,6 +22,7 @@ var css=document.createElement("style"); css.textContent=
 "#v2root{font:1em system-ui,sans-serif;color:#e8ecf0;margin:.2rem 0 .8rem}#v2tabs{display:flex;gap:.35rem;align-items:center;flex-wrap:wrap;margin-bottom:.6rem}"+
 ".v2tab{display:flex;align-items:center;gap:.45rem;background:#1b222a;color:#9fb0c0;border:1px solid #2c3640;border-radius:8px;padding:.35rem .8rem;cursor:pointer;font:inherit}.v2tab[aria-selected=true]{background:#33506b;color:#fff;border-color:#33506b}.v2tab[aria-selected=true] .v2i{stroke:#fff}"+
 ".v2note{color:#9fb0c0;font-size:.85em;margin:.3rem 0 .5rem}.v2dep{display:inline-block;border:1px solid #2c3640;border-radius:8px;padding:.1rem .5rem;margin:0 .3rem .3rem 0;font-size:.85em;color:#9fb0c0}.v2dep.shared{border-color:#2f7d5b;color:#e8ecf0}"+
+".v2dl{margin:0 .4rem .4rem 0}.v2dl[disabled]{opacity:.5}.v2dline{color:#9fb0c0;font-size:.85em;margin:0 0 .4rem}"+
 ".v2row{display:flex;align-items:center;gap:10px;padding:7px 12px;min-height:34px;border-bottom:1px solid #1b222a;cursor:pointer;border-radius:8px}.v2row:hover,.v2row.sel{background:#1b222a}"+
 ".v2lamp{width:9px;height:9px;border-radius:50%;background:#44505c;flex:none}.v2lamp.ok{background:#4fd18b}.v2lamp.warn{background:#e9a63f}.v2lamp.bad{background:#dc5a4c}.v2lamp.tool{background:transparent;border:1.5px solid #5b6b7a}"+
 ".v2nm{flex:1;color:#e8ecf0}.v2row.dark .v2nm{color:#7f90a0}.v2sh{color:#4fd18b;font-size:.8em}.v2more{color:#9fb0c0;padding:.4rem .8rem;cursor:pointer;display:flex;gap:.4rem;align-items:center}"+
@@ -124,6 +125,9 @@ function render(){
   if(tab==="settings") return;
   var T=V.tabs.filter(function(t){return t.id===tab;})[0]; if(!T){tab="core";return render();}
   var note=el("div","v2note",T.state==="ok"?T.sentence:(T.state==="hidden"?"hidden (Show Krew is off)":"not loaded")); note.setAttribute("data-state",T.state); root.appendChild(note);
+  if(T.page){ var pg=el("a","v2tab","Open the "+(T.title||"Render")+" page"); pg.href=T.page; pg.target="_blank"; pg.rel="noopener"; pg.title=T.sentence||""; pg.style.textDecoration="none"; pg.setAttribute("data-page",T.id); root.appendChild(pg); }
+  packDownloads(root,T);
+  brainFollow(root,T);
   if(T.depends&&T.depends.length){var dd=el("div"); T.depends.forEach(function(d){var s=el("span","v2dep"+(d.shared?" shared":""),d.title+(d.shared?" · shared":"")); s.title=d.full+(d.shared?" - one of the core services this tab surfs on":""); dd.appendChild(s);}); root.appendChild(dd);}
   var main=T.items.filter(function(i){return !i.more;}), more=T.items.filter(function(i){return i.more;});
   if(T.id==="core"){ var grid=el("div","v2grid"+(two()?" v2two":"")); grid.id="v2grid"; var secs=(V.columns||[]).concat([{id:"keep",title:"Housekeeping"}]), made={}, order=[];
@@ -133,6 +137,106 @@ function render(){
     root.appendChild(grid); }
   else main.forEach(function(it){ addRow(root,it); });
   if(more.length){ var mf=el("div","v2more"); mf.appendChild(icon("more")); mf.appendChild(document.createTextNode("more ("+more.length+")")); mf.setAttribute("data-fold","more"); var mb=el("div"); mb.hidden=true; mf.onclick=function(){mb.hidden=!mb.hidden;}; root.appendChild(mf); root.appendChild(mb); more.forEach(function(it){ addRow(mb,it); }); }
+}
+/* Download Crissa Tools or Krew from the public repo. The button is on the tab even when that pack is not loaded. */
+var dlState={};
+function packDownloads(root,T){
+  var list=T.downloads||[]; if(!list.length) return;
+  var bar=el("div");
+  list.forEach(function(d){
+    var st=dlState[d.id]||(dlState[d.id]={busy:false,text:""});
+    var b=el("button","v2tab v2dl","Download "+d.title); b.type="button"; b.title=d.sentence||d.repo; b.setAttribute("data-download",d.id);
+    b.disabled=!!st.busy;
+    var line=el("div","v2dline",st.text||""); line.setAttribute("data-download-line",d.id);
+    b.onclick=function(){
+      if(st.busy) return;
+      st.busy=true; st.text="Asking "+d.repo+"…";
+      b.disabled=true; line.textContent=st.text;
+      fetch("/v1/pack-download",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:d.id})}).then(function(r){return r.json();}).then(function(o){
+        st.text=(o&&(o.line||o.error||o.note))||"done"; st.busy=false;
+        var curB=document.querySelector('[data-download="'+d.id+'"]'), curL=document.querySelector('[data-download-line="'+d.id+'"]');
+        if(curL) curL.textContent=st.text; if(curB) curB.disabled=false;
+      }).catch(function(e){
+        st.text=String(e&&e.message||e); st.busy=false;
+        var curB=document.querySelector('[data-download="'+d.id+'"]'), curL=document.querySelector('[data-download-line="'+d.id+'"]');
+        if(curL) curL.textContent=st.text; if(curB) curB.disabled=false;
+      });
+    };
+    bar.appendChild(b); bar.appendChild(line);
+  });
+  root.appendChild(bar);
+}
+/* Core names the Ops and Crew loads. A pack's tab says which it uses. Crissa's toolkit shows neither. */
+var krewNoted=false;
+function brainName(s){ return s==="ops"?"Ops":(s==="crew"?"Crew":s); }
+function brainRole(s){ var r=(V&&V.brain_roles)||{}; return r[s]||""; }
+function brainChip(service, hover, text){
+  var s=el("span","v2dep", text||brainName(service));
+  s.title=hover||brainRole(service)||text||"";
+  s.setAttribute("data-brain-name",service);
+  return s;
+}
+function krewPopup(text){
+  if(krewNoted||!text) return;
+  krewNoted=true;
+  var dim=el("div"); dim.setAttribute("data-brain-popup","1");
+  dim.style.cssText="position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:80;display:flex;align-items:center;justify-content:center";
+  var card=el("div","v2note"); card.style.cssText="max-width:28rem;margin:16px;padding:16px;background:#151c24;border:1px solid #2c3640;border-radius:10px;color:#e8ecf0;box-shadow:0 12px 32px rgba(0,0,0,.6)";
+  card.appendChild(document.createTextNode(text));
+  var go=el("button","v2tab","OK"); go.type="button"; go.setAttribute("data-brain-popup","ok");
+  go.onclick=function(){ if(dim.parentNode) dim.parentNode.removeChild(dim); };
+  card.appendChild(document.createElement("br")); card.appendChild(go);
+  dim.appendChild(card); document.body.appendChild(dim);
+}
+function brainFollow(root,T){
+  if(T.assign&&T.assign.length){
+    var a=el("div","v2note");
+    a.setAttribute("data-brain-assign", T.assign.map(function(x){return x.service;}).join(" "));
+    T.assign.forEach(function(x,i){
+      if(i) a.appendChild(document.createTextNode(i===T.assign.length-1?" and ":", "));
+      a.appendChild(brainChip(x.service, x.hover));
+    });
+    a.appendChild(document.createTextNode(" get their model on this page. The port stays with the service."));
+    root.appendChild(a);
+  }
+  var b=T.brain; if(!b) return;
+  if(b.ride==="ops"){
+    var ride=el("div","v2note");
+    ride.setAttribute("data-brain-ride","ops");
+    ride.appendChild(document.createTextNode(b.line||"Uses Ops, the same connection as Crissa."));
+    root.appendChild(ride); return;
+  }
+  if(b.follow==="crew"){
+    var fl=el("div","v2note");
+    fl.setAttribute("data-brain-follow","crew");
+    fl.setAttribute("data-brain-using", b.using||"crissa");
+    var rest=b.line||"";
+    if(b.using==="crew" && b.primary){
+      fl.setAttribute("data-brain-primary", b.primary);
+      fl.setAttribute("data-brain-backup", b.backup||"");
+      fl.appendChild(document.createTextNode("Primary "));
+      fl.appendChild(brainChip(b.primary));
+      if(b.model) fl.appendChild(document.createTextNode(" ("+b.model+")"));
+      fl.appendChild(document.createTextNode(", backup "));
+      fl.appendChild(brainChip(b.backup));
+      fl.appendChild(document.createTextNode(". "));
+      rest=rest.replace(/^Primary\s+\S+(?:\s*\([^)]*\))?,\s*backup\s+\S+\.\s*/i, "");
+    }
+    fl.appendChild(document.createTextNode(rest));
+    root.appendChild(fl);
+    if(b.popup) krewPopup(b.popup);
+    return;
+  }
+  if(!b.service) return;
+  var line=el("div","v2note");
+  line.setAttribute("data-brain-service", b.service);
+  line.setAttribute("data-brain-fallback", b.fallback||"");
+  line.appendChild(document.createTextNode("Follows "));
+  line.appendChild(brainChip(b.service));
+  line.appendChild(document.createTextNode(", or "));
+  line.appendChild(brainChip(b.fallback));
+  line.appendChild(document.createTextNode(". The model is the one assigned on the home page."));
+  root.appendChild(line);
 }
 /* 12-05 two fixed columns: the config's groups keep the order (left: hear, know who, think, housekeeping; right: speak,
    draw, show); a box no group names goes last in the left column, so nothing is ever dropped. V.layout.labels brings
@@ -153,7 +257,7 @@ function addRow(root,it){ var r=el("div","v2row"+(sel===(it.unit||("tool:"+it.st
   r.appendChild(el("span","v2lamp "+lampOf(it))); r.appendChild(icon(it.icon,18)); r.appendChild(el("span","v2nm",it.short));
   if(it.shared&&it.shared.length) r.appendChild(el("span","v2sh","shared"));
   if(it.kind==="service"){ r.appendChild(ibtn("more","logs, script, restart, diagram",function(e){e.stopPropagation();sel=it.unit;openBox(it.unit,"logs");},"v2go")); }
-  else if(it.kind==="tool"){ r.appendChild(ibtn("more","what it is, its calls in her log, the service it runs in",function(e){e.stopPropagation();sel="tool:"+it.station;openTool(it);render();},"v2go")); }
+  else if(it.kind==="tool"){ r.appendChild(ibtn("more","what it is, its calls in the log, the service it runs in",function(e){e.stopPropagation();sel="tool:"+it.station;openTool(it);render();},"v2go")); }
   r.onmouseenter=function(e){hov=it.unit||null;showTip(it,e);}; r.onmousemove=function(e){showTip(it,e);}; r.onmouseleave=function(){hov=null;tip.style.display="none";};
   /* a plain left click opens the box in the page at once; a right-click does the same */
   r.onclick=function(){ sel=it.unit||("tool:"+it.station); if(it.kind==="service"){ openBox(it.unit,"logs"); } else if(it.kind==="tool"){ openTool(it); } render(); };
@@ -182,13 +286,13 @@ var TOOLRE={web:"web_(read|search)",skills:"\\bskills?\\b",creative:"creative",t
 function openTool(it){ var h=null; V.tabs.forEach(function(t){ t.items.forEach(function(x){ if(x.kind==="service"&&x.unit&&(it.depends||[]).indexOf(x.station)>=0&&(!h||x.station==="bridge")) h=x; }); });
   if(!h){ /* no dead row (12-05): its service is not on this machine, so the box opens on the flow at that station and says so */
     var dep=(it.depends||[])[0]||it.station; openBox("st:"+dep,"diagram");
-    boxMsg=it.short+" is one of her tools"+(it.dark?" (switched off in this build)":"")+": "+((it.hover&&it.hover.sentence)||"")+" It runs inside "+dep+", which is not on this machine, so it has no log here.";
+    boxMsg=it.short+" is one of the agent's tools"+(it.dark?" (switched off in this build)":"")+": "+((it.hover&&it.hover.sentence)||"")+" It runs inside "+dep+", which is not on this machine, so it has no log here.";
     paintBox(); return true; }
   openBox(h.unit,"logs");
   boxTool={unit:h.unit,name:it.short,re:new RegExp(TOOLRE[it.station]||it.station,"i")};
-  boxMsg=it.short+" is one of her tools"+(it.dark?" (switched off in this build)":"")+": "+((it.hover&&it.hover.sentence)||"")+" It runs inside "+h.short+((it.hover&&it.hover.file)?" ("+it.hover.file+")":"")+". Needs: "+(it.depends||[]).join(", ")+". The log shows only this tool\u2019s calls.";
+  boxMsg=it.short+" is one of the agent's tools"+(it.dark?" (switched off in this build)":"")+": "+((it.hover&&it.hover.sentence)||"")+" It runs inside "+h.short+((it.hover&&it.hover.file)?" ("+it.hover.file+")":"")+". Needs: "+(it.depends||[]).join(", ")+". The log shows only this tool\u2019s calls.";
   paintBox(); return true; }
-function openBox(u,view){ atHome=false; boxHome=u; boxUnit=u; boxView=view||"logs"; boxMsg=""; boxTool=null; box.style.display="block"; applyDock(); paintBox(); }
+function openBox(u,view){ atHome=false; var keep=shown()?boxView:""; boxHome=u; boxUnit=u; boxView=keep||view||"logs"; boxMsg=""; boxTool=null; box.style.display="block"; applyDock(); paintBox(); }
 function closeBox(){ var w=outWin; backInPage(); box.style.display="none"; boxUnit=null; seq++; applyDock(); try{ if(w&&!w.closed) w.close(); }catch(e){} if(!unloading) homeBox(); }
 var unloading=false; function bye(){ unloading=true; closeBox(); } window.addEventListener("pagehide",bye); window.addEventListener("beforeunload",bye);
 function paintBox(){
@@ -198,7 +302,7 @@ function paintBox(){
   var h=el("header"); h.appendChild(el("b",null,name)); h.appendChild(el("span","v2note",boxUnit.indexOf("st:")===0?"":boxUnit)); h.appendChild(el("span","sp"));
   h.appendChild(ibtn(host==="page"?"popout":"back",host==="page"?"pop out to its own window":"back into the page",popOut)); h.appendChild(ibtn("close","close",closeBox)); box.appendChild(h);
   if(boxMsg){ box.appendChild(el("div","v2line",boxMsg)); }
-  if(prim&&prim.also&&prim.also.length){ var al=el("div","v2seg"); [prim.unit].concat(prim.also.map(function(a){return a.unit;})).forEach(function(un){ var ab=el("button","v2v",un.replace(/^(crissa-|crissa-)/,"")); ab.type="button"; ab.setAttribute("data-also",un); ab.setAttribute("aria-selected",un===boxUnit?"true":"false"); ab.onclick=function(){boxUnit=un;paintBox();}; al.appendChild(ab);}); box.appendChild(al); }
+  if(prim&&prim.also&&prim.also.length){ var als=prim.also.filter(function(a){return a.unit.indexOf("build:")!==0;}).map(function(a){return a.unit;}); if(als.length){ var al=el("div","v2seg"); [prim.unit].concat(als).forEach(function(un){ var ab=el("button","v2v",un.replace(/^(crissa-|crissa-)/,"")); ab.type="button"; ab.setAttribute("data-also",un); ab.setAttribute("aria-selected",un===boxUnit?"true":"false"); ab.onclick=function(){boxUnit=un;paintBox();}; al.appendChild(ab);}); box.appendChild(al); } }
   var vb=el("div","v2seg"); [["logs","Logs"],["script","Script"],["restart","Restart"],["diagram","Diagram"]].forEach(function(p){ var b=el("button","v2v",p[1]); b.type="button"; b.setAttribute("data-view",p[0]); b.setAttribute("aria-selected",boxView===p[0]?"true":"false"); b.onclick=function(){boxView=p[0];paintBox();}; vb.appendChild(b);}); box.appendChild(vb);
   var body=el("div","v2body"); box.appendChild(body); var u=boxUnit.indexOf("st:")===0?"":boxUnit;
   var res=el("div","v2line"); res.id="v2result";
@@ -225,7 +329,7 @@ function paintBox(){
       if(st.kind==="file"){ j("/v1/log-follow?unit="+encodeURIComponent(u)+"&after="+st.end).then(function(d){ if(!alive()) return; if(d.reset){ pre.textContent=""; st.lines=[]; } add(d.lines); st.end=d.end; if(!st.paused) lampSet("","live"); next(); }).catch(function(e){ if(!alive()) return; lampSet("err","offline: "+(e&&e.message||e)); next(); }); }
       else { j("/v1/journal?unit="+encodeURIComponent(u)+"&lines=100").then(function(d){ if(!alive()) return; var nl=(d&&d.lines)||[], last=st.lines[st.lines.length-1], ix=last==null?-1:nl.lastIndexOf(last); add(ix>=0?nl.slice(ix+1):(st.lines.length?nl.filter(function(x){return st.lines.indexOf(x)<0;}):nl)); if(!st.paused) lampSet("","live"); next(); }).catch(function(e){ if(!alive()) return; lampSet("err","offline: "+(e&&e.message||e)); next(); }); } }
     if(!u) pre.textContent="Pick a service.";
-    else j("/v1/journal?unit="+encodeURIComponent(u)+"&lines="+((boxTool&&boxTool.unit===u)?3000:300)).then(function(d){ if(my!==seq) return; if(d&&d.lines&&d.lines.length){ var kl=keep(d.lines), tf=boxTool&&boxTool.unit===u; pre.textContent=kl.length?kl.join("\n"):("No "+boxTool.name+" call in the last "+d.lines.length+" lines of this log. A new call appears here as she makes it."); st.lines=kl.slice(); info.textContent=(d.file||(d.unit||"journal"))+" \u00b7 "+(tf?(kl.length+" "+boxTool.name+" lines of the last "+d.lines.length):("last "+d.lines.length+" lines"))+", following live, newest at the bottom"; pre.scrollTop=pre.scrollHeight; if(d.file&&typeof d.end==="number"){ st.kind="file"; st.end=d.end; } } else { pre.textContent=(d&&(d.error||d.note))||"Nothing recorded yet."; info.textContent=""; st.kind=(d&&typeof d.end==="number")?"file":"poll"; if(st.kind==="file") st.end=d.end; } st.t=setTimeout(tick,1000); }).catch(function(e){ err(pre,"/v1/journal",e); info.textContent=""; lampSet("err","offline"); });
+    else j("/v1/journal?unit="+encodeURIComponent(u)+"&lines="+((boxTool&&boxTool.unit===u)?3000:300)).then(function(d){ if(my!==seq) return; if(d&&d.lines&&d.lines.length){ var kl=keep(d.lines), tf=boxTool&&boxTool.unit===u; pre.textContent=kl.length?kl.join("\n"):("No "+boxTool.name+" call in the last "+d.lines.length+" lines of this log. A new call appears here as it is made."); st.lines=kl.slice(); info.textContent=(d.file||(d.unit||"journal"))+" \u00b7 "+(tf?(kl.length+" "+boxTool.name+" lines of the last "+d.lines.length):("last "+d.lines.length+" lines"))+", following live, newest at the bottom"; pre.scrollTop=pre.scrollHeight; if(d.file&&typeof d.end==="number"){ st.kind="file"; st.end=d.end; } } else { pre.textContent=(d&&(d.error||d.note))||"Nothing recorded yet."; info.textContent=""; st.kind=(d&&typeof d.end==="number")?"file":"poll"; if(st.kind==="file") st.end=d.end; } st.t=setTimeout(tick,1000); }).catch(function(e){ err(pre,"/v1/journal",e); info.textContent=""; lampSet("err","offline"); });
   } else if(boxView==="script"){
     var a2=el("div","v2acts"); if(u) a2.appendChild(rbtn()); body.appendChild(a2); body.appendChild(res);
     var fh=el("div","v2fh","…"); fh.id="v2file"; body.appendChild(fh); var pr=el("pre",null,"…"); pr.id="v2script"; body.appendChild(pr);

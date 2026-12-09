@@ -33,8 +33,17 @@ DEFAULT_MAX_WAIT_S = 120.0
 
 def default_state_url() -> str:
     """The player's /v1/state from the kit's port table (an install with a port offset asks ITS player, never another one)."""
-    import crissa_ports
-    return crissa_ports.url("player") + "/v1/state"
+    try:
+        import crissa_ports as _ports
+    except ImportError:
+        _here = os.path.dirname(os.path.abspath(__file__))
+        if _here not in sys.path:
+            sys.path.insert(0, _here)
+        try:
+            import crissa_ports as _ports
+        except ImportError:
+            return "http://127.0.0.1:8100/v1/state"
+    return _ports.url("player") + "/v1/state"
 
 
 PRIORITY_KEY = "priority"          # the ONE stored setting both Walls read: "speech" (default) | "tasks"

@@ -240,8 +240,10 @@ def clear_of(rect, boxes, gap: int = 6, top: int = 0, why: list | None = None):
 # as each other and stack them neatly when Oracle closes"): while the camera tile is folded to its bar (the glass's own
 # "pip_fold" key, then a wide box at the screen's foot; the open tile's caret key is a 44 px square) the popped box takes
 # the bar's left edge and width and stands directly above it with a small even gap, never over it. This holds whether or
-# not the generic lift (HOUSE_WALL_QT_SAY_CLEAR) is on: his drop-in has it off, so the box sat 9 px over the bar. With
-# the camera tile open nothing changes. HOUSE_WALL_QT_SAY_ALIGN_PIP=0 = the place as before, byte for byte.
+# not the generic lift (HOUSE_WALL_QT_SAY_CLEAR) is on: his drop-in has it off, so the box sat 9 px over the bar.
+# OPEN SHOT (12-08, his words: the type bar's length equals the oracle camera shot): when the tile is open, the box
+# takes that shot's left edge and width and keeps its own row. The 44 px caret is not a shot. HOUSE_WALL_QT_SAY_ALIGN_PIP=0
+# = the place as before, byte for byte.
 ALIGN_GAP = 6
 ALIGN_MIN_W = 100      # a folded bar is wide; the open tile's fold caret is 44 px
 
@@ -261,16 +263,33 @@ def pip_bar_box(boxes):
     return (x0, y0, x1, y1) if x1 - x0 >= ALIGN_MIN_W else None
 
 
-def align_pip(rect, boxes, gap: int = ALIGN_GAP, widen: bool = True, env=None):
-    """rect = (x, y, w, h): with the camera tile folded, the bar's left edge and (widen) its width, bottom = bar top -
-    gap; otherwise (or switched off) rect itself. Pure."""
+def camera_shot_box(boxes, max_w: int = 0):
+    """The open camera shot's (x0, y0, x1, y1). A caret, a thin key, or a zoomed full-screen shot is not it. Pure."""
+    b = (boxes or {}).get("camera") if isinstance(boxes, dict) else None
+    try:
+        x0, y0, x1, y1 = (int(v) for v in b[:4])
+    except (TypeError, ValueError, IndexError):
+        return None
+    if x1 - x0 < ALIGN_MIN_W or y1 - y0 < ALIGN_MIN_W:
+        return None
+    if max_w > 0 and (x1 - x0) > int(max_w):
+        return None
+    return (x0, y0, x1, y1)
+
+
+def align_pip(rect, boxes, gap: int = ALIGN_GAP, widen: bool = True, env=None, max_w: int = 0):
+    """rect = (x, y, w, h): folded, the bar's left edge and (widen) its width, bottom = bar top - gap. Open, the
+    shot's left edge and width, on the box's own row. Otherwise (or switched off) rect itself. Pure."""
     x, y, w, h = (int(v) for v in rect)
     if not align_on(env):
         return x, y, w, h
     bar = pip_bar_box(boxes)
-    if bar is None:
+    if bar is not None:
+        return bar[0], bar[1] - int(gap) - h, (bar[2] - bar[0]) if widen else w, h
+    shot = camera_shot_box(boxes, max_w=max_w)
+    if shot is None or not widen:
         return x, y, w, h
-    return bar[0], bar[1] - int(gap) - h, (bar[2] - bar[0]) if widen else w, h
+    return shot[0], y, shot[2] - shot[0], h
 
 
 # THE BOX STAYS UP (fault (w), 12-05, his words: "text box that only popped up when I clicked take to text. It was just
@@ -710,7 +729,7 @@ class SayBar:
                 if clear_on():
                     x, y, w, h = clear_of((x, y, w, h), self._controls(at), top=at.y(), why=why)
                 if align_on():
-                    x, y, w, h = align_pip((x, y, w, h), self._controls(at))
+                    x, y, w, h = align_pip((x, y, w, h), self._controls(at), max_w=W // 3)
                 if (x, y, w, h) != getattr(self, "_placed", None):
                     self._placed = (x, y, w, h)
                     self.log("qt glass: say box at %d,%d %dx%d%s" % (x, y, w, h, (" (lifted from y %d for %s)"

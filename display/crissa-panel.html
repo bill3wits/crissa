@@ -474,7 +474,7 @@ body.drill #bDrawerClose{display:inline-flex}
     <ul id="updNotes" style="margin:.25rem 0 .25rem 1.1rem; padding:0; font-size:.8rem"></ul>
     <div class="acts" style="margin-top:.3rem">
       <button type="button" class="key small" id="updInstall" hidden>Install</button>
-      <button type="button" class="key small" id="updInstallNow" hidden title="Install, and restart her at once even if she is talking or building mouths">Install and restart now</button>
+      <button type="button" class="key small" id="updInstallNow" hidden title="Install, and restart at once, even mid-sentence or while mouths are being built">Install and restart now</button>
       <button type="button" class="key small" id="updBack" hidden>Go back to the previous build</button>
     </div>
     <div id="updState" role="status" style="font-size:.78rem; margin-top:.25rem; opacity:.85"></div>
@@ -502,10 +502,10 @@ body.drill #bDrawerClose{display:inline-flex}
       <div class="keys" id="keys">
         <button class="key" id="bHouse" type="button" data-act="os_off"><span id="bHouseWord">All OS Off</span></button>
         <span class="sep" id="gpuSep" hidden></span>
-        <button class="key" id="bAgent" type="button" hidden title="Crissa the agent: she stops listening and speaking and her window closes; the Wall stays">Agent</button>
+        <button class="key" id="bAgent" type="button" hidden title="Crissa the agent: listening and speaking stop and the agent's window closes; the Wall stays">Agent</button>
         <button class="key" id="bWall" type="button" hidden title="The desk Wall: closed on purpose, it stays closed until you open it again">Wall</button>
-        <a class="key" id="bWallHere" target="_top" hidden title="Her Wall in this window">Open the Wall in this window</a>
-        <a class="key" id="bConnect" target="_top" hidden title="Which agent she talks through">Connect</a>
+        <a class="key" id="bWallHere" target="_top" hidden title="The Wall in this window">Open the Wall in this window</a>
+        <a class="key" id="bConnect" target="_top" hidden title="Which agent Crissa talks through">Connect</a>
       </div>
       <div class="tip-line" id="tipHouse"></div>
     </div>
@@ -532,11 +532,11 @@ body.drill #bDrawerClose{display:inline-flex}
       <div class="readout"><i class="pip" id="dScript"></i><span class="k">dev mode</span><span class="v" id="vScript">off</span></div>
       <!-- THE QUIET WAIT DIAL (2026-11-30, the User: "Maybe that can be a CP setting if someone is less halting than me in
            live speech"; "Let's put lowest possible with dials"): talk.json turn.final_s, shipped at its floor; live -->
-      <div class="readout" id="qwRow" title="How long she waits after you stop talking before she answers. Raise it if she answers while you are still thinking."><i class="pip" style="visibility:hidden"></i><span class="k">quiet wait</span><span class="v dial"><input type="range" id="qwDial" min="1" max="3" step="0.1" value="1" aria-label="Quiet wait: how long she waits after you stop talking before she answers" title="How long she waits after you stop talking before she answers. Raise it if she answers while you are still thinking."><span id="vQw">reading</span></span></div>
-      <p class="lineNote" id="micNote">The Mic key turns her microphone on and off. The Voices section carries each voice and its log.</p>
+      <div class="readout" id="qwRow" title="How long the agent waits after you stop talking before answering. Raise it if the answer comes while you are still thinking."><i class="pip" style="visibility:hidden"></i><span class="k">quiet wait</span><span class="v dial"><input type="range" id="qwDial" min="1" max="3" step="0.1" value="1" aria-label="Quiet wait: how long the agent waits after you stop talking before answering" title="How long the agent waits after you stop talking before answering. Raise it if the answer comes while you are still thinking."><span id="vQw">reading</span></span></div>
+      <p class="lineNote" id="micNote">The Mic key turns the microphone on and off. The Voices section carries each voice and its log.</p>
       <div class="acts">
         <button type="button" class="key small" id="bVoice" data-act="voice" aria-pressed="false" title="Mic off — click to turn on">Mic</button>
-        <button type="button" class="key small" id="bAec" aria-pressed="false" title="Echo cancel keeps her own voice out of her microphone. On by itself when the microphone has none of its own.">Echo cancel</button>
+        <button type="button" class="key small" id="bAec" aria-pressed="false" title="Echo cancel keeps the agent's own voice out of the microphone. On by itself when the microphone has none of its own.">Echo cancel</button>
         <button class="key small" data-log="voice" aria-describedby="tipVoiceLog">Voice log<span class="tip" id="tipVoiceLog" data-lead="What the ear heard and what the voice said: the launcher's ear, speech and voice logs.">The ear, speech and voice logs.</span></button>
         <button type="button" class="key small" id="bDevMode" aria-pressed="false" title="Opens the tuning demo. Off hides those controls and keeps the scripted lap off.">Dev mode</button>
       </div>
@@ -1373,7 +1373,7 @@ function avatarTile(){
   var el=document.createElement("div");
   el.className="unit avatar"+(apply?" warn":"");
   el.setAttribute("data-avatar-tile","1");
-  el.title="Which library she wears. A pick restarts her player (a few seconds); the Wall follows.";
+  el.title="Which library is worn. A pick restarts the player (a few seconds); the Wall follows.";
   var say = apply ? ("wearing "+(cur?cur.label:"?")+" · picked "+(pick?pick.label:"?")) : (cur?("wearing "+cur.label):"");
   el.innerHTML='<i class="pip '+(apply?"warn":(cur?"ok":""))+'"></i>'+
     '<div class="top"><span class="nm">Skin</span><span class="st">'+esc(say)+'</span></div>'+
@@ -1381,7 +1381,7 @@ function avatarTile(){
     agentCard(a)+(a.cards ? avatarCards(a, libs) :
     '<div class="keys"><label class="lbl" for="avatarSelect">wear</label>'+
       '<select id="avatarSelect" class="key" data-avatar-select="1" aria-label="Choose skin"'+(a.enabled===false||avatarBusy?" disabled":"")+
-      ' title="Every library installed: shipped with her, from the store, or yours">'+
+      ' title="Every library installed: shipped with the kit, from the store, or yours">'+
       libs.map(function(l){ return avatarOption(l, pick); }).join("")+'</select></div>')+
     (a.can_add ? '<div class="keys"><button type="button" class="key" data-skin-add="1" title="A pack you bought and downloaded (.zip): it is checked and added here, not worn">Add a library…</button>'+
       '<input type="file" accept=".zip,application/zip" data-skin-file="1" hidden></div>' : "")+
@@ -1420,7 +1420,7 @@ function avatarCards(a, libs){
         '<span><span class="t">'+esc(l.title||l.label)+'</span><span class="b">'+esc((l.phone_only?"phone · ":"")+(l.built?"built":"not built yet")+
           (l.phone_only?(on?" · on your phone":""):(l.running?" · wearing now":(on?" · picked":""))))+'</span></span></button>';
     }).join("")+'</div>';
-  }).join("")+(a.phone_chosen?'<div class="keys"><button type="button" class="key" data-phone-desk="1" title="Her phone wears the same look as her desk again">Phone follows the desk look</button></div>':"")+'</div>';
+  }).join("")+(a.phone_chosen?'<div class="keys"><button type="button" class="key" data-phone-desk="1" title="The phone wears the same look as the desk again">Phone follows the desk look</button></div>':"")+'</div>';
 }
 /* REMOVE A LOOK (crissa-6a #12, CRISSA_SKIN_REMOVE): only a look the buyer added and is not wearing; its files
    are moved aside in the Crissa folder (skin-removed/), never deleted */
@@ -1430,7 +1430,7 @@ function avatarRemove(a, libs){
     '<select class="key" data-remove-key="1" aria-label="The look to remove">'+a.can_remove.map(function(k){
       return '<option value="'+esc(k)+'">'+esc(names[k]||k)+'</option>'; }).join("")+'</select>'+
     '<button type="button" class="key" data-remove-go="1">Remove</button></div>'+
-    '<div class="say">The look she is wearing is not listed. Its files are kept, never deleted.</div></details>';
+    '<div class="say">The look worn now is not listed. Its files are kept, never deleted.</div></details>';
 }
 /* EACH DAY: a library per weekday, blank = keep; saved by the panel, switched at the first quiet moment of the day */
 var SKIN_HOLD={on:false, done:false};
@@ -1445,7 +1445,7 @@ function avatarWeek(a, libs){
         return '<option value="'+esc(l.key)+'"'+(cur===l.key?" selected":"")+'>'+esc(l.title||l.label)+'</option>'; }).join("")+'</optgroup>';
     }).join("");
   }
-  var last=w.last||{}, say=w.waiting?("today: waiting until she is quiet ("+w.waiting+")"):(last.what?("today: "+last.what):"");
+  var last=w.last||{}, say=w.waiting?("today: waiting for a quiet moment ("+w.waiting+")"):(last.what?("today: "+last.what):"");
   return '<details class="week" data-avatar-week="1"'+(WEEK_OPEN?" open":"")+'><summary>Each day</summary>'+
     ["mon","tue","wed","thu","fri","sat","sun"].map(function(d){
       return '<div class="row"><label for="week-'+d+'"'+(d===w.today?' style="font-weight:600"':"")+'>'+names[d]+'</label>'+
@@ -1476,7 +1476,7 @@ function pickAvatar(key, sel, agent){
     .then(function(r){ return r.json(); })
     .then(function(d){
       if(!d || d.ok===false){ toast(((d&&d.error)||"Could not pick that library").slice(0,140), true); return; }
-      toast(d.note||("She wears "+(d.label||key)));
+      toast(d.note||("Now wearing "+(d.label||key)));
       if(d.restart && d.restart.job) followJob(d.restart.job, 0);
     })
     .catch(function(){ toast("Could not pick the library (no answer from the panel)", true); })
@@ -1511,7 +1511,7 @@ document.addEventListener("click", function(e){
     b.disabled=true;
     fetch("/v1/avatar",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({phone_follows_desk:true})})
       .then(function(r){ return r.json(); })
-      .then(function(d){ toast(d&&d.ok?(d.note||"Her phone follows her desk look again"):((d&&d.error)||"Not changed"), !(d&&d.ok)); })
+      .then(function(d){ toast(d&&d.ok?(d.note||"The phone follows the desk look again"):((d&&d.error)||"Not changed"), !(d&&d.ok)); })
       .catch(function(){ toast("Not changed (no answer from the panel)", true); })
       .finally(function(){ b.disabled=false; pullAvatar(true); setTimeout(paint, 600); });
     return;
@@ -1534,7 +1534,7 @@ document.addEventListener("click", function(e){
     b.disabled=true;
     fetch("/v1/avatar/week",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({days:days})})
       .then(function(r){ return r.json(); })
-      .then(function(d){ if(d&&d.ok) WEEK_DRAFT=null; toast(d&&d.ok?"The week is saved: each day switches when she is quiet":((d&&d.error)||"The week was not saved"), !(d&&d.ok)); })
+      .then(function(d){ if(d&&d.ok) WEEK_DRAFT=null; toast(d&&d.ok?"The week is saved: each day switches at a quiet moment":((d&&d.error)||"The week was not saved"), !(d&&d.ok)); })
       .catch(function(){ toast("The week was not saved (no answer from the panel)", true); })
       .finally(function(){ b.disabled=false; pullAvatar(true); });
   }
@@ -1563,7 +1563,7 @@ function paintWall(){
   var cn=document.getElementById("bConnect");
   if(cn && WALL.page){ try{ cn.href=new URL("/connect", WALL.page).href; cn.hidden=false; }catch(_e){} }
   if(h){ h.hidden=!WALL.page; if(WALL.page) h.href=WALL.page;
-    h.title=(WALL.present&&!WALL.closed)?"Her Wall in this window too; the Wall on your desktop stays as it is":"Her Wall in this window"; }
+    h.title=(WALL.present&&!WALL.closed)?"The Wall in this window too; the Wall on your desktop stays as it is":"The Wall in this window"; }
   var b=document.getElementById("bWall"); if(!b) return;
   if(!WALL.present){ b.hidden=true; return; }
   b.hidden=false;
@@ -1601,8 +1601,8 @@ function paintAgent(){
   if(AGENT.ok!==true){ b.hidden=true; return; }
   b.hidden=false; b.innerHTML='Agent<span class="sv">'+(AGENT.closed?"off":"on")+'</span>';   /* round 26: a switch */
   b.setAttribute("data-agent", AGENT.action||""); b.classList.toggle("sw-on", !AGENT.closed); b.classList.remove("off");
-  b.title=AGENT.closed?("Closed"+(AGENT.by?(" by "+AGENT.by):"")+": she does not listen or speak. Open Agent brings her back."):
-    "Crissa stops listening and speaking and her window closes; the Wall stays as your desktop";
+  b.title=AGENT.closed?("Closed"+(AGENT.by?(" by "+AGENT.by):"")+": no listening, no speaking. Open Agent brings both back."):
+    "Listening and speaking stop and the agent's window closes; the Wall stays as your desktop";
 }
 function readAgent(){
   fetch("/v1/agent",{cache:"no-store"}).then(function(r){ return r.json(); }).then(function(d){ AGENT=d||{}; paintAgent(); })
@@ -1988,8 +1988,8 @@ function paintGone(on, going){
   var lampEl=$("masterLamp"); lampEl.classList.remove("warn","bad"); lampEl.classList.add("off");
   $("masterWord").textContent="Control Panel stopped (All OS Off)";
   $("svcFleet").textContent=going
-    ? "All OS Off: every service is stopping, this Control Panel with them, and this window closes with her. Start her again from her dock icon."
-    : "this page has lost its server: Crissa and her Control Panel are off. Start her again from her dock icon; this page comes back by itself.";
+    ? "All OS Off: every service is stopping, this Control Panel with them, and this window closes too. Start everything again from the dock icon."
+    : "this page has lost its server: Crissa and the Control Panel are off. Start them again from the dock icon; this page comes back by itself.";
 }
 function paint(){
   pullAvatar(false);
@@ -2057,7 +2057,7 @@ document.addEventListener("click", function(e){
     var a=k.getAttribute("data-act");
     if(a==="voice") return;                                             /* the Mic key has its own hand (below) */
     if(a==="os_off" && !confirm((SVC&&SVC.os_off_whole)
-        ? SWITCH+": stop every service of Crissa and its add-ons, this Control Panel last? Start Crissa again with her dock icon."
+        ? SWITCH+": stop every service of Crissa and its add-ons, this Control Panel last? Start Crissa again with the dock icon."
         : SWITCH+": stop every service except this Control Panel?")) return;
     act({action:a}).then(function(){ setTimeout(powerPoll, 1500); });
   }
@@ -2350,8 +2350,8 @@ function paintMic(m){
   b.setAttribute("title", MIC.on ? "Mic on — click to turn off" : "Mic off — click to turn on");
   lamp($("dMic"), MIC.ear ? (MIC.on?"ok":"warn") : "bad");
   var v=$("vMic"); if(v) v.textContent = !MIC.ear ? "the ear is not answering" : (MIC.on ? "listening" : "off");
-  var n=$("micNote"); if(n) n.textContent = "The Mic key is her microphone: " + (!MIC.ear ? "the ear is not answering, so she does not hear you."
-    : (MIC.on ? "on, she hears you." : "off, she does not hear you.")) + " The Voices section carries each voice and its log.";
+  var n=$("micNote"); if(n) n.textContent = "The Mic key is the microphone: " + (!MIC.ear ? "the ear is not answering, so Crissa does not hear you."
+    : (MIC.on ? "on, Crissa hears you." : "off, Crissa does not hear you.")) + " The Voices section carries each voice and its log.";
 }
 function micPoll(){ j("/v1/mic").then(paintMic).catch(function(){ paintMic({on:false, ear:false}); }); }
 if($("bVoice")) $("bVoice").addEventListener("click", function(){
@@ -2375,9 +2375,9 @@ function paintAec(a){
   b.setAttribute("aria-pressed", lit?"true":"false");
   lamp($("dAec"), AEC.on ? "ok" : (lit ? "warn" : ""));
   var v=$("vAec"); if(v) v.textContent = AEC.on ? "on" : (lit ? (AEC.why || "waiting") : "off");
-  b.setAttribute("title", AEC.on ? "On: her voice is taken out of her microphone. Click to turn it off."
-    : (lit ? ("Not running: " + (AEC.why || "her ear has not started it") + ". Click to turn it off.")
-           : "Off: her microphone hears her speakers. Click to turn it on."));
+  b.setAttribute("title", AEC.on ? "On: the agent's voice is taken out of the microphone. Click to turn it off."
+    : (lit ? ("Not running: " + (AEC.why || "the ear has not started it") + ". Click to turn it off.")
+           : "Off: the microphone hears the speakers. Click to turn it on."));
 }
 function aecPoll(){ j("/v1/aec").then(paintAec).catch(function(){}); }
 var _bAec=$("bAec");
@@ -2385,7 +2385,7 @@ if(_bAec) _bAec.addEventListener("click", function(){
   var want = AEC.setting==="off" ? "auto" : "off";
   fetch("/v1/aec",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({setting:want})})
     .then(function(r){return r.json();}).then(function(r){
-      if(r && r.ok){ paintAec(r); toast(want==="off" ? "Echo cancel off. Her ear restarts." : "Echo cancel on. Her ear restarts."); }
+      if(r && r.ok){ paintAec(r); toast(want==="off" ? "Echo cancel off. The ear restarts." : "Echo cancel on. The ear restarts."); }
       else toast((r&&r.error)||"Echo cancel did not change", true);
     }).catch(function(){ toast("The Control Panel did not answer", true); });
 });
@@ -2465,9 +2465,9 @@ if(lineList) lineList.addEventListener("click", function(e){
   }
   function wire(){
     var a=$u("updInstall"), n=$u("updInstallNow"), b=$u("updBack"); if(!a) return;
-    a.onclick=function(){if(offer) press({action:"install",sha8:offer.sha8},"Install "+offer.version+"? It installs beside the build that runs and restarts her when she is idle; a failed check puts the previous build back.");};
-    n.onclick=function(){if(offer) press({action:"install",sha8:offer.sha8,now:true},"Install "+offer.version+" and restart her now, even mid-sentence?");};
-    b.onclick=function(){press({action:"go-back"},"Go back to the previous build? She restarts on it when she is idle.");};
+    a.onclick=function(){if(offer) press({action:"install",sha8:offer.sha8},"Install "+offer.version+"? It installs beside the build that runs; the restart waits for an idle moment, and a failed check puts the previous build back.");};
+    n.onclick=function(){if(offer) press({action:"install",sha8:offer.sha8,now:true},"Install "+offer.version+" and restart now, even mid-sentence?");};
+    b.onclick=function(){press({action:"go-back"},"Go back to the previous build? The restart onto it waits for an idle moment.");};
     read(); setInterval(read,10000);
   }
   if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",wire); else wire();

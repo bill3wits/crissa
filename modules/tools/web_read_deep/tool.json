@@ -1,0 +1,28 @@
+{
+  "schema": "crissa-tool/v1",
+  "id": "web_read_deep",
+  "title": "Read a page a plain read could not, through a self-hosted Firecrawl",
+  "version": "1.0.25",
+  "provides": [
+    "web_read_deep"
+  ],
+  "kind": "tool",
+  "needs": {
+    "wall": [],
+    "hardware": [
+      "network"
+    ],
+    "services": [
+      "firecrawl"
+    ],
+    "env": [
+      "CRISSA_FIRECRAWL_URL"
+    ]
+  },
+  "switch": {
+    "env": "CRISSA_OWN_TOOLS",
+    "default": "on"
+  },
+  "test": "tests/ear/bridge/test_her_tools_services_20261127.py::test_deep_read_cleans_firecrawl_markdown",
+  "licence": "Apache-2.0"
+}

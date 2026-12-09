@@ -2102,6 +2102,8 @@ def t_house(st: State):
         h = http_json(f"{HOUSE}/v1/house", timeout=3.0)
         if isinstance(h, dict) and h.get("ok", True) and PLAYER_CARD and not isinstance(h.get("screen"), dict):
             h["screen"] = player_card_screen_marked(http_json(f"{FEED}/v1/screen", timeout=2.0))
+        elif isinstance(h, dict) and h.get("ok", True) and PLAYER_CARD and isinstance(h.get("screen"), dict):
+            h["screen"] = house_screen_with_card(h.get("screen"), http_json(f"{FEED}/v1/screen", timeout=2.0))
         if isinstance(h, dict) and h.get("ok", True) and HOUSE_PLAYER_CARD:
             h["screen"] = house_screen_with_card(h.get("screen"), http_json(f"{FEED}/v1/screen", timeout=2.0))
         if isinstance(h, dict) and h.get("ok", True):
@@ -6086,7 +6088,7 @@ def run_glass(mode: str, fps: float, size: tuple[int, int] | None) -> int:
             def _wall_off():
                 try:
                     import crissa_wall_key
-                    r = crissa_wall_key._post(FEED, {"action": "wall_close", "by": "her tile"})
+                    r = crissa_wall_key._post(FEED, {"action": "wall_close", "by": "the agent's tile"})
                     log("wall key: %s" % (r.get("note") or r.get("error") or ("closed" if r.get("ok") else r))[:160])
                 except Exception as e:  # noqa: BLE001
                     log(f"wall key: {type(e).__name__}: {e}"[:160])
@@ -6866,15 +6868,17 @@ def run_glass(mode: str, fps: float, size: tuple[int, int] | None) -> int:
 
 
 def _qt_wanted() -> bool:
-    """HOUSE_WALL_QT=1 draws with Qt. Unset stays the Tk glass. "auto" (the kit default): Qt on a Linux desktop whose Setup
-    chose the drawn head; a tiles install stays Tk."""
+    """Unset or 1 draws with Qt on Linux. 0 is the Tk glass. "auto": Qt where Setup chose the drawn head; a tiles install stays Tk."""
     import wall_backend
     return wall_backend.qt_glass_wanted()
 
 
 def _qt_only() -> bool:
-    """HOUSE_WALL_QT_ONLY=1 does not open the Tk glass when Qt does not map."""
-    return os.environ.get("HOUSE_WALL_QT_ONLY", "").strip().lower() in ("1", "true", "yes", "on")
+    """Unset, the Tk glass is not opened when Qt does not map (it would claim the desktop). HOUSE_WALL_QT_ONLY=0 is the Tk way back."""
+    raw = os.environ.get("HOUSE_WALL_QT_ONLY")
+    if raw is None or str(raw).strip() == "":
+        return True
+    return str(raw).strip().lower() not in ("0", "false", "no", "off")
 
 
 def _qt_setup_first() -> str:
@@ -6898,12 +6902,17 @@ def _qt_setup_first() -> str:
 def _try_qt_glass(mode: str, fps: float, size) -> int | None:
     """Start the Qt glass. None means it never mapped, so Tk may still start."""
     try:
+        import wall_backend
+        could_qt = wall_backend.qt_available() and not wall_backend.xcb_cursor_missing()
+    except Exception:  # noqa: BLE001
+        could_qt = False
+    try:
         import wall_qt_glass
         rc = wall_qt_glass.run(mode, fps, size)
     except Exception as e:  # noqa: BLE001
         log("qt glass: %s: %s" % (type(e).__name__, e))
         rc = None
-    if rc is None and _qt_only():
+    if rc is None and _qt_only() and could_qt:
         log("qt glass: stopped before a window; the Tk glass was not started")
         return 4
     if rc is None:
@@ -6927,16 +6936,17 @@ def _write_glass_state(kind: str, why: str) -> None:
 
 
 def _tk_why() -> str:
-    """Why this start is the Tk glass, in the Control Panel's words."""
-    raw = os.environ.get("HOUSE_WALL_QT", "").strip().lower()
-    if raw == "auto":
+    """Why this start is the Tk glass, in the Control Panel's words. Unset is the Qt glass, so a blank switch is not 'off'."""
+    raw = os.environ.get("HOUSE_WALL_QT")
+    word = "" if raw is None else str(raw).strip().lower()
+    if word == "auto":
         try:
             import wall_backend
             if not wall_backend.drawn_head_tier():
                 return "tiles tier"
         except Exception:  # noqa: BLE001
             pass
-    elif raw not in ("1", "true", "yes", "on"):
+    elif word in ("0", "false", "no", "off") or word not in ("", "1", "true", "yes", "on"):
         return "switch off"
     try:
         import wall_backend

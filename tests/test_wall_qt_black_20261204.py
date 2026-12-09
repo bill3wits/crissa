@@ -1,4 +1,4 @@
-"""HOME / BLACK / FACE on the Qt glass (2026-12-04). HOUSE_WALL_QT_BLACK_MODES=1, default off; tile mode ignored when on."""
+"""HOME / BLACK / FACE on the Qt glass (2026-12-04). On unless HOUSE_WALL_QT_BLACK_MODES=0; tile mode ignored when on."""
 import os
 import sys
 import threading
@@ -18,6 +18,8 @@ import wall_qt_menu as MENU
 
 def test_default_off_and_tile_mode_is_ignored_when_on(monkeypatch):
     monkeypatch.delenv("HOUSE_WALL_QT_BLACK_MODES", raising=False)
+    assert G.black_modes_on()
+    monkeypatch.setenv("HOUSE_WALL_QT_BLACK_MODES", "0")
     assert not G.black_modes_on()
     monkeypatch.setenv("HOUSE_WALL_QT_BLACK_MODES", "1")
     monkeypatch.setenv("HOUSE_WALL_QT_TILE_MODE", "1")
@@ -56,7 +58,7 @@ def test_menu_verbs_act_on_the_glass_not_the_kit(monkeypatch):
     monkeypatch.setenv("HOUSE_WALL_QT_BLACK_MODES", "1")
     assert MENU._plan("face", {}, fullscreen=True, key=None) == {"kind": "state", "state": "face", "title": "Face only"}
     assert MENU._plan("wall_open", {}, fullscreen=True, key=None)["state"] == "home"
-    monkeypatch.delenv("HOUSE_WALL_QT_BLACK_MODES")
+    monkeypatch.setenv("HOUSE_WALL_QT_BLACK_MODES", "0")
     assert MENU.verb_plan("face", {})["body"] == {"action": "face"}   # off: today's verb
 
 
@@ -70,10 +72,11 @@ def test_panel_position_is_kept_inside_the_glass(tmp_path):
     assert B.load_pos(f) == (10, 20)
 
 
-def _host(monkeypatch, tmp_path):
+def _host(monkeypatch, tmp_path, *, background="1"):
     pytest.importorskip("PySide6")
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     monkeypatch.setenv("HOUSE_WALL_QT_BLACK_MODES", "1")
+    monkeypatch.setenv("HOUSE_WALL_QT_BACKGROUND", background)
     from PySide6.QtGui import QImage
     from PySide6.QtWidgets import QApplication, QWidget
     app = QApplication.instance() or QApplication([])
@@ -121,7 +124,7 @@ def test_home_black_face_and_every_way_back(monkeypatch, tmp_path):
 
 
 def test_panel_keys_run_the_glass_clicks_and_have_no_close(monkeypatch, tmp_path):
-    app, win, ui, host, log = _host(monkeypatch, tmp_path)
+    app, win, ui, host, log = _host(monkeypatch, tmp_path, background="0")
     host.press("face")
     host.panel_press("blur"); host.panel_press("ft_mode")
     time.sleep(0.2)
@@ -190,7 +193,7 @@ def test_the_black_modes_rows_in_each_state_and_they_never_post_a_kit_verb(monke
     for verb, state in (("face", "face"), ("wall_open", "home")):
         plan = m.verb_plan(verb, view, fullscreen=True)
         assert plan["kind"] == "state" and plan["state"] == state
-    monkeypatch.delenv("HOUSE_WALL_QT_BLACK_MODES")
+    monkeypatch.setenv("HOUSE_WALL_QT_BLACK_MODES", "0")
     assert m.verb_plan("face", view, fullscreen=True)["kind"] == "post"
 
 
@@ -240,7 +243,7 @@ def test_a_film_packet_for_another_state_is_dropped_by_the_pump(monkeypatch):
 # ---- 12-04: her opened render's picture carries its own tag, so the corner tile is never taken for it (and the reverse)
 def test_the_opened_pictures_tag(monkeypatch):
     monkeypatch.setenv("HOUSE_WALL_QT_BLACK_MODES", "1")
-    monkeypatch.delenv("HOUSE_WALL_QT_UNIFORM", raising=False)
+    monkeypatch.setenv("HOUSE_WALL_QT_UNIFORM", "0")
     assert G.ft_tag("home", "ft") == "home"                 # switch off: the opened big tile is the state's own
     monkeypatch.setenv("HOUSE_WALL_QT_UNIFORM", "1")
     assert G.ft_tag("home", "ft") == "home+open"

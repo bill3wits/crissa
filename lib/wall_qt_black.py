@@ -93,7 +93,7 @@ def face_keys(pref, full=False, fill=False, fifth="wall_off") -> list:
 # right corner (= back to the corner tile), and every key says what it does on hover.
 # HOUSE_WALL_QT_CORNER_ICON=0 = the word; HOUSE_WALL_QT_KEY_TIPS=0 = no hover text.
 KEY_TIPS = {
-    "blur": "Her look: B&W, blur, fade, full colour",
+    "blur": "{A}'s look: B&W, blur, fade, full colour",
     "ft_mode": "Face or room",
     "ft_size_lo": "Smaller",
     "ft_size_hi": "Larger (one more at the top = as tall as the screen)",
@@ -114,7 +114,15 @@ def key_icon(name, env=None):
 
 
 def key_tip(name, env=None) -> str:
-    return KEY_TIPS.get(name, "") if _env_on("HOUSE_WALL_QT_KEY_TIPS", env) else ""
+    t = KEY_TIPS.get(name, "") if _env_on("HOUSE_WALL_QT_KEY_TIPS", env) else ""
+    if "{A}" in t:        # the worn agent's name (the 'Crissa' fallback), never a pronoun
+        try:
+            import crissa_wall_key as _k
+            n = str(_k._her_name() or "Crissa")
+        except Exception:  # noqa: BLE001
+            n = "Crissa"
+        t = t.replace("{A}", n)
+    return t
 
 
 def corner_icon_rects(x, y, w, h):

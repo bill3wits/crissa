@@ -1,0 +1,24 @@
+{
+  "schema": "crissa-tool/v1",
+  "id": "wall_speak",
+  "title": "Wall verb: Say exact words in her voice",
+  "version": "1.0.25",
+  "provides": [
+    "wall_speak"
+  ],
+  "kind": "tool",
+  "needs": {
+    "wall": [
+      "player"
+    ],
+    "hardware": [],
+    "services": [],
+    "env": []
+  },
+  "switch": {
+    "env": "",
+    "default": "on"
+  },
+  "test": "tests/test_crissa_wall_verbs.py::test_each_verb_is_one_call_to_the_players_public_route",
+  "licence": "Apache-2.0"
+}

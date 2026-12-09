@@ -7,6 +7,10 @@
    "title": "Core",
    "icon": "home",
    "depends": [],
+   "assign": [
+    "ops",
+    "crew"
+   ],
    "sentence": "The talking round trip: hear, understand, know who, think, speak, draw, show."
   },
   {
@@ -17,7 +21,8 @@
     "bridge",
     "brain"
    ],
-   "sentence": "Her toolkit: what she can look up, remember, show and do. It stacks on the core."
+   "loaded_by": "crissa-tools",
+   "sentence": "The toolkit: what Crissa can look up, remember, show and do. It stacks on the core."
   },
   {
    "id": "krew",
@@ -27,16 +32,50 @@
     "bridge",
     "brain"
    ],
-   "sentence": "The work crew: its own services, added only when Krew is installed.",
+   "brain": {
+    "follow": "crew",
+    "primary": "crew",
+    "backup": "ops",
+    "popup": "Krew's skills stack on Crissa. Krew can share Ops, so Render keeps the card, or use Crew as primary and Ops as backup. A split steps Ops down to Inkling or Qwen 27B so Crew has room. The two loads are chosen on the Core tab. Nothing here starts a brain."
+   },
+   "sentence": "Board skills for Crissa. They stack on Crissa. Added when Krew is installed.",
    "needs_addon": "krew"
+  },
+  {
+   "id": "render",
+   "title": "Render",
+   "icon": "render",
+   "depends": ["brain"],
+   "page": "/render",
+   "sentence": "The picture runner and its engines. Open the Render page from here."
   },
   {
    "id": "other",
    "title": "Other",
    "icon": "more",
    "depends": [],
-   "sentence": "Render, developer tools and this machine's own services. Hidden when empty.",
+   "sentence": "Developer tools and this machine's own services. Hidden when empty.",
    "hide_empty": true
+  }
+ ],
+ "brain_roles": {
+  "ops": "Crissa's connection. Qwen4 when Crissa is alone.",
+  "crew": "The second core load. Empty until Krew needs its own brain."
+ },
+ "downloads": [
+  {
+   "id": "tools",
+   "tab": "kit",
+   "title": "Crissa Tools",
+   "repo_name": "crissa-tools",
+   "sentence": "Downloads the latest Crissa Tools release into this install. Starts nothing."
+  },
+  {
+   "id": "krew",
+   "tab": "krew",
+   "title": "Krew",
+   "repo_name": "krew",
+   "sentence": "Downloads the latest Krew release into this install. Starts nothing."
   }
  ],
  "tools": [
@@ -46,7 +85,7 @@
    "title": "Recall",
    "full": "Tool: recall",
    "icon": "search",
-   "sentence": "Asks the knowledge lane and her own notes.",
+   "sentence": "Asks the knowledge lane and the agent's own notes.",
    "file": "modules/ear/crissa_bridge/own_tools.py",
    "depends": [
     "knowledge",
@@ -59,7 +98,7 @@
    "title": "Remember",
    "full": "Tool: remember",
    "icon": "pin",
-   "sentence": "Saves a line to her memory file.",
+   "sentence": "Saves a line to the agent's memory file.",
    "file": "modules/ear/crissa_bridge/own_tools.py",
    "depends": [
     "bridge"
@@ -71,7 +110,7 @@
    "title": "Read",
    "full": "Tool: read_source",
    "icon": "page",
-   "sentence": "Reads a passage from a source she was shown.",
+   "sentence": "Reads a passage from a source the agent was shown.",
    "file": "modules/ear/crissa_bridge/own_tools.py",
    "depends": [
     "bridge"
@@ -166,7 +205,7 @@
     "rail-camera",
     "audio8-asr"
    ],
-   "sentence": "Krew's own copies of her camera and speech recognizer. Off on a Crissa install: her own camera and recognizer do the work. Never start them beside hers: they fight for the camera and port 8096.",
+   "sentence": "Krew's own copies of the camera and speech recognizer. Off on a Crissa install: the install's own camera and recognizer do the work. Never start the copies beside them: they fight for the camera and port 8096.",
    "path": "support",
    "not_addon": true
   },
@@ -230,7 +269,7 @@
     "lane:ear",
     "proc:ear"
    ],
-   "sentence": "Listens for whole turns of speech, removes her own voice and keeps a voice print.",
+   "sentence": "Listens for whole turns of speech, removes the agent's own voice and keeps a voice print.",
    "col": "hear"
   },
   {
@@ -276,7 +315,7 @@
     "lane:knowledge",
     "proc:knowledge"
    ],
-   "sentence": "What she knows: her docs, your approved folders and her own notes, indexed on this computer.",
+   "sentence": "What the agent knows: the kit's docs, your approved folders and the agent's own notes, indexed on this computer.",
    "file": "modules/knowledge",
    "col": "think"
   },
@@ -296,7 +335,7 @@
   {
    "id": "pocket",
    "title": "Voice",
-   "full": "Her voice (Pocket, on the processor)",
+   "full": "The voice (Pocket, on the processor)",
    "icon": "speaker",
    "tab": "core",
    "stage": 8,
@@ -310,13 +349,13 @@
     "proc:audio8",
     "proc:multilingual"
    ],
-   "sentence": "Speaks her reply aloud beside the drawn face, on the processor.",
+   "sentence": "Speaks the reply aloud beside the drawn face, on the processor.",
    "col": "speak"
   },
   {
    "id": "turbo",
    "title": "Voice+",
-   "full": "Her voice (Turbo, on a card)",
+   "full": "The voice (Turbo, on a card)",
    "icon": "speaker",
    "tab": "core",
    "stage": 8,
@@ -325,7 +364,7 @@
     "proc:turbo*",
     "lane:turbo"
    ],
-   "sentence": "Speaks her reply on a graphics card when the painted mouth is used.",
+   "sentence": "Speaks the reply on a graphics card when the painted mouth is used.",
    "col": "speak"
   },
   {
@@ -355,7 +394,7 @@
     "lane:aligner",
     "proc:aligner"
    ],
-   "sentence": "Lines each word of the reply up with the sound so her mouth knows when.",
+   "sentence": "Lines each word of the reply up with the sound so the mouth knows when.",
    "col": "speak"
   },
   {
@@ -369,7 +408,7 @@
     "*-flashhead",
     "proc:flashhead"
    ],
-   "sentence": "Draws her face on the graphics card from her voice.",
+   "sentence": "Draws the face on the graphics card from the voice.",
    "col": "draw"
   },
   {
@@ -384,7 +423,7 @@
     "proc:player",
     "lane:player"
    ],
-   "sentence": "Times her mouth, pastes the drawn face over her film and serves the picture.",
+   "sentence": "Times the mouth, pastes the drawn face over the film and serves the picture.",
    "col": "show"
   },
   {
@@ -433,7 +472,7 @@
     "proc:wall",
     "house-wall-ascii*"
    ],
-   "sentence": "The screen you see her on, and the pictures built for it.",
+   "sentence": "The screen you see the agent on, and the pictures built for it.",
    "col": "show"
   },
   {
@@ -447,7 +486,7 @@
     "*-warm",
     "proc:warm"
    ],
-   "sentence": "Keeps the drawn face's warm starts ready so her first line comes quickly.",
+   "sentence": "Keeps the drawn face's warm starts ready so the first line comes quickly.",
    "path": "support"
   },
   {
@@ -489,7 +528,7 @@
     "launcher",
     "*-launcher"
    ],
-   "sentence": "Starts her pieces in order and brings back one that stops.",
+   "sentence": "Starts the pieces in order and brings back one that stops.",
    "path": "support"
   },
   {
@@ -502,9 +541,11 @@
    "units": [
     "brain:*",
     "ops",
-    "ops.*"
+    "ops.*",
+    "crew",
+    "crew.*"
    ],
-   "sentence": "The language model she thinks with: on this computer or a cloud connection. The model is the owner's pick.",
+   "sentence": "The language model the agent thinks with: on this computer or a cloud connection. The model is the owner's pick.",
    "col": "think"
   },
   {
@@ -526,13 +567,13 @@
    "title": "Render",
    "full": "Render studio",
    "icon": "render",
-   "tab": "other",
+   "tab": "render",
    "stage": 0,
    "units": [
     "comfyui",
     "*-render*"
    ],
-   "sentence": "Render: the picture runner and its engines. Fetched at your press on the Render page."
+   "sentence": "Render: the picture runner and its engines. Open on the Render page."
   },
   {
    "id": "devtools",

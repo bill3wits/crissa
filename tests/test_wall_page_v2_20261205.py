@@ -34,7 +34,7 @@ def test_the_icons_are_the_glass_icons():
 def test_the_rows_are_the_glass_rows_in_its_order():
     order = json.loads(_js_const("V2_ORDER"))
     mock = ["view", "look", "model", "sep1", "mic", "security", "ids", "where", "sep2", "flourish", "brightness",
-            "resolution", "face", "day", "folders", "priority", "pause_share", "lip", "sep3", "agent", "stop"]
+            "resolution", "face", "priority", "pause_share", "day", "folders", "lip", "sep3", "agent", "stop"]
     assert [r for r in order if r != "more"] == mock                  # the glass's mock order (its tests' MOCK_ORDER)
     assert order.index("more") == order.index("sep3") - 1             # More sits where the glass puts it
     pushed = re.findall(r'rows\.push\(\{id: "([a-z0-9_]+)"', ZW)
@@ -53,13 +53,15 @@ def test_the_routes_are_the_players_v2_actions():
 
 def test_the_switch_rides_the_menu_view(monkeypatch, tmp_path):
     import crissa_menu_v2 as m
-    assert m.page_on({}) is False and m.page_on({"CRISSA_WALL_PAGE_V2": "1"}) is True
+    assert m.page_on({}) is True and m.on({}) is True
+    assert m.page_on({"CRISSA_WALL_PAGE_V2": "1"}) is True
     assert m.page_on({"CRISSA_WALL_PAGE_V2": "0"}) is False
+    assert m.on({"CRISSA_MENU_V2": "0"}) is False
     import crissa_menu
     monkeypatch.setattr(crissa_menu, "_view_raw", lambda *a, **k: {"ok": True})
     monkeypatch.setattr(crissa_menu, "one_picture_view", lambda v, home: v)
-    monkeypatch.delenv("CRISSA_WALL_PAGE_V2", raising=False)
-    monkeypatch.delenv("CRISSA_MENU_V2", raising=False)
+    monkeypatch.setenv("CRISSA_WALL_PAGE_V2", "0")
+    monkeypatch.setenv("CRISSA_MENU_V2", "0")
     assert "page_v2" not in crissa_menu.view(tmp_path)
     monkeypatch.setenv("CRISSA_WALL_PAGE_V2", "1")
     v = crissa_menu.view(tmp_path)

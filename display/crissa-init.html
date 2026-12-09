@@ -98,6 +98,8 @@ footer { grid-column: 1 / -1; font-size: 12px; color: var(--muted); text-align: 
 .clock .hr.on { border-color: var(--air); }
 .clock .hr.on small { color: var(--air); }
 .clock .hr.far { opacity: .35; cursor: not-allowed; }
+/* After-26 item 11: the pressed thing is always the key, never its tag, so a tag can be re-written under a tap */
+.clock .hr > *, .clock .internal > * { pointer-events: none; }
 .clock .mid { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 11px;
   font-weight: 700; letter-spacing: .06em; color: var(--muted); text-transform: uppercase; }
 /* the speakers' Internal tick by her at the centre (round 17, the User 2026-10-13): a checkbox, lit once clicked */
@@ -178,7 +180,7 @@ footer { grid-column: 1 / -1; font-size: 12px; color: var(--muted); text-align: 
   id="way-out-wall" href="/wall?noinit=1" hidden>Back to the Wall</a></div>
 <main>
   <div>
-    <div class="face"><img id="face" alt="Crissa, live" src="/frame.mjpg"></div>
+    <div class="face"><img id="face" alt="The avatar, live" src="/frame.mjpg"></div>
     <ol class="steps" id="steps" aria-label="Setup steps"></ol>
     <div class="row"><button class="quiet" id="cancel" type="button" hidden>Cancel setup</button></div>
   </div>
@@ -191,7 +193,7 @@ footer { grid-column: 1 / -1; font-size: 12px; color: var(--muted); text-align: 
       <div class="msg" id="msg" role="status"></div>
     </section>
   </div>
-  <footer>Crissa by Rocks Cry Out Labs, LLC.</footer>
+  <footer data-agent-keep>Crissa by Rocks Cry Out Labs, LLC.</footer>
 </main>
 <div id="op" hidden>
   <aside class="op-stage" aria-label="Lila">
@@ -201,7 +203,7 @@ footer { grid-column: 1 / -1; font-size: 12px; color: var(--muted); text-align: 
       <button type="button" class="primary" id="op-start" hidden>Start, with sound</button>
     </div>
     <div class="op-cap" aria-live="polite"><div class="who">Lila</div><div class="say empty" id="op-say">One moment…</div></div>
-    <p class="small" id="op-krew" hidden>To see more of Lila and her team, download the Krew app <span id="op-krew-here">here</span>.</p>
+    <p class="small" id="op-krew" hidden>To see more of Lila and the team, download the Krew app <span id="op-krew-here">here</span>.</p>
     <div><button class="quiet" id="op-cancel" type="button">Cancel setup</button></div>
   </aside>
   <div class="op-page">
@@ -296,6 +298,8 @@ function el(tag, attrs, ...kids) {
   for (const k of kids) if (k) e.appendChild(typeof k === "string" ? document.createTextNode(k) : k);
   return e;
 }
+// A browser's own confirm box is not on the page, so agentText never reads it: its words go through agentText.text here.
+function named(s) { return window.agentText ? agentText.text(s) : s; }
 function say(text, kind) {
   const m = (S.op && S.op.built) ? $("op-msg") : $("msg");      // the one page has its own line (round 22)
   m.textContent = text || ""; m.className = "msg" + (kind ? " " + kind : "");
@@ -309,6 +313,7 @@ async function getJSON(path) {
 async function act(action, body) {
   if (S.posting) return null;
   S.posting = true;
+  S.gen = (S.gen || 0) + 1;      // After-26 item 11: a read begun before this press is older than its answer
   try {
     const r = await fetch("/v1/init", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(Object.assign({}, body || {}, { action, run_id: (S.snap && S.snap.run_id) || "" })) });
@@ -321,9 +326,21 @@ async function act(action, body) {
     say("The player is not answering.", "bad");
     return null;
   } finally {
+    S.gen += 1;
     S.posting = false;
     schedule(150);
   }
+}
+// AFTER-26 ITEM 11 (a tap on the room clock is lost): act() posts nothing while another post is on its way, and says
+// nothing - the door's hour tapped while the speakers' hour was still posting was gone. A clock key waits for that
+// post and is then sent. The same key twice inside half a second is one tap (a double tap never answers the next
+// mark too).
+S.tap = { key: "", at: 0 };
+function tapSent(key, go) {
+  const t = Date.now();
+  if (key === S.tap.key && t - S.tap.at < 500) return;
+  S.tap = { key, at: t };
+  (function wait() { if (S.posting) setTimeout(wait, 30); else go(); })();
 }
 
 // VOICE ID AGAIN WITH PRINTS ON FILE (the User 2026-10-10, .101 round 4 DD): the player asks for the face or this
@@ -353,7 +370,11 @@ S.again = { on: AGAIN, started: false };
 async function againShow(force) {
   if (S.sig === "again-form" && !force) return;
   let g = null;
-  try { g = (await getJSON("/v1/menu")).voice_id || {}; } catch (e) { g = null; }
+  try {
+    const mv = await getJSON("/v1/menu");
+    g = mv.voice_id || {};
+    if (window.agentText) agentText.set(mv.worn_agent);   // this form is drawn without render(): the menu's view names the worn agent
+  } catch (e) { g = null; }
   S.sig = "again-form";
   $("eyebrow").textContent = "Voice ID again";
   const body = $("body");
@@ -364,7 +385,7 @@ async function againShow(force) {
   }
   const kids = [
     el("h2", { id: "p-title", text: "Voice ID again" }),
-    el("p", { id: "p-body", text: "Crissa makes new voice prints and adds them to the ones she has, so she knows " +
+    el("p", { id: "p-body", text: "Crissa makes new voice prints and adds them to the ones already kept, to know " +
       "your voice better: you read a sentence and count aloud, facing the camera and turned away. Sit where you " +
       "usually sit, near the microphone." }),
     el("label", { for: "va-name", text: "Your name" }),
@@ -380,7 +401,7 @@ async function againShow(force) {
   }
   const rep = el("input", { type: "checkbox", id: "va-replace" });
   rep.style.width = "auto";
-  kids.push(el("label", { for: "va-replace" }, rep, " Replace the voice prints she has (start over)"));
+  kids.push(el("label", { for: "va-replace" }, rep, " Replace the voice prints already kept (start over)"));
   kids.push(el("div", { class: "msg bad", id: "va-err" }));
   kids.push(el("div", { class: "row" },
     el("button", { type: "button", id: "va-begin", class: "primary", text: "Begin", disabled: g.ok === false && !needPw,
@@ -516,14 +537,14 @@ function connectPlate(p) {
                      on: { click: () => act("connect_continue") } }),
       el("button", { type: "button", id: "c-later", text: "Set up later", on: { click: () => {
         // asks first, as the desk Wall's plate does (the User 2026-10-10, .101: one click there recorded it)
-        if (confirm("Set up later? Crissa will not answer until an agent is connected. The Connect page sets one up any time."))
+        if (confirm(named("Set up later? Crissa will not answer until an agent is connected. The Connect page sets one up any time.")))
           act("connect_later", { by: "page" });
       } } })),
     el("div", { class: "msg", id: "c-last" }),
     el("p", { class: "small", id: "c-sleep-note", text: "Serving a model on this computer with SGLang? Start it with --sleep-on-idle: " +
        "the server then rests at about 1 % of a processor core when nobody is talking, instead of a whole core." }),
     el("p", { class: "small" }, "Or use the full ", el("a", { href: "/connect", text: "Connect page" }),
-       " (her personality, a session header). A test that passes there, of the agent you save, counts here."),
+       " (Crissa's personality, a session header). A test that passes there, of the agent you save, counts here."),
   ];
 }
 function connectUpdate(p) {
@@ -577,7 +598,7 @@ function foldPlate(p) {
     el("div", { class: "meter", id: "m-meter" }, el("div", { id: "m-meter-fill" })),
     el("p", { class: "small", id: "m-level", text: "" }),
     camList(m.camera, "m-cam"),
-    el("label", { class: "check", for: "m-mic-off" }, off, "Mic off (she cannot hear you until you turn it on)"),
+    el("label", { class: "check", for: "m-mic-off" }, off, "Mic off (Crissa cannot hear you until you turn it on)"),
     el("p", { class: "hint", id: "m-hint", text: m.hint || "" }),
     el("div", { class: "lines", id: "m-lines" }),
     keys,
@@ -768,7 +789,8 @@ function roomClock(r) {
     const tags = you.concat((at[h] || []).map((mk) => ROOM_TAGS[mk] || mk)).join(" + ");
     const b = el("button", { type: "button", class: "hr" + ((at[h] || []).includes(r.now) ? " on" : ""),
       id: "rm-h" + h, "data-hour": String(h), "aria-label": "hour " + h + (tags ? " (" + tags + ")" : ""),
-      on: { click: () => act("room", { verb: "hour", hour: h }) } }, String(h), tags ? el("small", { text: tags }) : null);
+      on: { click: () => tapSent("h" + h, () => act("room", { verb: "hour", hour: h })) } }, String(h),
+      tags ? el("small", { text: tags }) : null);
     // AN HOUR THE CAMERA CANNOT TURN TO IS GREYED FOR THE DOOR (2026-10-26, the User: "must grey out 12"): the view
     // names them from the camera's own travel (door_unreachable); only while the door is the mark being set
     if (r.now === "door" && (r.door_unreachable || []).includes(h)) {
@@ -791,11 +813,29 @@ function roomClock(r) {
     box.appendChild(el("button", { type: "button", class: cls, id: "rm-internal", role: "checkbox",
       "aria-checked": it.checked ? "true" : "false",
       "aria-label": (it.label || "Internal") + ": the sound comes from this computer",
-      on: { click: () => act("room", { verb: "computer", mark: "speakers" }) } },
+      on: { click: () => tapSent("internal", () => act("room", { verb: "computer", mark: "speakers" })) } },
       el("span", { class: "box", "aria-hidden": "true", text: it.checked ? "✓" : "" }), it.label || "Internal"));
     box.querySelector(".mid").style.marginTop = "-10px";
   }
   return box;
+}
+// AFTER-26 ITEM 11: THE CLOCK IS RE-MARKED IN PLACE. It was thrown away and built again on every change of its marks
+// (the answer to a tap, and any older read of the walk that came in after it): twelve new keys under the finger. A
+// press that began on a key that then left the page is no click at all, and the keyboard's focus went with the key.
+// The keys now stay; their marks, tags and greying are copied from a clock drawn off the page.
+function clockSync(old, neu) {
+  const a = [...old.querySelectorAll("button")], b = [...neu.querySelectorAll("button")];
+  if (a.length !== b.length || a.some((x, i) => x.id !== b[i].id)) return false;      // other keys: draw it new
+  a.forEach((x, i) => {
+    x.className = b[i].className;
+    x.disabled = b[i].disabled;
+    for (const k of ["title", "aria-label", "aria-checked"]) {
+      x.removeAttribute("data-at-" + k);                      // agentText's kept original: this is the new one
+      if (b[i].hasAttribute(k)) x.setAttribute(k, b[i].getAttribute(k)); else x.removeAttribute(k);
+    }
+    x.replaceChildren(...b[i].childNodes);
+  });
+  return true;
 }
 // ROUND 39 (.101 round 38 N6, the User: "grey out user and speaker and any other regs in the dial. Only new ID and in any
 // seat even if taken by someone else. Iow, dial spot can hold multiple usual IDs."): a new person's usual seat on the
@@ -1004,7 +1044,7 @@ function donePlate(snap) {
     el("div", { class: "lines", text: (d.lines || []).join("\n") }),
     // round 41 (.101 round 40 D6): an IDs run's plate is the person's result only - no microphone key, no login box
     d.person_only ? null : el("p", { id: "mic-state", class: mic.on ? "mic on" : "mic off", text: d.mic_line ||
-              (mic.on ? "Microphone: on." : "Microphone: off. She cannot hear you until you turn it on.") }),
+              (mic.on ? "Microphone: on." : "Microphone: off. Crissa cannot hear you until you turn it on.") }),
     d.person_only ? null : micRow,
     // Y (the User 2026-10-10): a skipped or failed Voice ID always has its key here, and "Voice ID again" in the menu
     d.voice_id_again ? el("div", { class: "row", id: "voice-id-again-row" }, el("button", { type: "button", id: "voice-id-again",
@@ -1090,7 +1130,7 @@ function idlePlate(snap) {
   ];
   return [
     el("h2", { id: "p-title", text: cancelled ? "Setup was cancelled" : "Setup is not running" }),
-    el("p", { id: "p-body", text: "Crissa runs as she is. You can set her up again at any time." }),
+    el("p", { id: "p-body", text: "Crissa runs as is. You can set up again at any time." }),
     el("div", { class: "row" },
       el("button", { type: "button", id: "again", class: "primary", text: "Set up again",
                      on: { click: () => act("start", { force: true }) } }),
@@ -1223,7 +1263,7 @@ function opBuild(snap) {
     el("p", { class: "hint", id: "op-heard", text: "Say anything. The bar moves when the microphone hears you." }));
   if (snap.ids) $("op-cancel").textContent = exitLabel(snap);
   $("op-body-pc").append(
-    el("p", { class: "hint", text: "Crissa checks what this computer can run, then starts drawing her pictures for " +
+    el("p", { class: "hint", text: "Crissa checks what this computer can run, then starts drawing the pictures for " +
       "this screen. Both keep going while you carry on. Nothing leaves this computer." }),
     el("div", { class: "row" },
       el("button", { type: "button", class: "primary", id: "op-allow", text: "Allow",
@@ -1268,8 +1308,8 @@ function opBuild(snap) {
     const fd = (snap.one_page || {}).files_defaults || {};
     const fc = filesControls(fd.folders || [], fd.folders || [], fd.every_days || 7, "op-fl");
     $("op-body-files").append(
-      el("p", { class: "hint", text: "Crissa can look things up in your own files. Tick the folders she may read and how " +
-        "often she reads them again. Text files only; nothing hidden and nothing that looks like a secret is ever read; " +
+      el("p", { class: "hint", text: "Crissa can look things up in your own files. Tick the folders that may be read and how " +
+        "often they are read again. Text files only; nothing hidden and nothing that looks like a secret is ever read; " +
         "nothing is copied or sent anywhere." }),
       ...fc.nodes,
       el("div", { class: "row" },
@@ -1278,7 +1318,7 @@ function opBuild(snap) {
   }
   const from = hourSelect("op-hr-from", 18), to = hourSelect("op-hr-to", 2);
   $("op-body-hours").append(
-    el("p", { class: "hint", text: "When may Crissa restart, render and work on her own? Six in the evening to two in " +
+    el("p", { class: "hint", text: "When may Crissa restart, render and work unattended? Six in the evening to two in " +
       "the morning unless you change it." }),
     el("div", { class: "hours-row" }, "from", from, "to", to),
     el("div", { class: "row" }, el("button", { type: "button", class: "primary", id: "op-keep", text: "Keep these", "data-verb": "save",
@@ -1730,7 +1770,11 @@ function opUpdate(snap) {
   const r = p.room || {};
   if (snap.step_id === "room" && r.state === "marks" && $("op-clock")) {
     const sig = JSON.stringify([r.marks, r.now, r.internal]);
-    if (sig !== S.op.roomSig) { S.op.roomSig = sig; $("op-clock").textContent = ""; $("op-clock").append(roomClock(r)); }
+    if (sig !== S.op.roomSig) {
+      S.op.roomSig = sig;
+      const neu = roomClock(r), old = $("rm-clock");           // After-26 item 11: re-marked in place, the keys stay
+      if (!(old && $("op-clock").contains(old) && clockSync(old, neu))) { $("op-clock").textContent = ""; $("op-clock").append(neu); }
+    }
     $("op-room-ask").textContent = p.hint || "";
   }
   // THE DOOR IS SHOWN ON THE ONE PAGE TOO (2026-10-26, the User's first walk of 1.0.1: "stalled on oracle dial" - the
@@ -1990,6 +2034,7 @@ function schedule(ms) {
   S.timer = setTimeout(poll, ms);
 }
 async function poll() {
+  const gen = S.gen || 0;
   let snap = null;
   try { snap = await getJSON("/v1/init"); }
   catch (e) {
@@ -1998,6 +2043,10 @@ async function poll() {
     schedule(3000);
     return;
   }
+  // AFTER-26 ITEM 11: a key was pressed while this read was on its way. It can be older than the key's own answer, and
+  // drawing it put the page back a step (the clock asked for the speakers again, then for the door a second later,
+  // under the next tap). Not drawn; the read the post asks for 150 ms after itself follows.
+  if (gen !== (S.gen || 0)) { if (!S.posting) schedule(150); return; }
   S.snap = S.snap || snap;
   wayOut(snap);                             // round 34: before any plate, Voice ID again's own included
   if (AGAIN && !S.again.started && snap.status !== "running") { await againShow(); schedule(3000); return; }
@@ -2024,8 +2073,8 @@ $("cancel").addEventListener("click", async () => {
     act("to_wall");
     return;
   }
-  if (confirm(again ? "Cancel Voice ID? The voice prints she has stay as they are."
-                    : "Cancel the setup? Crissa runs as she is. Nothing Setup saved is kept; you can run it again later.")) act("abort", { by: "the Setup window's Cancel" });
+  if (confirm(named(again ? "Cancel Voice ID? The voice prints already kept stay as they are."
+                          : "Cancel the setup? Crissa runs as is. Nothing Setup saved is kept; you can run it again later."))) act("abort", { by: "the Setup window's Cancel" });
 });
 $("face").addEventListener("error", () => { $("face").alt = "No picture from the player yet"; });
 poll();

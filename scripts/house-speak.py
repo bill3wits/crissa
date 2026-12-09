@@ -972,6 +972,8 @@ def resolve_flashhead_lead_ms(env: dict | None = None, wall: dict | None = None,
 def prime_flashhead_lead() -> float:
     """main() calls this once, after prime_sheet_lead(), off the answer that already came back (never a new wait)."""
     global LEAD_SILENCE_MS
+    if VOICE_OVER:
+        return 0.0                                           # a voice over: no lead, no prepared line (the drawing service is not asked)
     ms, why = resolve_flashhead_lead_ms(wall=_WALL.get("d"))
     if ms > 0 and flashhead_ready_on():
         # (a2) no fixed lead: every line goes to the service as a prepared line and her sound starts once its first shown
@@ -1067,6 +1069,11 @@ def flashhead_join_gap_s(env: dict | None = None) -> float:
         return 0.4
 # One switch back to the old pre-paplay open.
 MOUTH_AIR = os.environ.get("HOUSE_MOUTH_AIR", "1") not in ("0", "false", "no")
+# A VOICE OVER HER FILMED LOOP (build 27, after-26 item 15): the ear bridge sets HOUSE_SPEAK_VOICE_OVER=1 on a reading's
+# pieces while the player holds her heads-down (the hold op, lib/tool_work_down). Her sound and the ear's gate only: no
+# mouth sheet (a sheet reads as "on the air" and lifts her) and no drawn line (prime_flashhead_lead). Default 0 = today.
+VOICE_OVER = os.environ.get("HOUSE_SPEAK_VOICE_OVER", "0").strip().lower() in ("1", "true", "yes", "on")
+MOUTH_AIR = MOUTH_AIR and not VOICE_OVER
 # Where the sheet goes: VO_MOUTH_URL (the player hands its own), else this machine's glass server (house
 # config mouth_url), else the pack's own player, which keeps the sheet itself.
 MOUTH_URL = (os.environ.get("VO_MOUTH_URL", "").strip() or _house_value("mouth_url") or _player_url("/v1/mouth"))

@@ -146,8 +146,13 @@ def _name_in_first_two(raw: str) -> tuple[int, str] | None:
     spans = list(_NAME_TOKEN.finditer(raw))
     aliases = set(CRISSA_HEARD)
     for i, m in enumerate(spans[:2]):
-        if m.group(0).lower() in aliases:
-            return i, raw[m.end() :].strip(" ,.-!?…")
+        if m.group(0).lower() not in aliases:
+            continue
+        # 'thanks, Chrissa' is a closing, not a greet. 'Uh Krisa' and 'Hay Chrissa' still wake.
+        prev = [s.group(0).lower() for s in spans[:i]]
+        if prev and (prev[-1] in ("thanks", "thank") or prev[-2:] == ["thank", "you"]):
+            continue
+        return i, raw[m.end() :].strip(" ,.-!?…")
     return None
 
 

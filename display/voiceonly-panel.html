@@ -905,7 +905,7 @@ body.drill:not(.render-studio) #bDrawerClose{display:inline-flex}
     <ul id="updNotes" style="margin:.25rem 0 .25rem 1.1rem; padding:0; font-size:.8rem"></ul>
     <div class="acts" style="margin-top:.3rem">
       <button type="button" class="key small" id="updInstall" hidden>Install</button>
-      <button type="button" class="key small" id="updInstallNow" hidden title="Install, and restart her at once even if she is talking or building mouths">Install and restart now</button>
+      <button type="button" class="key small" id="updInstallNow" hidden title="Install, and restart at once, even mid-sentence or while mouths are being built">Install and restart now</button>
       <button type="button" class="key small" id="updBack" hidden>Go back to the previous build</button>
     </div>
     <div id="updState" role="status" style="font-size:.78rem; margin-top:.25rem; opacity:.85"></div>
@@ -4098,9 +4098,9 @@ if($("bWanted")) $("bWanted").addEventListener("click", function(){
   }
   function wire(){
     var a=$u("updInstall"), n=$u("updInstallNow"), b=$u("updBack"); if(!a) return;
-    a.onclick=function(){if(offer) press({action:"install",sha8:offer.sha8},"Install "+offer.version+"? It installs beside the build that runs and restarts her when she is idle; a failed check puts the previous build back.");};
-    n.onclick=function(){if(offer) press({action:"install",sha8:offer.sha8,now:true},"Install "+offer.version+" and restart her now, even mid-sentence?");};
-    b.onclick=function(){press({action:"go-back"},"Go back to the previous build? She restarts on it when she is idle.");};
+    a.onclick=function(){if(offer) press({action:"install",sha8:offer.sha8},"Install "+offer.version+"? It installs beside the build that runs; the restart waits for an idle moment, and a failed check puts the previous build back.");};
+    n.onclick=function(){if(offer) press({action:"install",sha8:offer.sha8,now:true},"Install "+offer.version+" and restart now, even mid-sentence?");};
+    b.onclick=function(){press({action:"go-back"},"Go back to the previous build? The restart onto it waits for an idle moment.");};
     read(); setInterval(read,10000);
   }
   if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",wire); else wire();

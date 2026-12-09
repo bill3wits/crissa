@@ -57,6 +57,9 @@ textarea{width:100%;box-sizing:border-box;background:#1b222a;border:1px solid #2
 .pullrow{display:flex;align-items:center;gap:8px;padding:2px 8px 8px;font-size:12px;color:#9fb0c0}
 .pullrow label{flex:1;display:flex;gap:6px;align-items:center;cursor:pointer}
 .pullrow .btn{padding:4px 12px;font-size:12px}.pullrow .btn:disabled{opacity:.4;cursor:default}
+.up .m{width:auto;white-space:nowrap}.up{cursor:default;flex-wrap:wrap}
+.upgo{display:flex;align-items:center;gap:6px}.upgo .btn{padding:3px 12px;font-size:12px}
+.upmsg{flex:1 0 100%;color:#e6c07a;font-size:12px}
 </style></head><body>
 <div class="page">
  <div class="hdr">
@@ -94,6 +97,7 @@ textarea{width:100%;box-sizing:border-box;background:#1b222a;border:1px solid #2
   </div>
   <div class="col">
    <div><h3>Engines</h3><div id="eng"></div></div>
+   <div id="updates" hidden><h3 title="Open-source programs this page can update.">Updates</h3><div id="uplist"></div></div>
    <div id="fromher" hidden><h3>From the agent</h3><div id="inbox" title="Briefs the agent's creative tool filed. Use one to make the next version."></div>
     <div class="empty" id="inempty">None yet.</div></div>
   </div>
@@ -105,7 +109,7 @@ textarea{width:100%;box-sizing:border-box;background:#1b222a;border:1px solid #2
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
-const R = {view: null, pinned: null, busy: false, briefDirty: false, state: "", draws: false, ticks: {}};
+const R = {view: null, pinned: null, busy: false, briefDirty: false, state: "", draws: false, ticks: {}, upNote: {}};
 async function getView() {
   try { const r = await fetch("/v1/render", {cache: "no-store"}); const v = await r.json(); if (v && v.ok) { R.view = v; paint(); } } catch (e) {}
 }
@@ -177,7 +181,8 @@ function paint() {
       r.append(n, m, c);
       if (usable) r.onclick = () => act("engine", {engine: e.id});
       eng.appendChild(r);
-      // THE RUNNER PULL (CRISSA_RENDER_RUNNER_PULL): a licence tick, then Pull; progress in the chip; then ready
+      // THE RUNNER PULL (CRISSA_RENDER_RUNNER_PULL): a licence tick, then Pull; progress in the chip; then ready.
+      // state "found" (a ComfyUI this computer already has) is words and hover only: no tick, no Pull key
       if (ru && (ru.state === "missing" || ru.state === "failed")) {
         const pr = document.createElement("div"); pr.className = "pullrow"; pr.id = "pull-" + e.id;
         const lb = document.createElement("label"); lb.title = ru.licence;
@@ -190,13 +195,17 @@ function paint() {
         pb.title = ru.hover;
         tk.onchange = () => { R.ticks[e.id] = tk.checked; pb.disabled = !tk.checked; };
         pb.onclick = () => act("runner", {engine: e.id, tick: tk.checked});
-        pr.append(lb, pb); eng.appendChild(pr);
+        pr.append(lb);
+        const ud = updateOf("comfyui");               // a newer ComfyUI than this kit's pull: the same green dot beside Pull
+        if (ud && ud.mark) pr.append(markDot("updot-pull-" + e.id, upLine(ud)));
+        pr.append(pb); eng.appendChild(pr);
       }
       // THE ENGINE FILES (CRISSA_RENDER_PULL) on the same row, after the runner: while the runner is not ready its
       // chip and its one Pull key lead; the files show only their progress, no second Pull key
       if (e.pull) pullRow(e, r, c, eng, !!ru);
     }
   }
+  paintUpdates(v);
   $("fromher").hidden = !v.creative;
   const ib = $("inbox"); ib.textContent = "";
   for (const x of v.inbox || []) {
@@ -296,6 +305,49 @@ function pullRow(e, r, c, eng, runnerFirst) {
   eng.appendChild(box);
 }
 // ---- END ENGINE PULL
+// ---- UPDATES (build 27, lib/crissa_render_updates.py): the open-source programs this page can update, one row each:
+// the title, what is installed, the latest tag when read. A green dot (the page's live dot, .dot.on) sits immediately
+// beside the Update / Download key and only when the row's mark is true. Up to date and "Latest not read" are a line,
+// with no dot and no key. A press fetches nothing: the server answers one sentence, shown on the row.
+function updateOf(id) { return ((R.view && R.view.updates) || []).find(u => u.id === id) || null; }
+function upLine(u) {
+  return u.words + "." + (u.installed ? " Installed " + u.installed + "." : "") + (u.latest ? " Latest " + u.latest + "." : "");
+}
+function markDot(id, title) {
+  const d = document.createElement("span"); d.className = "dot on"; d.id = id; d.title = title; return d;
+}
+function paintUpdates(v) {
+  const rows = [...(v.updates || []), ...(v.engine_updates || [])];
+  $("updates").hidden = !rows.length;
+  const box = $("uplist"); box.textContent = "";
+  for (const u of rows) {
+    const r = document.createElement("div"); r.className = "eng up"; r.id = "up-" + u.id;
+    r.title = upLine(u);
+    const n = document.createElement("span"); n.className = "n"; n.textContent = u.title;
+    const m = document.createElement("span"); m.className = "m";
+    m.textContent = (u.installed || "not installed") + (u.latest ? " · latest " + u.latest : "");
+    const c = document.createElement("span"); c.className = "chip" + (u.mark ? " fits" : ""); c.textContent = u.words;
+    r.append(n, m, c);
+    if (u.mark) {
+      const go = document.createElement("span"); go.className = "upgo";
+      const b = document.createElement("button"); b.className = "btn"; b.id = "upkey-" + u.id;
+      b.textContent = u.installed ? "Update" : "Download"; b.title = upLine(u);
+      b.onclick = () => pressUpdate(u.id);
+      go.append(markDot("updot-" + u.id, upLine(u)), b); r.append(go);
+    }
+    if (R.upNote[u.id]) { const t = document.createElement("div"); t.className = "upmsg"; t.id = "upmsg-" + u.id; t.textContent = R.upNote[u.id]; r.append(t); }
+    box.appendChild(r);
+  }
+}
+async function pressUpdate(id) {
+  try {
+    const r = await fetch("/v1/render", {method: "POST", headers: {"Content-Type": "application/json"},
+                                         body: JSON.stringify({action: "update", id})});
+    const got = await r.json();
+    R.upNote[id] = got.error || got.note || "";
+  } catch (e) { R.upNote[id] = "The player is not answering."; }
+  paint();
+}
 // ---- ONE PRESENCE ---------------------------------------------------------------------------------------------------------
 function isFull() {
   if (document.fullscreenElement) return true;

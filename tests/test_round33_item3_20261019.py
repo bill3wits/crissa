@@ -21,10 +21,10 @@ def pack(monkeypatch):
 
 
 def test_the_item_is_in_the_view_and_the_key_menu(pack, monkeypatch):
-    assert M.desk_view() == {"label": "Back to her desk", "action": "desk"}
+    assert M.desk_view() == {"label": "Back to Crissa's desk", "action": "desk"}
     items = K.menu_items({"mic": {"label": "Microphone"}, "desk": M.desk_view()}, False)
     verbs = [x[1] for x in items]
-    assert ("Back to her desk", "desk", True) in items and verbs.index("desk") == verbs.index("mic") + 1   # after the mic (2026-10-28 order)
+    assert ("Back to Crissa's desk", "desk", True) in items and verbs.index("desk") == verbs.index("mic") + 1   # after the mic (2026-10-28 order)
     monkeypatch.setenv("CRISSA_MENU_DESK", "0")
     assert M.desk_view() is None
     assert "desk" not in [x[1] for x in K.menu_items({"mic": {}, "desk": M.desk_view()}, False)]
@@ -52,5 +52,5 @@ def test_the_action_asks_no_face_and_is_never_the_houses(pack, monkeypatch):
 
 def test_the_browser_wall_draws_it_and_asks_no_face():
     page = (ROOT / "display" / "crissa-wall.html").read_text(encoding="utf-8")
-    assert 'menuPost({action: "desk", by: "her window"})' in page
+    assert 'menuPost({action: "desk", by: "the agent\'s window"})' in page
     assert '["agent_close", "stop", "wall_close", "voice_id", "desk", "face_again", "krew_open"].includes(a)' in page   # round 34 adds face_again

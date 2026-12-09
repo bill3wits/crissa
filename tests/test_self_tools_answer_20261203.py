@@ -1,5 +1,5 @@
 """A question about her own tools is answered from THIS turn's tool table, not from recall (foreman 02, 2026-12-03;
-dark: CRISSA_SELF_TOOLS_ANSWER=1). 12-02 12:41 'What are your tools?' went to recall, which found a docs page with no
+on unless CRISSA_SELF_TOOLS_ANSWER=0). 12-02 12:41 'What are your tools?' went to recall, which found a docs page with no
 tool list, and she read a 1,092-character paraphrase of it aloud. No model, network service or sound."""
 from __future__ import annotations
 
@@ -50,8 +50,10 @@ def test_no_tools_this_turn_says_so():
     assert "no tools on this turn" in self_tools.note([], own_tools.TOOL_GLOSS)
 
 
-def test_dark_by_default(monkeypatch):
+def test_on_unless_set_off(monkeypatch):
     monkeypatch.delenv("CRISSA_SELF_TOOLS_ANSWER", raising=False)
+    assert self_tools.on()
+    monkeypatch.setenv("CRISSA_SELF_TOOLS_ANSWER", "0")
     assert not self_tools.on()
     monkeypatch.setenv("CRISSA_SELF_TOOLS_ANSWER", "1")
     assert self_tools.on()
@@ -61,9 +63,9 @@ def test_dark_by_default(monkeypatch):
 def test_the_turn_carries_the_note_only_when_armed_and_asked(monkeypatch, armed):
     from crissa_bridge import ear_bridge as eb
     if armed:
-        monkeypatch.setenv("CRISSA_SELF_TOOLS_ANSWER", "1")
-    else:
         monkeypatch.delenv("CRISSA_SELF_TOOLS_ANSWER", raising=False)
+    else:
+        monkeypatch.setenv("CRISSA_SELF_TOOLS_ANSWER", "0")
     got = {}
 
     class Captured(Exception):

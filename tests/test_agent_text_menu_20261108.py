@@ -41,13 +41,13 @@ def test_off_an_action_result_is_the_unfiltered_one(home, monkeypatch):
 def test_a_worn_agent_changes_the_name_and_pronouns_in_the_menus_lines(home, monkeypatch):
     monkeypatch.setattr(zh, "_worn_agent", lambda: HE)
     v = _view(home)
-    assert v["desk"]["label"] == "Back to his desk"
-    assert v["agent"]["ask"].startswith("Close Agent? Bash stops listening and speaking and his window closes")
-    assert "Everything of Bash stops: the Wall, his window, his voice and his ear" in v["stop"]["ask"]
-    assert "Start him again with his dock icon" in v["stop"]["ask"]
+    assert v["desk"]["label"] == "Back to Bash's desk"
+    assert v["agent"]["ask"].startswith("Close Agent? Bash stops listening and speaking and the agent's window closes")
+    assert "Everything of Bash stops: the Wall, the agent's window, voice and ear" in v["stop"]["ask"]
+    assert "Start Bash again with the dock icon" in v["stop"]["ask"]
     lines = " | ".join(v["help"]["lines"])
-    assert "The Bash key" in lines and "Started in a terminal: Ctrl-C there also stops him." in lines
-    assert "Start him again: " in lines and "His settings, logs and voice prints are in " in lines
+    assert "The Bash key" in lines and "Started in a terminal: Ctrl-C there also stops Bash." in lines
+    assert "Start Bash again: " in lines and "Bash's settings, logs and voice prints are in " in lines
 
 
 def test_the_her_rule_on_the_real_menu_lines():

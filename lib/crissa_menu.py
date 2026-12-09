@@ -126,7 +126,7 @@ LABELS = {
     "agent_close": "Close Agent",
     "agent_open": "Open Agent",
     "face": "Face only",
-    "desk": "Back to her desk",
+    "desk": "Back to Crissa's desk",
     "face_again": "Face photos again",
     "guests": "Edit guest list",
     "agent_only": "Agent only",
@@ -209,11 +209,11 @@ def connect_view(player: str, home=None) -> dict:
     the Connect page, where Kind: Not connected disconnects her."""
     on = agent_connected(home)
     return {"url": player + "/connect", "label": LABELS["connected"] if on else LABELS["connect"], "connected": on}
-STOP_ASK = ("All OS Off? Everything of Crissa stops: the Wall, her window, her voice and her ear, the Control Panel and "
-            "her add-ons - a plain desktop. "
-            "Start her again with her dock icon or %s.")
-AGENT_ASK = ("Close Agent? Crissa stops listening and speaking and her window closes; the Wall stays as your desktop. "
-             "Open Agent (this menu, the Control Panel or her dock icon) brings her back.")
+STOP_ASK = ("All OS Off? Everything of Crissa stops: the Wall, the agent's window, voice and ear, the Control Panel and "
+            "the add-ons - a plain desktop. "
+            "Start Crissa again with the dock icon or %s.")
+AGENT_ASK = ("Close Agent? Crissa stops listening and speaking and the agent's window closes; the Wall stays as your "
+             "desktop. Open Agent (this menu, the Control Panel or the dock icon) brings Crissa back.")
 
 
 def _launcher_view(home: Path) -> dict:
@@ -250,18 +250,18 @@ def help_lines(under: str = "", root: Path | None = None) -> list:
         "On Linux the desk Wall is your desktop's background, under your windows, the dock and the top bar, unless "
         "you chose full screen (--fullscreen).",
         "Full screen: F11 leaves it (or Exit full screen in this menu); Ctrl+Q closes the Wall window when it has the "
-        "keyboard - Crissa keeps running until you stop her.",
-        "Close Agent (in this menu) stops her listening and speaking and closes her window; the Wall stays. "
+        "keyboard - Crissa keeps running until stopped.",
+        "Close Agent (in this menu) stops Crissa listening and speaking and closes the agent's window; the Wall stays. "
         "All OS Off stops everything of Crissa cleanly.",
     ]
     if under == "systemd":
-        lines.append("She runs as a service of your login: systemctl --user stop crissa-launcher also stops her.")
+        lines.append("Crissa runs as a service of your login: systemctl --user stop crissa-launcher also stops Crissa.")
     elif under == "launchd":
-        lines.append("She runs as a login agent: launchctl kill SIGTERM gui/$(id -u)/com.crissa.launcher also stops her.")
+        lines.append("Crissa runs as a login agent: launchctl kill SIGTERM gui/$(id -u)/com.crissa.launcher also stops Crissa.")
     else:
-        lines.append("Started in a terminal: Ctrl-C there also stops her.")
-    lines.append("Start her again: %s." % start_command(under, root))
-    lines.append("Her settings, logs and voice prints are in %s." % crissa_home.HOME)
+        lines.append("Started in a terminal: Ctrl-C there also stops Crissa.")
+    lines.append("Start Crissa again: %s." % start_command(under, root))
+    lines.append("Crissa's settings, logs and voice prints are in %s." % crissa_home.HOME)
     return lines
 
 
@@ -288,8 +288,8 @@ KEEP_HOLD = os.environ.get("CRISSA_VOICE_ID_KEEP_HOLD", "1").strip().lower() not
 WHY_PROOF = ("Voice ID again needs to know it is you first, because your voice prints would change: sit in front of the "
              "camera until the Wall says User, or type this computer's login password.")
 WHY_PROOF_NO_PW = ("Voice ID again needs Crissa to see it is you first: sit in front of the camera until the Wall says "
-                   "User, then choose it again. With no camera or no face photos she cannot check, so your voice prints "
-                   "stay as they are.")
+                   "User, then choose it again. With no camera or no face photos Crissa cannot check, so your voice "
+                   "prints stay as they are.")
 
 
 def _voice_id_routine() -> str:
@@ -360,7 +360,7 @@ VOICE_PROOF_S = float(os.environ.get("CRISSA_ADD_VOICE_PROOF_S", "30") or 30)
 VOICE_PROOF_SIM = float(os.environ.get("CRISSA_ACT_VOICE_MIN_SIM", "0.50") or 0.50)
 WHY_USER_ONLY = "Only you can add or remove a person: Crissa needs to see your face at the camera, or hear your voice."
 WHY_USER_ONLY_PW = WHY_USER_ONLY + " Look at the camera and choose it again, or type this computer's login password."
-WHY_USER_ONLY_NO_PW = WHY_USER_ONLY + " Look at the camera, or say something to her, then choose it again."
+WHY_USER_ONLY_NO_PW = WHY_USER_ONLY + " Look at the camera, or say something to Crissa, then choose it again."
 
 
 def add_needs_user_on(env: dict | None = None) -> bool:
@@ -463,7 +463,7 @@ def person_proof(presence: dict | None = None, *, password: str | None = None, w
     except Exception:  # noqa: BLE001
         owner = crissa_home.owner_id()
     if not owner:
-        return {"ok": False, "how": "", "why": "Run Setup first: Crissa adds people once she knows you.",
+        return {"ok": False, "how": "", "why": "Run Setup first: Crissa must know you before adding people.",
                 "password": False}
     if not add_needs_user_on():
         return {"ok": True, "how": "rule_off", "why": "", "password": False}
@@ -630,7 +630,7 @@ def to_desk(by: str = "the Crissa menu", post=None) -> dict:
         req = urllib.request.Request(crissa_ports.url("player") + "/v1/home", data=json.dumps(body).encode(),
                                      method="POST", headers={"Content-Type": "application/json"})
         try:
-            with crissa_egress.urlopen(req, 4.0, what="the menu: back to her desk") as r:
+            with crissa_egress.urlopen(req, 4.0, what="the menu: back to the desk") as r:
                 d = json.loads(r.read(200000).decode("utf-8", "replace") or "{}")
         except urllib.error.HTTPError as e:
             try:
@@ -641,8 +641,8 @@ def to_desk(by: str = "the Crissa menu", post=None) -> dict:
             return {"ok": False, "error": "the player did not answer (%s)" % type(e).__name__}
     d = d if isinstance(d, dict) else {}
     if d.get("taken"):
-        return {"ok": True, "note": "She is going back to her desk."}
-    return {"ok": False, "error": "She stays where she is: %s." % (d.get("why") or "the player did not take it")}
+        return {"ok": True, "note": "Crissa is going back to the desk."}
+    return {"ok": False, "error": "Crissa stays put: %s." % (d.get("why") or "the player did not take it")}
 
 
 def _presence() -> dict:
@@ -757,7 +757,7 @@ def _view_raw(home: Path | None = None, *, ear_up=None, presence=None, lead_base
             "agent_only": agent_only_view(home),    # 2026-10-28: the Wall closes, her face stays (one key)
             "krew": krew_view(panel, cap),          # the places row's third key: the panel's add-on slot, greyed if absent
             **render_view(player, home),            # build 26 (CRISSA_RENDER_PAGE): the Render key and its presence
-            "agent": agent_state(home),
+            "agent": agent_state(home, raw=True),   # view() words it once; the Control Panel calls agent_state() itself
             "start": start_view(home),
             "build": build_view(home),
             "glass": glass_view(),
@@ -846,9 +846,9 @@ def look_wear(key: str, home: Path | None, by: str = "the Crissa menu") -> dict:
     lk = crissa_avatar.looks(home=home)
     row = next((r for r in lk["looks"] if r["key"] == key), None)
     if row is None:
-        return {"ok": False, "error": "%r is not one of her looks here." % key}
+        return {"ok": False, "error": "%r is not one of Crissa's looks here." % key}
     if row["on"]:
-        return {"ok": True, "same": True, "key": key, "note": "She wears %s already." % row["title"]}
+        return {"ok": True, "same": True, "key": key, "note": "Crissa wears %s already." % row["title"]}
     res = crissa_avatar.wear(key, by, Path(home or crissa_home.HOME), crissa_procs)
     if res.get("ok"):
         res["title"] = row["title"]
@@ -921,7 +921,7 @@ def voice_id_view(gate: dict, presence: dict | None = None) -> dict:
             if setup_first():                        # 2026-10-26: the press starts Setup (NO USER YET, SO REGISTER IS SETUP)
                 new.update(ok=True, why=SETUP_INSTEAD_WHY, setup=True)
             else:
-                new["why"] = "Run Setup first: Crissa adds people once she knows you."
+                new["why"] = "Run Setup first: Crissa must know you before adding people."
         elif busy:
             new["why"] = busy
         else:
@@ -949,7 +949,7 @@ def voice_id_view(gate: dict, presence: dict | None = None) -> dict:
 # the password, as before); any other name is a new person (Add a person, its proof as before); a name already kept for
 # someone is said, and Begin again records them again. Kill: CRISSA_VOICE_ID_NAME_ONLY=0 (round 21's question).
 NAME_ONLY_HELP = ("Type your own name to record your voice again, or the name of the person to add. Crissa learns their "
-                  "voice and face so she can name them on the log. They sit in front of the camera and count to six at "
+                  "voice and face to name them on the log. They sit in front of the camera and count to six at "
                   "each beep.")
 
 
@@ -1082,7 +1082,7 @@ def edit_user_row() -> dict:
     return {"person_id": pid, "display": name, "label": "%s (you)" % name}
 
 
-SECURITY_ON_NO_PRINT = ("Security is On. You have no voice print yet, so until Voice ID again records one she treats "
+SECURITY_ON_NO_PRINT = ("Security is On. You have no voice print yet, so until Voice ID again records one, Crissa treats "
                         "every voice as a guest.")
 
 
@@ -1283,8 +1283,8 @@ def glass_view(env: dict | None = None, probe=None) -> dict:
     return {"on": True, "up": bool(probe()), "port": port, "path": "/"}
 
 
-AGENT_ONLY_ASK = ("Agent only: this Wall closes and her face stays on top of your windows. Open the Wall (the Control "
-                  "Panel, or her window's menu) brings the glass back.")
+AGENT_ONLY_ASK = ("Agent only: this Wall closes and Crissa's face stays on top of your windows. Open the Wall (the "
+                  "Control Panel, or the menu in Crissa's window) brings the glass back.")
 
 
 def agent_only_view(home: Path | None = None) -> dict | None:
@@ -1399,7 +1399,7 @@ def wall_close(home: Path | None = None, by: str = "the Crissa menu") -> dict:
     if _qt_wall(home):                               # Qt glass: her render becomes the one small window, no face window
         import crissa_face
         crissa_face.qt_takes_face(crissa_ports.url("player"), home)
-        return {"ok": True, "closed": False, "note": "Her face is in its own panel on the glass. WALL brings the Wall back.",
+        return {"ok": True, "closed": False, "note": "Crissa's face is in its own panel on the glass. WALL brings the Wall back.",
                 "face_on_top": False}
     import crissa_watch
     crissa_watch.set_closed("wall", True, by=by, home=home)
@@ -1590,17 +1590,17 @@ def start_view(home: Path | None = None, *, ear=None, voice=None, init_running=N
             "line": START_READY if not waiting else "%s %s" % (START_LINE, ", ".join(waiting))}
 
 
-def agent_state(home: Path | None = None) -> dict:
-    """{"closed", "by", "label", "action", "ask"}: Close Agent or Open Agent, as it stands now."""
+def agent_state(home: Path | None = None, raw: bool = False) -> dict:
+    """{"closed", "by", "label", "action", "ask"}: Close Agent or Open Agent, as it stands now (raw: the ask unfiltered)."""
     home = Path(home or crissa_home.HOME)
     try:
         import crissa_watch
         rec = crissa_watch.agent_closed(home)
     except Exception:  # noqa: BLE001
         rec = {}
-    return {"closed": bool(rec), "by": str(rec.get("by") or ""),
-            "action": "agent_open" if rec else "agent_close",
-            "label": LABELS["agent_open"] if rec else LABELS["agent_close"], "ask": "" if rec else AGENT_ASK}
+    return {"closed": bool(rec), "by": str(rec.get("by") or ""), "action": "agent_open" if rec else "agent_close",
+            "label": LABELS["agent_open"] if rec else LABELS["agent_close"],
+            "ask": "" if rec else (AGENT_ASK if raw else crissa_home.agent_text(AGENT_ASK))}
 
 
 def agent_close(home: Path | None = None, by: str = "the Crissa menu") -> dict:
@@ -1610,7 +1610,7 @@ def agent_close(home: Path | None = None, by: str = "the Crissa menu") -> dict:
     import crissa_watch
     crissa_watch.set_closed(crissa_watch.AGENT, True, by=by, home=home)
     return {"ok": True, "closed": True, "agent": agent_state(home),
-            "note": "Closing the agent: Crissa stops listening and speaking, and her window closes. The Wall stays."}
+            "note": "Closing the agent: Crissa stops listening and speaking, and the agent's window closes. The Wall stays."}
 
 
 def agent_open(home: Path | None = None, by: str = "the Crissa menu") -> dict:
@@ -1639,8 +1639,8 @@ def stop(home: Path | None = None, run=None) -> dict:
             r = (run or _run_quiet)(argv)
             if r[0] == 0:
                 return {"ok": True, "whole": True,
-                        "note": "All OS Off: everything of Crissa and her add-ons stops, the Control Panel last. "
-                                "Start her again with her dock icon."}
+                        "note": "All OS Off: everything of Crissa and the add-ons stops, the Control Panel last. "
+                                "Start Crissa again with the dock icon."}
     except Exception:  # noqa: BLE001 - the launcher's own stop below still works
         pass
     try:
@@ -1692,7 +1692,7 @@ def _act_raw(action: str, body: dict | None = None, home: Path | None = None, le
         return crissa_krew_button.press()
     if action == "desk":
         if not desk_item_on():
-            return {"ok": False, "error": "Back to her desk is off here (CRISSA_MENU_DESK=0)"}
+            return {"ok": False, "error": "Back to Crissa's desk is off here (CRISSA_MENU_DESK=0)"}
         return to_desk(str(body.get("by") or "the Crissa menu"))   # no setting changes: open to anyone, no face
     if action in ("voice_id", "ids_proof", "add_visitor") and setup_first():
         return run_setup_instead(str(body.get("by") or "the Crissa menu"))   # NO USER YET, SO REGISTER IS SETUP
@@ -1882,7 +1882,7 @@ def _act_raw(action: str, body: dict | None = None, home: Path | None = None, le
         if _qt_wall(home):                           # no third face: the glass goes to its one small render window
             import crissa_face
             crissa_face.qt_takes_face(crissa_ports.url("player"), home)
-            return {"ok": True, "note": "Her face is in its own panel on the glass. WALL brings the Wall back."}
+            return {"ok": True, "note": "Crissa's face is in its own panel on the glass. WALL brings the Wall back."}
         if (str(os.environ.get("CRISSA_FACE_ONLY_CLOSES_WALL", "1")).strip().lower() not in ("0", "off", "false", "no")
                 and wall_state(home).get("present")):
             return wall_close(home, by=str(body.get("by") or "Face only")[:40])
@@ -1891,7 +1891,7 @@ def _act_raw(action: str, body: dict | None = None, home: Path | None = None, le
             ok = crissa_face.open_window(crissa_ports.url("player"), home)
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "error": "%s: %s" % (type(e).__name__, e)}
-        return {"ok": ok, "note": "Her face is opening in a window of its own." if ok else "",
+        return {"ok": ok, "note": "Crissa's face is opening in a window of its own." if ok else "",
                 "error": "" if ok else "Face only is not available here."}
     if action == "stop":
         if not body.get("confirm"):

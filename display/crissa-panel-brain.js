@@ -26,12 +26,11 @@ var PHASE={measuring:["working","a"],waiting:["waiting for a quiet moment","a"],
   putting_back:["putting the old one back","a"],passed:["switched · tested ✓","g"],put_back:["failed its test · put back ✓","r"],
   put_back_down:["failed its test · the old one did not come back","r"],not_switched:["not switched","r"]};
 var HOVER_SWITCH="Switches at the next quiet moment, then tests the new brain: it answers, uses a tool, both side asks answer, and it keeps its speed. If the test fails, the old brain comes back by itself. The agent is quiet meanwhile.";
-/* WHERE THE CARD SITS (12-05 fault, found by the foreman on his V2 page: mounted after header.crown, V2's layout moved it
-   into its hidden Settings box, so it was never seen). With the second look (#v2root) the card heads the "Crissa Kit"
-   tab's view, right under the tab bar (mock round 2b); on any other tab it is off the page. V2 redraws its view every
+/* WHERE THE CARD SITS (build 27): Core holds the Ops and Crew loads, so with the second look (#v2root) the brain card
+   heads the "Core" tab's view right under the tab bar; on any other tab it is off the page. V2 redraws its view every
    few seconds (root.textContent=""), so a watcher puts the card back after each redraw, before the frame is painted.
    Without the second look it sits after the header, as before. The free-room line stays in the header (top right). */
-var KIT_TAB="kit", CARD=null;
+var KIT_TAB="core", CARD=null;
 function card(){ if(!CARD){ CARD=$("brainCard")||el("section"); CARD.id="brainCard"; } return CARD; }
 function v2tab(){ var b=document.querySelector('#v2tabs [aria-selected="true"]'); return b?b.getAttribute("data-tab"):null; }
 function place(){

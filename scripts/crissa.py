@@ -649,15 +649,26 @@ def _env_on(e, key: str) -> bool:
     return str(e.get(key) or "").strip().lower() in ("1", "true", "yes", "on")
 
 
+def _default_on(e, key: str) -> bool:
+    """Unset is on. 0 / false / no / off is off."""
+    if key not in e or e.get(key) is None or str(e.get(key)).strip() == "":
+        return True
+    return str(e.get(key)).strip().lower() in ("1", "true", "yes", "on")
+
+
 def qt_glass_wanted(env=None, plat: str | None = None, available: bool | None = None, drawn: bool | None = None) -> bool:
-    """Does the desk Wall start as the Qt glass? Linux only; HOUSE_WALL_QT=1, or "auto" (the kit default) where Setup chose
-    the drawn head (kill HOUSE_WALL_QT=0); and PySide6 importable. With no PySide6 the Wall is the Tk glass and says so
-    in its log (lib/house_wall_ascii.py)."""
+    """Does the desk Wall start as the Qt glass? Linux only. Unset or 1 is Qt; 0 is Tk; "auto" is Qt where Setup chose
+    the drawn head. PySide6 must import. With no PySide6 and Qt-only (the default) the Tk Wall is not opened."""
     plat = sys.platform if plat is None else plat
     e = os.environ if env is None else env
     if not plat.startswith("linux"):
         return False
-    raw = str(e.get("HOUSE_WALL_QT") or "").strip().lower()
+    if "HOUSE_WALL_QT" not in e or e.get("HOUSE_WALL_QT") is None or str(e.get("HOUSE_WALL_QT")).strip() == "":
+        raw = ""
+    else:
+        raw = str(e.get("HOUSE_WALL_QT")).strip().lower()
+    if raw in ("0", "false", "no", "off"):
+        return False
     if raw == "auto":
         if drawn is None:
             try:
@@ -667,7 +678,7 @@ def qt_glass_wanted(env=None, plat: str | None = None, available: bool | None = 
                 drawn = False
         if not drawn:
             return False
-    elif raw not in ("1", "true", "yes", "on"):
+    elif raw not in ("", "1", "true", "yes", "on"):
         return False
     if available is None:
         import importlib.util
@@ -699,13 +710,14 @@ def desk_wall(py: str, plat: str | None = None, fullscreen: bool | None = None, 
     leaves full screen) and Stop Crissa stops everything.
     """
     plat = sys.platform if plat is None else plat
+    e = os.environ if env is None else env
     fs = (plat == "darwin") if fullscreen is None else bool(fullscreen)
     qt = qt_glass_wanted(env, plat, qt_available, drawn)
-    if qt and not fs and _setup_done(env) and not _env_on(os.environ if env is None else env, "HOUSE_WALL_QT_BACKGROUND"):
-        # The Qt glass in wallpaper mode with no background switch is click-through (no input boxes): its menu and dials
-        # would be dead, so it runs full screen (what the glass ran before the background switch). BACKGROUND=1: no flag.
+    if qt and not fs and _setup_done(env) and not _default_on(e, "HOUSE_WALL_QT_BACKGROUND"):
+        # BACKGROUND=0: the Qt glass runs full screen. Unset is the desktop pin.
         fs = True
-    argv = [py, str(ROOT / "scripts" / "house-wall-ascii")] + (["--fullscreen"] if fs else [])
+    flags = ["--fullscreen"] if fs else (["--wallpaper"] if qt and _setup_done(env) else [])
+    argv = [py, str(ROOT / "scripts" / "house-wall-ascii")] + flags
     if fs and plat == "darwin":
         note = ("On a Mac the desk is a full-screen window. F11 leaves full screen; the Crissa key at the bottom left "
                 "has the menu.")

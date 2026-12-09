@@ -25,6 +25,18 @@ def test_open_tile_is_todays_placement():
     assert S.align_pip(RECT, None, env={}) == RECT
 
 
+SHOT = {"camera": (40, 820, 591, 1130)}
+
+
+def test_open_shot_takes_the_camera_width():
+    x, y, w, h = S.align_pip(RECT, SHOT, env={})
+    assert (x, y, w, h) == (40, 1313, 551, 47)
+    assert S.align_pip(RECT, {"camera": (40, 820, 80, 1130)}, env={}) == RECT
+    # A zoomed full-screen camera box (cam_big) is ignored when max_w is set.
+    assert S.align_pip(RECT, {"camera": (0, 0, 3440, 1440)}, env={}, max_w=3440 // 3) == RECT
+    assert S.align_pip(RECT, SHOT, env={}, max_w=3440 // 3) == (40, 1313, 551, 47)
+
+
 def test_switch_off_is_todays_placement():
     for v in ("0", "off", "false", "no"):
         assert S.align_pip(RECT, BAR, env={"HOUSE_WALL_QT_SAY_ALIGN_PIP": v}) == RECT

@@ -37,6 +37,7 @@ and how to choose her brain.
 | [packs/feed.md](packs/feed.md) | the Wall's home feed |
 | [packs/phone.md](packs/phone.md) | your phone |
 | [packs/render.md](packs/render.md) | the optional render module |
+| [packs/tools.md](packs/tools.md) | her tools pack |
 
 ## Licences
 

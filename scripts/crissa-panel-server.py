@@ -427,7 +427,7 @@ def chosen_off(name: str, home: Path | None = None) -> str:
     try:
         rec = crissa_watch.closed(h, lane)
         if rec:
-            return "closed by you%s - open it again from her window or here" % (
+            return "closed by you%s - open it again from Crissa's window or here" % (
                 (" (%s)" % rec.get("by")) if rec.get("by") else "")
         if crissa_watch.agent_closed(h) and lane not in ("wall", "panel", "launcher", "feed", "player"):
             return "held by Close Agent - Open Agent brings it back"
@@ -895,7 +895,7 @@ def loop_play(body: dict) -> "tuple[int, dict]":
         return 400, {"ok": False, "why": "not one of the coach's loops"}
     code, raw, _ct = forward(feed_root(), "GET", "/v1/render-studio", timeout=3.0)
     if ((_json_of(raw).get("gpu") or {}).get("mode")) != "render":
-        return 409, {"ok": False, "why": "not in Render: her loops play on the glass only while Render is on"}
+        return 409, {"ok": False, "why": "not in Render: the coach's loops play on the glass only while Render is on"}
     code, raw, _ct = forward(player_root(), "POST", "/v1/play",
                              json.dumps({"key": key, "force": True, "who": "panel"}).encode(), timeout=6.0)
     d = _json_of(raw)
@@ -1488,7 +1488,7 @@ def security_summary() -> dict:
 # ---- the launcher's lanes ----------------------------------------------------------------------------------
 LANE_LABELS = {"asr": "Ear · speech recognizer (asr)", "stt": "Ear · speech to text (stt)", "ear": "Ear · turns to the agent",
                "aligner": "Aligner (better mouths)", "tts": "Voice (tts)", "turbo": "Voice (Turbo)",
-               "knowledge": "Knowledge - what she knows (her docs, the camera's, your files)"}
+               "knowledge": "Knowledge - what Crissa knows (the kit's docs, the camera's, your files)"}
 
 
 _KN: dict = {"at": 0.0, "line": ""}
@@ -1547,7 +1547,7 @@ def build_rows() -> list:
     return [{"unit": "build:screen", "scope": "info", "active": "active" if b.get("running") else "inactive",
              "sub": "", "restarts": 0, "health": "warn" if b.get("stopped") else "ok", "note": b.get("note") or "",
              "label": "Built for this screen", "port": None, "href": None, "section": "Crissa lanes",
-             "why": "her pictures for this screen size and look, built at idle on this machine (lib/wall_ascii_disk.py)"}]
+             "why": "Crissa's pictures for this screen size and look, built at idle on this machine (lib/wall_ascii_disk.py)"}]
 
 
 def lane_rows() -> list:
@@ -2656,6 +2656,18 @@ def update_view() -> tuple:
     return 200, dict(crissa_update.view(_state_home()), ok=True)
 
 
+def pack_download_post(body: dict) -> tuple:
+    """POST /v1/pack-download {id}: Crissa Tools or Krew, from the public repo, into the state home. Starts nothing."""
+    try:
+        import crissa_pack_download
+    except ImportError:
+        return 404, {"ok": False, "error": "no pack download on this install"}
+    import crissa_home
+    b = body if isinstance(body, dict) else {}
+    out = crissa_pack_download.fetch(str(b.get("id") or ""), crissa_home.HOME, root=ROOT)
+    return (200 if out.get("ok") else 409), out
+
+
 def update_post(body: dict) -> tuple:
     try:
         import crissa_update
@@ -2748,7 +2760,7 @@ def phone_look_wear(key: str, by: str) -> dict:
         return dict(res, code=409)
     res["phone_follow"] = phone_follow(home)
     owed = (res["phone_follow"] or {}).get("phone") == "owed"
-    res["note"] = ("Her phone wears %s" % res.get("label", key) if key else "Her phone follows her desk look again") + (
+    res["note"] = ("The phone wears %s" % res.get("label", key) if key else "The phone follows the desk look again") + (
         " when its conversation ends" if owed else "")
     drop_unit_caches()
     return res
@@ -2924,7 +2936,7 @@ def mic_set(on: bool, env: dict | None = None) -> tuple[int, dict]:
     except urllib.error.HTTPError as e:
         return 502, {"ok": False, "error": "the ear refused the Mic key (HTTP %d)" % e.code}
     except (urllib.error.URLError, OSError, ValueError) as e:
-        return 503, {"ok": False, "error": "the ear is not answering (%s); start Crissa with her ear" % type(e).__name__}
+        return 503, {"ok": False, "error": "the ear is not answering (%s); start Crissa with the ear" % type(e).__name__}
     got = bool(st.get("voice_on"))
     return (200 if got == bool(on) else 502), {"ok": got == bool(on), "on": got, "ear": True}
 
@@ -2944,6 +2956,12 @@ def page_bytes(env: dict | None = None) -> bytes:
             page = page.replace(b"</body>", b"<script id=\"brainjs\">" + js + b"</script>\n</body>", 1)
         except OSError as e:
             log(f"panel brain: {e!r}")
+    if _krew_models_on():                          # Krew settings / model box (build 27): only when Krew pack is present
+        try:
+            js = (ROOT / "display" / "crissa-panel-krew-models.js").read_bytes()
+            page = page.replace(b"</body>", b"<script id=\"krewjs\">" + js + b"</script>\n</body>", 1)
+        except OSError as e:
+            log(f"panel krew models: {e!r}")
     return page
 
 
@@ -2969,6 +2987,47 @@ def brain_post(body: dict) -> "tuple[int, dict]":
         return 200, {"ok": False, "error": "The lock file is on - the panel is frozen"}
     import crissa_panel_brain  # noqa: PLC0415
     return crissa_panel_brain.panel_post(body, CFG.get("_state") or None)
+
+
+def _krew_pack_present() -> bool:
+    """True when the Krew pack is present on this install (addon manifest or krew unit/dir)."""
+    state = CFG.get("_state")
+    if state:
+        ad = Path(state) / "addons.d"
+        if ad.is_dir() and any(ad.glob("*krew*.json")):
+            return True
+    try:
+        rows = (services_snapshot().get("services") or [])
+        if any("krew" in str(r.get("unit") or "").lower() for r in rows):
+            return True
+    except Exception:  # noqa: BLE001
+        pass
+    return False
+
+
+def _krew_models_on() -> bool:
+    if not _brain_on():
+        return False
+    v = os.environ.get("CRISSA_PANEL_KREW_MODELS", os.environ.get("CRISSA_PANEL_KREW_MODELS", "1"))
+    if str(v).strip().lower() in ("", "0", "off", "false", "no"):
+        return False
+    return _krew_pack_present()
+
+
+def krew_models_get() -> "tuple[int, dict]":
+    if not _krew_models_on():
+        return 404, {"ok": False, "error": "the krew model box is off"}
+    import crissa_panel_krew_models  # noqa: PLC0415
+    return crissa_panel_krew_models.panel_get(CFG.get("_state") or None)
+
+
+def krew_models_post(body: dict) -> "tuple[int, dict]":
+    if not _krew_models_on():
+        return 404, {"ok": False, "error": "the krew model box is off"}
+    if locked():
+        return 200, {"ok": False, "error": "The lock file is on - the panel is frozen"}
+    import crissa_panel_krew_models  # noqa: PLC0415
+    return crissa_panel_krew_models.panel_post(body, CFG.get("_state") or None)
 
 
 def log_source(unit: str) -> "dict | None":
@@ -3063,16 +3122,55 @@ def v2_lamps() -> dict:
     return {}
 
 
+_tools_load = None
+
+
+def tools_index_on_load() -> None:
+    """The tools pack inserts its index schema when the Crissa Kit tab loads. No service is started.
+    A missing loader, or a home the panel cannot see, leaves the tab as it was."""
+    global _tools_load
+    path = ROOT / "modules" / "tools" / "load.py"
+    if not path.is_file():
+        return
+    try:
+        if _tools_load is None:
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("crissa_tools_load", path)
+            if spec is None or spec.loader is None:
+                return
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            _tools_load = mod
+        import crissa_home
+        _tools_load.ensure(crissa_home.HOME)
+    except Exception:  # noqa: BLE001 - the tab still loads when the index cannot be made
+        return
+
+
 def v2_view() -> dict:
-    """GET /v1/panel-v2: the tabs, from the rows /v1/services already builds (nothing new is probed)."""
+    """GET /v1/panel-v2: the tabs, from the rows /v1/services already builds (nothing new is probed).
+    The tools pack loads the Crissa Kit tab when modules/tools/recall/tool.json is in this install,
+    and that load inserts the pack's index schema."""
     if not panel_v2.on(os.environ):
         return {"ok": False, "error": "the second look is off (CRISSA_PANEL_V2)"}
+    packs = panel_v2.pack_present(ROOT)
+    if packs.get("crissa-tools"):
+        tools_index_on_load()
     cfg = panel_v2.load(ROOT / "config" / "crissa-panel-v2.json")
     snap = services_snapshot()
     ud = (CFG.get("registry") or {}).get("unit_dir") or ""
+    crew_model = ""
+    try:
+        crew_model = panel_v2.crew_assigned(os.path.expanduser("~/.config/systemd/user"))
+    except Exception:  # noqa: BLE001 - no Crew model written: Krew uses Crissa's connection
+        crew_model = ""
     out = panel_v2.view(cfg, snap.get("services") or [], unit_dirs=[ud] if ud else [], root=str(ROOT),
                         settings=snap.get("settings") or {}, areas=snap.get("areas") or [], lookup=_v2_exec_lookup,
-                        lamps=v2_lamps())
+                        lamps=v2_lamps(), packs=packs, crew_model=crew_model)
+    player = player_root()
+    for t in out.get("tabs") or []:
+        if t.get("page"):
+            t["page"] = panel_v2.page_url(t["page"], player)
     out["cli"] = {"program": logterm.find_terminal()}
     return out
 
@@ -3137,6 +3235,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, services_snapshot())
             if path == "/v1/brain":
                 return self._json(*brain_get())
+            if path == "/v1/krew-models":
+                return self._json(*krew_models_get())
             if path == "/v1/panel-v2":
                 out = v2_view()
                 return self._json(200 if out.get("ok") else 404, out)
@@ -3227,6 +3327,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(code, body, ctype)
             if path == "/v1/script" and (q.get("unit") or [""])[0].startswith("proc:"):
                 return self._json(200, mask_lines(proc_script((q.get("unit") or [""])[0][5:])))
+            if path == "/v1/script" and ((q.get("unit") or [""])[0] == "launcher"
+                                         or (q.get("unit") or [""])[0].startswith(("lane:", "build:"))):
+                u0 = (q.get("unit") or [""])[0]
+                return self._json(200, {"ok": True, "unit": u0, "unit_file": "", "exec": [], "script": None, "text": None,
+                                        "why": "a row of the Crissa launcher (scripts/crissa.py): it has no unit file or script of its own"})
             if path == "/v1/script":
                 got = resolve_unit((q.get("unit") or [""])[0])
                 if not got:
@@ -3292,11 +3397,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, security_set(body))
             if path == "/v1/brain":
                 return self._json(*brain_post(body))
+            if path == "/v1/krew-models":
+                return self._json(*krew_models_post(body))
             if path == "/v1/avatar":
                 out = avatar_set(body)
                 return self._json(int(out.pop("code", 200)), out)
             if path == "/v1/update":
                 code, out = update_post(body)
+                return self._json(code, out)
+            if path == "/v1/pack-download":
+                code, out = pack_download_post(body)
                 return self._json(code, out)
             if path == "/v1/avatar/week":
                 out = avatar_week_set(body)

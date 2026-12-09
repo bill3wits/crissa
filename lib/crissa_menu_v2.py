@@ -19,8 +19,9 @@ A value that is not of the control's own kind or range is REFUSED, never clamped
 nothing. Each prefs write changes only its own keys (the other keys are left as the file had them, byte for byte as
 values), written whole and renamed into place.
 
-The view's block (view()) is what the glass and the pages read to draw the controls. Kill / default: CRISSA_MENU_V2
-(off: no block in the view, every action here answers "off", the menu is the one it was).
+The view's block (view()) is what the glass and the pages read to draw the controls. CRISSA_MENU_V2 and
+CRISSA_WALL_PAGE_V2 are on unless set to 0 (his word 12-08: Brave matches the Wall). 0: no block in the view,
+every action here answers "off", the browser page keeps the older menu.
 """
 from __future__ import annotations
 
@@ -64,9 +65,17 @@ STATE_NAME = "menu-v2.json"            # <state home>: the remembered security l
 HELPER = ROOT / "scripts" / "crissa-face-size.py"
 
 
-def on(env=None) -> bool:
+def _default_on(name, env=None) -> bool:
+    """Unset or blank is on. 0, false, no, off is off."""
     e = os.environ if env is None else env
-    return str(e.get("CRISSA_MENU_V2", "")).strip().lower() in ("1", "true", "yes", "on")
+    if name not in e or e.get(name) is None or str(e.get(name)).strip() == "":
+        return True
+    return str(e.get(name)).strip().lower() in ("1", "true", "yes", "on")
+
+
+def on(env=None) -> bool:
+    """The player routes. On unless CRISSA_MENU_V2 is 0, so Brave can press the same keys the Wall draws."""
+    return _default_on("CRISSA_MENU_V2", env)
 
 
 def _home(home=None) -> Path:
@@ -245,7 +254,7 @@ def face_start(size, home=None, *, spawn=None, speaks=None) -> dict:
     """Refuse, or start the helper detached and say so. `spawn` / `speaks` are for tests."""
     want = "tiles" if str(size).strip().lower() == "tiles" else _int_in(size, min(FACE_SIZES), max(FACE_SIZES))
     if want is None or (want != "tiles" and want not in FACE_SIZES):
-        return {"ok": False, "error": "Her face is Tiles, 384, 448 or 512."}
+        return {"ok": False, "error": "Crissa's face is Tiles, 384, 448 or 512."}
     now = face_state(home)
     if now is None and want != "tiles":
         return {"ok": False, "error": "There is no drawn face on this computer."}
@@ -253,9 +262,9 @@ def face_start(size, home=None, *, spawn=None, speaks=None) -> dict:
         return {"ok": True, "unchanged": True, "face": now}
     busy = face_busy(home)
     if busy:
-        return {"ok": False, "error": "Her face is already switching (to %s)." % busy}
+        return {"ok": False, "error": "Crissa's face is already switching (to %s)." % busy}
     if (speaks or she_speaks)():
-        return {"ok": False, "error": "She is speaking. Try again when she is quiet."}
+        return {"ok": False, "error": "Crissa is speaking. Try again after this line."}
     held = card_lock_held()
     if held:
         return {"ok": False, "error": "The graphics card is busy with another job (%s)." % Path(held).name}
@@ -277,18 +286,17 @@ def face_start(size, home=None, *, spawn=None, speaks=None) -> dict:
             pass
         return {"ok": False, "error": "The face switch could not start: %s" % type(e).__name__}
     return {"ok": True, "started": True, "face": now, "to": want,
-            "note": "Her face is switching off: she keeps speaking with her painted mouth." if want == "tiles"
-            else "Her face restarts at %d. It takes a few minutes." % want}
+            "note": "Crissa's face is switching off: Crissa keeps speaking with the painted mouth." if want == "tiles"
+            else "Crissa's face restarts at %d. It takes a few minutes." % want}
 
 
 # ---- the view and the actions ------------------------------------------------------------------------------------
 
 def page_on(env=None) -> bool:
-    """THE BROWSER WALL'S NEW MENU AND STATES (build 26, his word 12-05 'align the browser to the changes on wall'): OFF
-    unless CRISSA_WALL_PAGE_V2=1. The player says it in GET /v1/menu (page_v2), so the Wall page (display/crissa-wall.html)
-    and the glass page it frames turn together; off = both pages as they were."""
-    e = os.environ if env is None else env
-    return str(e.get("CRISSA_WALL_PAGE_V2", "")).strip().lower() in ("1", "true", "yes", "on")
+    """THE BROWSER WALL'S NEW MENU AND STATES (his word 12-05, and 12-08 'Brave needs to match the Wall'): on unless
+    CRISSA_WALL_PAGE_V2 is 0. The player says it in GET /v1/menu (page_v2), so the Wall page (display/crissa-wall.html)
+    and the glass page it frames turn together. 0 keeps the older browser menu."""
+    return _default_on("CRISSA_WALL_PAGE_V2", env)
 
 
 def security_default_mode() -> str:

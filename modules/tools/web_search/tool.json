@@ -1,0 +1,28 @@
+{
+  "schema": "crissa-tool/v1",
+  "id": "web_search",
+  "title": "Search the web through a SearXNG server",
+  "version": "1.0.25",
+  "provides": [
+    "web_search"
+  ],
+  "kind": "tool",
+  "needs": {
+    "wall": [],
+    "hardware": [
+      "network"
+    ],
+    "services": [
+      "searxng"
+    ],
+    "env": [
+      "CRISSA_SEARCH_URL"
+    ]
+  },
+  "switch": {
+    "env": "CRISSA_OWN_TOOLS",
+    "default": "on"
+  },
+  "test": "tests/ear/bridge/test_her_tools_services_20261127.py::test_search_on_offers_the_tool_and_tells_her_to_search_first",
+  "licence": "Apache-2.0"
+}

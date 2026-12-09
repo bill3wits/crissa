@@ -57,7 +57,8 @@ ALLOW_LINES = [
     "\"krew_url\": \"https://github.com/bill3wits/krew\",",
     "- Hermes Agent, by Nous Research, the agent framework Crissa grew up alongside: https://github.com/NousResearch/hermes-agent",
     "Crissa works with any agent that speaks the OpenAI chat API, local or cloud. krew is a Hermes Agent plugin: it runs on its own as an operational crew, or plugs into Crissa.",
-    "{\"repos\": {\"crissa\": \"https://github.com/bill3wits/crissa\", \"krew\": \"https://github.com/bill3wits/krew\"}}"
+    "{\"repos\": {\"crissa\": \"https://github.com/bill3wits/crissa\", \"krew\": \"https://github.com/bill3wits/krew\"}}",
+    "{\"repos\": {\"crissa\": \"https://github.com/bill3wits/crissa\", \"tools\": \"https://github.com/bill3wits/crissa-tools\", \"krew\": \"https://github.com/bill3wits/krew\"}}"
 ]
 ALLOW_TEXT = [
     "crissa@crissa.ai",

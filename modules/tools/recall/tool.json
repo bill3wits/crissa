@@ -1,0 +1,22 @@
+{
+  "schema": "crissa-tool/v1",
+  "id": "recall",
+  "title": "Look up her README, docs, files and memories",
+  "version": "1.0.25",
+  "provides": [
+    "recall"
+  ],
+  "kind": "tool",
+  "needs": {
+    "wall": [],
+    "hardware": [],
+    "services": [],
+    "env": []
+  },
+  "switch": {
+    "env": "CRISSA_OWN_TOOLS",
+    "default": "on"
+  },
+  "test": "tests/ear/bridge/test_own_tools_20261029.py::test_recall_finds_her_readme_and_what_she_kept",
+  "licence": "Apache-2.0"
+}

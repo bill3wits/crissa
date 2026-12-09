@@ -454,3 +454,67 @@ def test_the_install_writes_the_runner_into_render_json_keeping_other_keys(tmp_p
     assert json.loads(rj.read_text())["runner"].endswith("v0.47.0/run-comfy.sh")
     assert rr.go_back(h)["ok"]
     assert json.loads(rj.read_text())["runner"].endswith("v0.46.2/run-comfy.sh")
+
+
+# ==== build 27 slice 1: the Render row names the ComfyUI already on this computer =========================================
+def _fake_comfy(tmp_path, version="0.38.2"):
+    """A stand-in ComfyUI parent (main.py + comfyui_version.py) with its models folder, named by render.json."""
+    parent = tmp_path / "someone-elses-comfy"
+    (parent / "models").mkdir(parents=True)
+    (parent / "main.py").write_text("raise SystemExit('never run by the page')\n")
+    (parent / "comfyui_version.py").write_text(
+        "# automatically generated\nraise SystemExit('never imported by the page')\n__version__ = \"%s\"\n" % version)
+    h = _home(tmp_path)
+    (h / "render").mkdir(exist_ok=True)
+    (h / "render" / "render.json").write_text(json.dumps({"models": str(parent / "models"), "models_read_only": True}))
+    return parent
+
+
+def test_a_comfyui_already_here_is_found_not_missing_and_not_ready(tmp_path):
+    parent = _fake_comfy(tmp_path)
+    row = _qwen(tmp_path, _penv(tmp_path))
+    ru = row["runner"]
+    assert ru["state"] == "found" and "0.38.2" in ru["words"]
+    assert str(parent) in ru["hover"] and "0.38.2" in ru["hover"] and "already" in ru["hover"]
+    for text in (ru["words"], ru["hover"]):
+        assert "v0.46.2" not in text and "0.46.2" not in text, text
+        assert "not on this computer" not in text and "Pull fetches" not in text and "Runner missing" not in text, text
+    assert row["wired"] is False                                  # found is not ready: nothing starts it yet
+    assert "does not start it yet" in row["why"] and "0.38.2" in row["why"]
+    assert rr.status(_home(tmp_path))["state"] == "found"
+
+
+def test_found_is_read_as_text_and_never_run(tmp_path):
+    _fake_comfy(tmp_path)                                         # both files raise SystemExit if imported or run
+    assert rr.found(_home(tmp_path))["version"] == "0.38.2"
+
+
+def test_found_needs_main_py_and_a_version_string(tmp_path):
+    parent = _fake_comfy(tmp_path)
+    (parent / "main.py").unlink()
+    assert rr.status(_home(tmp_path))["state"] == "missing"
+    (parent / "main.py").write_text("")
+    (parent / "comfyui_version.py").write_text("# no version here\n")
+    assert rr.status(_home(tmp_path))["state"] == "missing"
+
+
+def test_no_comfyui_here_is_still_runner_missing(tmp_path):
+    h = _home(tmp_path)
+    (h / "render").mkdir()
+    (h / "render" / "render.json").write_text(json.dumps({"models": str(tmp_path / "nowhere" / "models")}))
+    ru = _qwen(tmp_path, _penv(tmp_path))["runner"]
+    assert ru["state"] == "missing" and ru["words"] == "Runner missing" and "Pull fetches it" in ru["hover"]
+
+
+def test_the_kits_own_pulled_runner_beats_a_found_one(tmp_path):
+    _fake_comfy(tmp_path)
+    assert rr.pull(_home(tmp_path), runner=Steps(), p=_pin(), env=_env(tmp_path))["ok"]
+    assert rr.status(_home(tmp_path))["state"] == "ready"
+
+
+def test_the_page_draws_no_pull_key_for_a_found_runner():
+    html = (ROOT / "display" / "crissa-render.html").read_text()
+    assert '(ru.state === "missing" || ru.state === "failed")' in html and 'state "found"' in html
+    # build 27: the Updates section's key is the only new control; it never brings back the old licence-tick Pull of v0.46.2
+    assert 'ru.state === "found"' not in html and 'ru.state !== "ready" && ru.state !== "missing"' not in html
+    assert html.count('act("runner"') == 1 and 'action: "update", id' in html
