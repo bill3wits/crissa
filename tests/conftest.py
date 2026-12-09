@@ -23,6 +23,7 @@ if str(LIB) not in sys.path:
 _GATE_DIR = Path(tempfile.mkdtemp(prefix="crissa-test-gate-"))
 os.environ.setdefault("HOUSE_TTS_GATE", str(_GATE_DIR / "tts-gate.json"))
 os.environ.setdefault("VO_MOUTH_URL", "http://127.0.0.1:9/v1/mouth")
+os.environ.setdefault("CRISSA_RENDER_UPDATES", "0")
 
 # The tests' recorded times are the reference machine's (US Eastern), so on another zone (GitHub's runners are UTC) a
 # night or a clock line read an hour or a day off. Pinned here so a clone tests the same anywhere; CRISSA_TEST_TZ moves it.

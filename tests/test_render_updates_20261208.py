@@ -138,6 +138,7 @@ def test_a_failed_read_is_not_retried_on_every_poll(tmp_path):
 
 # ---- the view and the press ---------------------------------------------------------------------------------------------
 def test_the_view_carries_the_rows_and_takes_rows_passed_in(tmp_path, monkeypatch):
+    _comfy(tmp_path)
     monkeypatch.setenv("CRISSA_RENDER_PAGE", "1")
     rows = [{"id": "comfyui", "title": "ComfyUI", "installed": "0.38.2", "latest": "v0.47.5", "upgrade": True,
              "mark": True, "words": "Upgrade available"}]
