@@ -9,7 +9,7 @@ release's own notes and its record test, before the release is cut: the docs che
 installing it will notice, in plain words, then what is known not to work; a number in it carries its date. Versions
 that were built but never published are named, not described one by one.
 
-## 1.0.27 (2026-12)
+## 1.0.27 (2026-12-09)
 
 - **Desktop Qt glass and browser Wall match by default.** The pinned Qt glass, the new Wall menu, and the browser Wall's
   matching menu and states are now on by default (`0` switches any piece back off). When PySide6 or `libxcb-cursor0` is
@@ -35,7 +35,7 @@ that were built but never published are named, not described one by one.
   reading (`EAR_BRIDGE_READ_VOICE_OVER`, `EAR_BRIDGE_READ_GLANCE_S`); hardened door request/reply framing (`CRISSA_DOOR`);
   slim Qt tile cache (`HOUSE_WALL_QT_TILE_SLIM`); tiles ghost cache (`HOUSE_FLASHHEAD_TILES_GHOST`).
 
-## 1.0.26 (2026-12-06)
+## 1.0.26 (2026-12-07)
 
 - **A pause instead of a stutter when the drawing falls behind.** When other work on the same graphics card slows the
   drawn face, Crissa takes one short silent pause at the end of a sentence (a sip of water, a swallow, a hair tuck, a
@@ -71,7 +71,7 @@ that were built but never published are named, not described one by one.
   coming back from work, Crissa finishes the look-up pose before speaking. One recorder serves the ear instead of one
   per frame, which removes a steady load from the desktop.
 - **Voice ID.** A voice-registration run that keeps no print now says so.
-- **Krew 1.0.26** shipped alongside 1.0.26: it marries a fresh Crissa install (no engine tiles or stack members beside
+- **Krew 1.0.26** ships with this release: it marries a fresh Crissa install (no engine tiles or stack members beside
   Crissa's brain; panel tiles kept), and its own version file now says 1.0.26.
 - **Known not to work yet.** Leaving Render returns Crissa to work at once, without letting the look-around loop reach
   its rest pose first. Keeping the camera lease under Secure is untried on a
@@ -111,7 +111,14 @@ that were built but never published are named, not described one by one.
     (`CRISSA_PANEL_PARKED_GREY=0`). The brain card, on a kit with no brain switcher, greys and disables its keys, says
     so in one line and says what the model server answers (`CRISSA_PANEL_BRAIN_NOPICKER=0`).
 
-## 1.0.25 (2026-12-05)
+## 1.0.25 (2026-12-04)
+
+- **The Wall is the Qt glass on a desktop with a card.** Where Setup chose the drawn face, the Wall is a Qt window that sits
+  as the desktop's background; her face window and the opened menu stay in front of everything. A laptop install keeps
+  the Tk Wall, and the Tk Wall draws by itself if the Qt glass cannot start (`install.sh --no-qt` leaves PySide6 out).
+- **The same controls on her opened face** wherever it is the centre: on the Wall, in Face only, and when she shows a page.
+- **A document she shows appears once,** in her own page window; the Wall no longer paints a second copy under it.
+- **Asked to read something, she fetches it** instead of reciting it from memory.
 
 - **She answers her name at once.** Say her name and she answers with a short "Hey" or "Hang on" (chosen at random)
   within about a second, before she has worked out who is speaking; a name said with a request gets the same short
