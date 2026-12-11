@@ -25,6 +25,7 @@ import json
 import math
 import os
 import re
+import sys
 import textwrap
 import time
 from pathlib import Path
@@ -490,7 +491,8 @@ def face_service_path(env=None) -> Path:
 def face_tool_path(env=None) -> Path:
     e = os.environ if env is None else env
     own = str(e.get("HOUSE_WALL_QT_FACE_SIZE_SH") or "").strip()
-    return Path(own) if own else Path.home() / "agents" / "network" / "crissa" / "TOOLS" / "face-size.sh"
+    # No machine path of the house: without a named script the kit's own helper (scripts/crissa-face-size.py) is used.
+    return Path(own) if own else Path(__file__).resolve().parent.parent / "scripts" / "crissa-face-size.py"
 
 
 def face_size_now(env=None) -> int | None:
@@ -525,11 +527,13 @@ def face_step(size) -> str:
 
 def face_tool_cmd(size, env=None) -> list:
     """The helper's command for tiles or one size. Only what the bar offers can be asked for."""
-    if size == "tiles":
-        return ["bash", str(face_tool_path(env)), "tiles"]
-    if int(size) not in [n for _k, _t, n in FACE_SIZES]:
+    if size != "tiles" and int(size) not in [n for _k, _t, n in FACE_SIZES]:
         raise ValueError("size")
-    return ["bash", str(face_tool_path(env)), str(int(size))]
+    arg = "tiles" if size == "tiles" else str(int(size))
+    tool = face_tool_path(env)
+    if tool.suffix == ".py":                       # the kit's own helper takes the state home
+        return [sys.executable, str(tool), "--home", str(_home_dir(env)), arg]
+    return ["bash", str(tool), arg]
 
 
 def security_target(view, remembered: str = "") -> tuple:
@@ -2410,7 +2414,7 @@ def _host_class():
             tool = face_tool_path().is_file()
             return {"size": face_state(), "busy": busy["size"] if busy else 0, "tool": tool,
                     "drawn_ok": face_size_now() is not None,
-                    "why": "" if tool else "The helper (face-size.sh) is not installed on this computer."}
+                    "why": "" if tool else "The face-size helper is not installed on this computer."}
 
         def _show_face_ask(self, target) -> None:
             self.page = "faceask"
@@ -2493,6 +2497,55 @@ def _host_class():
             self._pending.add("lip")
             self._show_main()
             self._worker(run, back)
+
+        def _dump_menu(self) -> None:
+            """THE HIT DUMP, V2 (the real-click drive, scripts/wall-qt-drive.py --menu-v2, reads it): the old dump's page, buttons
+            and labels (the More page's rows are still buttons) in SCREEN coordinates (the panel floats on its own window, so the
+            old dump's window coordinates do not hold), plus `v2`: one entry per drawn control of the new panel,
+            {id, row, label, kind, live, box}. Off unless HOUSE_WALL_QT_HITS names a file; never set on a live glass."""
+            path = os.environ.get("HOUSE_WALL_QT_HITS", "").strip()
+            if not path:
+                return
+            try:
+                from PySide6.QtCore import QPoint
+                from PySide6.QtWidgets import QLabel, QPushButton
+
+                def box(w):
+                    tl = w.mapToGlobal(QPoint(0, 0))
+                    return [tl.x(), tl.y(), tl.x() + w.width(), tl.y() + w.height()]
+
+                f = path + ".menu"
+                d = {"open": bool(self.open), "page": self.page, "shown": bool(self.panel.isVisible()),
+                     "panel": box(self.panel), "key": box(self.key), "coords": "screen",
+                     "buttons": [{"label": b.text(), "enabled": b.isEnabled(), "box": box(b)}
+                                 for b in self.panel.findChildren(QPushButton) if b.isVisible()],
+                     "labels": [lab.text() for lab in self.panel.findChildren(QLabel) if lab.isVisible() and lab.text()]}
+                owner = {}
+                for row in self.model or []:
+                    for c in row.get("controls") or []:
+                        if c.get("id"):
+                            owner[c["id"]] = row
+                    owner.setdefault(row.get("id"), row)
+                v2 = []
+                for cid, w in list(self.v2.items()):
+                    try:
+                        if not w.isVisible():
+                            continue
+                        tl = w.mapToGlobal(QPoint(0, 0))
+                        row = owner.get(cid.split(":")[0]) or {}
+                        v2.append({"id": cid, "row": row.get("id", ""), "label": str(row.get("label") or ""),
+                                   "kind": type(w).__name__, "live": bool(getattr(w, "live", True)),
+                                   "box": [tl.x(), tl.y(), tl.x() + w.width(), tl.y() + w.height()]})
+                    except RuntimeError:               # a widget being replaced
+                        continue
+                d["v2"] = v2
+                d["rows"] = [{"id": r.get("id"), "kind": r.get("kind"), "label": r.get("label", "")} for r in (self.model or [])]
+                tmp = f + ".tmp"
+                with open(tmp, "w") as fh:
+                    json.dump(d, fh)
+                os.replace(tmp, f)
+            except Exception:  # noqa: BLE001 - a dump never touches the panel
+                pass
 
         def _show_more(self) -> None:
             """The old menu's rows that have no place on the new panel yet, as the old menu draws them."""

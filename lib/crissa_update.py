@@ -2,8 +2,9 @@
 script? on latest? Can we add an update button somewhere?").
 
 The Control Panel and the Crissa key's menu show the build that runs and when it was installed; with the switch on they
-look in ONE releases folder and offer the newest gated release there; his click is the install word. Nothing installs by
-itself. The install is the hand-run cut scripts' safeguards as code in the kit:
+look in ONE releases folder and offer the newest gated release there. Opening the icon installs that release (12-08, the
+owner's words: auto-update is on, with a checkbox to turn it off; open_install below). The install is the hand-run cut
+scripts' safeguards as code in the kit:
 
     preflight   the release's checksum (the bytes, not only the file), its gate line, room on disk, the card when the
                 release asks for it, a new folder that does not exist yet, the launcher running the build we replace
@@ -25,8 +26,11 @@ A releases folder holds one folder per release: release.json + the kit tar + its
 A release without `"gate": "passed"`, whose sha256 differs from its .sha256 file, or older than the build that runs is
 never offered (it is listed with the reason). `after_install` runs the NEW kit's own steps (paths inside the new folder).
 
-Switch: CRISSA_UPDATE=1 (kit: CRISSA_UPDATE). The folder: CRISSA_UPDATE_DIR, else <home>/update.json {"releases": dir}.
-Unset = no version line, no button, no route: today.
+Switch: CRISSA_UPDATE (kit: CRISSA_UPDATE), default on. The folder: CRISSA_UPDATE_DIR, else <home>/update.json {"releases": dir}.
+CRISSA_UPDATE=0 turns the version line, the button and the open-install off. The checkbox writes auto_on_open in that
+file (default on). CRISSA_UPDATE_ON_OPEN=0 forces the open-install off. The open-install never runs on the house, while
+the agent is on the air or a job runs, with too little disk, or for a release the button would not offer; it starts the
+same unit the button starts (same checksum, gate and disk checks, restart only when idle).
 """
 from __future__ import annotations
 
@@ -66,7 +70,28 @@ def on(env=None) -> bool:
             return False
     except Exception:  # noqa: BLE001
         pass
-    return str(e.get(ON_ENV, "0")).strip().lower() in ("1", "true", "yes", "on")
+    return str(e.get(ON_ENV, "1")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def auto_on_open(env=None, home=None) -> bool:
+    """Opening the icon installs the offer. The checkbox writes auto_on_open; default on."""
+    e = os.environ if env is None else env
+    raw = str(e.get("CRISSA_UPDATE_ON_OPEN", "")).strip().lower()
+    if raw in ("0", "false", "no", "off"):
+        return False
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    d = _read(_home(home) / SETTINGS)
+    if "auto_on_open" in d:
+        return bool(d.get("auto_on_open"))
+    return True
+
+
+def set_auto_on_open(on: bool, home=None) -> None:
+    p = _home(home) / SETTINGS
+    d = _read(p)
+    d["auto_on_open"] = bool(on)
+    _write(p, d)
 
 
 def _home(home=None) -> Path:
@@ -155,6 +180,29 @@ def read_release(d: Path) -> dict:
     return out
 
 
+SET_LINE = "This version tests a newer Render set. Bring everything in line?"
+
+
+def render_set_line(home=None, env=None) -> str:
+    """After a kit update that carries a newer PROVEN Render set (runner, workflow files, engine files tested together):
+    ONE line for the Render page and the Control Panel, '' when nothing is behind. It only asks: nothing is fetched, built or
+    switched here (the person presses the Render page's key, or asks the agent). Reads the files' sizes, never a whole model
+    file. Never raises."""
+    try:
+        import crissa_item_update as iu  # noqa: PLC0415
+        import crissa_render_runner as rr  # noqa: PLC0415
+        if not rr.on(env):
+            return ""
+        h = _home(home)
+        item = iu.render_runner(h)
+        cur = item.state()["current"]
+        if not cur or not item.complete(cur):
+            return ""
+        return SET_LINE if iu.plan_alignment(iu.render_world(h, item, env), quick=True)["behind"] else ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def view(home=None, env=None, root: Path | None = None) -> dict:
     """What the panel and the menu show: {on, running, offer, refused, releases_dir, state, can_go_back}."""
     if not on(env):
@@ -162,7 +210,8 @@ def view(home=None, env=None, root: Path | None = None) -> dict:
     run_ = running(root, home)
     d = releases_dir(home, env)
     out = {"on": True, "running": run_, "offer": None, "refused": [], "releases_dir": str(d or ""),
-           "state": _read(_home(home) / STATE), "can_go_back": bool(last_backup(home))}
+           "state": _read(_home(home) / STATE), "can_go_back": bool(last_backup(home)),
+           "auto_on_open": auto_on_open(env, home), "render_set_line": render_set_line(home, env)}
     if d is None:
         out["note"] = "No releases folder is set (update.json \"releases\")."
         return out
@@ -664,6 +713,65 @@ def start(action: str, home=None, env=None, sha8: str = "", now_ok: bool = False
         _write(h / STATE, {"step": "refused", "ok": False, "done": True, "text": "could not start: %s" % out[-200:]})
         return {"ok": False, "error": "the update could not start: %s" % out[-200:]}
     return {"ok": True, "unit": unit}
+
+
+def open_install(home=None, env=None, root: Path | None = None, state_fn=None, disk=None, run=None) -> dict:
+    """OPENING THE ICON (12-08): install the release on offer, when it is safe. Returns {"started", "line", "why"}:
+    `line` is the one plain line to show ('' = nothing to say), `why` the reason for the log. Nothing here raises.
+    It starts the button's own unit (start()), so the checksum, gate and newer-than-installed checks, the room check and
+    the restart only at an idle moment are the button's. It adds the opening's own refusals: off (the switch, the box,
+    the house), the agent on the air, a job running, an update already running, too little disk."""
+    nothing = {"started": False, "line": "", "why": ""}
+    try:
+        if not on(env) or not auto_on_open(env, home):
+            return nothing
+        h = _home(home)
+        v = view(h, env, root)
+        offer = v.get("offer") or {}
+        if not offer:
+            return nothing
+        version = offer.get("version")
+        now = time.time()
+        busy = mouths_building(h, now)
+        if busy:
+            busy = "mouths are building (%s)" % busy
+        if not busy:
+            player = {}
+            try:
+                if state_fn is not None:
+                    player = state_fn() or {}
+                else:
+                    import crissa_ports
+                    player = Sys().http_json(crissa_ports.url("player") + "/v1/state", 2.0)
+            except Exception:  # noqa: BLE001
+                player = {}
+            busy = in_conversation(h, now, player)
+        st = _read(h / STATE)
+        if not busy and st and not st.get("done") and now - float(st.get("t") or 0) < STALE_S:
+            busy = "an update is already running (%s)" % st.get("step")
+        if busy:
+            return {"started": False, "why": busy,
+                    "line": "Crissa %s is ready. The agent is busy now, so nothing was installed. Open Crissa again "
+                            "when it is quiet." % version}
+        folder = str((v.get("running") or {}).get("folder") or "")
+        if folder:
+            used, free = (disk or Sys().disk)(Path(folder).parent)
+            need = float(read_release(Path(str(offer.get("path")))).get("need_gb") or 8) * (1 << 30)
+            after = int((used + need) * 100 / max(1, used + free))
+            if after >= DISK_LIMIT_PCT:
+                return {"started": False, "why": "disk",
+                        "line": "Crissa %s is the update. This disk is too full to install it (about %d %% after). "
+                                "Free room, then open Crissa again." % (version, after)}
+        out = start("install", h, env, sha8=str(offer.get("sha8") or ""), run=run)
+        if out.get("ok"):
+            return {"started": True, "why": "",
+                    "line": "Installing Crissa %s. It restarts on that build when it is quiet." % version}
+        return {"started": False, "why": str(out.get("error") or ""),
+                "line": "Crissa %s was not installed: %s" % (version, str(out.get("error") or "the update did not start")[:160]
+                                                                .replace("\n", " "))}
+    except Exception as e:  # noqa: BLE001
+        return {"started": False, "why": "%s: %s" % (type(e).__name__, e),
+                "line": "The update check did not finish. Crissa opens as usual."}
 
 
 def main(argv=None) -> int:

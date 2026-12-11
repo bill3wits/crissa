@@ -346,7 +346,7 @@ def test_her_top_most_window_is_activated_as_a_pager_asks(monkeypatch):
     assert got == "activated 0x4c00009" and sent == [(0x4c00009, ":99")]
     assert WIN.pager_raise(dict(env, CRISSA_WINDOW_PAGER_RAISE="0"), run=lambda a: "", send=None, plat="linux") == "off"
     assert WIN.pager_raise(env, run=lambda a: "", send=lambda *a: True, plat="darwin") == "not Linux"
-    assert WIN.pager_raise(env, run=lambda a: "", send=lambda *a: True, plat="linux") == "no window of hers"
+    assert WIN.pager_raise(env, run=lambda a: "", send=lambda *a: True, plat="linux") == "no window of its own"
     assert WIN.pager_raise({"PYTEST_CURRENT_TEST": "x"}, plat="linux") == "test", "a test never raises a real window"
 
 

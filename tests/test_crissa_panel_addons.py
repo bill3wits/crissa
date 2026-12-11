@@ -76,29 +76,28 @@ def addon_machine(tmp_path):
     return _KrewShown(tmp_path, addon_units(tmp_path / "install"))
 
 
-def test_the_shipped_defaults_hold_one_slot_and_the_code_names_none():
+def test_the_shipped_defaults_hold_no_slot_and_the_code_names_none():
+    # C6 (2026-12-10), CHANGED ON PURPOSE. Was: assert [s["id"] for s in d["slots"]] == ["krew"] and d["slots"][0]["missing"] == "krew not installed"
     d = json.loads((ROOT / "config/crissa-panel.json").read_text())["addons"]
-    assert d["section"] == "krew services" and d["paths"] == ["{state}/panel.d"]
-    assert [s["id"] for s in d["slots"]] == ["krew"] and d["slots"][0]["missing"] == "krew not installed"
+    # b28 B7 part 2(a), CHANGED ON PURPOSE. Was: d["section"] == "krew services". The heading is the installed plug-in's own name.
+    assert "section" not in d and d["paths"] == ["{state}/panel.d"]
+    assert not d.get("slots")
     code = (ROOT / "lib/crissa_panel_addons.py").read_text() + (ROOT / "display/crissa-panel.html").read_text()
     assert "krew" not in code.lower()   # the house word list runs in test_crissa_panel_house (source only)
 
 
-def test_without_the_addon_the_bottom_section_is_a_placeholder_not_a_service(addon_machine):
+def test_without_the_addon_the_bottom_section_shows_nothing(addon_machine):
     s = base.Server(addon_machine)
     try:
         d = s.get("/v1/services")
         assert d["addons"]["installed"] == [] and d["addons"]["errors"] == []
-        miss = [dict(m) for m in d["addons"]["missing"]]
-        # what this computer cannot do is folded into "Not on this computer" with its reason (2026-10-10,
-        # lib/crissa_capability): krew's placeholder carries "krew is not installed" when the capability says so
-        assert all(m.pop("blank", "krew is not installed") == "krew is not installed" for m in miss)
-        assert miss == [{"slot": "krew", "label": "Krew", "note": "krew not installed",
-                         "state": "off", "mark": "○", "section": "krew services", "placeholder": True}]
+        # C6 (2026-12-10), CHANGED ON PURPOSE. Was: miss == [{"slot": "krew", "label": "Krew", "note": "krew not installed",
+        # "state": "off", "mark": "○", "section": "krew services", "placeholder": True}]. Now no slot, no placeholder.
+        assert d["addons"]["missing"] == []
         units = {r["unit"] for r in d["services"]}
         assert not any(r.get("addon") for r in d["services"])
         assert not any(u.startswith("agent-") for u in units)          # not this install's until an add-on says so
-        assert d["fleet"]["total"] == 4 and d["fleet"]["down"] == 0    # the placeholder is not counted, never red
+        assert d["fleet"]["total"] == 4 and d["fleet"]["down"] == 0    # nothing of the add-on is counted, never red
         code, _ = s.post("/v1/action", {"action": "restart", "unit": "agent-gateway"})
         assert code == 400                                              # and nothing of the add-on can be pressed
     finally:
@@ -115,7 +114,7 @@ def test_an_installed_addon_registers_its_tiles_at_the_bottom_with_their_keys(ad
         assert [r["unit"] for r in mine] == ["agent-gateway", "agent-ada-gateway", "agent-lab-gateway",
                                              "agent-dashboard", "", "agent-janitor.timer"]
         assert d["services"][-len(mine):] == mine                       # the bottom section, in the add-on's order
-        assert {r["section"] for r in mine} == {"krew services"}
+        assert {r["section"] for r in mine} == {"Krew services"}   # b28 B7 part 2(a), CHANGED ON PURPOSE (was "krew services"): the plug-in's own name
         by = {r["label"].split(" - ")[0]: r for r in mine}
         assert by["agent-ada-gateway"]["parked"] and "masked" in by["agent-ada-gateway"]["note"]
         assert by["Dashboard"]["href"] == "http://127.0.0.1:9119/" and by["Board"]["link"]
@@ -149,12 +148,12 @@ def test_a_curated_tile_the_addon_claims_moves_to_the_bottom_once(tmp_path):
     s = base.Server(m)
     try:
         rows = [r for r in s.get("/v1/services")["services"] if r["unit"] == "agent-dashboard"]
-        assert len(rows) == 1 and rows[0]["section"] == "krew services" and rows[0]["addon"] == "krew"
+        assert len(rows) == 1 and rows[0]["section"] == "Krew services" and rows[0]["addon"] == "krew"
     finally:
         s.stop()
 
 
-def test_a_broken_manifest_is_named_and_the_slot_stays_a_placeholder(addon_machine):
+def test_a_broken_manifest_is_named_and_no_placeholder_appears(addon_machine):
     d = addon_machine.state / "panel.d"
     d.mkdir()
     (d / "a-bad.json").write_text("{not json")
@@ -169,21 +168,23 @@ def test_a_broken_manifest_is_named_and_the_slot_stays_a_placeholder(addon_machi
         whys = " | ".join(e["why"] for e in v["errors"])
         assert "cannot read it" in whys and "not a crissa-panel-addon/v1 manifest" in whys
         assert "href must be an http(s) address" in whys and "bad unit name" in whys and "bad match pattern" in whys
-        assert [m["id"] for m in v["installed"]] == ["extra"] and [p["slot"] for p in v["missing"]] == ["krew"]
+        assert [m["id"] for m in v["installed"]] == ["extra"] and v["missing"] == []   # C6 CHANGED ON PURPOSE. Was: [p["slot"] for p in v["missing"]] == ["krew"]
         assert [t["label"] for t in v["tiles"]] == ["fine"]
         assert s.get("/v1/services")["ok"]
     finally:
         s.stop()
 
 
-def test_removing_the_manifest_brings_the_placeholder_back(addon_machine):
+def test_removing_the_manifest_takes_the_tiles_away_and_no_placeholder_comes_back(addon_machine):
     f = install(addon_machine)
     s = base.Server(addon_machine)
     try:
         assert s.get("/v1/services")["addons"]["missing"] == []
         f.unlink()
-        got = base.wait_for(lambda: s.get("/v1/services")["addons"]["missing"], "the placeholder back", timeout=15)
-        assert got[0]["note"] == "krew not installed"
+        # C6 CHANGED ON PURPOSE. Was: the placeholder came back, got[0]["note"] == "krew not installed". Now the tiles go
+        # and nothing replaces them.
+        base.wait_for(lambda: not s.get("/v1/services")["addons"]["installed"], "the tiles gone", timeout=15)
+        assert s.get("/v1/services")["addons"]["missing"] == []
     finally:
         s.stop()
 
@@ -200,7 +201,7 @@ def test_a_stale_report_is_said_by_the_panel():
         assert A.read_status(str(Path(t) / "none.json"), 900)["note"] == "no report yet"
 
 
-def test_the_page_shows_the_placeholder_and_the_installed_tiles(tmp_path):
+def test_the_page_shows_no_placeholder_and_the_installed_tiles(tmp_path):
     node = shutil.which("node")
     if not node:
         pytest.skip("node not installed")
@@ -211,11 +212,11 @@ def test_the_page_shows_the_placeholder_and_the_installed_tiles(tmp_path):
         pytest.skip("jsdom not installed: " + out.stderr.strip()[:200])
     assert out.returncode == 0, out.stderr
     g = json.loads(out.stdout)
-    assert g["missing"]["heads"][0] == "Wall services" and g["missing"]["heads"][-1] == "krew services"
-    assert "○ krew not installed" in g["missing"]["placeholder"]
+    # b28 B7 part 2(b), CHANGED ON PURPOSE. Was: a placeholder tile "○ krew not installed" in the bottom section, with no key.
+    # The page draws no placeholder at all now, even when an older server's answer still names one.
+    assert g["missing"]["heads"][0] == "Wall services" and "krew services" not in g["missing"]["heads"]
+    assert g["missing"]["placeholders"] == 0 and g["missing"]["says_not_installed"] is False
     assert g["missing"]["word"] == "All normal"
-    assert g["missing"]["ph_has_unit"] is False and g["missing"]["ph_tab"] is False
-    assert g["missing"]["after_click"] == {"posts": 0, "opened": 0, "tape": "journal · every service"}
     assert g["installed"]["heads"][-1] == "krew services" and g["installed"]["placeholders"] == 0
     assert g["installed"]["tiles"] == ["Gateway", "Dashboard", "Board", "Keeper"]
     assert g["deck"] == {"work": True, "units": True, "log": True, "ears": True}
@@ -262,13 +263,12 @@ def test_sections_run_and_off_follow_the_contract(tmp_path, monkeypatch):
             {"unit": "plain.service", "label": "Plain"},
         ],
     }))
-    cfg = {"addons": {"section": "krew services", "home_env": "KREW_HOME", "paths": [str(panel_d)],
-                      "slots": [{"id": "absent", "title": "Absent", "missing": "krew not installed"}]}}
+    cfg = {"addons": {"section": "krew services", "home_env": "KREW_HOME", "paths": [str(panel_d)]}}
     reg = [{"unit": "crissa-wall.service", "role": "service", "scope": "user"},
            {"unit": "agent-gateway.service", "role": "service", "scope": "user"}]
     v = A.view(cfg, reg)
     by = {t.get("id") or t["label"]: t for t in v["tiles"]}
-    assert by["Gateway"]["section"] == "krew services" and by["Gateway"]["addon"] == "old"
+    assert by["Gateway"]["section"] == "Old services" and by["Gateway"]["addon"] == "old"   # b28 B7 part 2(a), CHANGED ON PURPOSE (was "krew services"): the plug-in's own name
     assert "crissa-wall.service" not in {t.get("unit") for t in v["tiles"]}
     assert by["keeper"]["section"] == "krew services"
     assert by["keeper"]["run"] == {"unit": "krew-keeper.service"}
@@ -281,9 +281,8 @@ def test_sections_run_and_off_follow_the_contract(tmp_path, monkeypatch):
     whys = " | ".join(e["why"] for e in v["errors"])
     assert "run needs a unit name" in whys
     assert "off file must be an absolute path under the add-on's home" in whys
-    assert v["sections"] == ["krew services", "Krew"]
-    assert v["missing"] == [{"slot": "absent", "label": "Absent", "note": "krew not installed",
-                             "state": "off", "mark": "○", "section": "krew services", "placeholder": True}]
+    assert v["sections"] == ["Old services", "krew services", "Krew"]
+    assert v["missing"] == []      # C6 CHANGED ON PURPOSE. Was: the "absent" slot's placeholder row
     off.write_text("")
     again = {t["id"]: t for t in A.view(cfg, reg)["tiles"] if t.get("id")}
     assert again["keeper"]["off_now"] is True

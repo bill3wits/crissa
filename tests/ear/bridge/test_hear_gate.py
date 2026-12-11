@@ -235,7 +235,7 @@ def test_vocative_situp_always_says_yeah():
     assert "not_before" in ack
     assert "cue_user_talk(named=bool(who)" in ack        # round 4 BB: the player greets by name only when the ear named
     assert "vocative_ack_hold_sec" in ack
-    assert "auth_held=_presence_auth_held()" in ack
+    assert "auth_held=True if short else _presence_auth_held()" in ack   # the short line (5e6025c) holds with no check
     assert "EAR_BRIDGE_WAKE_ACK_HOLD_SEC" in ack
     assert '"Here."' not in ack
     assert "4.833" not in ack

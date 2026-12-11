@@ -9,7 +9,7 @@ window.agentText = (function () {
     r = r === undefined ? rec : r;
     if (!r || typeof s !== "string" || !s) return s;
     var p = r.pronoun || {}, subj = p.subject || "she", obj = p.object || "her", poss = p.possessive || "her";
-    return s.replace(/\bCrissa\b/g, r.name)
+    return s.replace(/\bCrissa\b(?!\s+(?:Kit|Tools|launcher|\d))/g, function () { return r.name; })
       .replace(/\bherself\b/gi, function (m) { return cap(obj + "self", m); })
       .replace(/\bhers\b/gi, function (m) { return cap(/s$/.test(poss) ? poss : poss + "s", m); })
       .replace(/\bshe\b/gi, function (m) { return cap(subj, m); })

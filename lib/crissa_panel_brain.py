@@ -32,8 +32,9 @@ Never a second brain beside the first (his 11-28 ruling): one lane, one port.
 
 THE FIT FIGURE: the DIFFERENCE from the brain in use, from MEASURED holds only (the running server's own rows now; the
 target's hold as kept after its own first run); anything else is "unknown". The disk figure is only the folder's size,
-labelled "on disk". Pull: no brain row is on the tested list (config/tested-pulls.json, lib/crissa_render_pull), so the
-key is grey and its hover says so.
+labelled "on disk". Pull (build 28): ok only with a valid brain row on the tested list (config/tested-pulls.json, "kind": "brain"), the disk
+passing and offline mode off (lib/crissa_brain_pull.py); with no row the key is grey and says "No tested download is listed
+for this brain yet." POST /v1/brain {"pull": choice id, "licence": true} pulls it; a pull never switches or starts a brain.
 
 THE FREE ROOM: "card N GB free · disk N GB free", read when the page is drawn (nvidia-smi; the state home's filesystem);
 no card = the card part is absent.
@@ -95,10 +96,16 @@ def config(path=None) -> dict:
 
 # ---- the two halves ------------------------------------------------------------------------------------------------
 def picker():
-    """lib/brain_picker, or None where the kit does not carry it (then nothing can be switched from here)."""
+    """lib/brain_picker where the machine carries it (the owner's own install behaves as it always did), else the kit's own
+    lib/crissa_brain_picker (build 28), else None (then nothing can be switched from here)."""
     try:
         import brain_picker  # noqa: PLC0415
         return brain_picker
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        import crissa_brain_picker  # noqa: PLC0415
+        return crissa_brain_picker
     except Exception:  # noqa: BLE001
         return None
 
@@ -390,18 +397,17 @@ def _hover(label: str, facts: dict, on_disk: int | None, extra: str = "") -> str
     return " · ".join(bits)
 
 
-PULL_GREY = {"ok": False, "why": "Not on the tested list: nothing is pulled for this brain yet"}
+PULL_GREY = {"ok": False, "why": "No tested download is listed for this brain yet."}
 
 
-def _pull(choice: dict) -> dict:
+def _pull(choice: dict, home=None) -> dict:
+    """The Pull key's state for an absent brain: a tested brain row (lib/crissa_brain_pull.py), the disk, offline mode. No row =
+    exactly PULL_GREY (the key stays grey and its hover says so)."""
     try:
-        import crissa_render_pull as rp  # noqa: PLC0415
-        row = rp.row_for(str(choice.get("id") or ""))
+        import crissa_brain_pull as bpull  # noqa: PLC0415
+        return bpull.view_for(choice, home)
     except Exception:  # noqa: BLE001
-        row = None
-    if row is None:
         return dict(PULL_GREY)
-    return {"ok": False, "why": "On the tested list; the brain pull is not built yet"}
 
 
 def agent_name(home=None) -> str:
@@ -539,7 +545,7 @@ def view(home=None) -> dict:
                         "disk_gb": None if size is None else round(size / GB, 1),
                         "hover": _hover(ch["label"], facts, size, {"in_use": "in use", "off": why,
                                                                     "absent": "not on this computer"}.get(st, "")),
-                        "pull": None if present else _pull(ch)})
+                        "pull": None if present else _pull(ch, home)})
     custom = []
     if bp is not None:
         known = {str(Path(_model_of(c, bp))) for c in cfg["choices"] if _model_of(c, bp)}
@@ -977,6 +983,21 @@ def start(body: dict, home=None, world: World | None = None, spawn=None) -> dict
     return {"ok": True, "switch": state(w.home)}
 
 
+def pull_start(body: dict, home=None) -> dict:
+    """POST /v1/brain {"pull": choice id, "licence": true}: the pull of a brain that is not on this computer (its row, the disk
+    and offline mode decide; the licence tick only where the row asks). It never switches or starts a brain."""
+    cid = str((body or {}).get("pull") or "")
+    ch = next((c for c in config()["choices"] if c["id"] == cid), None)
+    if ch is None:
+        return {"ok": False, "error": "No such brain."}
+    bp = picker()
+    model = _model_of(ch, bp)
+    if model and Path(model, "config.json").is_file():
+        return {"ok": False, "error": "%s is already on this computer." % ch["label"]}
+    import crissa_brain_pull as bpull  # noqa: PLC0415
+    return bpull.start(ch, home, licence=(body or {}).get("licence") is True)
+
+
 def panel_get(home=None) -> tuple[int, dict]:
     if not on():
         return 404, {"ok": False, "error": "the brain card is off (CRISSA_PANEL_BRAIN)"}
@@ -989,7 +1010,10 @@ def panel_get(home=None) -> tuple[int, dict]:
 def panel_post(body: dict, home=None) -> tuple[int, dict]:
     if not on():
         return 404, {"ok": False, "error": "the brain card is off (CRISSA_PANEL_BRAIN)"}
-    out = start(body or {}, home)
+    if (body or {}).get("pull"):                       # the Pull key: {"pull": choice id, "licence": true}
+        out = pull_start(body, home)
+    else:
+        out = start(body or {}, home)
     return (200 if out.get("ok") else 409), out
 
 

@@ -297,6 +297,15 @@ def plan(pack_id: str, pose_dir: Path, home: Path | None = None, *, src: Path | 
             if new:
                 pools_add[pool] = new
 
+    # A FOCUSED KIT PLAYS ONLY ITS OWN LIST (lib/conductor.py Graph.kit_keys: `kit.focus` + `kit.keys`), so a new element the
+    # pack adds joins that list, or it is refused ("does not attach") and never plays (crissa-1e 10-29, a real install).
+    # Only the library's own focus decides; a pack never writes a library's roster (no kit field in inventory rows).
+    kit = inv.get("kit") if isinstance(inv.get("kit"), dict) else {}
+    kit_add = []
+    if kit.get("focus"):
+        have = set(str(k) for k in (kit.get("keys") or []))
+        kit_add = [k for k in sorted(clips_add) if bool(clips_add[k].get("element")) and k not in have]
+
     # the pack's tune: a starting set for each of its NEW loops that the library has no set for yet
     dials_add = {}
     if meta.get("dials") and os.environ.get("CRISSA_IMPORT_DIALS", "1").strip() not in ("0", "off", "false"):
@@ -314,7 +323,7 @@ def plan(pack_id: str, pose_dir: Path, home: Path | None = None, *, src: Path | 
 
     return {"id": pack_id, "face": face, "built_from": meta.get("built_from"), "src": str(src), "dials_add": dials_add,
             "add_files": add_files, "same_files": same_files, "map_add": map_add,
-            "clips_add": clips_add, "pools_add": pools_add, "bytes": total,
+            "clips_add": clips_add, "pools_add": pools_add, "kit_add": kit_add, "bytes": total,
             "hubs_add": hubs_add, "pools_new": pools_new}
 
 
@@ -345,13 +354,15 @@ def apply(pack_id: str, pose_dir: Path, home: Path | None = None, now: float | N
         if isinstance(cur.get("n"), int):
             cur["n"] = len(cur["entries"])
         _write_json(mp, cur)
-    if p["clips_add"] or p["pools_add"]:
+    if p["clips_add"] or p["pools_add"] or p["kit_add"]:
         ip = pose_dir / INVENTORY_REL
         shutil.copyfile(ip, kept / "inventory.before.json")
         inv = json.loads(ip.read_text(encoding="utf-8"))
         inv.setdefault("clips", {}).update(p["clips_add"])
         for pool, keys in p["pools_add"].items():
             inv["pools"][pool] = list(inv["pools"][pool]) + keys
+        if p["kit_add"]:              # adds only: the focused kit's own list, never reordered or trimmed
+            inv["kit"]["keys"] = list(inv["kit"].get("keys") or []) + p["kit_add"]
         _write_json(ip, inv)
     if p["dials_add"]:
         cp = pose_dir / CLIP_DIALS_REL
@@ -367,7 +378,7 @@ def apply(pack_id: str, pose_dir: Path, home: Path | None = None, now: float | N
            "files_already_there": len(p["same_files"]), "map_entries_added": len(p["map_add"]),
            "clips_added": sorted(p["clips_add"]), "restart_needed": bool(p["clips_add"] or p["pools_add"]),
            "at": time.time() if now is None else now}
-    _write_json(kept / "receipt.json", dict(out, add_files=p["add_files"], pools_added=p["pools_add"],
+    _write_json(kept / "receipt.json", dict(out, add_files=p["add_files"], pools_added=p["pools_add"], kit_added=p["kit_add"],
                                             built_from=p["built_from"]))
     done = root(home) / "done"
     done.mkdir(parents=True, exist_ok=True)

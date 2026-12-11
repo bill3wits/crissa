@@ -67,11 +67,9 @@ const R = {};
     ears: ["bDevMode", "bDemo", "bScriptHold", "bScriptDev"].every(id => $(id)),
   };
   await sleep(400);
-  const ph = d.querySelector("#addonSlot .unit.ph");
-  R.missing = { heads: heads(), placeholder: ph ? ph.textContent : null, word: $("masterWord").textContent,
-                ph_has_unit: ph ? ph.hasAttribute("data-unit") : null, ph_tab: ph ? ph.hasAttribute("tabindex") : null };
-  click(ph); await sleep(200);
-  R.missing.after_click = { posts: posts.length, opened: opened.length, tape: $("tape").textContent };
+  // b28: the page draws no placeholder for a slot nothing filled, even when an older server's answer still names one
+  R.missing = { heads: heads(), placeholders: d.querySelectorAll("[data-slot]").length, word: $("masterWord").textContent,
+                says_not_installed: d.body.textContent.includes("not installed") && d.body.textContent.includes("krew not installed") };
   installed = true;
   await sleep(3400);
   const slot = $("addonSlot");

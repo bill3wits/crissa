@@ -217,17 +217,38 @@ images, audio, voices and characters). The full MIT, Apache-2.0 and BSD texts ar
   https://huggingface.co/Edge0/Audio8-TTS-Preview-0.6b · licence: https://www.apache.org/licenses/LICENSE-2.0
 
 
-## Speech in: ARK-ASR
+## Speech in: Cohere Transcribe 2.0 nano
 
-- **What and how**: ARK-ASR 0.6B hears what you say. The voice module's speech-in **installs it on first use**:
-  the INT8 ONNX build `Edge0/ark-asr-0.6b-int8-onnx` (revision ced3e6c0cc45eda7f718b885e9fd9562ed3ec94d) from
-  Hugging Face, with onnxruntime (MIT), transformers (Apache-2.0), numpy (BSD-3-Clause), torch CPU (BSD-3-Clause)
-  and librosa (ISC) from PyPI into a private environment.
-- **Licence**: Apache License 2.0 (upstream `AutoArk-AI/ARK-ASR-0.6B`, now `Edge0/ARK-ASR-0.6B`; both the
-  INT8 build and the base model's licence field read `apache-2.0`, checked 2026-10-07).
-- **Copyright**: AutoArk.
-- **Source**: https://huggingface.co/Edge0/ARK-ASR-0.6B ·
-  https://huggingface.co/Edge0/ark-asr-0.6b-int8-onnx · licence: https://www.apache.org/licenses/LICENSE-2.0
+- **What and how**: Cohere Transcribe 2.0 nano hears what you say. It runs as ONNX on the CPU (no card memory), with the
+  kit's own decoding code. The voice module's speech-in **fetches it on first use** (about 284 MB, unpacked about 470 MB)
+  from Hugging Face: the ONNX conversion `whisperian/cohere-transcribe-2.0-nano-onnx`, revision
+  0f160e8363f4febc59b4d8524a12239995f25b5f, into your own state folder. Every file is pinned by size and sha256 and is used
+  only when both match; a file that does not match is deleted and named, and nothing is installed. The kit ships no model
+  file. It runs in the speech-in's private Python environment: onnxruntime (MIT), numpy (BSD-3-Clause), tokenizers
+  (Apache-2.0) and scipy (BSD-3-Clause) from PyPI, each pinned by hash.
+- **Licence**: Apache License 2.0: the original model, the conversion, and the weights file (the model card's licence field
+  reads `apache-2.0`, and the conversion carries the unmodified Apache text as `LICENSE` and its attribution as `NOTICE.md`; the
+  pull places both beside the model).
+- **Copyright and NOTICE**: the original model is by Cohere Labs (`CohereLabs/cohere-transcribe-2.0-nano`, source
+  revision 1ea4724e9732ff393f54a14063c70fe1641fd6a6). The ONNX conversion is published on the model hub under the account
+  `whisperian`; its encoder and cache initialiser use 4-bit weights, and its INT8 decoder is Masterx's Apache-2.0 ONNX
+  conversion (`Masterx/cohere-transcribe-2.0-nano-ONNX`, revision 1633bbcfa5c916732cf353734d0ef713ccdb203d). The word
+  alignment and segmentation code that follows the Hugging Face Transformers implementation for Cohere ASR V2 (also
+  Apache-2.0) is not used or run by Crissa. None of the conversion's own scripts is run: the kit unpacks the weight files with its
+  own code.
+- **Source**: https://huggingface.co/whisperian/cohere-transcribe-2.0-nano-onnx ·
+  https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano · https://huggingface.co/Masterx/cohere-transcribe-2.0-nano-ONNX ·
+  licence: https://www.apache.org/licenses/LICENSE-2.0
+
+
+## Used only by installs made before 1.0.28, until the new ear is pulled: ARK-ASR
+
+- An install made before 1.0.28 keeps hearing with the ARK-ASR 0.6B files it already holds (INT8 ONNX
+  `Edge0/ark-asr-0.6b-int8-onnx`, revision ced3e6c0cc45eda7f718b885e9fd9562ed3ec94d) until the person presses Pull on the
+  faster ear. Since 1.0.28 nothing fetches ARK-ASR. Licence: Apache License 2.0 (upstream `AutoArk-AI/ARK-ASR-0.6B`, now
+  `Edge0/ARK-ASR-0.6B`; the INT8 build and the base model's licence field read `apache-2.0`, checked 2026-10-07).
+  Copyright: AutoArk. Source: https://huggingface.co/Edge0/ARK-ASR-0.6B ·
+  https://huggingface.co/Edge0/ark-asr-0.6b-int8-onnx
 
 
 ## Face identity: AuraFace (optional)
@@ -410,8 +431,8 @@ and each model's licence is yours to check).
 The Render page can fetch two things, only when you press its button after a licence tick, and nothing of them ships
 with Crissa:
 
-- The runner, ComfyUI v0.46.2 (comfyanonymous and contributors, GPL-3.0): fetched with git from
-  https://github.com/comfyanonymous/ComfyUI at one pinned commit (10cdd12609eb17e8a90f2a2dd811b1c82f6107e7); its Python
+- The runner, ComfyUI v0.48.1 (comfyanonymous and contributors, GPL-3.0): fetched with git from
+  https://github.com/comfyanonymous/ComfyUI at one pinned commit (bc26850603476f1002fd42bb3ce556a5dbb40a4b); its Python
   packages come from https://pypi.org/simple and https://download.pytorch.org/whl/cu130, each pinned by hash, into an
   environment of its own under `~/.crissa/render`. Licence: GPL-3.0.
 - The image model, Qwen-Image-2512 (the Qwen team at Alibaba, Apache-2.0), in the ComfyUI repackage by Comfy-Org:
@@ -444,7 +465,7 @@ installer of Crissa's fetches it.
 - **The MMS forced aligner** (`MMS_FA` in torchaudio, published under CC BY-NC 4.0): replaced by the Montreal
   Forced Aligner on 2026-09-28, for its licence; a film's word times come from MFA only.
 - **Audio8 TTS as a voice**: Crissa's and the announcer's voice on a robust CPU machine from 2026-10-07 to
-  2026-10-17; off since (its entry above says how to turn it back on). ARK-ASR, from the same makers, still hears.
+  2026-10-17; off since (its entry above says how to turn it back on).
 - **Kokoro as her main voice**: since 2026-10-08 it is only Pocket TTS's backup, installed when Pocket is her
   voice (`backup_only_for` in the voice tier table), never in place of Turbo or a Mac's `say`.
 - **Stock clips as her voice**: on the voices that clone, Crissa spoke with `kyutai/tts-voices` clips (Alba
@@ -477,7 +498,7 @@ as given above:
 ## Apache License 2.0 (full text)
 
 The Apache-2.0 works above (MediaPipe, Kokoro-82M and its ONNX build, misaki, the out-of-dictionary models,
-Audio8 TTS and tokenizers, ARK-ASR, AuraFace, Kaldi, OpenFst and Pynini) are each under this text:
+Audio8 TTS and tokenizers, Cohere Transcribe 2.0 nano and its ONNX conversion, ARK-ASR on installs made before 1.0.28, AuraFace, Kaldi, OpenFst and Pynini) are each under this text:
 
                                    Apache License
                              Version 2.0, January 2004

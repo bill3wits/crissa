@@ -1,10 +1,15 @@
-/* THE KREW MODEL BOX (the Kit tab, under the brain card). Every model in this computer's Hugging Face hub.
+/* THE KREW MODEL BOX (the Kit tab, under the brain card). The big language models in this computer's Hugging Face hub (weights of 5 GB or more).
    A text model whose weights fit on the card as the language model on port 8005 is bright. One that is in the hub
    and does not fit is dim. The line on a row is the card memory a switch needs or gives back. Pull, the first time
    a model is not on disk, runs the pull script (it installs the Hugging Face library on that first press). */
 (function(){
 "use strict";
-var K=null, pt=null, lastNote="";
+var K=null, pt=null, lastNote="", lastSig="";
+/* Where the list was scrolled to survives anything that rebuilds or moves it (the panel's 5 s redraw, the 3 s read while a pull
+   runs): the top is read before and put back after, and a read that brought nothing new draws nothing. */
+var savedTop=0;     /* the person's own scroll, kept as it happens: a list taken out of the page forgets where it was */
+function listTop(){ return savedTop; }
+function putTop(t){ var l=BOX&&BOX.querySelector&&BOX.querySelector(".list"); if(l&&t) l.scrollTop=t; }
 function el(t,c,x){var e=document.createElement(t); if(c) e.className=c; if(x!=null) e.textContent=x; return e;}
 var css=el("style"); css.textContent=
 "#krewModels{margin:.4rem 0 .7rem;padding:.7rem .9rem;border:1px solid rgba(255,255,255,.08);border-radius:12px;background:rgba(255,255,255,.025);font:14px/1.4 system-ui,sans-serif;color:#e6e8ec;max-width:46rem}"+
@@ -28,7 +33,7 @@ function place(){
   if(v2tab()!==KIT || !krewPresent()){ if(b.parentNode) b.parentNode.removeChild(b); return; }
   var brain=document.getElementById("brainCard"), bar=document.getElementById("v2tabs");
   var at=brain&&brain.parentNode===root?brain.nextSibling:(bar&&bar.parentNode===root?bar.nextSibling:root.firstChild);
-  if(b.parentNode!==root||b.previousSibling!==(brain&&brain.parentNode===root?brain:bar)) root.insertBefore(b,at);
+  if(b.parentNode!==root||b.previousSibling!==(brain&&brain.parentNode===root?brain:bar)){ var t=listTop(); root.insertBefore(b,at); putTop(t); }
 }
 if(window.MutationObserver) new MutationObserver(function(){ place(); }).observe(document.body||document.documentElement,{childList:true,subtree:true});
 function ask(q,yes){ var st=document.getElementById("krewStatus"); if(!st) return; st.textContent="";
@@ -37,13 +42,13 @@ function ask(q,yes){ var st=document.getElementById("krewStatus"); if(!st) retur
   var n=el("button","key","cancel"); n.type="button"; n.onclick=function(){ draw(); };
   st.appendChild(y); st.appendChild(n); }
 function draw(){
-  var b=box(); place(); b.textContent="";
+  var b=box(); place(); var top=listTop(); b.textContent="";
   var h=el("h2",null,"Krew model"); b.appendChild(h);
   if(!K||K.ok===false){ b.appendChild(el("div","sub",(K&&K.error)?K.error:"reading the hub…")); return; }
   var gpu=K.gpu||{};
   var sub=el("div","sub","port "+K.port+" · "+(gpu.read?("card "+gpu.free_gb+" GB free"):"card memory unread"));
   sub.title=K.hover||""; b.appendChild(sub);
-  var list=el("div","list"); list.setAttribute("role","listbox");
+  var list=el("div","list"); list.setAttribute("role","listbox"); list.addEventListener("scroll",function(){ if(list.isConnected) savedTop=list.scrollTop; });
   var rows=K.models||[];
   if(!rows.length){ b.appendChild(el("div","sub","no models in this computer's Hugging Face hub")); }
   if(pt==null||!rows.some(function(r){return r.path===pt;})) pt=(rows[0]&&rows[0].path)||null;
@@ -56,7 +61,9 @@ function draw(){
     btn.onclick=function(){ pt=r.path; draw(); };
     list.appendChild(btn);
   });
-  b.appendChild(list);
+  b.appendChild(list); putTop(top);
+  if(K.hidden_small>0){ var hs=el("div","sub",K.hidden_small+" smaller models not shown");
+    hs.title=K.hidden_hover||""; b.appendChild(hs); }
   var st=el("div","status"); st.id="krewStatus"; b.appendChild(st);
   var pull=K.pull||{};
   if(pull.phase==="pulling"||pull.phase==="install"){ st.appendChild(el("span","pill",pull.phase==="install"?"installing the downloader":"pulling")); st.appendChild(el("span","sub",pull.note||pull.repo||"")); return; }
@@ -79,7 +86,7 @@ function post(body){
   }).catch(function(e){ var st=document.getElementById("krewStatus"); if(st) st.appendChild(el("span","pill",String(e))); });
 }
 var poll=null;
-function load(){ return fetch("/v1/krew-models",{cache:"no-store"}).then(function(r){ if(!r.ok) throw new Error("the panel has no krew model route yet"); return r.json(); }).then(function(j){ K=j; draw(); }).catch(function(e){ K={ok:false,error:String(e)}; draw(); }); }
+function load(){ return fetch("/v1/krew-models",{cache:"no-store"}).then(function(r){ if(!r.ok) throw new Error("the panel has no krew model route yet"); return r.json(); }).then(function(j){ var sig=JSON.stringify(j); if(sig===lastSig&&BOX&&BOX.firstChild){ place(); return; } lastSig=sig; K=j; draw(); }).catch(function(e){ K={ok:false,error:String(e)}; draw(); }); }
 function watch(){ if(poll) return; poll=setInterval(function(){ load().then(function(){ var p=K&&K.pull&&K.pull.phase; if(p!=="pulling"&&p!=="install"){ clearInterval(poll); poll=null; } }); },3000); }
 function boot(){ load().then(function(){ var p=K&&K.pull&&K.pull.phase; if(p==="pulling"||p==="install") watch(); }); }
 if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",boot); else boot();

@@ -89,6 +89,7 @@ from . import prespeak                        # round 26: the rest of a reply st
 from . import typed_turn                      # build 26 (B3): a typed turn on her own road (typed_turn.py)
 from . import guest_traps                     # build 26: a guest's tools are refusing stand-ins (guest_traps.py)
 from . import public_tools                    # build 26: what a non-User may reach (public_tools.py, dark)
+from . import update_item_call                # build 28: the governed update tool (dark); told who is asking on every turn
 from . import reading_source                  # build 26: a reading comes from a source (reading_source.py, dark)
 from . import prepare_hold                    # 2026-11-24: her first clause prepared while his turn may go on (dark)
 
@@ -3658,6 +3659,7 @@ def crissa_reply(
                   "level": level, "user_voice": bool(user_voice)})
     # HER DISPLAY TOOL (round 26, display_call.py): offered on a turn whose tools are allowed, else she is told she
     # cannot show anything this turn (.101: "pulling it up now" three times with no tool)
+    update_item_call.note_asker(level, user_voice)     # build 28: update_item runs only for the identified User
     _d_tools = display_call.tools(gw["url"]) if level not in ("guest", "silent", "deny") and not _public_only else []
     if _d_tools and "tool_choice" not in payload and prompt_clean_on():
         payload["tools"] = _d_tools                # 2026-11-29: the paragraph names exactly the schema's tools

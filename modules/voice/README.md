@@ -5,10 +5,15 @@ her, type to her, or connect an agent.
 
 - `scripts/crissa-stt.py`: listens on the microphone, finds where speech starts and stops, sends each
   utterance to a speech-to-text service, and serves the results at `/v1/turns`.
-- `scripts/crissa-asr.py`: a speech-to-text service on this machine's CPU: ARK-ASR 0.6B INT8
-  (Apache-2.0, Hugging Face `Edge0/ark-asr-0.6b-int8-onnx`). Installed on first use with `--install`
-  into `~/.crissa/asr` (about 1.1 GB of Python packages and 1.7 GB of model, from PyPI, the PyTorch CPU
-  index and Hugging Face). Any service with the same `/stt` contract can stand in for it.
+- `scripts/crissa-asr.py`: a speech-to-text service on this machine's CPU: Cohere Transcribe 2.0 nano as ONNX
+  (Apache-2.0, Cohere Labs; the conversion `whisperian/cohere-transcribe-2.0-nano-onnx` on Hugging Face), decoded by
+  this module's own code (`crissa_voice/cohere_asr.py`: a NumPy front end, three ONNX sessions, greedy decoding; it uses no
+  card memory). Installed on first use with `--install` into `~/.crissa/asr` (the model is about 284 MB, every file
+  checked by size and sha256 and unpacked by this module's own code; the private Python environment is built from the
+  hash lock). Any service with the same `/stt` contract can stand in for it. An install made before 1.0.28 keeps hearing
+  with its older ARK-ASR files until the new ear is pulled (`python3 -m crissa_voice.asr_setup --pull-ear`, or the
+  Control Panel's Pull key); `CRISSA_ASR_ENGINE` = `auto` (default: the new files when they are there and verified, else
+  the older ones) | `cohere` | `ark`; `CRISSA_ASR_MODE` = `clean` (default) | `verbatim`; `CRISSA_ASR_LANGUAGE` (default `en`).
 
 - `scripts/crissa-tts.py`: a speech service on this machine's CPU: Kokoro-82M (Apache-2.0, Hugging Face
   `onnx-community/Kokoro-82M-v1.0-ONNX`), served on loopback as an OpenAI speech endpoint
@@ -190,6 +195,6 @@ graphemes_to_phonemes_en_us and _en_gb (Apache-2.0); spaCy and en_core_web_sm (M
 installed unmodified from PyPI); Chatterbox-Turbo and chatterbox-tts by Resemble AI (MIT) with its Perth
 watermarker (MIT); Pocket TTS by
 Kyutai (code MIT, weights CC BY 4.0: "Voice: Pocket TTS by Kyutai (kyutai.org), weights CC BY 4.0") and its stock
-voices (CC BY 4.0 or CC0 each, credited in CREDITS.md); ARK-ASR
-(Apache-2.0); PyTorch (BSD-3-Clause) and the rest under their own licences. No espeak, no GPL package.
+voices (CC BY 4.0 or CC0 each, credited in CREDITS.md); Cohere Transcribe 2.0 nano
+(Apache-2.0; ARK-ASR, Apache-2.0, on installs made before 1.0.28); PyTorch (BSD-3-Clause) and the rest under their own licences. No espeak, no GPL package.
 

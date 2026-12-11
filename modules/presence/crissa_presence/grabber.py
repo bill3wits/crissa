@@ -309,26 +309,37 @@ def lease_state(now: float | None = None) -> dict | None:
 
 
 def acquire_lease(
-    owner: str, ttl_sec: float, lease_id: str | None = None
+    owner: str, ttl_sec: float, lease_id: str | None = None, take: bool = False
 ) -> dict:
-    """Grant a new lease, or renew when lease_id matches the active one."""
+    """Grant a new lease, or renew when lease_id matches the active one.
+
+    take (12-08): a face check borrows a lease that is not Setup's door step,
+    looks, and releases it. A keep owner (setup-door) is still refused.
+    Without take the answer is the old one, key for key.
+    """
     global _lease, _hold_until
     owner = str(owner or "tool")[:40]
     ttl = max(1.0, min(float(ttl_sec or 0) or 12.0, LEASE_TTL_MAX))
     now = time.time()
+    took = None
     with _lease_lock:
         if _lease and _lease["until"] > now and lease_id != _lease["lease_id"]:
-            return {
-                "ok": False,
-                "error": "camera_leased",
-                "owner": _lease["owner"],
-                "remaining_sec": round(_lease["until"] - now, 2),
-            }
+            held = str(_lease.get("owner") or "")
+            from .camera_call import lease_keep_owners
+            if not (take and held not in lease_keep_owners()):
+                return {
+                    "ok": False,
+                    "error": "camera_leased",
+                    "owner": _lease["owner"],
+                    "remaining_sec": round(_lease["until"] - now, 2),
+                }
+            took = held
+            _lease = None
         renewing = bool(_lease and lease_id == _lease.get("lease_id"))
         lid = _lease["lease_id"] if renewing else f"L{int(now * 1000):x}"
         _lease = {"owner": owner, "lease_id": lid, "until": now + ttl}
         _hold_until = max(_hold_until, now + ttl)
-        return {
+        out = {
             "ok": True,
             "lease_id": lid,
             "owner": owner,
@@ -336,6 +347,9 @@ def acquire_lease(
             "ttl_sec": ttl,
             "renewed": renewing,
         }
+        if take:
+            out["took"] = took
+        return out
 
 
 def release_lease(lease_id: str | None) -> dict:
@@ -2677,7 +2691,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path in ("/buffer/meta", "/v1/buffer/meta"):
             return self._json(200, buffer_meta())
-        # Rolling raw on /data (security) — not the 5s RAM ring
+        # Rolling raw on the data disk (security) — not the 5s RAM ring
         if path in (
             "/records/raw",
             "/v1/records/raw",
@@ -2877,6 +2891,7 @@ class Handler(BaseHTTPRequestHandler):
                 body.get("owner"),
                 body.get("ttl_sec") or body.get("lease_sec"),
                 lease_id=body.get("lease_id"),
+                take=bool(body.get("take")),
             )
             return self._json(200 if out.get("ok") else 409, out)
         if path in ("/lease/release", "/v1/lease/release"):

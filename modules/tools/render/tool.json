@@ -1,0 +1,22 @@
+{
+  "schema": "crissa-tool/v1",
+  "id": "render",
+  "title": "Make pictures on her Render page",
+  "version": "1.0.25",
+  "provides": [
+    "render"
+  ],
+  "kind": "tool",
+  "needs": {
+    "wall": [],
+    "hardware": [],
+    "services": [],
+    "env": []
+  },
+  "switch": {
+    "env": "CRISSA_RENDER_PAGE",
+    "default": "off"
+  },
+  "test": "tests/test_render_page_20261205.py::test_off_by_default_no_key_no_tool",
+  "licence": "Apache-2.0"
+}

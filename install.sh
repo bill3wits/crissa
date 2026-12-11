@@ -43,6 +43,21 @@ if [ "$QT" = 1 ]; then
     echo "install.sh: no Qt lock for $(uname -m) in this folder; the Wall will be the Tk glass."
   fi
 fi
+# BEGIN xcb-cursor check
+# The Qt Wall needs one system library, libxcb-cursor.so.0. This only LOOKS and tells; it never installs a system package.
+if [ "${QT:-1}" = 1 ] && [ "$(uname -s)" = Linux ] && command -v ldconfig >/dev/null 2>&1; then
+  if ! ldconfig -p 2>/dev/null | grep -q 'libxcb-cursor\.so\.0'; then
+    echo
+    echo "Note: the system library libxcb-cursor.so.0 is missing on this computer."
+    echo "Without it the Wall opens as the simpler Tk glass instead of the Qt Wall."
+    echo "To add it on Debian or Ubuntu, run this one command, then start Crissa again:"
+    echo "    sudo apt install libxcb-cursor0"
+    echo "On other systems the package is usually called libxcb-cursor0 or xcb-util-cursor."
+    echo "The install goes on without it."
+    echo
+  fi
+fi
+# END xcb-cursor check
 for s in modules/oracle/scripts/crissa-oracle.py modules/presence/scripts/crissa-presence.py modules/id/scripts/crissa-id.py \
          modules/ear/scripts/crissa-stt.py modules/voice/scripts/crissa-asr.py modules/voice/scripts/crissa-tts.py \
          scripts/crissa-voice-tier.py modules/render/scripts/crissa-render.py; do

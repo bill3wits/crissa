@@ -269,7 +269,7 @@ def remaining(row: dict, models: Path, h=None) -> tuple[list, int, int]:
         size = int(f["size"])
         t = target(models, f)
         try:
-            if t.stat().st_size == size and cached_sha(t, h) == f["sha256"]:
+            if t.stat().st_size == size and (not f.get("sha256") or cached_sha(t, h) == f["sha256"]):
                 have += size
                 continue
         except OSError:
@@ -330,21 +330,24 @@ def _fetch(url: str, part: Path, size: int, tick, opener=None) -> None:
         raise PullError("%s was cut off at %s of %s GB; Pull again resumes it" % (part.name, gb(have), gb(size)))
 
 
-def _state_file(h=None) -> Path:
-    return folder(h) / "pull.json"
+STATE_NAME = "pull.json"
 
 
-def _write_state(h, d: dict) -> None:
-    f = _state_file(h)
+def _state_file(h=None, name: str = STATE_NAME) -> Path:
+    return folder(h) / name
+
+
+def _write_state(h, d: dict, name: str = STATE_NAME) -> None:
+    f = _state_file(h, name)
     f.parent.mkdir(parents=True, exist_ok=True)
     tmp = f.with_suffix(".json.%d.tmp" % os.getpid())
     tmp.write_text(json.dumps(d) + "\n", encoding="utf-8")
     os.replace(tmp, f)
 
 
-def read_state(h=None) -> dict:
+def read_state(h=None, name: str = STATE_NAME) -> dict:
     try:
-        d = json.loads(_state_file(h).read_text(encoding="utf-8"))
+        d = json.loads(_state_file(h, name).read_text(encoding="utf-8"))
         return d if isinstance(d, dict) else {}
     except (OSError, ValueError):
         return {}
@@ -369,12 +372,13 @@ def pulling(engine_id: str, h=None) -> dict | None:
     return s if _alive(s.get("pid")) else None
 
 
-def check(row: dict, h=None, env=None, ticked=False) -> tuple[list, int, int]:
+def check(row: dict, h=None, env=None, ticked=False, models=None) -> tuple[list, int, int]:
     """The refusals before the first byte. Returns (todo, bytes to come, bytes here); raises Refused."""
     if not ticked:
         raise Refused("Tick the licence (%s) first." % row.get("license", "the engine's"))
-    models = models_dir(h, env)
-    if read_only(h, env):
+    explicit = bool(models)
+    models = Path(models) if explicit else models_dir(h, env)
+    if not explicit and read_only(h, env):
         raise Refused("The model folder %s is set read only here." % models)
     todo, left, have = remaining(row, models, h)
     need = left + margin_bytes(env)
@@ -385,17 +389,20 @@ def check(row: dict, h=None, env=None, ticked=False) -> tuple[list, int, int]:
     return todo, left, have
 
 
-def pull(row: dict, h=None, env=None, ticked=False, opener=None, say=None) -> list:
+def pull(row: dict, h=None, env=None, ticked=False, opener=None, say=None, models=None, state: str = STATE_NAME) -> list:
     """Every file of the row in place and checked; returns the problems in plain words ([] = all good). Refusals raise
-    Refused before any byte is asked. Progress goes to <home>/render/pull.json (and `say`)."""
+    Refused before any byte is asked. Progress goes to <home>/render/pull.json (and `say`).
+    (build 28, plan C2) `models` = another destination folder and `state` = another progress file name: the brain card's pull
+    (lib/crissa_brain_pull.py) runs THIS function, so there is one pull loop. A file whose row lists no sha256 is held to its
+    listed size only."""
     say = say or (lambda *_a: None)
-    todo, left, have = check(row, h, env, ticked)
-    models = models_dir(h, env)
+    todo, left, have = check(row, h, env, ticked, models)
+    models = Path(models) if models else models_dir(h, env)
     label = str(row.get("label") or row.get("id"))
     total = total_bytes(row)
     st = {"id": row.get("engine") or row.get("id"), "state": "pulling", "pid": os.getpid(), "done": have,
           "total": total, "line": line(label, have, total), "error": "", "at": time.time()}
-    _write_state(h, st)
+    _write_state(h, st, state)
     last = [0.0]
 
     def tick(n):
@@ -404,7 +411,7 @@ def pull(row: dict, h=None, env=None, ticked=False, opener=None, say=None) -> li
         if now - last[0] >= TICK_S:
             last[0] = now
             st["line"], st["at"] = line(label, st["done"], total), time.time()
-            _write_state(h, st)
+            _write_state(h, st, state)
             say(st["line"])
     problems = []
     for f in todo:
@@ -415,7 +422,7 @@ def pull(row: dict, h=None, env=None, ticked=False, opener=None, say=None) -> li
             problems.append(str(e))
             break                                      # the partial stays: Pull again resumes it
         say("checking %s" % f["name"])
-        if sha256(part) != f["sha256"]:
+        if f.get("sha256") and sha256(part) != f["sha256"]:
             problems.append("%s did not match its listed sha256 (not used)" % f["name"])
             st["done"] -= int(f["size"])
             part.unlink(missing_ok=True)
@@ -425,13 +432,14 @@ def pull(row: dict, h=None, env=None, ticked=False, opener=None, say=None) -> li
         os.replace(part, t)
         try:
             ts = t.stat()
-            _cache_put(h, str(t.resolve()), {"size": ts.st_size, "mtime_ns": ts.st_mtime_ns, "sha256": f["sha256"]})
+            if f.get("sha256"):
+                _cache_put(h, str(t.resolve()), {"size": ts.st_size, "mtime_ns": ts.st_mtime_ns, "sha256": f["sha256"]})
         except OSError:
             pass
         say("placed %s" % f["name"])
     st["line"], st["at"] = line(label, st["done"], total), time.time()
     st["state"], st["error"] = ("failed", "; ".join(problems)) if problems else ("done", "")
-    _write_state(h, st)
+    _write_state(h, st, state)
     if not problems:
         shutil.rmtree(models / ".partial", ignore_errors=True)
     return problems
@@ -479,9 +487,26 @@ def _check_async(row: dict, h, env) -> None:
     _CHECKS[eid] = SPAWN(lambda: found(row, h, env, read=True), name="render-pull-check")
 
 
+UNTESTED = "Not yet tested by the kit: no picture has been drawn from these files on a card by it."
+
+
 def row_state(engine_id: str, h=None, env=None, job_engine: str = "", wait: bool = True) -> dict | None:
     """The engine row's pull part for the page, or None (switch off / no tested pull). state: not pulled | checking |
-    pulling | ready | in use; words (the chip), line (the bar's words), pct, hover (size, licence, folder)."""
+    pulling | ready | in use; words (the chip), line (the bar's words), pct, hover (size, licence, folder).
+    b28 D1: "proven": false on a row (sizes and fingerprints read from the hub, no card run yet) is carried as proven
+    False with the untested words in the hover; "use_restriction": true (a licence that limits use) is carried too."""
+    out = _row_state(engine_id, h, env, job_engine, wait)
+    if out is None:
+        return None
+    row = row_for(engine_id, env) or {}
+    out["proven"] = row.get("proven") is not False
+    out["use_restriction"] = bool(row.get("use_restriction"))
+    if not out["proven"]:
+        out["hover"] = (str(out.get("hover") or "").rstrip() + " " + UNTESTED).strip()
+    return out
+
+
+def _row_state(engine_id: str, h=None, env=None, job_engine: str = "", wait: bool = True) -> dict | None:
     if not on(env):
         return None
     row = row_for(engine_id, env)

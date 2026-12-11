@@ -100,6 +100,7 @@ _AGENT_CACHE: dict = {"t": 0.0, "rec": None}
 # a verb or the possessive): the rule reads the next word and a test pins it over every real line in the files converted.
 import re as _re
 
+_CRISSA_NAME = _re.compile(r"\bCrissa\b(?!\s+(?:Kit|Tools|launcher|\d))")
 _HER_OBJECT = _re.compile(
     r"\bher\b(?=\s*(?:[.,;:!?)\]]|$)|(?=\s+(?:to|again|back|first|in|on|at|for|if|and|or|but|so|with|from|about|as|up|down|out|off|"
     r"then|than|before|after|when|while|by|is|are|was|can|will|listening|speaking|know)\b))", _re.I)
@@ -114,7 +115,10 @@ def agent_text(s: str, rec: dict | None = None) -> str:
 
     def cap(w: str, like: str) -> str:
         return w[:1].upper() + w[1:] if like[:1].isupper() else w
-    out = _re.sub(r"\bCrissa\b", str(rec["name"]), s)
+    # a PRODUCT name is not the agent (Crissa Kit, Crissa Tools, Crissa launcher, Crissa 1.0.27: left as written), and the
+    # name goes in literally (a function replacement: no backslash or group syntax of a name is ever read)
+    name = str(rec["name"])
+    out = _CRISSA_NAME.sub(lambda _m: name, s)
     out = _re.sub(r"\bherself\b", lambda m: cap(obj + "self", m.group(0)), out, flags=_re.I)
     out = _re.sub(r"\bhers\b", lambda m: cap(poss if poss.endswith("s") else poss + "s", m.group(0)), out, flags=_re.I)
     out = _re.sub(r"\bshe\b", lambda m: cap(subj, m.group(0)), out, flags=_re.I)
@@ -909,14 +913,16 @@ FACE_SEQ_SECURE = ("Secure is holding the camera on the door, so I can't see you
 
 
 def secure_hold_line(presence: dict | None, env: dict | None = None) -> str:
-    """FACE_SEQ_SECURE when presence has Secure on and the User's auth is not held, else ''."""
+    """FACE_SEQ_SECURE when Secure or the sage lamp is on and the User's auth is not held, else ''."""
     e = os.environ if env is None else env
     if str(e.get("CRISSA_SECURE_REFUSAL_LINE", "1")).strip().lower() in _OFFS:
         return ""
     p = presence if isinstance(presence, dict) else {}
     user = p.get("user") if isinstance(p.get("user"), dict) else {}
-    secure = bool(user.get("secure")) or str(p.get("visit_lamp") or "").strip().lower() == "sage" \
-        or str(p.get("camera_mode") or "").strip().lower() == "holding"
+    # The camera resting at the door is camera_mode "holding" with Secure off (the schema
+    # default). That rest is not the lamp (12-08: a face check was told to click Secure,
+    # and the camera never looked). Only Secure or a sage lamp names the lamp.
+    secure = bool(user.get("secure")) or str(p.get("visit_lamp") or "").strip().lower() == "sage"
     if secure and not bool(p.get("user_auth") or user.get("auth")):
         return FACE_SEQ_SECURE
     return ""

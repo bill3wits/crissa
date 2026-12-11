@@ -1,22 +1,72 @@
 {
-  "_about": "The Render key's RUNNER (build 26, lib/crissa_render_runner.py; switch CRISSA_RENDER_RUNNER_PULL, default off). A pinned ComfyUI fetched from its own project at the person's press and built in its own environment under the state home: <home>/render/runner/<version>/{code,env,run-comfy.sh}. Never shipped in the kit (ComfyUI is GPL-3.0). An update is a NEW version folder built beside; current.json switches only after its check passed, and the old folder stays for Go back. Code and Python packages only: no model file is fetched here.",
-  "version": "v0.46.2",
+  "_about": "The Render key's RUNNER (build 26, lib/crissa_render_runner.py; switch CRISSA_RENDER_RUNNER_PULL, default off). A pinned ComfyUI fetched from its own project at the person's press and built in its own environment under the state home: <home>/render/runner/<version>/{code,env,run-comfy.sh}. Never shipped in the kit (ComfyUI is GPL-3.0). An update is a NEW version folder built beside; current.json switches only after its check passed, and the old folder stays for Go back. Code and Python packages only: no model file is fetched here. (build 28, B6: the file holds a LIST of tested pins, newest last, under \"pins\"; every other key here is shared by every pin and a pin may override it. The older one-pin shape, every key at the top, is still read.) Each pin names its SET in works_with: the sha256 of every shipped workflow file and the engine rows of config/tested-pulls.json tested with it; \"proven\": false marks a set that is built in but not yet proven on the card.",
   "repo": "https://github.com/comfyanonymous/ComfyUI",
-  "tag": "v0.46.2",
-  "commit": "10cdd12609eb17e8a90f2a2dd811b1c82f6107e7",
   "license": "GPL-3.0",
-  "lock": "config/crissa-render-runner/comfyui-v0.46.2-linux-x86_64-cu130-py312.txt",
   "python": "3.12",
   "index": "https://pypi.org/simple",
   "torch_index": "https://download.pytorch.org/whl/cu130",
-  "check": ["torch", "torchvision", "aiohttp", "safetensors", "yaml", "sqlalchemy", "comfy_aimdo"],
+  "check": [
+    "torch",
+    "torchvision",
+    "aiohttp",
+    "safetensors",
+    "yaml",
+    "sqlalchemy",
+    "comfy_aimdo"
+  ],
   "size_gb": 6,
   "need_gb": 12,
   "_need_gb": "Disk the pull needs free on the state home's drive (the environment is about 6 GB, the code about 0.1 GB, plus the package downloads).",
-  "ports": [8460, 8461, 8462, 8463, 8464, 8465],
+  "ports": [
+    8460,
+    8461,
+    8462,
+    8463,
+    8464,
+    8465
+  ],
   "mem_max": "30G",
   "mem_avail_min_gb": 35,
   "reserve_vram_gb": 6,
   "runtime_max_s": 7200,
-  "load_max": 30
+  "load_max": 30,
+  "pins": [
+    {
+      "version": "v0.46.2",
+      "tag": "v0.46.2",
+      "commit": "10cdd12609eb17e8a90f2a2dd811b1c82f6107e7",
+      "lock": "config/crissa-render-runner/comfyui-v0.46.2-linux-x86_64-cu130-py312.txt",
+      "works_with": {
+        "note": "The Qwen-Image workflow was drawn on a card on this runner. The SDXL and Wan 2.2 workflows were drawn on a card on v0.48.1 only, so only the Qwen engine is listed here.",
+        "workflows": {
+          "qwen-image-2512.json": "12d2bb44b18e7c57dfba8d3f0bb6641ca073ee6b1c908424d53e57f137dde29e",
+          "sdxl.json": "f63003f0b616830b1aacf4ce81d3d34972fa6c90ae40e6eb8cb10b5d00c8c661",
+          "wan22-t2i.json": "84e98f4a766609c7f317c1c8e9ac80004b85b1fba0c23f4bba29770423ca5449"
+        },
+        "engines": [
+          "qwen-image-2512"
+        ]
+      }
+    },
+    {
+      "version": "v0.48.1",
+      "tag": "v0.48.1",
+      "commit": "bc26850603476f1002fd42bb3ce556a5dbb40a4b",
+      "lock": "config/crissa-render-runner/comfyui-v0.48.1-linux-x86_64-cu130-py312.txt",
+      "works_with": {
+        "proven": true,
+        "note": "Proven 2026-12-10 in card windows on scratch homes, by the Render page's own draw call: the Qwen-Image workflow drew 1328 x 1328 at 20 steps (twice, the same bytes both times and the same as on v0.46.2), the SDXL workflow 1024 x 1024 at 25 steps, the Wan 2.2 workflow 1280 x 720 at 20 steps (one still). The owner saw all three full-size pictures and passed them.",
+        "workflows": {
+          "qwen-image-2512.json": "12d2bb44b18e7c57dfba8d3f0bb6641ca073ee6b1c908424d53e57f137dde29e",
+          "sdxl.json": "f63003f0b616830b1aacf4ce81d3d34972fa6c90ae40e6eb8cb10b5d00c8c661",
+          "wan22-t2i.json": "84e98f4a766609c7f317c1c8e9ac80004b85b1fba0c23f4bba29770423ca5449"
+        },
+        "engines": [
+          "qwen-image-2512",
+          "sdxl",
+          "wan22-t2i"
+        ]
+      }
+    }
+  ]
 }

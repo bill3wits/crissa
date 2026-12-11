@@ -60,6 +60,60 @@ def path(home: Path | str) -> Path:
     return Path(home) / "run" / FILE_NAME
 
 
+# THE INTERRUPT MARGIN CHECK'S AGENT SIDE (A14 part 2, build 28). The ear's check (crissa_ear/interrupt_margin.py, shown
+# on its /health) needs the agent's own level at the RAW microphone; the recording routine that plays her lines through
+# the speakers and records them on the raw array (Setup's step, `scripts/crissa-voice-prints.py record`) is the one place
+# that hears it with nobody talking, so it hands each take's level here. Same file and same statistic as the ear's
+# (the 90th percentile of the 0.3 s frames over -60 dB; the median of the last 20 readings). Advice only; nothing here
+# changes a volume. Kill: CRISSA_EAR_MARGIN=0.
+MARGIN_FILE = "interrupt-margin.json"
+MARGIN_KEEP = 20
+MARGIN_FRAME_S = 0.3
+
+
+def margin_on(env: dict | None = None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_EAR_MARGIN", "1")).strip().lower() not in ("0", "off", "false", "no")
+
+
+def frame_dbs(wav_path: Path) -> list[float]:
+    return window_dbs(wav_path, MARGIN_FRAME_S)
+
+
+def agent_level_db(dbs: list[float], floor_db: float = -60.0) -> float | None:
+    v = sorted(float(x) for x in dbs if x is not None and float(x) > floor_db)
+    if not v:
+        return None
+    return round(v[min(len(v) - 1, int(round(0.9 * (len(v) - 1))))], 1)
+
+
+def note_interrupt_agent(home: Path | str, db: float | None, src: str = "setup") -> None:
+    """One reading of the agent's own level at the raw microphone into <home>/run/interrupt-margin.json."""
+    if db is None or not margin_on():
+        return
+    try:
+        p = Path(home) / "run" / MARGIN_FILE
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+            d = d if isinstance(d, dict) else {}
+        except (OSError, ValueError):
+            d = {}
+        vals = [x for x in (d.get("agent_recent") or []) if isinstance(x, (int, float))]
+        vals = (vals + [round(float(db), 1)])[-MARGIN_KEEP:]
+        srt = sorted(vals)
+        n = len(srt)
+        d["agent_recent"] = vals
+        d["agent_db"] = round(srt[n // 2] if n % 2 else (srt[n // 2 - 1] + srt[n // 2]) / 2, 1)
+        d["agent_src"] = src
+        d["agent_at"] = round(time.time(), 1)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps(d), encoding="utf-8")
+        os.replace(tmp, p)
+    except OSError:
+        pass
+
+
 def system_sound(env: dict | None = None) -> Path | None:
     """This computer's alert sound file, or None. CRISSA_LEVEL_MATCH_SOUND names one."""
     e = os.environ if env is None else env

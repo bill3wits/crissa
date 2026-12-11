@@ -1046,7 +1046,7 @@ def run_motion_event(
     }
     _append_lesson(lesson)
 
-    # Pin rolling /data raw next to this event pack (security tape, not VL strip)
+    # Pin the rolling raw on the data disk next to this event pack (security tape, not VL strip)
     raw_pin: dict[str, Any] | None = None
     try:
         from .security_raw import pin_for_event

@@ -39,6 +39,61 @@ KILLS = ("CRISSA_SECURITY_ONE_TOGGLE", "CRISSA_SECURITY_LOCK_ADJUST", "CRISSA_SE
          "HOUSE_LIVE_FACE_AGE_S", "HOUSE_FIXED_FACE_AGE_S", "HOUSE_LIVE_FACE_MIN_SIM", "HOUSE_LIVE_PROFILE_MIN_SIM")
 
 
+_FENCED_SPAWNS: list = []
+
+
+@pytest.fixture(autouse=True)
+def _no_real_desktop_programs(monkeypatch):
+    """THE FENCE for this file too (12-10; the twin of the fixture of the same name in tests/ear/conftest.py):
+    house_commands starts real programs detached (_shell_cdp runs `bash scripts/crissa-display hybrid`, _run_system locks,
+    sleeps or restarts the machine) and this file reaches that code. During every test here the `subprocess` name inside
+    house_commands is a stand-in whose Popen records the call and starts nothing, unless the test patched Popen itself
+    (then its own fake wins)."""
+    import subprocess as sp
+    real = sp.Popen
+    _FENCED_SPAWNS.clear()
+
+    class _Proc:
+        pid, returncode, stdin, stdout, stderr = 0, 0, None, None, None
+
+        def __init__(self, *a, **k):
+            pass
+
+        def poll(self):
+            return 0
+
+        def wait(self, timeout=None):
+            return 0
+
+        def communicate(self, *a, **k):
+            return (b"", b"")
+
+    class _Shim:
+        def __getattr__(self, name):
+            return getattr(sp, name)
+
+        def Popen(self, *a, **k):  # noqa: N802
+            if sp.Popen is not real:
+                return sp.Popen(*a, **k)
+            _FENCED_SPAWNS.append(a[0] if a else k.get("args"))
+            return _Proc()
+
+    monkeypatch.setattr(house_commands, "subprocess", _Shim(), raising=False)
+    yield _FENCED_SPAWNS
+
+
+def test_the_fence_is_active_for_this_file(tmp_path, monkeypatch):
+    marker = tmp_path / "marker.txt"
+    script = tmp_path / "crissa-display"
+    script.write_text('#!/bin/bash\necho "$@" >> "%s"\n' % marker)       # harmless even if the fence were missing
+    monkeypatch.setattr(house_commands, "pack_script", lambda name: script)
+    house_commands._shell_cdp("hybrid")
+    import time
+    time.sleep(0.4)
+    assert not marker.exists(), "a real program was started"
+    assert _FENCED_SPAWNS and _FENCED_SPAWNS[0][-1] == "hybrid"
+
+
 @pytest.fixture()
 def kit(tmp_path, monkeypatch):
     """A pack's state home in tmp_path with a User; kit(mode) saves a position."""

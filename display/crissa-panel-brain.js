@@ -54,6 +54,21 @@ function ask(q,yes){ var st=$("brainStatus"); if(!st) return; st.textContent="";
   var y=el("button","key","switch"); y.type="button"; y.title=HOVER_SWITCH; y.setAttribute("data-ask","yes"); y.onclick=function(){ yes(); };
   var n=el("button","key","cancel"); n.type="button"; n.title="Nothing changes"; n.setAttribute("data-ask","no"); n.onclick=function(){ draw(); };
   st.appendChild(y); st.appendChild(n); try{ y.focus(); }catch(e){} }
+function pulling(){ return !!(B&&B.choices&&B.choices.some(function(c){ return c.pull&&c.pull.state==="pulling"; })); }
+/* THE PULL KEY (build 28, plan C2): the licence is shown BEFORE the press (a link to its text); a row with a use restriction also
+   needs the tick. Nothing is switched or started by a pull: when the folder is whole, the card offers its switch key. */
+function pullAsk(c,p){ var st=$("brainStatus"); if(!st) return; st.textContent="";
+  var q=el("span","sub","Pull "+c.label+" ("+p.size_gb+" GB)? Licence: "+p.license+"."); q.setAttribute("data-ask","q"); q.title=p.why||""; st.appendChild(q);
+  if(p.license_text){ var a=el("a",null," text"); a.href=p.license_text; a.target="_blank"; a.rel="noopener"; st.appendChild(a); }
+  var cb=null; if(p.use_restriction){ var lb=el("label","sub","I accept the licence: "); cb=el("input"); cb.type="checkbox"; cb.setAttribute("data-licence","1"); lb.appendChild(cb); st.appendChild(lb); }
+  var y=el("button","key","pull"); y.type="button"; y.setAttribute("data-ask","yes"); y.title="Downloads the tested files. Nothing is switched or started."; if(cb){ y.disabled=true; cb.onchange=function(){ y.disabled=!cb.checked; }; }
+  y.onclick=function(){ postPull(c.id,!cb||cb.checked); };
+  var n=el("button","key","cancel"); n.type="button"; n.setAttribute("data-ask","no"); n.title="Nothing is downloaded"; n.onclick=function(){ draw(); };
+  st.appendChild(y); st.appendChild(n); try{ y.focus(); }catch(e){} }
+function postPull(id,lic){
+  fetch("/v1/brain",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pull:id,licence:!!lic})}).then(function(r){return r.json();}).then(function(j){
+    if(j&&j.ok){ load().then(function(){ watch(); }); } else { draw(); msg((j&&(j.error||j.note||j.why))||"refused"); }
+  }).catch(function(e){ msg(String(e)); }); }
 function running(){ var p=B&&B.switch&&B.switch.phase; return ["measuring","waiting","switching","testing","putting_back"].indexOf(p)>=0; }
 function draw(){
   var card=mount(); card.textContent="";
@@ -85,8 +100,11 @@ function draw(){
   var c=B.choices.filter(function(x){return x.id===pt;})[0]; if(!c) return;
   if(c.state==="in_use"){ st.appendChild(el("span","pill g","in use")); return; }
   if(c.state==="off"){ var o=el("span","pill","off here"); o.title=c.refused; st.appendChild(o); return; }
-  if(c.state==="absent"){ var pb=el("button","key","Pull"); pb.type="button"; pb.disabled=!(c.pull&&c.pull.ok); pb.title=(c.pull&&c.pull.why)||""; pb.setAttribute("data-pull",c.id); st.appendChild(pb);
-    st.appendChild(el("span","sub","not on this computer")); return; }
+  if(c.state==="absent"){ var pu=c.pull||{}, pb=el("button","key","Pull"); pb.type="button"; pb.disabled=!pu.ok; pb.title=pu.why||""; pb.setAttribute("data-pull",c.id);
+    if(pu.state==="pulling"){ var pp=el("span","pill a","pulling"); pp.title=pu.why||""; st.appendChild(pp); var pl=el("span","sub",pu.line||""); pl.setAttribute("data-pullline",c.id); st.appendChild(pl); watch(); return; }
+    pb.onclick=function(){ pullAsk(c,pu); }; st.appendChild(pb); st.appendChild(el("span","sub","not on this computer"));
+    if(pu.last_error){ var pe=el("span","pill r","pull stopped"); pe.title=pu.last_error+" Pull again resumes it."; pe.setAttribute("data-pullerr",c.id); st.appendChild(pe); }
+    return; }
   var fp=el("span","pill"+(c.fit&&c.fit.card_gb!=null?(c.fit.card_gb<=((f.card_gb!=null)?f.card_gb:Infinity)?" g":" r"):""),(c.fit&&c.fit.text)||"card: unknown"); fp.title=(c.fit&&c.fit.hover)||""; fp.setAttribute("data-fit",c.id); st.appendChild(fp);
   if(c.disk_gb!=null){ var dk=el("span","sub",gb(c.disk_gb)+" GB on disk"); dk.title="Its folder's size. Both brains stay on disk so the switch back is quick."; st.appendChild(dk); }
   var sw=el("button","key","switch"); sw.type="button"; sw.title=HOVER_SWITCH; sw.setAttribute("data-switch",c.id);
@@ -99,7 +117,7 @@ function post(body){
     if(j&&j.ok){ B.switch=j.switch||{}; draw(); watch(); } else { draw(); msg((j&&(j.error||j.note||j.why))||"refused"); }
   }).catch(function(e){ msg(String(e)); }); }
 function load(){ return fetch("/v1/brain",{cache:"no-store"}).then(function(r){return r.json();}).then(function(j){ B=j; draw(); }).catch(function(e){ B={ok:false,error:String(e)}; draw(); }); }
-function watch(){ if(poll) return; poll=setInterval(function(){ load().then(function(){ if(!running()){ clearInterval(poll); poll=null; } }); },3000); }
-if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",function(){ load().then(function(){ if(running()) watch(); }); });
-else load().then(function(){ if(running()) watch(); });
+function watch(){ if(poll) return; poll=setInterval(function(){ load().then(function(){ if(!running()&&!pulling()){ clearInterval(poll); poll=null; } }); },3000); }
+if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",function(){ load().then(function(){ if(running()||pulling()) watch(); }); });
+else load().then(function(){ if(running()||pulling()) watch(); });
 })();

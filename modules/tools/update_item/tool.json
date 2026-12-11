@@ -1,0 +1,22 @@
+{
+  "schema": "crissa-tool/v1",
+  "id": "update_item",
+  "title": "Update the Render runner safely: build beside, test, switch, go back",
+  "version": "1.0.28",
+  "provides": [
+    "update_item"
+  ],
+  "kind": "tool",
+  "needs": {
+    "wall": [],
+    "hardware": [],
+    "services": [],
+    "env": []
+  },
+  "switch": {
+    "env": "CRISSA_AGENT_UPDATES",
+    "default": "off"
+  },
+  "test": "tests/ear/bridge/test_update_item_20261210.py::test_a_guest_is_refused_and_nothing_runs",
+  "licence": "Apache-2.0"
+}

@@ -41,6 +41,16 @@ def on(env: dict | None = None) -> bool:
     return str(e.get(SWITCH) or "").strip().lower() in ("1", "on", "true", "yes")
 
 
+SOURCE_SWITCH = "CRISSA_VOICE_ENROL_SOURCE"     # A14 part 2 (build 28): part 1 alone; ships off
+
+
+def source_on(env: dict | None = None) -> bool:
+    """Record a take from the stream the ear scores (part 1 below) without the new takes or the slices: this switch, or
+    the whole build 26 switch. Both unset: Voice ID records exactly as in 1.0.27."""
+    e = os.environ if env is None else env
+    return on(e) or str(e.get(SOURCE_SWITCH) or "").strip().lower() in ("1", "on", "true", "yes")
+
+
 # ── 1. the source ───────────────────────────────────────────────────────────────────────────────────────────────────
 def _aec_state(home) -> dict:
     if home is None:

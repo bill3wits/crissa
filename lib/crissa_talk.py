@@ -103,7 +103,7 @@ _START_ENV = frozenset(os.environ)      # what the unit pinned before this modul
 DIALS = {
     "quiet_wait": {"section": "turn", "key": "final_s", "min": 1.0, "max": 3.0, "step": 0.1, "unit": "s",
                    "label": "Quiet wait",
-                   "help": "How long she waits after you stop talking before she answers. Raise it if she answers "
+                   "help": "How long Crissa waits after you stop talking before answering. Raise it if Crissa answers "
                            "while you are still thinking."},
 }
 DIALS_AT_MIN = "CRISSA_DIALS_AT_MIN"
@@ -368,7 +368,7 @@ def split_pieces(text: str, size: int) -> list[str]:
 
 if __name__ == "__main__":       # `python3 lib/crissa_talk.py --dials-at-min --home H`: the record test's minimum dials
     import argparse
-    ap = argparse.ArgumentParser(description="her talk dials: show them, or write every one at its minimum")
+    ap = argparse.ArgumentParser(description="the talk dials: show them, or write every one at its minimum")
     ap.add_argument("--home", help="the state home (default: this install's)")
     ap.add_argument("--dials-at-min", action="store_true", help="write every latency dial at its minimum")
     a = ap.parse_args()

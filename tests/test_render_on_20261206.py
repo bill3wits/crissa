@@ -16,7 +16,7 @@ import crissa_render_page as rp  # noqa: E402
 import crissa_tuning as T  # noqa: E402
 
 DEFAULTS = json.loads((ROOT / "config" / "crissa-wall-defaults.json").read_text())
-KEYS = ["CRISSA_RENDER_PAGE", "CRISSA_RENDER_COMFY", "CRISSA_RENDER_CREATIVE", "CRISSA_RENDER_PULL",
+KEYS = ["CRISSA_RENDER_PAGE", "CRISSA_RENDER_COMFY", "CRISSA_RENDER_PULL",
         "CRISSA_RENDER_RUNNER_PULL", "CRISSA_RENDER_FACE_HOLD", "CRISSA_KREW_BUTTON"]
 
 
@@ -34,8 +34,8 @@ def test_a_fresh_install_gets_them_and_the_modules_read_them():
         assert env.get(k) == "1", k
     from crissa_bridge import render_call
     import crissa_render_comfy as rc, crissa_render_pull as pu, crissa_render_runner as rr, crissa_krew_button as kb
-    assert rp.on(env) and rp.creative_on(env) and rp.face_hold_on(env)
-    assert render_call.on(env) and render_call.creative_on(env)
+    assert rp.on(env) and not rp.creative_on(env) and rp.face_hold_on(env)   # creative ships off (b28 D4)
+    assert render_call.on(env) and not render_call.creative_on(env)
     assert rc.on(env) and pu.on(env) and rr.on(env) and kb.on(env)
 
 

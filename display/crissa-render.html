@@ -63,10 +63,10 @@ textarea{width:100%;box-sizing:border-box;background:#1b222a;border:1px solid #2
 </style></head><body>
 <div class="page">
  <div class="hdr">
-  <button class="ib" id="back" title="Back to the Wall. The agent's work keeps going."><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+  <button class="ib" id="back" title="Back: one step back in this page (the version you are viewing, or full screen); from the start, back to the Wall. The agent's work keeps going."><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
   <span class="t" title="Render with the agent. The agent's workspace: watch every version, edit the agent's prompt, judge each one.">Render</span>
   <span class="dot" id="dot" title="Grey: idle. Green: a version is being made."></span>
-  <span class="say" id="say"></span><span class="sp"></span>
+  <span class="say" id="say"></span><button class="btn" id="retry" hidden title="Try to load the page's data again.">Retry</button><span class="sp"></span>
   <div class="seg" title="Shape of the stage."><button class="on" id="sp" title="Picture stage">Picture</button><button id="ss" title="Slide stage: wide, for a page or a slide">Slide</button></div>
   <button class="ib" id="full" title="Full screen. The agent's picture moves here; the Wall goes dark."><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
   <button class="ib" id="close" title="Close. The agent's work in the dark keeps going."><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
@@ -111,10 +111,16 @@ textarea{width:100%;box-sizing:border-box;background:#1b222a;border:1px solid #2
 const $ = (id) => document.getElementById(id);
 const R = {view: null, pinned: null, busy: false, briefDirty: false, state: "", draws: false, ticks: {}, upNote: {}};
 async function getView() {
-  try { const r = await fetch("/v1/render", {cache: "no-store"}); const v = await r.json(); if (v && v.ok) { R.view = v; paint(); } } catch (e) {}
+  try {
+    const r = await fetch("/v1/render", {cache: "no-store"}); const v = await r.json();
+    if (v && v.ok) { R.view = v; $("retry").hidden = true; if (R.loadFailed) { R.loadFailed = false; $("say").textContent = ""; } paint(); return; }
+    throw new Error("not ok");
+  } catch (e) {
+    R.loadFailed = true; $("say").textContent = "The page's data did not load."; $("retry").hidden = false;
+  }
 }
 async function act(action, extra) {
-  if (R.busy) return;
+  if (R.busy) { $("say").textContent = "Wait: the last step is still going."; return null; }
   R.busy = true; $("dot").classList.add("on");
   try {
     const r = await fetch("/v1/render", {method: "POST", headers: {"Content-Type": "application/json"},
@@ -123,7 +129,8 @@ async function act(action, extra) {
     $("say").textContent = got.ok ? (got.note || "") : (got.error || "That did not go.");
     if (got.ok && got.made && got.made.length === 1) R.pinned = null;
     if (got.ok && (action === "brief" || action === "make" || action === "change")) R.briefDirty = false;
-  } catch (e) { $("say").textContent = "The player is not answering."; }
+    return got;
+  } catch (e) { $("say").textContent = "The player is not answering."; return null; }
   finally { R.busy = false; $("dot").classList.remove("on"); await getView(); }
 }
 function inView() {
@@ -199,6 +206,7 @@ function paint() {
         const ud = updateOf("comfyui");               // a newer ComfyUI than this kit's pull: the same green dot beside Pull
         if (ud && ud.mark) pr.append(markDot("updot-pull-" + e.id, upLine(ud)));
         pr.append(pb); eng.appendChild(pr);
+        eng.appendChild(newestChoice("pull-" + e.id));
       }
       // THE ENGINE FILES (CRISSA_RENDER_PULL) on the same row, after the runner: while the runner is not ready its
       // chip and its one Pull key lead; the files show only their progress, no second Pull key
@@ -292,7 +300,8 @@ function pullRow(e, r, c, eng, runnerFirst) {
   fit.title = e.why || "Fits when the card's free memory is the engine's need plus the headroom.";
   const lab = document.createElement("label"); lab.title = "The engine's own licence. Read it before the pull.";
   const cb = document.createElement("input"); cb.type = "checkbox"; cb.id = "pt-" + e.id; cb.checked = !!R.pullTick[e.id];
-  const lt = document.createElement("span"); lt.textContent = "I accept the licence: ";
+  const lt = document.createElement("span");
+  lt.textContent = p.use_restriction ? "I accept the licence (it limits how the pictures may be used): " : "I accept the licence: ";
   const a = document.createElement("a"); a.textContent = p.license; a.href = p.license_text || p.license_card || "#";
   a.target = "_blank"; a.rel = "noopener";
   lab.append(cb, lt, a);
@@ -301,7 +310,11 @@ function pullRow(e, r, c, eng, runnerFirst) {
   go.title = "Into " + p.folder + ". Checked by size and fingerprint; a cut pull resumes.";
   cb.onchange = () => { R.pullTick[e.id] = cb.checked; go.disabled = !cb.checked; };
   go.onclick = () => { if (!cb.checked) return; R.pullOpen[e.id] = false; act("pull", {engine: e.id, licence: true}); };
-  box.append(fit, lab, go);
+  if (p.proven === false) {                              // b28 D1: files read from the hub, no card run yet
+    const un = document.createElement("div"); un.className = "note"; un.id = "pu-" + e.id;
+    un.textContent = "Not yet tested by the kit."; un.title = p.hover || "";
+    box.append(fit, un, lab, go);
+  } else box.append(fit, lab, go);
   eng.appendChild(box);
 }
 // ---- END ENGINE PULL
@@ -320,7 +333,11 @@ function paintUpdates(v) {
   const rows = [...(v.updates || []), ...(v.engine_updates || [])];
   $("updates").hidden = !rows.length;
   const box = $("uplist"); box.textContent = "";
+  const ri = v.runner_item || {};
+  const nr = v.newest_runner || {};                     // the choice for the newest ComfyUI: its line and its Update key
   for (const u of rows) {
+    const mine = u.id === "comfyui";                    // the program the kit pulls itself: build beside, test, switch, Go back
+    const run = mine && !!ri.running;
     const r = document.createElement("div"); r.className = "eng up"; r.id = "up-" + u.id;
     r.title = upLine(u);
     const n = document.createElement("span"); n.className = "n"; n.textContent = u.title;
@@ -332,10 +349,57 @@ function paintUpdates(v) {
       const go = document.createElement("span"); go.className = "upgo";
       const b = document.createElement("button"); b.className = "btn"; b.id = "upkey-" + u.id;
       b.textContent = u.installed ? "Update" : "Download"; b.title = upLine(u);
+      b.disabled = run;
       b.onclick = () => pressUpdate(u.id);
       go.append(markDot("updot-" + u.id, upLine(u)), b); r.append(go);
     }
-    if (R.upNote[u.id]) { const t = document.createElement("div"); t.className = "upmsg"; t.id = "upmsg-" + u.id; t.textContent = R.upNote[u.id]; r.append(t); }
+    if (mine && nr.on && nr.line) {                      // the newest release is out: one line and the Update key (a press, never by itself)
+      if (!u.mark) {
+        const go = document.createElement("span"); go.className = "upgo";
+        const b = document.createElement("button"); b.className = "btn"; b.id = "upkey-" + u.id; b.textContent = "Update";
+        b.title = nr.line; b.disabled = run; b.onclick = () => pressUpdate(u.id); go.append(b); r.append(go);
+      }
+      const t = document.createElement("div"); t.className = "upmsg"; t.id = "upnewest-" + u.id; t.textContent = nr.line; r.append(t);
+    }
+    if (mine && nr.current_line) { const t = document.createElement("div"); t.className = "upmsg"; t.id = "upcurrent-" + u.id; t.textContent = nr.current_line; r.append(t); }
+    if (mine && !run && nr.back_line) {                  // the choice is off and the version in use is untested: the way back, by a press
+      const go = document.createElement("span"); go.className = "upgo";
+      const b = document.createElement("button"); b.className = "btn"; b.id = "upbacktested-" + u.id; b.textContent = nr.back_line.replace(/\.$/, "");
+      b.onclick = () => (nr.back === "go_back" ? pressGoBack(u.id) : pressUpdate(u.id)); go.append(b); r.append(go);
+    }
+    if (mine && ri.previous) {                          // Go back: drawn only when a previous version is kept
+      const go = document.createElement("span"); go.className = "upgo";
+      const gb = document.createElement("button"); gb.className = "btn"; gb.id = "upback-" + u.id;
+      gb.textContent = "Go back"; gb.title = "Back to " + ri.previous + (ri.current ? " (in use now: " + ri.current + ")" : "");
+      gb.disabled = run;
+      gb.onclick = () => pressGoBack(u.id);
+      go.append(gb); r.append(go);
+    }
+    if (mine && !run && !u.mark && ri.align && ri.align.behind) {   // part of the tested set is behind though no newer program: one key brings everything in line
+      const go = document.createElement("span"); go.className = "upgo";
+      const b = document.createElement("button"); b.className = "btn"; b.id = "upkey-" + u.id;
+      b.textContent = "Bring everything in line"; b.title = ri.align.line; b.onclick = () => pressUpdate(u.id);
+      go.append(b); r.append(go);
+    }
+    if (mine) r.append(newestChoice(u.id));
+    if (mine && !run && ri.align && ri.align.behind) { const t = document.createElement("div"); t.className = "upmsg"; t.id = "upalign-" + u.id; t.textContent = ri.align.line; r.append(t); }
+    // one line under the row: the running step, else what the press answered, else the last update's result
+    let line = run ? (ri.line || "Updating") : ((mine && ri.last && ri.last.why) || "");
+    if (!run) { if (R.upNote[u.id]) line = R.upNote[u.id]; }
+    if (line) { const t = document.createElement("div"); t.className = "upmsg"; t.id = "upmsg-" + u.id; t.textContent = line; r.append(t); }
+    if (mine && !run && ri.tried_before_line) { const t = document.createElement("div"); t.className = "upmsg"; t.id = "uptried-" + u.id; t.textContent = ri.tried_before_line; r.append(t); }
+    if (mine && !run && ri.trial_line) { const t = document.createElement("div"); t.className = "upmsg"; t.id = "uptrial-" + u.id; t.textContent = ri.trial_line; r.append(t); }
+    if (mine && !run && ri.rolled_back_line) {            // the update rolled itself back: one plain line, until dismissed
+      const t = document.createElement("div"); t.className = "upmsg"; t.id = "uprb-" + u.id; t.textContent = ri.rolled_back_line;
+      const x = document.createElement("button"); x.className = "btn"; x.id = "uprbx-" + u.id; x.textContent = "OK"; x.title = "Dismiss";
+      x.onclick = () => pressSimple(u.id, "dismiss_rollback"); t.append(" ", x); r.append(t);
+    }
+    if (mine && !run && ri.stale_lock && ri.stale_lock.version) {   // a left-over build lock is reported: one key to clear it (refuses unless it is dead and old)
+      const t = document.createElement("div"); t.className = "upmsg"; t.id = "uplock-" + u.id;
+      const x = document.createElement("button"); x.className = "btn"; x.id = "uplockx-" + u.id; x.textContent = "Clear the left-over lock";
+      x.title = "Removes the lock of " + ri.stale_lock.version + " only when its build is not running and it is old"; x.onclick = () => pressSimple(u.id, "clear_lock");
+      t.append(x); r.append(t);
+    }
     box.appendChild(r);
   }
 }
@@ -344,9 +408,41 @@ async function pressUpdate(id) {
     const r = await fetch("/v1/render", {method: "POST", headers: {"Content-Type": "application/json"},
                                          body: JSON.stringify({action: "update", id})});
     const got = await r.json();
+    R.upNote[id] = got.updating ? "" : (got.error || got.note || "");     // an update's progress comes from the view
+  } catch (e) { R.upNote[id] = "The player is not answering."; }
+  await getView();
+}
+async function pressSimple(id, action) {
+  try {
+    const r = await fetch("/v1/render", {method: "POST", headers: {"Content-Type": "application/json"},
+                                         body: JSON.stringify({action})});
+    const got = await r.json();
     R.upNote[id] = got.error || got.note || "";
   } catch (e) { R.upNote[id] = "The player is not answering."; }
-  paint();
+  await getView();
+}
+async function pressGoBack(id) {
+  try {
+    const r = await fetch("/v1/render", {method: "POST", headers: {"Content-Type": "application/json"},
+                                         body: JSON.stringify({action: "go_back"})});
+    const got = await r.json();
+    R.upNote[id] = got.error || got.note || "";
+  } catch (e) { R.upNote[id] = "The player is not answering."; }
+  await getView();
+}
+// the one choice about the newest ComfyUI (off unless ticked; its words say the kit has not tested it)
+function newestChoice(id) {
+  const lb = document.createElement("label"); lb.className = "upmsg"; lb.id = "newest-" + id;
+  lb.title = "Off: the kit installs and updates only the ComfyUI version it has tested. On: Update and Pull take the newest release of ComfyUI. The kit has not tested that version; the working one is not touched before the new one passes the kit's checks.";
+  const tk = document.createElement("input"); tk.type = "checkbox"; tk.id = "newesttick-" + id;
+  tk.checked = !!((R.view || {}).newest_runner || {}).on;
+  tk.onchange = async () => {
+    try { await fetch("/v1/render", {method: "POST", headers: {"Content-Type": "application/json"},
+                                     body: JSON.stringify({action: "newest_runner", on: tk.checked})}); } catch (e) { tk.checked = !tk.checked; }
+    await getView();
+  };
+  const t = document.createElement("span"); t.textContent = "Use the newest ComfyUI (not tested by the kit)";
+  lb.append(tk, t); return lb;
 }
 // ---- ONE PRESENCE ---------------------------------------------------------------------------------------------------------
 function isFull() {
@@ -381,18 +477,26 @@ document.addEventListener("fullscreenchange", beat);
 window.addEventListener("resize", () => setTimeout(beat, 50));
 window.addEventListener("pagehide", leave);
 // ---- the keys ---------------------------------------------------------------------------------------------------------------
+$("retry").onclick = () => getView();
 $("brief").addEventListener("input", () => { R.briefDirty = true; });
 $("send").onclick = () => act("make", {brief: $("brief").value});
 $("samples").onclick = () => act("make", {brief: $("brief").value, samples: 4});
 $("keep").onclick = () => { const c = inView(); if (c) act("keep", {n: c.n}); else $("say").textContent = "No version yet."; };
 $("again").onclick = () => act("again");
-$("change").onclick = () => { const t = $("crit").value.trim(); act("change", {change: t, brief: $("brief").value}); $("crit").value = ""; };
+$("change").onclick = async () => { const t = $("crit").value.trim(); const got = await act("change", {change: t, brief: $("brief").value}); if (got && got.ok) $("crit").value = ""; };
 $("sp").onclick = () => { $("big").classList.remove("slide"); $("sp").className = "on"; $("ss").className = ""; };
 $("ss").onclick = () => { $("big").classList.add("slide"); $("ss").className = "on"; $("sp").className = ""; };
 $("full").onclick = () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => {}); };
-$("back").onclick = $("close").onclick = () => { leave(); window.close(); setTimeout(() => { location.href = "/wall"; }, 300); };
+function leavePage() { leave(); window.close(); setTimeout(() => { location.href = "/wall"; }, 300); }
+$("back").onclick = () => {
+  if (document.fullscreenElement) { document.exitFullscreen(); return; }       // one step back: out of full screen
+  if (R.pinned !== null) { R.pinned = null; paint(); return; }                  // or from an older version to the newest
+  leavePage();                                                                  // nothing left to step back: the Wall
+};
+$("close").onclick = leavePage;
 getView(); beat(); setInterval(getView, 3000);
 // while a runner pull runs, its row's motion (bytes so far or the clock) is read every 2 s
-setInterval(() => { const v = R.view; if (v && (v.engines || []).some(e => e.runner && e.runner.state === "pulling")) getView(); }, 2000);
+// the same 2 s while an update (build beside, test, switch) runs
+setInterval(() => { const v = R.view; if (v && ((v.engines || []).some(e => e.runner && e.runner.state === "pulling") || (v.runner_item && v.runner_item.running))) getView(); }, 2000);
 </script>
 </body></html>

@@ -127,6 +127,10 @@ input { font: inherit; color: var(--ink); background: var(--panel); border: 1px 
 @media (max-width: 700px) { .marks { padding-bottom: 56px; } }   /* the key never covers the last row of marks */
 /* THE ASCII GLASS (the User 2026-10-10, .101): with the feed up, this page shows the glass the desk Wall draws (the
    feed's /), whole, and keeps the Crissa key, the first-boot gate and a small type-to-her box over it */
+/* THE GLASS'S HOVER TIPS (12-10): drawn here, above the type box (.bar z 30), the menu (31) and her plate (40): the glass page
+   is a frame, so a tip inside it could never come above them. pointer-events none: it is never in the way. */
+#glassTip { position: fixed; z-index: 45; display: none; box-sizing: border-box; pointer-events: none; margin: 0;
+  white-space: normal; text-transform: none; }
 #glass { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; z-index: 1; background: #000; display: none; }
 body.glass #glass { display: block; }
 body.glass .stage, body.glass .marks, body.glass #create, body.glass #learn, body.glass #talk, body.glass #mute { display: none; }
@@ -225,6 +229,7 @@ body.page-v2 .msg a, body.page-v2 .msg button { pointer-events: auto; }
 </head>
 <body>
 <iframe id="glass" title="Crissa's Wall" referrerpolicy="no-referrer"></iframe>
+<div id="glassTip" aria-hidden="true"></div>
 <div class="stage">
   <div class="face">
     <img id="face" alt="The avatar, live" src="/frame.mjpg">
@@ -266,7 +271,7 @@ window.agentText = (function () {
     r = r === undefined ? rec : r;
     if (!r || typeof s !== "string" || !s) return s;
     var p = r.pronoun || {}, subj = p.subject || "she", obj = p.object || "her", poss = p.possessive || "her";
-    return s.replace(/\bCrissa\b/g, r.name)
+    return s.replace(/\bCrissa\b(?!\s+(?:Kit|Tools|launcher|\d))/g, function () { return r.name; })
       .replace(/\bherself\b/gi, function (m) { return cap(obj + "self", m); })
       .replace(/\bhers\b/gi, function (m) { return cap(/s$/.test(poss) ? poss : poss + "s", m); })
       .replace(/\bshe\b/gi, function (m) { return cap(subj, m); })
@@ -878,12 +883,21 @@ function lipSync(box, ls) {
 // maybe"): a confirm (Close Agent, All OS Off) is asked inside the Crissa menu, the question and its choice as menu
 // rows (the choice first, Cancel last; Enter takes the focused one, Escape closes), never the browser's own confirm
 // box. The desk Wall draws the same (lib/crissa_wall_key.py _dialog, on the Wall).
-function menuConfirm(box, title, ask, okLabel, onOk) {
+function menuConfirm(box, title, ask, okLabel, onOk, withPassword) {
   box.textContent = "";
   box.append(Object.assign(document.createElement("div"), {className: "lip-value", id: "m-confirm-title", textContent: title}));
   box.append(Object.assign(document.createElement("div"), {className: "help", id: "m-confirm-ask", textContent: ask}));
+  // withPassword (build 28, A4): the login password the player asks for when it did not see the person's face; it is sent
+  // once with the press (onOk gets it) and never kept
+  let pw = null;
+  if (withPassword) {
+    box.append(Object.assign(document.createElement("div"), {className: "help",
+      textContent: "Type this computer's login password if the camera did not see you. It is used once and never kept."}));
+    pw = Object.assign(document.createElement("input"), {type: "password", id: "m-confirm-pw", autocomplete: "off"});
+    box.append(pw);
+  }
   box.append(document.createElement("hr"));
-  const ok = menuItem(okLabel, onOk, {id: "m-confirm-ok"});
+  const ok = menuItem(okLabel, pw ? () => { const secret = pw.value; pw.value = ""; return onOk(secret); } : onOk, {id: "m-confirm-ok"});
   box.append(ok, menuItem("Cancel", () => { menuClose(); $("ckey").focus(); }, {id: "m-confirm-cancel"}));
   ok.focus();
 }
@@ -919,6 +933,23 @@ function security(box, sec) {
 // AGENT LOOK: her looks in the menu's own panel, the one she wears marked; a tap wears one (POST /v1/menu {"action": "look",
 // "key"}: the Control Panel's own pick path) and the Wall says "Changing to ..." while her player restarts. The Control
 // Panel's Choose skin stays one tap away for adding or removing a look. The desk Wall shows the same (lib/crissa_wall_key.py).
+// PLUG-IN BOARDS (build 28): with more than one installed plug-in board the player answers a list; one row each with the
+// plug-in's own title; a row posts that board's id and opens its page (the window opens on the click itself).
+function boardChoice(box, list, note) {
+  box.textContent = "";
+  box.append(Object.assign(document.createElement("div"), {className: "lip-value", id: "m-boards-title", textContent: note || "Pick a plug-in board."}));
+  for (const b of list) {
+    box.append(menuItem(b.name || b.id, async () => {
+      const w = window.open("about:blank", "_blank");
+      const got = await menuPost({action: "krew_open", board: b.id, by: "the browser Wall"});
+      if (got && got.ok && got.url) { if (w) w.location.href = got.url; else window.open(got.url, "_blank"); msg(got.note || ""); }
+      else { if (w) w.close(); msg((got && (got.error || got.why)) || "The player did not take that."); }
+      menuClose();
+    }, {id: "m-board-" + b.id}));
+  }
+  box.append(document.createElement("hr"));
+  box.append(menuItem("Cancel", () => { menuClose(); $("ckey").focus(); }, {id: "m-boards-cancel"}));
+}
 function agentLook(box, lk) {
   box.textContent = "";
   box.append(Object.assign(document.createElement("div"), {className: "lip-value", id: "m-look-title", textContent: lk.label || "Agent Look"}));
@@ -1063,11 +1094,13 @@ function visitorList(box, rows, me) {
     box.append(Object.assign(document.createElement("div"), {className: "help",
       textContent: who + ": " + v + " voice print" + (v === 1 ? "" : "s") + ", " + f + " photo" + (f === 1 ? "" : "s")}));
     box.append(menuItem("Remove " + who + "…", () => menuConfirm(box, "Remove a visitor",
-      "Remove " + who + "? Their voice prints and photos are deleted from this computer.", "Remove", async () => {
-        const got = await menuPost({action: "visitor_remove", person_id: r.person_id, by: "browser wall"});
+      "Remove " + who + "? Their voice prints and photos are deleted from this computer.", "Remove", async (secret) => {
+        const body = {action: "visitor_remove", person_id: r.person_id, by: "browser wall"};
+        if (secret) body.password = secret;
+        const got = await menuPost(body);
         msg(got.ok ? (got.note || (who + " is forgotten.")) : (got.error || "Not removed."));
         menuClose();
-      }), {cls: "m-visitor-remove"}));
+      }, true), {cls: "m-visitor-remove"}));
   }
   box.append(document.createElement("hr"));
   const c = menuItem("Close", () => { menuClose(); $("ckey").focus(); }, {id: "m-visitors-close"});
@@ -1111,6 +1144,7 @@ async function menuOpen() {
         msg("Opening Krew's board.");
         const got = await menuPost({action: "krew_open", by: "the browser Wall"});
         if (got && got.ok && got.url) { if (w) w.location.href = got.url; else window.open(got.url, "_blank"); msg(got.note || ""); }
+        else if (got && got.ok && (got.choose || []).length) { if (w) w.close(); msg(""); boardChoice(box, got.choose, got.note); }   // more than one plug-in board
         else { if (w) w.close(); msg((got && (got.error || got.why)) || "The player did not take that."); }
       }, {id: "m-krew"})
     : kurl ? menuItem("\u2692 " + (kw.label || "Krew"), null, {href: kurl, blank: true, id: "m-krew"})
@@ -1150,7 +1184,8 @@ async function menuOpen() {
   }, {id: "m-agent-only"}));
   const ph0 = v.phone;              // round 29: her phone's address (the QR card), a quick key since 2026-10-28
   if (ph0 && ph0.label) {
-    const it = menuItem(ph0.label, null, ph0.url ? {href: ph0.url, blank: true, id: "m-phone"} : {disabled: true, id: "m-phone"});
+    const pu0 = ph0.card || ph0.url;          // build 28: the QR card when the player offers it, else the bare address
+    const it = menuItem(ph0.label, null, pu0 ? {href: pu0, blank: true, id: "m-phone"} : {disabled: true, id: "m-phone"});
     if (ph0.how) it.title = ph0.how;
     box.appendChild(it);
   }
@@ -1331,6 +1366,22 @@ function keyAwake() {
 // over the glass the pointer is in the glass's own page (another origin): it says so with one message
 window.addEventListener("message", (ev) => {
   if (ev.data && ev.data.crissa === "pointer" && ev.source === ($("glass") || {}).contentWindow) keyAwake();
+});
+// the glass page's hover tips (12-10): it hides its own and says where the tip is and how it looks; drawn here in front
+const GLASS_TIP_CSS = ["fontFamily", "fontSize", "lineHeight", "letterSpacing", "color", "backgroundColor", "borderTop",
+  "borderRadius", "padding", "textAlign", "boxShadow", "fontWeight"];
+window.addEventListener("message", (ev) => {
+  if (!ev.data || ev.data.crissa !== "tip" || ev.source !== ($("glass") || {}).contentWindow) return;
+  const t = $("glassTip"), m = ev.data;
+  if (!m.on) { t.style.display = "none"; return; }
+  t.textContent = String(m.text || "").slice(0, 400);          // words only, never markup
+  const css = (m.css && typeof m.css === "object") ? m.css : {};
+  GLASS_TIP_CSS.forEach((k) => { const v = css[k]; t.style[k] = (typeof v === "string" && v.length < 200) ? v : ""; });
+  const n = (v) => (Number.isFinite(+v) ? +v : 0);
+  const op = Math.max(0, Math.min(1, n(m.opacity) || 1));
+  t.style.left = n(m.x) + "px"; t.style.top = n(m.y) + "px"; t.style.width = n(m.w) + "px"; t.style.height = n(m.h) + "px";
+  t.style.opacity = String(op);
+  t.style.display = "block";
 });
 keyAwake();
 
@@ -1519,8 +1570,8 @@ function v2Rows(v) {
   if ((v.desk || {}).action || ph.label) rows.push({id: "where", icon: "phone", label: "Where", tip: "Where Crissa is.", controls: [{type: "seg", id: "where", options: [
     {id: "desk", text: "Desk", on: false, act: (v.desk || {}).action ? () => v2Post({action: "desk", by: "the agent's window"}, "Desk") : null,
      tip: (v.desk || {}).action ? "Back to Crissa's desk." : "Crissa has no close view to leave."},
-    {id: "mobile", text: "Mobile", on: false, act: ph.url ? () => window.open(ph.url, "_blank", "noopener") : null,
-     tip: ph.url ? "Your phone: opens the card with the address to open on your phone." : (ph.how || "No phone module on this computer.")}]}]});
+    {id: "mobile", text: "Mobile", on: false, act: (ph.card || ph.url) ? () => window.open(ph.card || ph.url, "_blank", "noopener") : null,
+     tip: (ph.card || ph.url) ? "Your phone: opens the card with the address to open on your phone." : (ph.how || "No phone module on this computer.")}]}]});
   rows.push({id: "sep2", sep: true});
   // 8 Flourish (the player's route), 9 Brightness, 9b Resolution (the glass page's own dials, by message)
   rows.push({id: "flourish", icon: "star", label: "Flourish", tip: r ? "How often Crissa fidgets between lines. Left: never. Right: after every loop (at 35 % every third loop). Now " + r.flourish + " %. The player reads it at once." : noRoute,

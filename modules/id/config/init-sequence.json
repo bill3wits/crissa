@@ -73,7 +73,7 @@
    },
    "one_line": {
     "say": "Now label the main sound source and door location based on this diagram.",
-    "nudge": "The camera in the middle is Crissa. The sound source is where media plays, like a TV or speakers, so she can filter it out. Then mark your door."
+    "nudge": "The camera in the middle is Crissa. The sound source is where media plays, like a TV or speakers, so it can be filtered out. Then mark your door."
    },
    "_one_line": "the User 2026-10-14: where only the speakers and the door are asked (a fixed camera or none), Lila says `say` as the card opens and nothing per mark, the card finishes by itself after the two clicks, and `nudge` once if a mark is still unset (lib/crissa_init ROOM_ONE_LINE)"
   },

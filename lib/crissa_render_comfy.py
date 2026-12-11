@@ -171,8 +171,19 @@ class JobError(RuntimeError):
     pass
 
 
+class JobStopped(JobError):
+    """The person ended the job early (the engine's own interrupt). Not a failure of the engine."""
+
+
+def _interrupted(entry: dict) -> bool:
+    st = (entry or {}).get("status") or {}
+    return any(isinstance(m, list) and m and m[0] == "execution_interrupted" for m in st.get("messages") or [])
+
+
 def _error_of(entry: dict) -> str:
     st = (entry or {}).get("status") or {}
+    if _interrupted(entry):
+        return "The job was stopped."
     for m in st.get("messages") or []:
         if isinstance(m, list) and len(m) > 1 and m[0] == "execution_error" and isinstance(m[1], dict):
             return str(m[1].get("exception_message") or "the engine failed").strip()[:300]
@@ -227,6 +238,8 @@ def run_job(row: dict, values: dict, work: str, env=None, log=None) -> list:
             if entry:
                 st = entry.get("status") or {}
                 if st.get("status_str") == "error" or (st and st.get("completed") is False and st.get("status_str")):
+                    if _interrupted(entry):
+                        raise JobStopped("The job was stopped.")
                     raise JobError(_error_of(entry))
                 imgs = []
                 for out in (entry.get("outputs") or {}).values():

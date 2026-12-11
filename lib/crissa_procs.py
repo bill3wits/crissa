@@ -38,8 +38,8 @@ READY_DEFAULT_S = 60.0
 
 # label "Name - what it is" and section, by child name. Unknown names get their own name and the default section.
 LABELS = {
-    "player": ("Crissa - her picture, docked in the Wall", "Wall services"),
-    "flashhead": ("Her drawn face - FlashHead on the graphics card", "Wall services"),
+    "player": ("Crissa - the picture, docked in the Wall", "Wall services"),
+    "flashhead": ("Crissa's drawn face - FlashHead on the graphics card", "Wall services"),
     "wall": ("Wall - the desk", "Wall services"),
     "panel": ("Control Panel - the Wall's panel", "Wall services"),
     "feed": ("Feed - the Wall's home server: chips, sound, the roll, Register", "Wall services"),
@@ -55,11 +55,12 @@ LABELS = {
     "asr": ("ASR - speech to text", "Ear"),
     "stt": ("STT - the microphone's turns", "Ear"),
     "ear": ("Ear - each turn becomes a question to the agent", "Ear"),
-    "bridge": ("Ear bridge - wake word, who spoke, her reply", "Ear"),
+    "bridge": ("Ear bridge - wake word, who spoke, the reply", "Ear"),
     "render": ("Render - the order runner on your ComfyUI", "Render"),
     "oracle": ("Oracle - the camera's face check and door feed", "Wall services"),
     "demo": ("Demo - the demo helper (Dev mode)", "Wall services"),
-    "knowledge": ("Knowledge - what she knows (her docs, the camera's, your files)", "Wall services"),   # the panel's lane label (crissa-panel-server LANE_LABELS); the roster names it since 11-01
+    "knowledge": ("Knowledge - what Crissa knows (the docs, the camera's, your files)", "Wall services"),   # the panel's lane label (crissa-panel-server LANE_LABELS); the roster names it since 11-01
+    "forwarder": ("Brain hop - an add-on pack's own work goes to Ops through it", "Wall services"),
     "audio8": ("Audio8 - the announcer's voice", "Voices"),
     "warm": ("Keep-warm - holds a GPU voice ready", "Voices"),
 }

@@ -262,8 +262,8 @@ body.gone .key{pointer-events:none;opacity:.45}
 .unit.test{background:#191510; border-color:#3E3320; opacity:1}
 .unit.test .nm{color:var(--lamp-a)}
 .unit.test .pip{background:var(--lamp-a); box-shadow:0 0 8px rgba(233,166,63,.8)}
-/* THE ADD-ON SLOT (the User 2026-10-06): a slot nothing has filled is a placeholder in the clock's own manner for a
-   missing camera ("no beam sig"): the off mark and a few plain words in muted ink, greyed, no key, not a service. */
+/* A greyed tile with no key: a voice the kit offers but this computer does not run (voiceTile). The add-on slot has no
+   placeholder any more: a plug-in that is not installed is not drawn at all. */
 .unit.ph{cursor:default; background:transparent; border-style:dashed; opacity:.62; box-shadow:none}
 .unit.ph .pip{background:transparent; box-shadow:inset 0 0 0 1px #545B65}
 .unit.ph .nm{color:var(--silk)}
@@ -466,12 +466,15 @@ body.drill #bDrawerClose{display:inline-flex}
   </header>
 
   <!-- HER VERSION AND THE UPDATE BUTTON (the User 2026-11-28: "Can we add an update button somewhere?"; lib/crissa_update.py,
-       GET / POST /v1/update, kit switch CRISSA_UPDATE=1). Hidden unless the server says it is on: the same block on both
+       GET / POST /v1/update, kit switch CRISSA_UPDATE, default on). Hidden unless the server says it is on: the same block on both
        panel pages (the 10-28 two-pages rule); the house's feed has no /v1/update, so there it stays hidden. -->
   <section class="update" id="updBox" hidden style="margin:.4rem 0 .6rem; padding:.5rem .8rem; border:1px solid rgba(255,255,255,.08); border-radius:4px">
     <div id="updRun" style="font-size:.85rem">—</div>
     <div id="updLine" style="font-size:.85rem; margin-top:.25rem"></div>
     <ul id="updNotes" style="margin:.25rem 0 .25rem 1.1rem; padding:0; font-size:.8rem"></ul>
+    <label style="display:flex; gap:.45rem; align-items:center; font-size:.85rem; margin-top:.35rem">
+      <input type="checkbox" id="updAuto" checked> Install updates when Crissa opens
+    </label>
     <div class="acts" style="margin-top:.3rem">
       <button type="button" class="key small" id="updInstall" hidden>Install</button>
       <button type="button" class="key small" id="updInstallNow" hidden title="Install, and restart at once, even mid-sentence or while mouths are being built">Install and restart now</button>
@@ -628,7 +631,7 @@ window.agentText = (function () {
     r = r === undefined ? rec : r;
     if (!r || typeof s !== "string" || !s) return s;
     var p = r.pronoun || {}, subj = p.subject || "she", obj = p.object || "her", poss = p.possessive || "her";
-    return s.replace(/\bCrissa\b/g, r.name)
+    return s.replace(/\bCrissa\b(?!\s+(?:Kit|Tools|launcher|\d))/g, function () { return r.name; })
       .replace(/\bherself\b/gi, function (m) { return cap(obj + "self", m); })
       .replace(/\bhers\b/gi, function (m) { return cap(/s$/.test(poss) ? poss : poss + "s", m); })
       .replace(/\bshe\b/gi, function (m) { return cap(subj, m); })
@@ -784,14 +787,6 @@ function unitTile(s){
   if(s.id) el.setAttribute("data-id", s.id);
   if(!s.unit){ el.removeAttribute("data-unit"); }
   if(s.link){ el.classList.add("link"); el.querySelector(".st").textContent="open ↗"; }
-  return el;
-}
-/* A slot nothing has filled: the off mark and its words. No data-unit, no role, no tab stop - nothing to press. */
-function placeholderTile(p){
-  var el=document.createElement("div"); el.className="unit ph"; el.setAttribute("data-slot", p.slot||"");
-  el.title=(p.label||"")+" · "+(p.note||"");
-  el.innerHTML='<i class="pip"></i><div class="top"><span class="nm">'+esc(p.label||p.slot||"")+
-    '</span></div><div class="role">'+esc((p.mark||"○")+" "+(p.note||"not installed"))+'</div>';
   return el;
 }
 /* The Voices section (lib/crissa_voice_panel.py): Chatterbox (Turbo), Multilingual V3 when installed or offered,
@@ -950,7 +945,6 @@ function paintServices(d){
   var order=[], bucket={}, ad=SVC.addons||{}, folds=SVC.sections||{};
   var addonNames={};
   (ad.sections||[]).forEach(function(s){ if(s) addonNames[s]=1; });
-  (ad.missing||[]).forEach(function(p){ if(p.section) addonNames[p.section]=1; });
   (SVC.services||[]).forEach(function(s){ if(s.addon && s.section) addonNames[s.section]=1; });
   (SVC.services||[]).forEach(function(s){
     var g=s.section||"Wall services";
@@ -962,10 +956,10 @@ function paintServices(d){
   });
   var addonOrder=order.filter(function(g){ return addonNames[g]; });
   order=order.filter(function(g){ return !addonNames[g]; }).concat(addonOrder);
-  var voicesDone=false, slotPlaced=false, miss=(ad.missing||[]).filter(function(p){ return !p.blank; });
+  var voicesDone=false, slotPlaced=false;
   order.forEach(function(g){
     var addon=!!addonNames[g];
-    if(addon && !(bucket[g]||[]).length && !miss.filter(function(p){ return (p.section||ad.section)===g; }).length){
+    if(addon && !(bucket[g]||[]).length){
       if(!voicesDone){ paintVoices(box); voicesDone=true; }
       return;                               /* an add-on this computer does not have: in "Not on this computer" */
     }
@@ -977,8 +971,6 @@ function paintServices(d){
     if(addon && !slotPlaced) box.appendChild(linkNote(ad.link));
     if(addon && !slotPlaced){ grid.id="addonSlot"; slotPlaced=true; }
     (bucket[g]||[]).forEach(function(s){ grid.appendChild(unitTile(s)); });
-    if(addon) miss.filter(function(p){ return (p.section||ad.section)===g; })
-      .forEach(function(p){ grid.appendChild(placeholderTile(p)); });
     box.appendChild(grid);
   });
   if(!voicesDone) paintVoices(box);
@@ -2434,7 +2426,7 @@ if(lineList) lineList.addEventListener("click", function(e){
 <script>
 /* HER VERSION AND THE UPDATE BUTTON (2026-11-28, lib/crissa_update.py): the build that runs, when it was installed, the
    newest gated release in her releases folder with its notes; his click is the install word (the server asks his face
-   while Security is On). Never installs by itself. The same script on both panel pages. */
+   while Security is On). Opening the icon installs the offer unless the box is unticked. The same script on both panel pages. */
 (function(){
   var $u=function(id){return document.getElementById(id);};
   var offer=null;
@@ -2444,9 +2436,10 @@ if(lineList) lineList.addEventListener("click", function(e){
     if(!v||!v.on){box.hidden=true; return;}
     box.hidden=false;
     var r=v.running||{};
+    var autoEl=$u("updAuto"); if(autoEl) autoEl.checked = v.auto_on_open !== false;
     txt($u("updRun"),"Crissa "+(r.version||"?")+(r.installed_at?" · installed "+r.installed_at:"")+(r.sha8?" · "+r.sha8:""));
     offer=v.offer||null;
-    txt($u("updLine"),v.line||v.note||"");
+    txt($u("updLine"),(v.line||v.note||"")+(v.render_set_line?" "+v.render_set_line:""));
     var ul=$u("updNotes"); if(ul){ul.innerHTML="";
       var rows=offer?[].concat((offer.notes||[]).map(function(n){return n;}),(offer.limits||[]).map(function(n){return "Known limit: "+n;})):[];
       rows.forEach(function(n){var li=document.createElement("li"); li.textContent=n; ul.appendChild(li);});}
@@ -2464,7 +2457,8 @@ if(lineList) lineList.addEventListener("click", function(e){
       .catch(function(){txt($u("updState"),"The panel did not answer.");});
   }
   function wire(){
-    var a=$u("updInstall"), n=$u("updInstallNow"), b=$u("updBack"); if(!a) return;
+    var a=$u("updInstall"), n=$u("updInstallNow"), b=$u("updBack"), c=$u("updAuto"); if(!a) return;
+    if(c) c.onchange=function(){press({action:"auto", on:!!c.checked});};
     a.onclick=function(){if(offer) press({action:"install",sha8:offer.sha8},"Install "+offer.version+"? It installs beside the build that runs; the restart waits for an idle moment, and a failed check puts the previous build back.");};
     n.onclick=function(){if(offer) press({action:"install",sha8:offer.sha8,now:true},"Install "+offer.version+" and restart now, even mid-sentence?");};
     b.onclick=function(){press({action:"go-back"},"Go back to the previous build? The restart onto it waits for an idle moment.");};

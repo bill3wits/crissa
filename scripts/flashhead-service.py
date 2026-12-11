@@ -574,6 +574,61 @@ def room(free_now: int, own: int, cfg: dict) -> tuple[bool, str]:
     return free >= need, why
 
 
+ROOM_LOOK_S = 15.0        # (b28) how often the service looks again at the card while it waits for room
+
+
+def wait_for_room_on(env: dict | None = None) -> bool:
+    """(b28) HOUSE_FLASHHEAD_WAIT_FOR_ROOM, default 1: with too little free card memory at start the service stays up, says
+    why in /health and looks again every ROOM_LOOK_S seconds. 0 = the old way (say 'refused', exit 3; the unit restarts)."""
+    return _switch_on(env, "HOUSE_FLASHHEAD_WAIT_FOR_ROOM")
+
+
+def wait_for_room(check, status: dict, sleep=time.sleep, interval: float = ROOM_LOOK_S, max_looks: int | None = None,
+                  on_look=None) -> tuple[bool, str]:
+    """Look at the card until `check()` -> (enough, plain reason) says there is room. `status` (shared with the waiting
+    /health page) carries the latest reason. A brain that started first left 6.75 GB and the unit restarted 132 times: this
+    waits instead. `max_looks` only bounds a test. Returns (ok, last reason)."""
+    looks = 0
+    while True:
+        ok, why = check()
+        status["why"] = "waiting for card memory: only " + why if not ok else ""
+        status["looks"] = looks = looks + 1
+        if on_look is not None:
+            on_look(ok, why, looks)
+        if ok:
+            return True, why
+        if max_looks is not None and looks >= max_looks:
+            return False, why
+        sleep(interval)
+
+
+def start_waiting_page(host: str, port: int, status: dict):
+    """A tiny loopback server for the wait: /health says ready false and why; everything else says not ready (503)."""
+    class H(BaseHTTPRequestHandler):
+        def _send(self, code, obj):
+            data = json.dumps(obj).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):  # noqa: N802
+            if urlparse(self.path).path == "/health":
+                return self._send(200, {"ok": True, "ready": False, "why": status.get("why", ""), "waiting_for_room": True,
+                                        "looks": status.get("looks", 0)})
+            return self._send(503, {"ok": False, "ready": False, "why": status.get("why", "")})
+
+        do_POST = do_GET  # noqa: N815
+
+        def log_message(self, *a):  # noqa: D401
+            return
+
+    srv = ThreadingHTTPServer((host, int(port)), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
 def choose_decoder(cfg: dict) -> tuple[str, int, str]:
     """("small" | "full", K, plain note). The small decoder only when its weights file and its taehv.py beside it are
     there; anything else = the full decoder, said in plain words (her mouth never depends on an optional file)."""
@@ -3173,6 +3228,8 @@ class FlashHeadDrawer:
             have_ao = True
         except ImportError:
             have_ao = False
+        if cold_cache_compile_on():
+            enable_compile_cache_runtime(torch)
         self.squeeze, self.squeeze_note = choose_squeeze(cfg, have_ao)
         import flash_head.src.pipeline.flash_head_pipeline as PM0  # noqa: PLC0415
         compile_was = PM0.COMPILE_MODEL
@@ -3212,11 +3269,11 @@ class FlashHeadDrawer:
             self.squeezed_layers = n["layers"]
             if compile_was:
                 p.model = torch.compile(p.model)
-        get_base_data(p, cond_image_path_or_dir=still_path, base_seed=int(cfg["seed"]), use_face_crop=False)
+        ip = get_infer_params()
         self.anchors = list(anchors or [])
+        load_or_encode_anchors(p, cfg, ip, still_path, self.anchors, torch, get_base_data)
         if self.anchors:
             p.reset_person_name("base")          # the folder loads in name order: start on the base, not the first name
-        ip = get_infer_params()
         self.rope_real = bool(cfg.get("rope_real"))
         if self.rope_real:
             self._rope_real(p, ip, torch)
@@ -3351,7 +3408,12 @@ class FlashHeadDrawer:
     def warm(self) -> float:
         """The compile and the first slow chunks happen here, not in her first line."""
         t = time.perf_counter()
-        for _ in range(3):
+        hit0, miss0 = _aot_cache_counts()
+        self._draw_window()
+        hit1, miss1 = _aot_cache_counts()
+        # When persistent AOTAutograd cache hit with zero new misses, 1 warm chunk suffices instead of 3.
+        extra = 0 if (cold_cache_compile_on() and hit1 > hit0 and miss1 == miss0) else 2
+        for _ in range(extra):
             self._draw_window()
         self.librosa.resample(np.zeros(26880, np.float32), orig_sr=24000, target_sr=self.model_sr)
         self.reset()
@@ -3406,7 +3468,7 @@ class FlashHeadDrawer:
         os.replace(tmp, str(path))
 
     def load_warm(self, path) -> dict:
-        d = self.torch.load(str(path), map_location="cpu", weights_only=False)
+        d = self.torch.load(str(path), map_location="cpu", weights_only=True)
         return {"lmf": d["lmf"].to(self.p.device), "gen": d.get("gen")}
 
     def cue(self, anchor: str) -> bool:
@@ -3444,6 +3506,158 @@ class FlashHeadDrawer:
 ANCHOR_RE = r"^[a-z][a-z0-9_-]{0,31}$"
 
 
+def cold_cache_on(env: dict | None = None) -> bool:
+    """(b28 cold-start cache) Persistent Inductor/AOTAutograd cache + anchor-latent disk cache. Default ON; 0 kills."""
+    e = os.environ if env is None else env
+    return str(e.get("HOUSE_FLASHHEAD_COLD_CACHE", "1")).strip().lower() not in ("0", "false", "no", "off")
+
+
+def _switch_on(env: dict | None, name: str) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get(name, "1")).strip().lower() not in ("0", "false", "no", "off")
+
+
+def cold_cache_latents_on(env: dict | None = None) -> bool:
+    """(b28) The kept anchor latents (exact: pictures equal to switch-off). HOUSE_FLASHHEAD_COLD_CACHE_LATENTS, default 1;
+    HOUSE_FLASHHEAD_COLD_CACHE=0 turns both halves off."""
+    return cold_cache_on(env) and _switch_on(env, "HOUSE_FLASHHEAD_COLD_CACHE_LATENTS")
+
+
+def cold_cache_compile_on(env: dict | None = None) -> bool:
+    """(b28) The kept compile cache (saves about 150 s, but the pictures differ slightly from switch-off: measured
+    12-10, the owner's eye decides the default). HOUSE_FLASHHEAD_COLD_CACHE_COMPILE, default 1 for now."""
+    return cold_cache_on(env) and _switch_on(env, "HOUSE_FLASHHEAD_COLD_CACHE_COMPILE")
+
+
+def _pkg_version(name: str) -> str:
+    """A package's version WITHOUT importing it (the cache folder is chosen before torch is imported)."""
+    try:
+        from importlib import metadata  # noqa: PLC0415
+        return metadata.version(name)
+    except Exception:  # noqa: BLE001
+        return "none"
+
+
+def _safe_part(v: str) -> str:
+    import re  # noqa: PLC0415
+    return re.sub(r"[^A-Za-z0-9.+_-]", "_", str(v))[:40]
+
+
+def compile_cache_dir(cfg: dict) -> Path:
+    """Persistent Inductor/Triton cache beside service.json (survives /tmp wipe on reboot). The folder name carries the
+    torch and torchao versions: a different pair starts a fresh folder (a cache built by other code is never reused)."""
+    base = Path(str(cfg.get("config_file") or "")).parent
+    if not str(cfg.get("config_file") or "") or not base.is_dir():
+        base = Path(str(cfg.get("work_dir") or "") or (Path.home() / ".cache" / "flashhead-service"))
+    return base / ("inductor-cache-torch%s-ao%s" % (_safe_part(_pkg_version("torch")), _safe_part(_pkg_version("torchao"))))
+
+
+# Bound on the kept compile caches: only the folder of the CURRENT torch + torchao pair is kept (older
+# inductor-cache* siblings are removed at start), and that folder is trimmed to this size, oldest files first.
+COMPILE_CACHE_MAX_BYTES = 3 * 1024 ** 3
+
+
+def prune_compile_cache(cdir: Path, max_bytes: int = COMPILE_CACHE_MAX_BYTES) -> dict:
+    """Keep the newest set: remove sibling inductor-cache* folders of other versions, then trim this one to max_bytes."""
+    import shutil  # noqa: PLC0415
+    removed_dirs, removed_files = 0, 0
+    try:
+        for sib in cdir.parent.glob("inductor-cache*"):
+            if sib.is_dir() and sib.resolve() != cdir.resolve():
+                shutil.rmtree(sib, ignore_errors=True)
+                removed_dirs += 1
+        files = [(f.stat().st_mtime, f.stat().st_size, f) for f in cdir.rglob("*") if f.is_file()]
+        total = sum(sz for _m, sz, _f in files)
+        for _m, sz, f in sorted(files, key=lambda x: x[0]):
+            if total <= max_bytes:
+                break
+            try:
+                f.unlink()
+                total -= sz
+                removed_files += 1
+            except OSError:
+                pass
+    except OSError:
+        pass
+    return {"removed_dirs": removed_dirs, "removed_files": removed_files}
+
+
+def prepare_compile_cache(cfg: dict, env: dict | None = None) -> dict:
+    """Set persistent TorchInductor + AOTAutograd cache env vars BEFORE importing torch."""
+    e = os.environ if env is None else env
+    if not cold_cache_compile_on(e):
+        return {"enabled": False}
+    cdir = compile_cache_dir(cfg)
+    cdir.mkdir(parents=True, exist_ok=True)
+    prune_compile_cache(cdir)
+    e.setdefault("TORCHINDUCTOR_CACHE_DIR", str(cdir))
+    e.setdefault("TORCHINDUCTOR_FX_GRAPH_CACHE", "1")
+    e.setdefault("TORCHINDUCTOR_AUTOGRAD_CACHE", "1")
+    return {"enabled": True, "dir": str(e["TORCHINDUCTOR_CACHE_DIR"])}
+
+
+def _mx_tensor_stable_hash(self) -> str:
+    """Deterministic cache hash for torchao MXTensor subclasses so AOTAutogradCache hits across restarts."""
+    import hashlib  # noqa: PLC0415
+    parts = [type(self).__qualname__, str(tuple(self.shape)), str(tuple(self.stride())), str(self.dtype)]
+    for attr in ("_data", "_scale", "qdata", "scale", "elem_dtype", "block_size", "orig_dtype",
+                 "kernel_preference", "is_swizzled_scales"):
+        val = getattr(self, attr, None)
+        if val is None:
+            continue
+        if hasattr(val, "shape") and hasattr(val, "stride") and hasattr(val, "dtype"):
+            dev = getattr(getattr(val, "device", None), "type", "")
+            parts.append("%s:%s:%s:%s:%s" % (attr, tuple(val.shape), tuple(val.stride()), val.dtype, dev))
+        else:
+            parts.append("%s:%s" % (attr, val))
+    return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()
+
+
+def enable_compile_cache_runtime(torch_mod) -> dict:
+    """Enable bundled AOTAutograd cache + register MXTensor._stable_hash_for_caching when available."""
+    out = {"fx_graph_cache": False, "bundled_autograd_cache": False, "mx_hash": False}
+    try:
+        import torch._inductor.config as ic  # noqa: PLC0415
+        ic.fx_graph_cache = True
+        out["fx_graph_cache"] = True
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        import torch._functorch.config as fc  # noqa: PLC0415
+        fc.enable_autograd_cache = True
+        fc.bundled_autograd_cache = True
+        out["bundled_autograd_cache"] = True
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from torchao.prototype.mx_formats.mx_tensor import MXTensor  # noqa: PLC0415
+        if not hasattr(MXTensor, "_stable_hash_for_caching"):
+            MXTensor._stable_hash_for_caching = _mx_tensor_stable_hash
+        out["mx_hash"] = True
+    except Exception:  # noqa: BLE001
+        pass
+    say("compile_cache", dir=os.environ.get("TORCHINDUCTOR_CACHE_DIR", ""), **out)
+    return out
+
+
+def _aot_cache_counts() -> tuple[int, int]:
+    try:
+        from torch._dynamo.utils import counters  # noqa: PLC0415
+        aot = counters["aot_autograd"]
+        return int(aot.get("autograd_cache_hit", 0)), int(aot.get("autograd_cache_miss", 0))
+    except Exception:  # noqa: BLE001
+        return 0, 0
+
+
+def _anchors_meta(cfg: dict, box: dict, pairs: list) -> dict:
+    items = []
+    for name, path in pairs:
+        st = os.stat(path)
+        items.append([name, str(path), int(st.st_mtime_ns), int(st.st_size)])
+    return {"size": int(cfg["size"]), "head_box": list(box["head_box"]),
+            "frame_wh": list(box.get("frame_wh") or []), "items": items}
+
+
 def prepare_anchors(cfg: dict, box: dict) -> tuple[str, list]:
     """(the path FlashHead loads, [anchor names]). No anchors named = today: the one still's path and []. With anchors,
     a folder of the box cuts: base.png (the library's still) and <name>.png for each; FlashHead encodes them all once at
@@ -3455,12 +3669,25 @@ def prepare_anchors(cfg: dict, box: dict) -> tuple[str, list]:
     work_dir = Path(str(cfg.get("work_dir") or "") or (Path.home() / ".cache" / "flashhead-service"))
     folder = work_dir / "anchors"
     folder.mkdir(parents=True, exist_ok=True)
+    pairs = [("base", box["still"])] + sorted(box["anchors"].items())
+    for name, _path in pairs:
+        if not re.match(ANCHOR_RE, name):
+            raise RuntimeError("an anchor's name must be plain lower-case letters and digits: %r" % name)
+    meta_p = folder / "anchors-meta.json"
+    want_names = [n for n, _ in pairs]
+    if cold_cache_latents_on():
+        try:
+            meta = _anchors_meta(cfg, box, pairs)
+            if meta_p.is_file() and json.loads(meta_p.read_text(encoding="utf-8")) == meta:
+                existing = sorted(p.name for p in folder.glob("*.png"))
+                if existing == sorted(n + ".png" for n in want_names):
+                    return str(folder), want_names
+        except (OSError, ValueError):
+            pass
     for old in folder.glob("*.png"):
         old.unlink()
     names = []
-    for name, path in [("base", box["still"])] + sorted(box["anchors"].items()):
-        if not re.match(ANCHOR_RE, name):
-            raise RuntimeError("an anchor's name must be plain lower-case letters and digits: %r" % name)
+    for name, path in pairs:
         img = cv2.imread(path)
         if img is None:
             raise RuntimeError("the anchor %s cannot be read: %s" % (name, path))
@@ -3469,7 +3696,129 @@ def prepare_anchors(cfg: dict, box: dict) -> tuple[str, list]:
                                % (name, img.shape[1], img.shape[0], box["frame_wh"][0], box["frame_wh"][1]))
         cv2.imwrite(str(folder / (name + ".png")), cut_still(img, box["head_box"], int(cfg["size"])))
         names.append(name)
+    if cold_cache_latents_on():
+        try:
+            tmp = meta_p.with_suffix(".tmp")
+            tmp.write_text(json.dumps(_anchors_meta(cfg, box, pairs), sort_keys=True), encoding="utf-8")
+            os.replace(tmp, meta_p)
+        except OSError:
+            pass
     return str(folder), names
+
+
+def anchor_latents_path(cfg: dict) -> Path:
+    return warm_folder(cfg) / "anchor-latents.pt"
+
+
+USE_FACE_CROP = False        # the one value the service passes to FlashHead's get_base_data (it is in the latents key)
+
+
+def vae_fingerprint(ckpt_dir: str) -> list:
+    """[name, size, mtime_ns] of every VAE weight file under the checkpoint folder (two levels): a swapped VAE changes the
+    key, so kept latents made by another VAE are never loaded."""
+    out = []
+    try:
+        root = Path(str(ckpt_dir))
+        for f in sorted(list(root.glob("*")) + list(root.glob("*/*"))):
+            if f.is_file() and "vae" in f.name.lower():
+                st = f.stat()
+                out.append([str(f.relative_to(root)), int(st.st_size), int(st.st_mtime_ns)])
+    except OSError:
+        pass
+    return out
+
+
+def anchor_latents_meta_path(cfg: dict) -> Path:
+    return warm_folder(cfg) / "anchor-latents.json"
+
+
+def anchor_latents_key(cfg: dict, ip: dict, still: str, anchors: list, torch_version: str = "") -> str:
+    import hashlib  # noqa: PLC0415
+    d = {
+        "ckpt_dir": str(cfg.get("ckpt_dir") or ""),
+        "model_type": str(cfg.get("model_type") or ""),
+        "size": int(cfg.get("size") or 0),
+        "frame_num": int(ip.get("frame_num") or 0),
+        "motion_frames_num": int(ip.get("motion_frames_num") or 0),
+        "color_correction_strength": float(ip.get("color_correction_strength") or 0.0),
+        "torch": str(torch_version),
+        "torchao": _pkg_version("torchao"),
+        "vae": vae_fingerprint(str(cfg.get("ckpt_dir") or "")),
+        "use_face_crop": bool(USE_FACE_CROP),
+        "stills": warm_still_shas(still, anchors),
+    }
+    return hashlib.sha256(json.dumps(d, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def load_or_encode_anchors(p, cfg: dict, ip: dict, still_path: str, anchors: list, torch_mod, get_base_data_fn) -> bool:
+    """Load pre-encoded VAE anchor latents from disk when valid (skipping ~131 VAE encodes on boot).
+    Returns True on cache hit, False when encoded fresh."""
+    if not cold_cache_latents_on():
+        get_base_data_fn(p, cond_image_path_or_dir=still_path, base_seed=int(cfg["seed"]), use_face_crop=USE_FACE_CROP)
+        return False
+    t0 = time.perf_counter()
+    cache_p = anchor_latents_path(cfg)
+    key = anchor_latents_key(cfg, ip, still_path, anchors, getattr(torch_mod, "__version__", ""))
+    if cache_p.is_file():
+        try:
+            # The kept file holds PLAIN TENSORS only and is read with weights_only=True (a swapped file cannot run code);
+            # the key and the names live in a json side file.
+            side = json.loads(anchor_latents_meta_path(cfg).read_text(encoding="utf-8"))
+            blob = torch_mod.load(str(cache_p), map_location="cpu", weights_only=True)
+            if (isinstance(blob, dict) and side.get("key") == key and side.get("names")
+                    and all(("cond/" + n) in blob and ("ref/" + n) in blob for n in side["names"])):
+                names = [str(n) for n in side["names"]]
+                p.frame_num = int(ip["frame_num"])
+                p.motion_frames_num = int(ip["motion_frames_num"])
+                p.color_correction_strength = float(ip["color_correction_strength"])
+                p.target_h, p.target_w = int(ip["height"]), int(ip["width"])
+                p.lat_h = p.target_h // p.config.vae_stride[1]
+                p.lat_w = p.target_w // p.config.vae_stride[2]
+                p.generator = torch_mod.Generator(device=p.device).manual_seed(int(cfg["seed"]))
+                s_steps = int(ip["sample_steps"])
+                if s_steps == 2:
+                    ts_vals = [1000.0, 500.0, 0.0]
+                elif s_steps == 4:
+                    ts_vals = [1000.0, 750.0, 500.0, 250.0, 0.0]
+                else:
+                    ts_vals = list(np.linspace(p.num_timesteps, 1, s_steps, dtype=np.float32)) + [0.0]
+                ts = [torch_mod.tensor([t], device=p.device) for t in ts_vals]
+                if getattr(p, "use_timestep_transform", False):
+                    import flash_head.src.pipeline.flash_head_pipeline as PM  # noqa: PLC0415
+                    ts = [PM.timestep_transform(x, shift=ip["sample_shift"], num_timesteps=p.num_timesteps) for x in ts]
+                p.timesteps = ts
+                p.cond_image_dict = {n: None for n in names}
+                p.cond_image_tensor_dict = {
+                    n: blob["cond/" + n].to(p.device) for n in names      # the dtype it was computed in, no cast
+                }
+                p.ref_img_latent_dict = {
+                    n: blob["ref/" + n].to(p.device) for n in names
+                }
+                p.reset_person_name(names[0])
+                say("anchor_latents_cache", hit=True, count=len(names), seconds=round(time.perf_counter() - t0, 3))
+                return True
+        except Exception as e:  # noqa: BLE001
+            say("anchor_latents_cache", hit=False, why="cache read fallback: %s" % str(e)[:120])
+    get_base_data_fn(p, cond_image_path_or_dir=still_path, base_seed=int(cfg["seed"]), use_face_crop=USE_FACE_CROP)
+    try:
+        cache_p.parent.mkdir(parents=True, exist_ok=True)
+        names = list(getattr(p, "ref_img_latent_dict", {}).keys())
+        if names:
+            tmp = str(cache_p) + ".tmp"
+            tensors = {}
+            for n in names:
+                tensors["cond/" + n] = p.cond_image_tensor_dict[n].detach().cpu()
+                tensors["ref/" + n] = p.ref_img_latent_dict[n].detach().cpu()
+            torch_mod.save(tensors, tmp)
+            side_p = anchor_latents_meta_path(cfg)
+            side_tmp = str(side_p) + ".tmp"
+            Path(side_tmp).write_text(json.dumps({"key": key, "names": names}), encoding="utf-8")
+            os.replace(tmp, str(cache_p))
+            os.replace(side_tmp, str(side_p))
+            say("anchor_latents_cache", hit=False, saved=len(names), seconds=round(time.perf_counter() - t0, 3))
+    except Exception as e:  # noqa: BLE001
+        say("anchor_latents_cache", hit=False, save_error=str(e)[:120])
+    return False
 
 
 def prepare_still(cfg: dict, box: dict) -> str:
@@ -3662,6 +4011,7 @@ def main(argv=None) -> int:
         say("warm_starts_at_setup", **out)
         print(json.dumps(out), flush=True)
         return 1                                    # nothing loaded: the model is never read for nothing
+    prepare_compile_cache(cfg)
     import torch  # noqa: PLC0415  (FlashHead's own environment only)
     if not torch.cuda.is_available():
         say("refused", why="not starting: no NVIDIA card is visible to this process")
@@ -3670,6 +4020,15 @@ def main(argv=None) -> int:
     ccfg = card_cfg(cfg, route)
     ok, why = room(free, own_gpu_bytes(), ccfg)
     say("card_room", note=why)
+    if not ok and wait_for_room_on() and not (a.time_chunk or a.make_warm):
+        # (b28) stay up: /health says why, the card is looked at again every 15 s, the model loads when there is room
+        status = {"why": "waiting for card memory: only " + why}
+        srv0 = start_waiting_page(str(cfg["host"]), int(cfg["port"]), status)
+        say("waiting_for_room", note=why, look_every_s=ROOM_LOOK_S)
+        ok, why = wait_for_room(lambda: room(torch.cuda.mem_get_info(0)[0], own_gpu_bytes(), ccfg), status)
+        srv0.shutdown()
+        srv0.server_close()
+        say("card_room", note=why, waited=True)
     if not ok:
         say("refused", why="not starting: only " + why + ". Her stored tiles paint instead.")
         return 3
@@ -3697,7 +4056,8 @@ def main(argv=None) -> int:
     warm_s = drawer.warm() + pre_warm_s
     with hub.lock:
         hub.ready, hub.why = True, ""
-    say("ready", warm_up_seconds=round(warm_s, 1))
+    aot_hit, aot_miss = _aot_cache_counts()
+    say("ready", warm_up_seconds=round(warm_s, 1), aot_cache_hit=aot_hit, aot_cache_miss=aot_miss)
     stop = threading.Event()
     try:
         work(hub, drawer, int(cfg["jpeg_quality"]), stop)

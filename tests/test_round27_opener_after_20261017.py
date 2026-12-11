@@ -17,7 +17,7 @@ def test_her_first_line_waits_for_her_to_land_heads_up():
     i = SRC.index("def _team_end_two(")
     body = SRC[i:SRC.index("def _team_end_walk(", i)]
     up = body.index("drawn = _entrance_then_up()")
-    assert body.index("_close_setup_window()") < up < body.index('"Crissa introduces herself"')
+    assert body.index("_close_setup_window()") < up < body.index('"Crissa introduces the team"')
     assert up < body.index("_crissa_says(line)")
 
 

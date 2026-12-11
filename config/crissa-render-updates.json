@@ -1,5 +1,5 @@
 {
-  "_about": "The open-source PROGRAMS the Render page can offer to update (build 27, lib/crissa_render_updates.py). One unit each; a later program is another row here. Model files (Qwen image, SDXL, Wan) are not programs and are not rows. The latest is the newest vMAJOR.MINOR.PATCH tag of the repo (GitHub's /releases/latest lags the code). Reading the latest fetches nothing of the program: the kit's tested pull stays config/crissa-render-runner.json (v0.46.2, hash-locked).",
+  "_about": "The open-source PROGRAMS the Render page can offer to update (build 27, lib/crissa_render_updates.py). One unit each; a later program is another row here. Model files (Qwen image, SDXL, Wan) are not programs and are not rows. The latest is the newest vMAJOR.MINOR.PATCH tag of the repo (GitHub's /releases/latest lags the code). Reading the latest fetches nothing of the program: the kit's tested pulls stay config/crissa-render-runner.json (hash-locked; the newest proven one is fetched).",
   "units": [
     {
       "id": "comfyui",
@@ -26,8 +26,8 @@
     {
       "id": "wan22-t2i",
       "title": "Wan 2.2 still",
-      "hf_repo": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
-      "pinned": "main",
+      "hf_repo": "Comfy-Org/Wan-2.2",
+      "pinned": "5df3a4a3",
       "license": "Apache-2.0"
     }
   ]

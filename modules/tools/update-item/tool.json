@@ -1,0 +1,22 @@
+{
+  "schema": "crissa-tool/v1",
+  "id": "update-item",
+  "title": "Skill: how to run an update for the person and what to say at each step",
+  "version": "1.0.28",
+  "provides": [
+    "update-item"
+  ],
+  "kind": "skill",
+  "needs": {
+    "wall": [],
+    "hardware": [],
+    "services": [],
+    "env": []
+  },
+  "switch": {
+    "env": "CRISSA_SKILLS",
+    "default": "on"
+  },
+  "test": "tests/ear/bridge/test_update_item_20261210.py::test_the_skill_carries_the_foremans_rules",
+  "licence": "Apache-2.0"
+}

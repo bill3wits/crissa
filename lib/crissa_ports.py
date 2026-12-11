@@ -37,6 +37,8 @@ offset, to run beside another install on the same machine) moves all of them at 
              below `browser` that nothing on the house or in the repo names (grep 2026-11-05; the User: "put that up
              as her normal mode renderer. With a service in this mode that keeps her and the 2.1 running"). House-only
              (its model is research-licensed, config/house-only-assets.json); a pack never starts it
+    forwarder  the small hop in front of her brain for an add-on pack's own work (scripts/face-first-forwarder.py), 8001; the kit starts
+             it only while such a pack is installed, and her own turns never go through it (2026-12-10)
     door     the door to her brain for background work (lib/crissa_door.py, scripts/crissa-door.py; dark,
              CRISSA_DOOR=1), 8193 (2026-12-03: named nowhere on the house or in the repo, not bound)
     browser  her own browser window's debugging port (lib/crissa_window: Crissa's own Brave / Chromium / Chrome
@@ -63,7 +65,8 @@ import socket
 DEFAULTS = {"player": 8100, "asr": 8096, "stt": 8190, "align": 8195, "tts": 8189, "oracle": 8197, "turbo": 8186, "multilingual": 8185, "audio8": 8187, "pocket": 8188, "presence": 8219, "camera": 8192, "enroll": 8196, "panel": 8097, "feed": 8099, "bridge": 8194, "comfy": 8184, "demo": 8124, "chip": 8218, "face_shell": 8088, "browser": 8183,
             "phone": 8226, "knowledge": 8227, "stills": 8181,
             "flashhead": 8392,
-            "door": 8193}     # 11-25 (K4): her drawn head's service, the house's own number (offset as every port)
+            "door": 8193,
+            "forwarder": 8001}     # 11-25 (K4): her drawn head's service, the house's own number (offset as every port)
 
 # the variables each piece read before this table existed; still honoured
 LEGACY = {"player": "HOUSE_CONDUCTOR_PORT", "align": "CRISSA_ALIGN_PORT", "tts": "CRISSA_TTS_PORT",

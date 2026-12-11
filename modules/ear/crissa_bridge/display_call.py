@@ -142,7 +142,8 @@ def tools(url: str = "") -> list:
     from . import todo                                  # build 25 (CRISSA_TODO=1, dark): her own to-do list
     from . import skills                                # build 25 (CRISSA_SKILLS=1, dark): her written skills
     from . import render_call                           # build 26 (CRISSA_RENDER_PAGE=1, dark): her Render page
-    out = out + own_tools.tools() + team.tools() + todo.tools() + skills.tools() + render_call.tools()
+    from . import update_item_call                      # build 28 (CRISSA_AGENT_UPDATES=1, dark): the governed update
+    out = out + own_tools.tools() + team.tools() + todo.tools() + skills.tools() + render_call.tools() + update_item_call.tools()
     if str(os.environ.get("CRISSA_TOOL_LOADER", "0")).strip().lower() in ("1", "true", "yes", "on"):
         # build 27 (DARK, CRISSA_TOOL_LOADER=1): a tool whose manifest says this computer cannot run it is not offered
         try:
@@ -377,6 +378,10 @@ def run(calls: Calls, conductor_url: str, *, timeout: float = 20.0, post=None) -
         if render_call.handles(c["name"]):             # build 26: each version posts to her Render page
             out.append(dict(c, result=str(render_call.run(c["name"], args if isinstance(args, dict) else {},
                                                           conductor_url, post=post))[:2000]))
+            continue
+        from . import update_item_call
+        if update_item_call.handles(c["name"]):        # build 28: the governed update (the person only; the tool checks)
+            out.append(dict(c, result=str(update_item_call.run(c["name"], args if isinstance(args, dict) else {}))[:2000]))
             continue
         if todo.handles(c["name"]):                    # build 25: her own list, a plain file in her state home
             out.append(dict(c, result=str(todo.run(c["name"], args if isinstance(args, dict) else {}))[:4000]))

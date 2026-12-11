@@ -276,7 +276,12 @@ def shot_at(pan: int, tilt: int = 0, *, owner: str = "seat_shot",
         out["t"][step] = round(time.monotonic() - t0, 2)
     lid = ct.borrowed()          # under the register token: its lease, never our own take/release
     if lid is None:
-        lease = rs._post("/v1/lease", {"owner": owner, "ttl_sec": 60}, timeout=8.0)
+        body = {"owner": owner, "ttl_sec": 60}
+        # A face check borrows a lease that is not Setup's door step, looks, and the
+        # finally below gives the camera back. The grabber still refuses a keep owner.
+        if owner in ("security_face_check", "visit_lamp_click"):
+            body["take"] = True
+        lease = rs._post("/v1/lease", body, timeout=8.0)
         if not lease.get("ok"):
             out["error"] = "camera_leased"
             out["lease"] = lease

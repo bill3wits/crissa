@@ -495,6 +495,15 @@ def _plan(verb: str, v: dict, *, fullscreen: bool, key) -> dict:
             "title": "Your phone",
             "lines": [str(ph.get("how") or ph.get("label") or "No phone module on this computer.")],
         }
+    if verb == "version":
+        # THE VERSION ROW (build 28): the build that runs, from the player's menu view (lib/crissa_menu.version_view, the one
+        # place the browser Wall reads too); it opens the Control Panel's updates section
+        vr = v.get("version") or {}
+        url = str(vr.get("url") or "")
+        title = str(vr.get("label") or "Version")
+        if url:
+            return {"kind": "open", "url": url, "title": title}
+        return {"kind": "note", "title": title, "lines": ["No address for that."]}
     if verb == "connect":
         url = str((v.get("connect") or {}).get("url") or "")
         if url:
@@ -908,10 +917,28 @@ class MenuHost:
             got = got if isinstance(got, dict) else {}
             if got.get("ok") and got.get("url"):
                 self._open({"kind": "open", "url": str(got["url"]), "title": title})
+            elif got.get("ok") and isinstance(got.get("choose"), list) and got["choose"]:
+                self._show_boards(title, got["choose"], str(got.get("note") or ""))      # more than one plug-in board: pick one
             else:
                 self._deliver(title, [str(got.get("error") or got.get("why") or "The player did not take that.")])
 
         self._worker(run, back)
+
+    def _show_boards(self, title: str, boards: list, note: str = "") -> None:
+        """The plug-in boards the player listed (the menu's krew_open answered `choose`): one row each with the plug-in's own
+        title; a row posts that board's id and opens its page. Back returns to the menu."""
+        self.page = "boards"
+        self._keys(False)
+        self._clear()
+        self._label(note or title, emph=True)
+        for b in boards:
+            if not isinstance(b, dict) or not b.get("id"):
+                continue
+            self._row(str(b.get("name") or b["id"]), lambda i=str(b["id"]): self._post_open(
+                {"title": title, "body": {"action": "krew_open", "board": i, "by": "the desk Wall"}}))
+        self._row("Back", self._show_main)
+        self.lay.addStretch(1)
+        self._finish()
 
     def _deliver(self, title: str, lines: list) -> None:
         late = bool(self.open and getattr(self, "_late", False))

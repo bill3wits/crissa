@@ -16,7 +16,7 @@ is dropped - otherwise the microphone hears her reply and she answers herself. `
 the ear shut a little after her line ends (a room echoes).
 
 Wake word: none by default (the desk is hers). `--wake crissa` answers only turns that name her;
-`--variants` adds what a speech-to-text service hears instead (measured on the pack's ARK-ASR, 2026-10-10:
+`--variants` adds what a speech-to-text service hears instead (measured on the pack's earlier ARK-ASR, 2026-10-10:
 "chrissa, chrisa, krisa, prisa, chrysa"; modules/ear/crissa_bridge/wake.py CRISSA_HEARD has the whole set).
 
 Barge-in (2026-10-06): a turn that STARTS with her wake word while she is speaking or thinking is a

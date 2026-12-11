@@ -3535,7 +3535,7 @@ def _wash(im: Image.Image, box, alpha: int) -> None:
     im.alpha_composite(tile, (x, y))
 
 
-def render_chrome(g: Geom, p: dict, *, on: bool, menu: bool, rail_top: int = 0) -> Image.Image:
+def render_chrome(g: Geom, p: dict, *, on: bool, menu: bool, rail_top: int = 0, tips_out=None) -> Image.Image:
     """Kiosk #rail + #arToggle/#arZoom + #ftCtl + fold carets, on the glass.
 
     Geometry copies display/voiceonly-home.html: control `em` is the chip's
@@ -3611,7 +3611,21 @@ def render_chrome(g: Geom, p: dict, *, on: bool, menu: bool, rail_top: int = 0) 
         m = 30
         sh = Image.new("RGBA", (bw + 2 * m, bh + 2 * m), (0, 0, 0, 0))
         ImageDraw.Draw(sh).rounded_rectangle((m, m + 6, m + bw, m + bh + 6), radius=3, fill=(0, 0, 0, 153))
-        im.alpha_composite(sh.filter(ImageFilter.GaussianBlur(9.5)), (bx0 - m, by0 - m))
+        sh = sh.filter(ImageFilter.GaussianBlur(9.5))
+        if tips_out is not None:
+            # TIPS IN FRONT (12-10, his picture: the size dial's pop-up was half behind the type-to-her bar): this layer is
+            # the wallpaper's own picture, which lies BEHIND every window of the glass. With tips_out the tip is not
+            # painted here: its own picture (box, shadow, words) and its place go to the caller, which shows it in a
+            # top-level window above all of the glass's windows (lib/wall_backend.py TipWindow).
+            dd = ImageDraw.Draw(sh)
+            ox, oy = m, m
+            dd.rounded_rectangle((ox, oy, ox + bw, oy + bh), radius=3, fill=(10, 12, 15, 255),
+                                 outline=(0x3A, 0x30, 0x20, 255))
+            for i, ln in enumerate(lines):
+                dd.text((ox + 11, oy + 8 + i * lh + (lh - 11) / 2 - 1), ln, font=f_tip, fill=(0x99, 0xA0, 0xA9, 255))
+            tips_out.append((sh, (bx0 - m, by0 - m)))
+            return
+        im.alpha_composite(sh, (bx0 - m, by0 - m))
         dd = ImageDraw.Draw(im)
         dd.rounded_rectangle((bx0, by0, bx0 + bw, by0 + bh), radius=3, fill=(10, 12, 15, 255),
                              outline=(0x3A, 0x30, 0x20, 255))

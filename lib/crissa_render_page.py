@@ -71,14 +71,16 @@ import time
 import zlib
 from pathlib import Path
 
+import crissa_item_update
 import crissa_render_comfy
+import crissa_render_newest
 import crissa_render_pull
 import crissa_render_runner
 import crissa_render_updates
 
 ROOT = Path(__file__).resolve().parent.parent
 ENGINES_FILE = ROOT / "config" / "crissa-render-engines.json"
-ACTIONS = ("make", "again", "change", "keep", "pick", "engine", "brief", "arm", "file", "use", "pull", "runner", "update")
+ACTIONS = ("make", "again", "change", "keep", "pick", "engine", "brief", "arm", "file", "use", "pull", "runner", "update", "go_back", "clear_lock", "dismiss_rollback", "newest_runner")
 STATES = ("open", "full", "left")
 BEAT_S = 2.0
 STALE_S = 6.0
@@ -338,7 +340,7 @@ def _blank() -> dict:
     return {"versions": [], "samples": [], "brief": "", "reason": "", "engine": "", "pinned": None, "job": None,
             "error": "", "inbox": [], "used": [],
             "presence": {"state": "left", "beat": 0.0},
-            "dark": {"session": "", "day": "", "count": 0}}
+            "dark": {"session": "", "day": "", "count": 0}, "newest_runner": None}
 
 
 def load(h=None) -> dict:
@@ -628,6 +630,7 @@ def medium_first(brief: str) -> str:
 
 def _comfy_draw(row: dict, brief: str, seed: int, by: str, base, count: int, h, env, src: str = "") -> None:
     """The job's own thread: draw on the comfy engine, land the pictures, clear the job (and say why on a failure)."""
+    stopped = False
     work = (os.environ if env is None else env).get("CRISSA_RENDER_COMFY_WORK") or str(folder(h) / "comfy")
     logf = folder(h) / "comfy.log"
 
@@ -651,7 +654,8 @@ def _comfy_draw(row: dict, brief: str, seed: int, by: str, base, count: int, h, 
         err = ""
     except Exception as e:  # noqa: BLE001  one plain line on the page, never a dead job
         pics, err = [], (str(e) or type(e).__name__)[:300]
-        say("job failed: " + err)
+        stopped = isinstance(e, crissa_render_comfy.JobStopped)
+        say(("job stopped by the person: " if stopped else "job failed: ") + err)
     finally:
         if hold:
             clear_face_hold(h)
@@ -671,6 +675,97 @@ def _comfy_draw(row: dict, brief: str, seed: int, by: str, base, count: int, h, 
         d["job"] = None
         d["error"] = err
         save(d, h)
+    _trial_after_job(h, bool(pics), err, stopped)
+
+
+def _trial_after_job(h, ok: bool, err: str, stopped: bool = False) -> None:
+    """The first job after an update decides its trial (lib/crissa_item_update.py): a finished picture confirms it, a
+    start failure or an error rolls the runner back by itself. Called after the job is cleared, so the busy rule lets the
+    rollback through. A job the person stopped neither confirms nor fails the trial: it stays open for the next job.
+    Never raises into the job's thread."""
+    try:
+        if stopped:
+            return
+        item = _runner_item(h)
+        if ok:
+            crissa_item_update.confirm_trial(item)
+        else:
+            crissa_item_update.trial_failed(item, err or "the first job ended in an error")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _runner_item(h=None, env=None):
+    """The Render runner as an item that keeps its versions beside each other (lib/crissa_item_update.py). With the choice
+    'Use the newest ComfyUI (not tested by the kit)' on, the newest release is one more row (lib/crissa_render_newest.py);
+    with it off the rows are the kit's tested list, exactly as before."""
+    return crissa_render_newest.runner_item(h or home(), env)
+
+
+def _align_world(h=None, env=None, item=None):
+    """The real wiring of 'bring everything in line' for this home (lib/crissa_item_update.render_world)."""
+    return crissa_item_update.render_world(h or home(), item or _runner_item(h, env), dict(os.environ, **(env or {})))
+
+
+def _align_view(h=None, env=None) -> dict:
+    """What the runner row shows (build 28, B6): {"behind", "line", "bytes"}. Never reads a whole model file; never raises."""
+    try:
+        if not crissa_render_runner.on(env):
+            return {"behind": False, "line": "", "bytes": 0}
+        item = _runner_item(h, env)
+        st = item.state()
+        if not st["current"] or not item.complete(st["current"]):
+            return {"behind": False, "line": "", "bytes": 0}
+        plan = crissa_item_update.plan_alignment(_align_world(h, env, item), quick=True)
+        return {"behind": bool(plan["behind"]), "line": plan["line"] if plan["behind"] else "", "bytes": plan["bytes"]}
+    except Exception:  # noqa: BLE001
+        return {"behind": False, "line": "", "bytes": 0}
+
+
+def _update_runner(uid: str, h=None, env=None) -> dict | None:
+    """The Update key on the kit's own runner (build 28): when ANYTHING of the tested set is behind (the runner, a model
+    file of an engine that is installed, a workflow file) it brings everything in line in one step (align: build beside,
+    test, switch together, on trial as one set); when only the runner is behind it is the older runner-only update. Both run on
+    their own thread; progress is the view's runner_item. None = not this key's case (another program, the runner pull off,
+    no runner of the kit's yet, nothing behind): the caller gives update_refusal's words."""
+    if uid != "comfyui" or not crissa_render_runner.on(env):
+        return None
+    item = _runner_item(h, env)
+    st = item.state()
+    if not st["current"] or not item.complete(st["current"]):
+        return None
+    s = crissa_item_update.status(item)
+    if s["running"]:
+        return {"ok": False, "error": "An update is already running."}
+    aw = _align_world(h, env, item)
+    plan = crissa_item_update.plan_alignment(aw, quick=True)
+    if not plan["behind"] and not s["target"]:
+        if crissa_render_newest.chosen(h, env):          # the choice is on and nothing is offered: say why, in the finder's words
+            why = crissa_render_newest.offered(h, env, crissa_item_update.failed_on_trial(item)).get("why")
+            if why:
+                return {"ok": False, "error": why}
+        return None
+    if crissa_item_update.offline(item):
+        return {"ok": False, "error": "Offline mode is on (CRISSA_OFFLINE), so nothing is fetched or built."}
+    busy = item.busy()
+    if busy:
+        return {"ok": False, "error": "%s. Update waits until it is done." % busy.rstrip(".")}
+    if plan["behind"]:
+        return {"ok": True, "updating": True, "note": "Bringing everything in line. " + plan["line"],
+                "_job": lambda: crissa_item_update.align(aw)}
+    if crissa_item_update._row(item, s["target"]).get("untested"):
+        return {"ok": True, "updating": True,
+                "note": "Updating the Render runner: building ComfyUI %s (not tested by the kit) beside the one in use. "
+                        "The one in use is not touched until the new one has passed the kit's checks." % s["target"],
+                "_job": lambda: crissa_item_update.update(item)}
+    return {"ok": True, "updating": True, "note": "Updating the Render runner: building the tested %s beside the one in use." % s["target"],
+            "_job": lambda: crissa_item_update.update(item)}
+
+
+def _go_back(h=None, env=None) -> dict:
+    """The Go back key: the previous runner version becomes current again (folders untouched)."""
+    got = crissa_item_update.rollback(_runner_item(h, env))
+    return {"ok": True, "note": got["why"]} if got["ok"] else {"ok": False, "error": got["why"]}
 
 
 def _runner_pull(body: dict, h=None, env=None) -> dict:
@@ -685,6 +780,8 @@ def _runner_pull(body: dict, h=None, env=None) -> dict:
         return {"ok": True, "note": "Runner ready.", "runner": st}
     if st["state"] == "pulling":
         return {"ok": False, "error": "A pull is already running."}
+    if str((env if env is not None else os.environ).get("CRISSA_OFFLINE", "0")).strip().lower() in ("1", "true", "yes", "on"):
+        return {"ok": False, "error": "Offline mode is on (CRISSA_OFFLINE), so nothing is fetched or built."}
     hh = Path(h or home())
     try:
         need = float(crissa_render_runner.pin().get("need_gb", 12))
@@ -693,6 +790,17 @@ def _runner_pull(body: dict, h=None, env=None) -> dict:
     if crissa_render_runner.free_gb(hh) < need:
         return {"ok": False, "error": "Not enough disk: the pull needs %g GB free." % need}
     job_env = dict(os.environ) if env is None else env
+    if crissa_render_runner.status(hh)["hover"] == crissa_render_runner._FAILED_LINE % crissa_render_runner._state(hh).get("current"):
+        # the newest release did not draw here (its first job failed, nothing to go back to): the press installs the tested one
+        item = _runner_item(h, env)
+        return {"ok": True, "pulling": True, "note": "Installing the tested version of ComfyUI.",
+                "_job": lambda: crissa_render_newest.pull_tested(item, hh, job_env)}
+    if crissa_render_newest.chosen(h, job_env):
+        # the choice is on: the newest release first, the tested version if it does not pass (R4 b)
+        item = _runner_item(h, env)
+        return {"ok": True, "pulling": True, "note": "Pulling the newest ComfyUI (not tested by the kit); the tested version "
+                                                   "is installed instead if it does not pass the kit's checks.",
+                "_job": lambda: crissa_render_newest.pull_newest(item, hh, job_env)}
     return {"ok": True, "pulling": True, "note": "Pulling the runner.",
             "_job": lambda: crissa_render_runner.pull(hh, env=job_env)}
 
@@ -714,8 +822,27 @@ def _act(action: str, body: dict | None = None, h=None, env=None, free=None) -> 
         return {"ok": False, "error": "unknown render action"}
     by = "crissa" if str(body.get("by") or "") == "crissa" else "user"
     if action == "update":
-        # the Updates section's key (build 27): fetches, clones and starts nothing; one sentence on the row
+        # the Updates section's key: on the kit's own runner the governed path (build 28: build beside, test, switch on a
+        # pass); everything else keeps build 27's one sentence, which fetches, clones and starts nothing
+        got = _update_runner(str(body.get("id") or body.get("unit") or ""), h, env)
+        if got is not None:
+            return got
         return crissa_render_updates.update_refusal(str(body.get("id") or body.get("unit") or ""), h, env=env)
+    if action == "go_back":
+        return _go_back(h, env)
+    if action == "newest_runner":
+        # the tick "Use the newest ComfyUI (not tested by the kit)" (lib/crissa_render_newest.py); a person's own choice
+        if not isinstance(body.get("on"), bool):
+            return {"ok": False, "error": "Say on or off."}
+        with _LOCK:
+            got = crissa_render_newest.set_chosen(h, body["on"])
+        return {"ok": True, "note": "Using the newest ComfyUI is " + ("on." if body["on"] else "off.")} if got["ok"] \
+            else {"ok": False, "error": got["why"]}
+    if action in ("clear_lock", "dismiss_rollback"):
+        item = _runner_item(h, env)
+        got = (crissa_item_update.clear_stale_lock(item) if action == "clear_lock"
+               else crissa_item_update.dismiss_rollback(item))
+        return {"ok": True, "note": got["why"]} if got["ok"] else {"ok": False, "error": got["why"]}
     with _LOCK:
         d = load(h)
         _clear_stale(d)
@@ -881,7 +1008,17 @@ def view(h=None, env=None, free="read", updates=None, engine_updates=None) -> di
             "beat_s": BEAT_S, "draws_her": True, "job": d.get("job"), "tiles_words": tiles_words(env),
             "error": d.get("error") or "", "inbox": inbox(d, h, env), "creative": creative_on(env),
             "updates": crissa_render_updates.rows(h, env=env) if updates is None else updates,
-            "engine_updates": crissa_render_updates.engine_rows(h, env=env) if engine_updates is None else engine_updates}
+            "engine_updates": crissa_render_updates.engine_rows(h, env=env) if engine_updates is None else engine_updates,
+            "newest_runner": _newest_view(h, env),
+            "runner_item": dict(crissa_item_update.status(_runner_item(h)), align=_align_view(h, env))}
+
+
+def _newest_view(h=None, env=None) -> dict:
+    """The choice's part of the view: {"on": False} when off with a tested runner; on: the release on offer and its line."""
+    try:
+        return crissa_render_newest.view_part(h, env, _runner_item(h, env))
+    except Exception:  # noqa: BLE001
+        return {"on": crissa_render_newest.chosen(h, env)}
 
 
 def qt_glass_is_wall(h=None) -> bool:

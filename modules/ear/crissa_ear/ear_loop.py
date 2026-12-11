@@ -104,6 +104,51 @@ def decode_meta() -> dict:
     m = getattr(_DECODE_META, "meta", None)
     return m if isinstance(m, dict) else {}
 
+# HIS WORDS OVER HER READING MUST OPEN A TURN (build 28 item A14, measured 12-10 on his Wall: the room's speech frames
+# came broken, a loud frame, a quiet gap, a loud frame, so two frames IN A ROW never came and no utterance opened; the
+# interrupt was lost with no row). The open rule (RAIL_STT_EAR_OPEN_FRAMES=2, 08-05: a lone 0.3 s tick above -42 dB opened
+# a clip that the ASR turned into text in a silent room) stays a count of 2 speech frames; while one of her lines is on
+# the air they may be 2 of the last 3 (CRISSA_EAR_ON_AIR_OPEN_K / _N). Off the air, and for the paused wake rule, nothing
+# changes. Kill: CRISSA_EAR_ON_AIR_OPEN=0 (the old 2 of 2, byte for byte).
+def _held_no_open_row_on() -> bool:
+    """A14: one drop row for an episode that held frames and never opened. Kill CRISSA_EAR_HELD_NO_OPEN_ROW=0."""
+    return os.environ.get("CRISSA_EAR_HELD_NO_OPEN_ROW", "1").strip().lower() not in ("0", "off", "false", "no")
+
+
+def _last_look_on() -> bool:
+    """A14 part 2: an episode that held frames and is about to end idle takes ONE last look over the whole episode
+    (its first frame's lead to the frame after the last speech frame, at most the lane's longest window). Measured 12-10:
+    the one look at the lone frame read "That's it." where the same stretch read as a whole said "Krisa.". Kill
+    CRISSA_EAR_LAST_LOOK=0 (today's behaviour)."""
+    return os.environ.get("CRISSA_EAR_LAST_LOOK", "1").strip().lower() not in ("0", "off", "false", "no")
+
+
+def _on_air_open_on() -> bool:
+    return os.environ.get("CRISSA_EAR_ON_AIR_OPEN", "1").strip().lower() not in ("0", "off", "false", "no")
+
+
+def _env_int(name: str, default: int, lo: int, hi: int) -> int:
+    try:
+        v = int((os.environ.get(name) or str(default)).strip())
+    except (TypeError, ValueError):
+        v = default
+    return max(lo, min(hi, v))
+
+
+def on_air_open_window(open_frames: int) -> int:
+    """The window (frames) in which `open_frames` speech frames open an utterance now: ON_AIR_OPEN_N (3) while she is on
+    the air and the rule asks for 2 or more, else open_frames itself (consecutive, the old rule)."""
+    n = max(1, int(open_frames))
+    if n < 2 or not _on_air_open_on() or not her_air_now():
+        return n
+    k = _env_int("CRISSA_EAR_ON_AIR_OPEN_K", 2, 1, 8)
+    return max(n, _env_int("CRISSA_EAR_ON_AIR_OPEN_N", 3, k, 12))
+
+
+from . import interrupt_margin as _interrupt_margin
+_margin_meter = _interrupt_margin.PersonMeter()
+
+
 class OnsetHold:
     """Keep ~1.2 s of frames so a VAD-missed first word still reaches ASR.
 
@@ -119,14 +164,21 @@ class OnsetHold:
         self.preroll: deque = deque(maxlen=n)
         self.consec = 0
         self.heard = False
+        self.open_window = 0                        # A14: 0 = consecutive frames (the old rule); N = open_frames of the last N
+        self._flags: deque = deque(maxlen=12)
 
     def push(self, frame: Any, has_speech: bool) -> str:
         self.preroll.append(frame)
         _turn_end.note_frame(has_speech)           # round 17: when he was last heard (speech_at)
+        self._flags.append(bool(has_speech))
         if has_speech:
             self.consec += 1
             if not self.heard:
-                if self.consec < self.open_frames:
+                w = int(self.open_window or 0)
+                if w > self.open_frames:
+                    if sum(list(self._flags)[-w:]) < self.open_frames:
+                        return "hold"
+                elif self.consec < self.open_frames:
                     return "hold"
                 self.heard = True
                 return "open"
@@ -142,6 +194,7 @@ class OnsetHold:
     def reset_utterance(self) -> None:
         self.heard = False
         self.consec = 0
+        self._flags.clear()
 
 
 def _decode_heal_on() -> bool:
@@ -323,11 +376,27 @@ class EarLoop:
         an utterance ends at the next idle frame."""
         from . import barge
 
+        pend = bp.get("pend")
+        if pend:
+            # A14: an episode ended idle after held frames while the open window could still have caught a next speech
+            # frame: no row yet. A speech frame (hold / open) takes the count over; the window running out writes it.
+            if action == "idle":
+                pend["left"] -= 1
+                if pend["left"] <= 0:
+                    bp["pend"] = None
+                    _drop_log.note("held_no_open", frames=pend["held"],
+                                   look=(probe.last_text(pend.get("eid")) if pend.get("eid") else None) or pend["look"])
+            else:
+                bp["pend"] = None
+                bp["carry"] = int(pend["held"]) if action == "hold" else 0
         if action in ("hold", "open", "speech"):
             if bp.get("id") is None:
                 if not self._barge_armed():
                     return
-                bp.update(id=probe.begin(t_cap), start=seq - barge.LEAD_FRAMES, onset=t_cap - frame)
+                bp.update(id=probe.begin(t_cap), start=seq - barge.LEAD_FRAMES, onset=t_cap - frame,
+                          held=int(bp.pop("carry", 0) or 0))
+            if action == "hold":
+                bp["held"] = int(bp.get("held") or 0) + 1
             # Mic OFF (the Control Panel's voice lock): no ASR at all, looks included
             if probe.wants(bp["id"]) and self._barge_armed() and not self._voice_locked_off():
                 wav, t0, t1 = barge.window(frames, int(bp["start"]), frame)
@@ -335,7 +404,33 @@ class EarLoop:
                     probe.offer(bp["id"], wav, sr, t0, t1, bp.get("onset"))
         elif action == "idle" and bp.get("id") is not None:
             eid = bp["id"]
-            bp.update(id=None, start=0.0, onset=None)
+            held = int(bp.get("held") or 0)
+            last_look = False
+            if held and _last_look_on() and probe.wants(eid) and self._barge_armed() and not self._voice_locked_off():
+                # A14 part 2: the last look, before the episode is dropped (the probe answers it on its own thread; a cut
+                # there tells the bridge no turn follows, as for any cut look of an episode that went idle)
+                try:
+                    wav, t0, t1 = barge.window(frames, int(bp["start"]), frame)
+                    if len(wav):
+                        last_look = bool(probe.offer(eid, wav, sr, t0, t1, bp.get("onset")))
+                except Exception:  # noqa: BLE001 - a look never takes the ear down
+                    last_look = False
+            bp.update(id=None, start=0.0, onset=None, held=0)
+            if held and _held_no_open_row_on():
+                # A14: an episode that held frames and never opened is on record (a lost interrupt is never silent)
+                try:
+                    last = (getattr(probe, "stats", None) or {}).get("last") or {}
+                    row = {"held": held, "look": str(last.get("text") or "")[:80],
+                           "left": int(bp.get("win") or 2) - 2}
+                    if last_look:
+                        row["eid"] = eid
+                        row["left"] = max(row["left"], 1)         # the row waits for the last look's text
+                    if row["left"] <= 0:
+                        _drop_log.note("held_no_open", frames=held, look=row["look"])
+                    else:
+                        bp["pend"] = row
+                except Exception:  # noqa: BLE001 - logging only
+                    pass
             probe.end(eid, "idle")                 # never opened an utterance: the probe tells the bridge if it cut
 
     def _barge_meta(self, probe, bp: dict, mic_meta: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -1014,7 +1109,13 @@ class EarLoop:
                     except Exception as e:  # noqa: BLE001 - the desk hears as before
                         with self._lock:
                             self._state["last_error"] = f"phone_mic: {e}"[:200]
+                try:
+                    _margin_meter.frame(rms_db(wav), has_speech, her_air_now())     # A14: the person's level (advice only)
+                except Exception:  # noqa: BLE001
+                    pass
                 onset.open_frames = self._open_frames_now()
+                onset.open_window = on_air_open_window(onset.open_frames)
+                bp["win"] = max(int(onset.open_window or 0), int(onset.open_frames))
                 action = onset.push(wav, has_speech)
                 with self._lock:
                     self._state["in_utterance"] = bool(onset.heard)

@@ -80,7 +80,7 @@ import crissa_guard  # noqa: E402   (round 46: the one loopback rule every serve
 # whose Host is not this machine, whose Origin is foreign, or that the browser marks cross-site with no loopback
 # Referer, before any route reads it. On in a pack; the house keeps today's way until it is flipped there
 # (CRISSA_LOOPBACK_GUARD=1); =0 is the kill. The house's pages also come in on its own LAN names
-# (config/house-machine.json `panel_origins`: panel.home.arpa and wall.home.arpa, which /etc/hosts points at
+# (config/house-machine.json `panel_origins`: 127.0.0.1 and 127.0.0.1, which /etc/hosts points at
 # 127.0.0.1), so those hosts count as this machine; a pack carries no such file and is loopback only.
 FEED_GUARD_DEFAULT = "0" if crissa_home.is_house() else "1"
 
@@ -2102,12 +2102,12 @@ def kiosk_panel_dest(current_url: str) -> str | None:
         return None
     # The CP's own hostname (2026-09-16). Chromium keys saved zoom by HOST, not
     # host:port, so every surface on 127.0.0.1 shared one zoom level; the CP
-    # answers on panel.home.arpa (/etc/hosts, 127.0.0.1) and keeps its own.
+    # answers on 127.0.0.1 (/etc/hosts, 127.0.0.1) and keeps its own.
     # Steering the glass here numerically would have been the one path that
     # still put it in the wall's bucket. The "already there" test above is
     # host-agnostic on purpose — port plus path — so a CP tab the User opened
     # by its name is recognised and not re-navigated.
-    return f"http://panel.home.arpa:{PORT}/panel"
+    return f"http://127.0.0.1:{PORT}/panel"
 
 
 def kiosk_wall_dest(
@@ -2127,18 +2127,18 @@ def kiosk_wall_dest(
     if init == "user":
         if on_wall and "init=user" in u:
             return None
-        return f"http://wall.home.arpa:{PORT}/?init=user"
+        return f"http://127.0.0.1:{PORT}/?init=user"
     if form:
         if on_wall and "init=register" in u:
             return None
-        return f"http://wall.home.arpa:{PORT}/?init=register"
+        return f"http://127.0.0.1:{PORT}/?init=register"
     if on_wall:
         return None
     # The wall's own hostname, like every other surface (2026-09-16). The
     # "already there" tests above are port+path and host-agnostic on purpose,
     # so a wall tab the User reached by any name is recognised, not
     # re-navigated into a different zoom bucket.
-    return f"http://wall.home.arpa:{PORT}/"
+    return f"http://127.0.0.1:{PORT}/"
 
 
 def _kiosk_url_path(url: str) -> str:
@@ -2363,7 +2363,7 @@ WALL_TAB_FRONTS = os.environ.get("HOUSE_HOME_KEY_FRONTS_WALL", "1") != "0"
 
 
 def _wall_page_url() -> str:
-    return f"http://wall.home.arpa:{PORT}/"
+    return f"http://127.0.0.1:{PORT}/"
 
 
 def kiosk_home() -> dict:
@@ -2554,7 +2554,7 @@ def raise_panel_window() -> dict:
     """
     import websocket
 
-    want = f"http://panel.home.arpa:{PORT}/panel"
+    want = f"http://127.0.0.1:{PORT}/panel"
     try:
         tabs = json.loads(
             urllib.request.urlopen(CDP_URL + "/json/list", timeout=5).read()

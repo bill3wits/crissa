@@ -50,5 +50,6 @@ def test_absent_file_and_the_kill_switch(tmp_path):
 
 def test_the_launcher_applies_it_before_the_person_environment_is_captured_and_plan_lists_it():
     t = (ROOT / "scripts" / "crissa.py").read_text()
-    assert t.index("TUNING = crissa_tuning.apply()") < t.index("PERSON_ENV = dict(os.environ)")
+    # b28 (eb39b5ab8): the capture still comes after the tuning, now minus what the kit's own files filled
+    assert t.index("TUNING = crissa_tuning.apply()") < t.index("PERSON_ENV = {k: v for k, v in os.environ.items() if k not in _FILLED}")
     assert '"tuning": tuning' in t

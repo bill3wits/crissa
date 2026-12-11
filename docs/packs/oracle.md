@@ -14,4 +14,4 @@ It carries the optional oracle module, `modules/oracle`: the clock's face check 
 model (both Apache-2.0, fetched on first use). `modules/oracle/README.md` says how to run it. It carries
 no model, no picture and nobody's face. A skeleton: the identity check is not yet proved.
 
-Built from ref `687309235afd2f5903a7a64edddd928d45a250d8` by `scripts/crissa-export.py`.
+Built from ref `8ef852465b9c25749a7f2cf5100a9a917ea74655` by `scripts/crissa-export.py`.

@@ -27,6 +27,7 @@ from __future__ import annotations
 import json
 import os
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -405,6 +406,65 @@ def unit_text(argv: list, home: Path | None = None, env=None, env_file: Path | N
             "[Install]\n"
             "WantedBy=default.target\n") % (str(ROOT).replace("%", "%%"), envs, " ".join(_sd_quote(a) for a in argv),
                                             " ".join(str(c) for c in NO_RETRY), _sd_quote(stop_record_cmd(home)))
+
+
+_ENV_LINE = re.compile(r'^Environment="?([A-Za-z_][A-Za-z0-9_]*)=')
+
+
+def drop_filled_pins(text: str, filled) -> "tuple[str, list]":
+    """The unit text without the Environment= lines whose name the kit's own defaults / tuning files fill (a unit written
+    before 1.0.28 pinned them, so a later default change never reached the install). Nothing else is touched; with none to
+    drop the text comes back byte for byte. (text, [names dropped])."""
+    out, gone = [], []
+    for line in text.splitlines(keepends=True):
+        m = _ENV_LINE.match(line)
+        if m and m.group(1) in filled:
+            gone.append(m.group(1))
+            continue
+        out.append(line)
+    return ("".join(out) if gone else text), gone
+
+
+def refresh_launcher_unit(home: Path | None, filled, *, unit_file: Path | None = None, run: Runner = default_run,
+                          env=None) -> dict:
+    """ONE-TIME, SAFE: drop the filled-name pins from an existing install's launcher unit (done at the launcher's own
+    start; never starts, stops or restarts anything: the unit reads the file at its next start). A dated backup is kept
+    beside it, the file is replaced whole, `systemd --user daemon-reload` is asked, and a marker under the state home says
+    it is done. Kill CRISSA_UNIT_REFRESH=0. Never raises."""
+    e = os.environ if env is None else env
+    out = {"removed": [], "why": ""}
+    try:
+        if str(e.get("CRISSA_UNIT_REFRESH", "1")).strip().lower() in ("0", "off", "false", "no"):
+            out["why"] = "off"
+            return out
+        home = Path(home or HOME)
+        f = unit_file if unit_file is not None else service_file(None, env)
+        if f is None or not Path(f).is_file():
+            out["why"] = "no unit file"
+            return out
+        marker = home / "run" / "launcher-unit-refreshed.json"
+        if marker.is_file():
+            out["why"] = "already done"
+            return out
+        f = Path(f)
+        text = f.read_text(encoding="utf-8")
+        if str(ROOT).replace("%", "%%") not in text:        # another install's unit (a scratch run beside it): never touched
+            out["why"] = "another install's unit"
+            return out
+        new, gone = drop_filled_pins(text, set(filled or ()))
+        if gone:
+            bak = f.with_name("%s.bak-%s" % (f.name, time.strftime("%Y%m%d-%H%M%S")))
+            bak.write_text(text, encoding="utf-8")
+            tmp = f.with_name(f.name + ".tmp")
+            tmp.write_text(new, encoding="utf-8")
+            os.replace(tmp, f)
+            run(_sd("daemon-reload"), 30.0)
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text(json.dumps({"at": time.time(), "removed": gone}), encoding="utf-8")
+        out["removed"] = gone
+    except Exception as ex:  # noqa: BLE001
+        out["why"] = type(ex).__name__
+    return out
 
 
 def stop_record_cmd(home: Path | None = None) -> str:
@@ -927,6 +987,7 @@ def lane_priority(name: str, env=None) -> "tuple[int, int] | None":
 # (scripts/crissa-align.py) and its unit counts 3 as a clean end, so systemd does not start it again; the watch holds the
 # lane while another copy serves its port (lib/crissa_watch "served"). Kill CRISSA_ALIGN_PORT_TAKEN_EXIT=0.
 PORT_TAKEN_EXIT = 3
+WALL_NO_WINDOW_EXIT = 4                 # lib/house_wall_ascii: the glass stopped before a window
 PORT_TAKEN_LANES = ("aligner",)
 
 
@@ -955,6 +1016,11 @@ def desk_unit_text(name: str, argv: list, env: dict | None = None, home: Path | 
     prio += _paint_cores_line(name, env)
     if port_taken_clean(name, env):
         prio += "SuccessExitStatus=%d\n" % PORT_TAKEN_EXIT
+    if name == "wall" and str((env or {}).get("CRISSA_WALL_WATCHDOG", os.environ.get("CRISSA_WALL_WATCHDOG", "1"))
+                              ).strip().lower() not in ("0", "off", "false", "no"):
+        # The glass pings systemd's watchdog every 15 s (WATCHDOG_PING_S) and exits 4 when it could not open a window:
+        # a frozen glass is restarted, a start with no window is not a failed unit. Kill CRISSA_WALL_WATCHDOG=0.
+        prio += "WatchdogSec=30\nNotifyAccess=main\nSuccessExitStatus=%d\n" % WALL_NO_WINDOW_EXIT
     return ("[Unit]\n"
             "Description=Crissa %s\n"
             "PartOf=%s\n"

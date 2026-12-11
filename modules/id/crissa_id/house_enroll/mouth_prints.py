@@ -61,7 +61,12 @@ LINES = {
     "announcer": ("announcer", ("This is the announcer's voice.",
                                 "Reminders and announcements sound like this.",
                                 "That's all for this part.")),
+    # A13 (build 28): the team's voices, one set of prints per voice an installed pack declares (crew_speakers); the
+    # speaker here is only the kind's default, the run says each declared voice's lines in its turn
+    "crew_tts": ("crew", ("This is how I sound on the team.",
+                          "Reports from the team will sound like this.")),
 }
+KINDS = ("crissa_her_tts", "announcer", "crew_tts")
 MIN_ACTIVE = 0.20          # a line the microphone barely heard is no print
 MIN_PEAK = 400
 LEAD_S = 0.25              # the recording starts a beat before the line plays
@@ -94,6 +99,9 @@ def _level_note(wav: Path, speaker: str) -> None:
         return
     try:
         LEVEL_WINDOWS.setdefault(speaker, []).extend(zl.window_dbs(wav))
+        if speaker == "crissa":
+            # A14 part 2: the agent's own level at the raw microphone feeds the ear's interrupt margin check (advice only)
+            zl.note_interrupt_agent(Path(cues._state_home() or Path.home()), zl.agent_level_db(zl.frame_dbs(wav)), "setup")
     except Exception as e:  # noqa: BLE001
         print("  level: a take was not read (%s)" % type(e).__name__, flush=True)
 
@@ -503,11 +511,114 @@ def trim_head(pcm: bytes, sr: int, keep_s: float = HEAD_KEEP_S) -> bytes:
     return out.tobytes()
 
 
+
+# A13 (build 28), THE TEAM'S VOICES AND THE VOICE REALLY HEARD. `crew_speakers()` is the list of speaker names the
+# installed packs declare for the team: a pack's panel row (<home>/panel.d/<id>.json or <home>/addons.d/<id>.json) may
+# carry `"voices": ["name", ...]` (strings or {"speaker": name}; the kit's own voices only, see TEAM_VOICES); when the Krew pack (id krew)
+# declares none the kit infers its voices from the faces the voice tier record names besides the agent's own and the announcer
+# (voice-tier.json face_voices.faces: Lila). None
+# declared: the kind is skipped and the run says so in one line. Kill: CRISSA_CREW_PRINTS=0.
+# `_voice_heard` guards a print of the agent's own (or a team) voice against a quiet fallback: the speak path's own record
+# of what spoke (voice-state.json) must name the engine the print is labelled with, else no print is made from that line.
+def crew_prints_on() -> bool:
+    return os.environ.get("CRISSA_CREW_PRINTS", "1").strip().lower() not in ("0", "off", "false", "no")
+
+
+def _state_dir() -> Path:
+    home = cues._state_home()
+    return Path(home) if home is not None else Path.home() / ".crissa"
+
+
+def _jload(p: Path) -> dict:
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+# THE KIT'S OWN TEAM VOICES (build 28, lander 4): a pack's `voices` is DATA from a download, so a name counts only when it is one of
+# the kit's own face voices (crissa_voice_tiers.FACES, less the agent and the announcer, which have their own kinds); any other name
+# is ignored with a plain note and nothing is looked up, rendered or opened by it.
+TEAM_VOICES = ("lila",)
+_OWN = ("crissa", "crissa", "announcer")
+
+
+def crew_speakers_notes(home: Path | None = None) -> tuple[list[str], list[str]]:
+    """(speaker names, plain notes). The names a pack declares in its panel row's `voices` (the kit's own voices only), else the
+    inference for the Krew pack (the tier record's faces). Kill: CRISSA_CREW_PRINTS=0 (nothing)."""
+    if not crew_prints_on():
+        return [], []
+    root = Path(home) if home is not None else _state_dir()
+    out: list[str] = []
+    notes: list[str] = []
+    declared: list[str] = []
+    krew = False
+
+    def add(dst: list, name) -> None:
+        n = str(name or "").strip().lower()
+        if n and n not in dst and n not in _OWN:
+            dst.append(n)
+    for sub in ("panel.d", "addons.d"):
+        d = root / sub
+        for f in sorted(d.glob("*.json")) if d.is_dir() else []:
+            row = _jload(f)
+            pid = str(row.get("id") or f.stem)
+            if pid == "krew":
+                krew = True
+            for v in row.get("voices") or []:
+                raw = v.get("speaker") if isinstance(v, dict) else v
+                n = str(raw or "").strip().lower()
+                if n in _OWN:
+                    continue
+                if n in TEAM_VOICES:
+                    add(declared, n)
+                else:
+                    shown = n if (n.isalnum() and len(n) <= 24) else "a name that is not a plain word"
+                    notes.append("%s names a voice, %s, that is not one of the kit's voices: ignored" % (pid, shown))
+    out = list(declared)
+    if krew and not declared:      # the pack declares nothing the kit knows: today's inference
+        faces = (_jload(root / "voice-tier.json").get("face_voices") or {}).get("faces") or {}
+        for name in faces if isinstance(faces, dict) else []:
+            add(out, name)
+    return out, notes
+
+
+def crew_speakers(home: Path | None = None) -> list[str]:
+    return crew_speakers_notes(home)[0]
+
+
+def _spoke_now(home: Path | None = None) -> tuple[int, str]:
+    """(mtime_ns, engine that spoke the last line) from the speak path's own record; (0, '') when there is none."""
+    p = (Path(home) if home is not None else _state_dir()) / "voice-state.json"
+    try:
+        return p.stat().st_mtime_ns, str(_jload(p).get("spoke") or "").strip().lower()
+    except OSError:
+        return 0, ""
+
+
+_WRONG_VOICE: set = set()
+
+
+def _voice_heard(before: tuple[int, str], expected: str, home: Path | None = None) -> bool:
+    """True when the line was made by `expected` (or its record did not change: a cached line, no engine named)."""
+    after = _spoke_now(home)
+    if not expected or after[0] == before[0] or not after[1]:
+        return True
+    return after[1] == str(expected).strip().lower()
+
 def _render(text: str, speaker: str):
     """(pcm, sr, kept) of one line in `speaker`'s voice on this machine's tier (the verbal routine's own renderer), its
     lead-in quiet cut (THE TEAM SPEAKS AT THE PACE OF SPEECH)."""
     from . import voice_register as vr
+    before = _spoke_now()
     got = vr._ann_render(text, speaker=speaker)
+    if got and speaker != "announcer":
+        want = str((_context() or {}).get("engine") or "")
+        if not _voice_heard(before, want):
+            _WRONG_VOICE.add((speaker, text))      # still said (Setup's own lines); only its print is not made
+            print("  mouths: %s's line was said by %s, not %s: no print is made from it"
+                  % (speaker, _spoke_now()[1], want), flush=True)
     if got and pace_on():
         return (trim_head(got[0], int(got[1])), got[1], got[2])
     return got
@@ -1068,13 +1179,25 @@ def run_mouths(site, *, ids: tuple | None = None) -> dict[str, Any]:
     `ids` None: the plan's (THE TEAM INTRODUCES ITSELF), else both, as round 17."""
     plan = mouths_plan()
     if ids is None:
-        ids = tuple(x for x in (plan.get("ids") or ()) if x in LINES) or ("crissa_her_tts", "announcer")
+        ids = tuple(x for x in (plan.get("ids") or ()) if x in LINES) or (
+            ("crissa_her_tts", "announcer") + (("crew_tts",) if crew_speakers() else ()))
     by_player = set() if _is_house() else {x for x in (plan.get("player") or ()) if x in ids}
     words = plan.get("lines") if isinstance(plan.get("lines"), dict) else {}
     lines_of = {pid: tuple(str(t) for t in (words.get(pid) or ()) if str(t).strip()) or LINES[pid][1] for pid in ids}
     plain = [pid for pid in ids if pid not in by_player]
     out: dict[str, Any] = {"saved": {}, "quiet": {}}
     stamp = time.strftime("%Y%m%d-%H%M%S")
+    _WRONG_VOICE.clear()
+    jobs: list[tuple[str, str]] = []              # (kind, speaker): the team's kind is one job per declared voice
+    for pid in ids:
+        if pid == "crew_tts":
+            names = crew_speakers()
+            if not names:
+                print("  mouths: no pack declares a team voice here: crew_tts is skipped", flush=True)
+            jobs += [(pid, n) for n in names]
+        else:
+            jobs.append((pid, LINES[pid][0]))
+    ids = tuple(dict.fromkeys(pid for pid, _n in jobs))
     meta = live_encoder_meta()
     engine = _engine()
     ctx = _context()            # read as the ear sees it running (before it is released: the echo canceller's speaker)
@@ -1109,10 +1232,11 @@ def run_mouths(site, *, ids: tuple | None = None) -> dict[str, Any]:
     tmp.mkdir(parents=True, exist_ok=True)
     LEVEL_WINDOWS.clear()
     try:
-        for pid in ids:
-            speaker, lines = LINES[pid][0], lines_of[pid]
+        written_of: dict[str, set] = {}
+        for pid, speaker in jobs:
+            lines = lines_of[pid]
             coach_emit(type="mouths", who=pid, text="%s's voice through your speakers" % (
-                "Crissa" if speaker == "crissa" else "The announcer"))
+                "Crissa" if speaker == "crissa" else "The announcer" if speaker == "announcer" else speaker.title()))
             voice_dir = mouths_root() / pid / "voice"
             recs = []
             paced = pace_on()
@@ -1163,6 +1287,8 @@ def run_mouths(site, *, ids: tuple | None = None) -> dict[str, Any]:
                     if got:
                         takes.append((got, text))
                 for got, text in takes:             # the prints, once the voice's last line is said
+                    if (speaker, text) in _WRONG_VOICE:      # said by a stand-in voice: no print of it
+                        continue
                     pr = _print_of(got) if "wav" in got else got
                     if pr:
                         recs.append(dict(pr, text=text))
@@ -1172,16 +1298,17 @@ def run_mouths(site, *, ids: tuple | None = None) -> dict[str, Any]:
                         wav.unlink(missing_ok=True)     # no audio is kept
                     except OSError:
                         pass
-            out["quiet"][pid] = len(lines) - len(recs)
+            out["quiet"][pid] = out["quiet"].get(pid, 0) + len(lines) - len(recs)
             if not recs:
-                out["saved"][pid] = 0                   # nothing heard: the earlier prints stay as they are
+                out["saved"].setdefault(pid, 0)         # nothing heard: the earlier prints stay as they are
                 continue
-            written = set()
+            written = written_of.setdefault(pid, set())
+            pctx = dict(ctx, voice=speaker) if (ctx is not None and pid == "crew_tts") else ctx
             for n, r in enumerate(recs, 1):
                 label = "%s %s #%d (%s, %s): %s" % (SETUP_LABEL, stamp, n, speaker, engine or "voice", r["text"])
-                written.add(_write(pid, r["encoding"], str(meta["model"]), label, ctx).name)
+                written.add(_write(pid, r["encoding"], str(meta["model"]), label, pctx).name)
             moved = _set_aside(voice_dir, stamp, _superseded(voice_dir, written, ctx))
-            out["saved"][pid] = len(recs)
+            out["saved"][pid] = out["saved"].get(pid, 0) + len(recs)
             print("  mouths: %s %d print%s (%d set aside)" % (pid, len(recs), "" if len(recs) == 1 else "s", moved),
                   flush=True)
         if "crissa_her_tts" in ids:

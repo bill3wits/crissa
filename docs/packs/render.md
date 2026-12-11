@@ -16,4 +16,4 @@ prompt, a written list of render orders, and what Comfy draws right now for the 
 makes its one-package env. With no NVIDIA GPU the module says so and every Render key stays greyed. It carries
 no model, no workflow and no recipe.
 
-Built from ref `687309235afd2f5903a7a64edddd928d45a250d8` by `scripts/crissa-export.py`.
+Built from ref `8ef852465b9c25749a7f2cf5100a9a917ea74655` by `scripts/crissa-export.py`.

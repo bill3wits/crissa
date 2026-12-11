@@ -12,7 +12,7 @@ page polls every few seconds and must not call GitHub on each poll. A read that 
 is ever made up, no mark, the words say the latest was not read.
 
 THE INSTALLED VERSION is the ComfyUI this computer already has (crissa_render_runner.found: its folder is found from
-render.json, its version read as text, nothing run). The kit's own pinned pull (v0.46.2) is not "installed" here.
+render.json, its version read as text, nothing run). The kit's own pinned pull (its newest tested version) is not "installed" here.
 
 A press of Update (update_refusal) fetches, clones and starts nothing: the kit's tested install is still the pin, so the
 answer is one sentence naming the latest tag and that pin. Pure stdlib; tests pass a fake fetch and no test opens a
@@ -37,6 +37,7 @@ TAGS_URL = "https://api.github.com/repos/%s/tags?per_page=20"
 HF_API_URL = "https://huggingface.co/api/models/%s"
 USER_AGENT = "crissa-render-updates/1.0 (+https://crissa.ai)"
 _TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
+_REVISION = re.compile(r"^[0-9a-f]{7,40}$")
 _VER = re.compile(r"^\s*v?(\d+)\.(\d+)\.(\d+)")
 _LOCK = threading.Lock()
 
@@ -228,6 +229,8 @@ def engine_row(unit: dict, have: str, latest_rev: str) -> dict:
         return out
     if not have:
         return dict(out, mark=True, words="Not installed")
+    if not _REVISION.match(have):     # a branch name ("main") is not a revision: nothing to compare it with
+        return dict(out, words="Follows the hub's %s branch" % have)
     if have != latest_rev:
         return dict(out, upgrade=True, mark=True, words="Upgrade available")
     return dict(out, words="Up to date")

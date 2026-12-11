@@ -47,6 +47,8 @@ import time
 from collections import deque
 from difflib import SequenceMatcher
 
+from . import numwords
+
 MODE = os.environ.get("EAR_BRIDGE_OWN_VOICE", "drop").strip().lower()
 TAIL_S = float(os.environ.get("EAR_BRIDGE_OWN_VOICE_TAIL_S", "1.5"))
 MATCH = float(os.environ.get("EAR_BRIDGE_OWN_VOICE_MATCH", "0.75"))
@@ -285,7 +287,7 @@ def text_match(heard: str, spoken: str) -> float:
     every window of about as many spoken words. An ASR of her own voice drops and bends words
     ("You welcome love." for "You're welcome, love."), so this is fuzzy, and it is positional - a window,
     not a bag of words - so two common words scattered through a long reply do not match."""
-    h, s = _norm(heard), _norm(spoken)
+    h, s = numwords.canon(_norm(heard)), numwords.canon(_norm(spoken))      # digits and number words are one thing here
     if not h or not s:
         return 0.0
     if h in s:
@@ -301,7 +303,9 @@ def text_match(heard: str, spoken: str) -> float:
 # HER NAME IN A BARGE-IN (round 14, .101: "hey Chris, stop!" over her reading): the names the ear writes for her, "Chris"
 # included over her own line; never taken out of a heard line with her words.
 BARGE_NAMES = ("crissa", "chrissa", "chrisa", "krisa", "prisa", "chrysa", "chrissar", "prissa", "kressa", "grissa",
-               "crisa", "krissa", "christa", "clarissa", "chris", "kris", "crissa", "zoe", "zoie")
+               "crisa", "krissa", "christa", "clarissa", "chris", "kris", "crissa", "zoe", "zoie",
+               # build 28 (the new ear writes "Hey, Krista." for her name; the ear's own copy of this list has had it since round 16)
+               "krista", "kreza", "tressa")
 _WAKEISH = frozenset(BARGE_NAMES) | {"hey", "hi", "ok", "okay", "yo"}
 
 
@@ -311,9 +315,9 @@ def strip_her_words(heard: str, spoken: str) -> str:
     14: the same rule as the ear's (crissa_ear/self_echo.residue), so a chunk is never dropped for containing her words;
     the rest is the person's."""
     toks = re.findall(r"\S+", heard or "")
-    pairs = [(i, w) for i, t in enumerate(toks) for w in _norm(t).split()]
+    pairs = [(i, numwords.canon_word(w)) for i, t in enumerate(toks) for w in _norm(t).split()]
     words = [w for _, w in pairs]
-    sw = _norm(spoken).split()
+    sw = [numwords.canon_word(w) for w in _norm(spoken).split()]
     grams = {n: {tuple(sw[k:k + n]) for k in range(0, max(0, len(sw) - n + 1))} for n in range(2, 9)}
     gone: set = set()
     i = 0
@@ -335,7 +339,7 @@ def strip_her_words(heard: str, spoken: str) -> str:
 def _own_words(text: str, spoken: str) -> list:
     """The words of `text` that are not her name, a vocative word, or (one word alone) a word of her line."""
     own = [w for w in _norm(text).split() if w not in _WAKEISH]
-    if len(own) == 1 and own[0] in set(_norm(spoken).split()):
+    if len(own) == 1 and numwords.canon_word(own[0]) in {numwords.canon_word(w) for w in _norm(spoken).split()}:
         return []
     return own
 

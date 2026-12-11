@@ -1228,11 +1228,13 @@ def _host(root, title: str | None, *, anchor: str = "center", key=None, minw: in
                 def _watch(base=None):
                     if rec["closed"]:
                         return
-                    now = _active()
-                    if base is None:
-                        base = now if now is not None else -1
-                    elif now not in (None, 0, base):
-                        rec["why"] = "the active window went from 0x%x to 0x%x" % (base, now) if isinstance(base, int) and base >= 0 else "active window 0x%x (base=%r)" % (now, base)
+                    try:
+                        own = outer.winfo_id()
+                    except tk.TclError:
+                        own = None
+                    base, why = popup_watch_step(base, _active(), own)
+                    if why:
+                        rec["why"] = why
                         close()
                         return
                     try:
@@ -1271,6 +1273,21 @@ def _host(root, title: str | None, *, anchor: str = "center", key=None, minw: in
     if on_wall:
         _S["panel"] = rec
     return body, close, show, rec
+
+
+def popup_watch_step(base, now, own=None):
+    """One look of the pop-up watch: (the base to keep, why the pop-up closes or None). `base` None = the first look (the active
+    window now, -1 when it cannot be read). A window the pop-up itself lands on is no click elsewhere: on a desktop where the
+    focus reaches it late, the first look read the window before, and the pop-up must not close the pop-up it watches."""
+    if base is None:
+        return (now if now is not None else -1), None
+    if now in (None, 0, base):
+        return base, None
+    if own is not None and now == own:
+        return now, None
+    if isinstance(base, int) and base >= 0:
+        return base, "the active window went from 0x%x to 0x%x" % (base, now)
+    return base, "active window 0x%x (base=%r)" % (now, base)
 
 
 def _p_text(body, text: str, fg: str = INK2):

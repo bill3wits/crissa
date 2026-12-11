@@ -28,7 +28,7 @@ def test_wall_off_opens_the_face_on_top_and_wall_on_closes_it(monkeypatch):
     seen = {}
     monkeypatch.setattr(F, "wall_off_on", lambda env=None: True)
     monkeypatch.setattr(F, "open_window", lambda u, home=None, above=False: seen.update(open=(u, above)) or True)
-    assert F.wall_off("http://127.0.0.1:8180", None) == "Her face stays on top in a window of its own."
+    assert F.wall_off("http://127.0.0.1:8180", None) == "Crissa's face stays on top in a window of its own."
     assert seen["open"] == ("http://127.0.0.1:8180", True)
     monkeypatch.setattr(F, "wall_off_on", lambda env=None: False)
     assert F.wall_off("http://127.0.0.1:8180", None) == ""

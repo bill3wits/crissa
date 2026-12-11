@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import fcntl
 import json
+import hashlib
 import os
 import re
 import shutil
@@ -51,8 +52,152 @@ def on(env=None) -> bool:
     return str(e.get("CRISSA_RENDER_RUNNER_PULL", "0")).strip().lower() in ("1", "true", "yes", "on")
 
 
-def pin(path=None) -> dict:
-    return json.loads(Path(path or PIN_FILE).read_text(encoding="utf-8"))
+def pins(path=None) -> list:
+    """EVERY tested pin, newest last (build 28, B6). The file holds {"pins": [...]} plus the fields every pin shares (a pin
+    may override one); the older one-pin shape, every key at the top, is read for ever (an older kit file, a test's fake)."""
+    d = json.loads(Path(path or PIN_FILE).read_text(encoding="utf-8"))
+    if isinstance(d, dict) and isinstance(d.get("pins"), list):
+        shared = {k: v for k, v in d.items() if k != "pins"}
+        return [dict(shared, **p) for p in d["pins"] if isinstance(p, dict)]
+    return [d] if isinstance(d, dict) else []
+
+
+def is_proven(p: dict) -> bool:
+    """A pin's set (the workflows and engine files tested with it) is proven unless its works_with says proven: false.
+    A pin with no works_with (the older shape) is proven."""
+    w = p.get("works_with")
+    return not (isinstance(w, dict) and w.get("proven") is False)
+
+
+def pin(path=None, version=None) -> dict:
+    """THE pin: the NEWEST pin whose set is proven (the newest of all when none is). `version` names one pin instead.
+    The pin of the INSTALLED version is pin_for(its version), never this."""
+    ps = pins(path)
+    if version:
+        return next((p for p in ps if p.get("version") == version), {})
+    if not ps:
+        raise ValueError("the runner pin file holds no pin")
+    return next((p for p in reversed(ps) if is_proven(p)), ps[-1])
+
+
+def pin_for(version, path=None) -> dict:
+    """The pin of one tested version ({} when the kit does not list it)."""
+    return pin(path, version=str(version or "-"))
+
+
+WORKFLOW_DIR = ROOT / "config" / "crissa-render-workflows"
+UNPROVEN_WORDS = "A newer runner is built into this kit but is not proven with the workflows yet."
+
+
+def workflow_hash(name: str, folder=None) -> str:
+    """sha256 of one shipped workflow file ('' when it is not there)."""
+    try:
+        return hashlib.sha256((Path(folder or WORKFLOW_DIR) / name).read_bytes()).hexdigest()
+    except OSError:
+        return ""
+
+
+def set_of(p: dict) -> dict:
+    """The SET a pin names (what was tested with it): {"version", "workflows": {file: sha256}, "engines": [row ids],
+    "proven", "note"}."""
+    w = p.get("works_with") if isinstance(p.get("works_with"), dict) else {}
+    return {"version": str(p.get("version") or ""), "workflows": dict(w.get("workflows") or {}),
+            "engines": [str(e) for e in w.get("engines") or []], "proven": is_proven(p), "note": str(w.get("note") or "")}
+
+
+def current_set(h=None, path=None) -> dict:
+    """THE SET the kit offers: the newest pin whose set is proven; when none is proven, the INSTALLED version's pin (else
+    the oldest pin). One answer for the Update key, 'bring everything in line' and the agent's tool."""
+    ps = pins(path)
+    got = next((p for p in reversed(ps) if is_proven(p)), None)
+    if got is None:
+        cur = str(_state(h or home()).get("current") or "")
+        got = next((p for p in ps if p.get("version") == cur), ps[0] if ps else {})
+    return set_of(got)
+
+
+def newer_unproven(path=None) -> bool:
+    """True when a pin newer than the newest proven one is built into the kit but its set is not proven yet."""
+    ps = pins(path)
+    last = max((i for i, p in enumerate(ps) if is_proven(p)), default=-1)
+    return any(not is_proven(p) for p in ps[last + 1:])
+
+
+# ---- the workflows' nodes against the BUILT runner's source (read as text; nothing of the runner is imported or run) -----------
+NODE_SOURCES_MAX = 4000          # source files read at most
+NODE_FILE_MAX = 4_000_000        # bytes of one file read at most
+
+
+def runner_nodes(code) -> set:
+    """Every node class name the runner's SOURCE declares, read with `ast` only (the runner tree is untrusted code: it is
+    never imported or run). Two shapes are read: a NODE_CLASS_MAPPINGS dict literal (nodes.py, comfy_extras/*.py; also
+    `.update({...})` and `NODE_CLASS_MAPPINGS["Name"] = ...`), and a `node_id="Name"` keyword (the newer io.ComfyNode
+    classes' schema). A file that does not parse is skipped. A name built at run time (not a string in the source) is not seen."""
+    import ast  # noqa: PLC0415
+    code = Path(code)
+    files = [code / "nodes.py"] + sorted((code / "comfy_extras").rglob("*.py")) if (code / "comfy_extras").is_dir() \
+        else [code / "nodes.py"]
+    names: set = set()
+
+    def keys(d):
+        return {k.value for k in getattr(d, "keys", []) if isinstance(k, ast.Constant) and isinstance(k.value, str)}
+
+    def is_map(t):
+        return isinstance(t, ast.Name) and t.id == "NODE_CLASS_MAPPINGS"
+    for f in files[:NODE_SOURCES_MAX]:
+        try:
+            if f.stat().st_size > NODE_FILE_MAX:
+                continue
+            tree = ast.parse(f.read_text(encoding="utf-8", errors="replace"))
+        except (OSError, SyntaxError, ValueError, RecursionError):
+            continue
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Assign) and any(is_map(t) for t in n.targets):
+                names |= keys(n.value)
+            elif isinstance(n, ast.AnnAssign) and is_map(n.target) and n.value is not None:
+                names |= keys(n.value)
+            elif isinstance(n, ast.Call):
+                if isinstance(n.func, ast.Attribute) and is_map(n.func.value) and n.func.attr == "update" and n.args:
+                    names |= keys(n.args[0])
+                for kw in n.keywords:
+                    if kw.arg == "node_id" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                        names.add(kw.value.value)
+            elif isinstance(n, ast.Subscript) and is_map(n.value) and isinstance(n.slice, ast.Constant) \
+                    and isinstance(n.slice.value, str) and isinstance(getattr(n, "ctx", None), ast.Store):
+                names.add(n.slice.value)
+    return names
+
+
+def workflow_nodes(path) -> set:
+    """The node classes one workflow file uses. The shipped files are in ComfyUI's API shape: {"graph": {id: {"class_type":
+    ...}}} (the kit's own wrapper), or the bare {id: {"class_type"}} map; the editor shape ({"nodes": [{"type": ...}]}) is
+    read too."""
+    d = json.loads(Path(path).read_text(encoding="utf-8"))
+    out: set = set()
+    if isinstance(d, dict) and isinstance(d.get("nodes"), list):
+        out |= {str(n["type"]) for n in d["nodes"] if isinstance(n, dict) and n.get("type")}
+    g = d.get("graph") if isinstance(d, dict) and isinstance(d.get("graph"), dict) else d
+    if isinstance(g, dict):
+        out |= {str(v["class_type"]) for v in g.values() if isinstance(v, dict) and v.get("class_type")}
+    return out
+
+
+def workflow_nodes_check(code, wset: dict, folder=None) -> tuple:
+    """(ok, one plain sentence): every node class the set's workflow files use is in the built runner's source."""
+    have = runner_nodes(code)
+    names = sorted((wset or {}).get("workflows") or {})
+    if not names:
+        return True, "this tested row names no workflow, so there is nothing to look up"
+    if not have:
+        return False, "no node class could be read from the runner's source"
+    for name in names:
+        try:
+            used = workflow_nodes(Path(folder or WORKFLOW_DIR) / name)
+        except (OSError, ValueError):
+            return False, "The workflow %s cannot be read." % name
+        for node in sorted(used - have):
+            return False, "The workflow %s uses the node %s, which this runner version does not have." % (name, node)
+    return True, "every node of %d workflow%s is in the runner's source" % (len(names), "" if len(names) == 1 else "s")
 
 
 def home() -> Path:
@@ -118,6 +263,28 @@ def script(h=None) -> str:
         return ""
     pp = paths(h, cur)
     return str(pp["script"]) if _built(pp) else ""
+
+
+_FAILED_LINE = "ComfyUI %s did not draw on this computer. The Pull key now installs the tested version."
+
+
+def _failed_first_job(h, version: str) -> bool:
+    """True when the record of the updates (lib/crissa_item_update.py) marks this version failed-on-trial and says the Pull key
+    is the way on (no earlier version existed to go back to)."""
+    try:
+        d = json.loads((Path(h) / "render" / "runner" / "item-update.json").read_text(encoding="utf-8"))
+        rb = d.get("rolled_back") or {}
+        return version in (d.get("failed_on_trial") or {}) and bool(rb.get("pull_tested")) and rb.get("from") == version
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def untested_version(h, version: str) -> bool:
+    """True when a built version is one the kit has not tested (its runner.json says so; build 28, B7)."""
+    try:
+        return json.loads(paths(h, version)["facts"].read_text(encoding="utf-8")).get("untested") is True
+    except (OSError, ValueError):
+        return False
 
 
 def card_lock(h=None) -> str:
@@ -235,10 +402,14 @@ def status(h=None, p: dict | None = None) -> dict:
             return dict(out, state="pulling", words=words, hover=hover + "The page can be left; it carries on.")
         pl = dict(pl, state="failed", why="The pull was cut off (the player stopped). Pull again starts it clean.")
     cur = str(d.get("current") or "")
+    if cur and _built(paths(h, cur)) and untested_version(h, cur) and _failed_first_job(h, cur):
+        # a first pull took a release the kit has not tested and its first job failed: the Pull key installs the tested version
+        return dict(out, state="failed", words="Did not draw", hover=_FAILED_LINE % cur)
     if cur and _built(paths(h, cur)):
         return dict(out, state="ready", words="Runner ready",
-                    hover="ComfyUI %s, pulled %s, in %s. %s" % (cur, d.get("pulled_at", ""), paths(h, cur)["ver"],
-                                                                 out["licence"]))
+                    hover="ComfyUI %s, pulled %s, in %s. %s%s" % (cur, d.get("pulled_at", ""), paths(h, cur)["ver"],
+                                                                   out["licence"],
+                                                                   " This version is not tested by the kit." if untested_version(h, cur) else ""))
     have = found(h)
     if have:                    # this computer already has a ComfyUI the kit did not pull: named, never marked ready
         return dict(out, state="found", words="ComfyUI %s" % have["version"], version=have["version"], found=have,
@@ -306,6 +477,26 @@ def not_https(p: dict) -> str:
     return ""
 
 
+_DIST = {"yaml": "pyyaml", "pil": "pillow"}
+
+
+def constraints_text(p: dict) -> str:
+    """The versions an UNLOCKED build holds, one `name==version` per line, taken from the tested pin's lock: the torch
+    family ONLY (torch, torchvision, torchaudio when the lock has it). The pin's check list is NOT held: a release pins some
+    of those exactly (v0.48.0: comfy-aimdo==0.6.2), and holding the tested versions made every such release unbuildable."""
+    have = lock_versions((ROOT / p["lock"]).read_text(encoding="utf-8"))
+    names = ["torch", "torchvision", "torchaudio"]  # the release's own requirements decide every other package;
+    # the smoke test still imports the check list and compares the torch family with the tested pin's
+    out, seen = [], set()
+    for n in names:
+        n = n.lower()
+        d = _DIST.get(n, n.replace("_", "-"))
+        if d in have and have[d] and d not in seen:
+            seen.add(d)
+            out.append("%s==%s" % (d, have[d]))
+    return "\n".join(out) + "\n"
+
+
 def commands(pp_building: dict, p: dict, uv: str = "uv") -> dict:
     """The pull's programs, by step (the pinned tag, the lock)."""
     b = pp_building
@@ -314,15 +505,36 @@ def commands(pp_building: dict, p: dict, uv: str = "uv") -> dict:
     where = (["--no-index", "--find-links", p["find_links"]] if p.get("find_links") else
              ["--index-url", p["index"], "--extra-index-url", p["torch_index"], "--index-strategy", "unsafe-best-match"])
     vers = p.get("versions") or ["torch", "torchvision"]
+    if p.get("unlocked"):
+        # a release the kit has no lock for (build 28, B7): its OWN requirements file, the tested torch family held through
+        # a constraints file; no hashes exist for it, so --require-hashes cannot be asked
+        pkgs = [uv, "pip", "install", "--python", py, "--only-binary", ":all:",
+                "-r", b / "code" / "requirements.txt", "-c", b / "constraints.txt"] + where
+    else:
+        pkgs = [uv, "pip", "install", "--python", py, "--require-hashes", "-r", lock] + where
     return {
         "clone": ["git"] + _GIT_NO_HELPER + ["-c", "advice.detachedHead=false", "clone", "--depth", "1",
                                              "--branch", p["tag"], p["repo"], b / "code"],
         "head": ["git"] + _GIT_NO_HELPER + ["-C", b / "code", "rev-parse", "HEAD"],
         "venv": [uv, "venv", "--python", p["python"], b / "env"],
-        "packages": [uv, "pip", "install", "--python", py, "--require-hashes", "-r", lock] + where,
+        "packages": pkgs,
         "check": [py, "-c", "import json, importlib.metadata as m; import %s; print(json.dumps({k: m.version(k) for k in %r}))"
                   % (", ".join(p.get("check") or ["torch"]), list(vers))],
     }
+
+
+_PLAIN_REQ = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*(\[[A-Za-z0-9._,-]+\])?\s*((==|>=|<=|~=|!=|<|>|===)\s*[A-Za-z0-9.*+!_-]+\s*,?\s*)*"
+                        r"(;[^#]*)?(#.*)?$")
+
+
+def requirements_refusal(text: str) -> str:
+    """'' when every line of a release's requirements file is a plain package name with optional version limits (and a
+    marker); else the first line that is not (a URL, a path, an option, a git address): such a file is never installed."""
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if line and not line.startswith("#") and not _PLAIN_REQ.match(line):
+            return line[:80]
+    return ""
 
 
 def packages_why(out: str) -> str:
@@ -373,9 +585,11 @@ def free_gb(h) -> float:
     return shutil.disk_usage(p).free / 1e9
 
 
-def pull(h=None, *, runner=subprocess.run, p: dict | None = None, env=None, say=lambda s: None) -> dict:
+def pull(h=None, *, runner=subprocess.run, p: dict | None = None, env=None, say=lambda s: None,
+         activate: bool = True) -> dict:
     """Fetch and build the pinned runner beside any other version; switch to it only on a pass. Returns {"ok", "why",
-    "version", "seconds", "size_gb"}. Never raises."""
+    "version", "seconds", "size_gb"}. Never raises. activate=False (lib/crissa_item_update.py build_beside): the same
+    build and checks, the folder takes its name, but current, previous and render.json are NOT touched."""
     h = Path(h or home())
     out = {"ok": False, "why": "", "version": ""}
     try:
@@ -395,7 +609,7 @@ def pull(h=None, *, runner=subprocess.run, p: dict | None = None, env=None, say=
             return out
         _ACTIVE.set()
         try:
-            return _pull(h, p, pp, out, runner, env, say)
+            return _pull(h, p, pp, out, runner, env, say, activate)
         except Exception as e:  # noqa: BLE001
             out["why"] = "the pull stopped: %s" % e
             _set_pull(h, state="failed", why=out["why"])
@@ -406,7 +620,7 @@ def pull(h=None, *, runner=subprocess.run, p: dict | None = None, env=None, say=
         lf.close()
 
 
-def _pull(h: Path, p: dict, pp: dict, out: dict, runner, env, say) -> dict:
+def _pull(h: Path, p: dict, pp: dict, out: dict, runner, env, say, activate: bool = True) -> dict:
     e = dict(os.environ if env is None else env)
     t0 = time.time()
 
@@ -419,6 +633,9 @@ def _pull(h: Path, p: dict, pp: dict, out: dict, runner, env, say) -> dict:
     if cur == p["version"] and _built(pp):
         _set_pull(h, state="done", version=p["version"], why="")
         out.update(ok=True, why="already ready", seconds=0.0)
+        return out
+    if not activate and _built(pp):
+        out.update(ok=True, why="already built beside", seconds=0.0)
         return out
     bad_url = not_https(p)
     if bad_url:
@@ -443,7 +660,21 @@ def _pull(h: Path, p: dict, pp: dict, out: dict, runner, env, say) -> dict:
         return fail("the code could not be fetched: %s" % (_last(o) or "exit %d" % rc))
     rc, o = _run(cmds["head"], pp["log"], 60, ce, runner)
     head = _last(o)
-    if rc != 0 or head != p["commit"]:
+    if p.get("unlocked"):
+        # build 28, B7: a release the kit has no lock for. Its commit is whatever the tag names; it is RECORDED, not compared.
+        if rc != 0 or not re.match(r"^[0-9a-f]{40}$", head):
+            return fail("the commit of the fetched code could not be read (%s)" % (head[:12] or "unknown"))
+        p = dict(p, commit=head)
+        req = b / "code" / "requirements.txt"
+        try:
+            reqtext = req.read_text(encoding="utf-8")
+        except OSError:
+            return fail("the release has no requirements file (code/requirements.txt), so its packages cannot be installed")
+        odd = requirements_refusal(reqtext)
+        if odd:
+            return fail("its requirements file has a line that is not a plain package name (%s), so nothing was installed" % odd)
+        (b / "constraints.txt").write_text(constraints_text(p), encoding="utf-8")
+    elif rc != 0 or head != p["commit"]:
         return fail("the fetched code is not the pinned commit (%s, wanted %s)" % (head[:12] or "unknown",
                                                                                   p["commit"][:12]))
     _set_pull(h, step="packages", step_at=time.time())
@@ -453,6 +684,9 @@ def _pull(h: Path, p: dict, pp: dict, out: dict, runner, env, say) -> dict:
         return fail("its Python %s could not be set up: %s" % (p["python"], _last(o) or "exit %d" % rc))
     rc, o = _run(cmds["packages"], pp["log"], 5400, ce, runner)
     if rc != 0:
+        if p.get("unlocked"):
+            return fail("its packages could not be installed with the tested torch family held: %s" % (
+                packages_why(o) or "exit %d" % rc))
         return fail("its packages could not be installed: %s" % (packages_why(o) or "exit %d" % rc))
     _set_pull(h, step="check", step_at=time.time())
     lock_file = e.get("CRISSA_RENDER_COMFY_LOCK") or str(Path(h) / "render" / "card.lock")
@@ -473,6 +707,7 @@ def _pull(h: Path, p: dict, pp: dict, out: dict, runner, env, say) -> dict:
     secs = round(time.time() - t0, 1)
     (b / "runner.json").write_text(json.dumps({"version": p["version"], "commit": p["commit"], "tag": p["tag"],
                                                "license": p["license"], "card_lock": lock_file, "checked": got,
+                                               **({"untested": True} if p.get("untested") else {}),
                                                "seconds": secs, "at": time.strftime("%Y-%m-%d %H:%M:%S")}, indent=1)
                                    + "\n", encoding="utf-8")
     # the switch: only now does the new version take its name and become current; the one it replaces stays
@@ -481,6 +716,11 @@ def _pull(h: Path, p: dict, pp: dict, out: dict, runner, env, say) -> dict:
         os.replace(pp["ver"], aside)                                      # the same version, broken: replaced
         shutil.rmtree(aside, ignore_errors=True)
     os.replace(b, pp["ver"])
+    if not activate:
+        _set_pull(h, state="done", version=p["version"], seconds=secs, ended=time.time(), why="built beside, not current")
+        shutil.rmtree(pp["base"] / "uv-cache", ignore_errors=True)
+        out.update(ok=True, seconds=secs, size_gb=_du_gb(pp["ver"]))
+        return out
     d = _state(h)
     prev = str(d.get("current") or "")
     d.update(current=p["version"], previous=prev if prev and prev != p["version"] else str(d.get("previous") or ""),
@@ -523,6 +763,22 @@ def go_back(h=None) -> dict:
     _save(h, d)
     _render_json(h, str(paths(h, prev)["script"]))
     return {"ok": True, "current": prev, "previous": cur}
+
+
+def activate_version(h, version: str) -> dict:
+    """Make a built version current; the one it replaces becomes previous (its folder untouched). The one writer of that
+    swap besides go_back (lib/crissa_item_update.activate calls it after its own checks). Never raises."""
+    h = h or home()
+    d = _state(h)
+    cur = str(d.get("current") or "")
+    if not version or not _built(paths(h, version)):
+        return {"ok": False, "why": "the runner %s is not whole" % version}
+    if version == cur:
+        return {"ok": True, "current": cur, "previous": str(d.get("previous") or "")}
+    d.update(current=version, previous=cur or str(d.get("previous") or ""), pulled_at=time.strftime("%Y-%m-%d %H:%M"))
+    _save(h, d)
+    _render_json(h, str(paths(h, version)["script"]))
+    return {"ok": True, "current": version, "previous": d["previous"]}
 
 
 def main(argv=None) -> int:

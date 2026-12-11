@@ -9,12 +9,20 @@ announcer, the speaker), and when the voice tier or the speaker changes it is ST
 <home>/ear/her-prints.json with `ask: true`, which the next Setup or Register visit, or the Control Panel's line, reads
 to record them again.
 
+A print also records the ENGINE the agent really spoke with when it was made (A13, build 28): the tier record names the
+voice picked for the machine, but a mode can speak with another one (the drawn head names Pocket in agent.json while the
+tier record still says Turbo), so `context.engine` is what agent.json's tts block names, else the tier. A print made
+with one engine is stale when the agent speaks with another. A print from before the field has the engine its label
+names ("(<speaker>, <engine>)", written by Setup's recording since round 15), else it keeps the old rule (the tier).
+
 Kill: CRISSA_HER_PRINTS_STALE=0 uses every print whatever it was made with (round 15).
+      CRISSA_HER_PRINTS_ENGINE=0 compares the tier only, as before A13.
 """
 from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -30,6 +38,35 @@ CTX_TTL_S = 30.0
 
 def stale_check_on() -> bool:
     return os.environ.get("CRISSA_HER_PRINTS_STALE", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def engine_check_on() -> bool:
+    return os.environ.get("CRISSA_HER_PRINTS_ENGINE", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def _engine_of(rec: dict, home: Path | None = None) -> str:
+    """The engine the agent speaks with: the environment's, else agent.json's tts block, else the voice tier ('' = unknown)."""
+    env = (os.environ.get("CRISSA_TTS") or "").strip().lower()
+    if env:
+        return env
+    try:
+        blk = json.loads(((home or HOME) / "agent.json").read_text(encoding="utf-8")).get("tts") or {}
+        eng = str(blk.get("engine") or "").strip().lower() if isinstance(blk, dict) else ""
+    except (OSError, ValueError, AttributeError):
+        eng = ""
+    if eng and eng != "audio8":            # Audio8 is the ear's own engine, never a voice she speaks with
+        return eng
+    return str(rec.get("tier") or rec.get("main") or "").strip().lower()
+
+
+def made_engine(rec: dict) -> str:
+    """The engine a print was made with: its context's, else the one its Setup label names, else ''."""
+    made = rec.get("context") if isinstance(rec.get("context"), dict) else {}
+    eng = str(made.get("engine") or "").strip().lower()
+    if eng:
+        return eng
+    m = re.match(r"^setup_mouths\b[^(]*\(([^,()]*),\s*([^()]*)\)", str(rec.get("label") or ""))
+    return m.group(2).strip().lower() if m else ""
 
 
 def mouths_root() -> Path:
@@ -59,8 +96,8 @@ def _speaker() -> str:
 
 
 def context_now(*, fresh: bool = False, home: Path | None = None, speaker: str | None = None) -> dict[str, str]:
-    """{"tier", "announcer", "speaker"} now: the voice tier record (voice-tier.json) and her speaker; read at most every
-    CTX_TTL_S."""
+    """{"tier", "announcer", "engine", "speaker"} now: the voice tier record (voice-tier.json), the engine she really speaks
+    with (agent.json's tts block, else the tier) and her speaker; read at most every CTX_TTL_S."""
     now = time.monotonic()
     if not fresh and home is None and speaker is None and _CTX_CACHE["ctx"] is not None \
             and now - _CTX_CACHE["at"] < CTX_TTL_S:
@@ -71,8 +108,8 @@ def context_now(*, fresh: bool = False, home: Path | None = None, speaker: str |
     except (OSError, ValueError):
         rec = {}
     tier = str(rec.get("tier") or rec.get("main") or "")
-    ctx = {"tier": tier, "announcer": str(rec.get("announcer") or tier), "speaker": _speaker() if speaker is None
-           else speaker}
+    ctx = {"tier": tier, "announcer": str(rec.get("announcer") or tier), "engine": _engine_of(rec, home),
+           "speaker": _speaker() if speaker is None else speaker}
     if home is None and speaker is None:
         _CTX_CACHE.update(at=now, ctx=dict(ctx))
     return ctx
@@ -84,7 +121,13 @@ def stale_why(rec: dict, ctx: dict) -> str:
     if not made:
         return ""
     key = _VOICE_KEY.get(str(rec.get("person_id") or "").strip().lower(), "tier")
-    was, now = str(made.get(key) or ""), str(ctx.get(key) or "")
+    if key == "tier" and engine_check_on():
+        was_e, now_e = made_engine(rec), str(ctx.get("engine") or "")
+        if was_e and now_e:                # the engine she speaks with decides, not the tier record's pick
+            if was_e != now_e:
+                return "her voice changed (%s -> %s)" % (was_e, now_e)     # the line the tier rule has always said
+            key = ""
+    was, now = (str(made.get(key) or ""), str(ctx.get(key) or "")) if key else ("", "")
     if was and now and was != now:
         return "her voice changed (%s -> %s)" % (was, now)
     was, now = str(made.get("speaker") or ""), str(ctx.get("speaker") or "")

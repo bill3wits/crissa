@@ -291,6 +291,26 @@ def interrupt_words(cfg: dict | None = None) -> list[tuple[str, str]]:
     return sorted(dict.fromkeys(out), key=lambda x: -len(x[0]))
 
 
+# A14 part 2 (build 28, measured 12-10 on his Wall over her reading): the recogniser wrote his "Crissa" as Krisa and
+# Chrisa (already above) and as Kresta and Kristen; a quick probe of it with five synthetic voices wrote Chriser, Criser,
+# Chrisser and Crisser (11 of 45 clips). They join the CUT list only (the judge below), never the wake tables
+# (wake.CRISSA_HEARD is measured on its own and keeps Kristen out: a common name), and only while the worn agent is
+# Crissa (they are spellings of that name). The near-name rule does not grow them. Kill: CRISSA_BARGE_NAME_SIBLINGS=0.
+NAME_SIBLINGS = ("kresta", "kristen", "chriser", "criser", "chrisser", "crisser")
+
+
+def name_siblings_on() -> bool:
+    return str(os.environ.get("CRISSA_BARGE_NAME_SIBLINGS", "1")).strip().lower() not in ("0", "false", "no", "off")
+
+
+def _worn_is_crissa() -> bool:
+    try:
+        from .turn_end import _zh
+        return _phrase(_zh().her_name()) == "crissa"
+    except Exception:  # noqa: BLE001 - no state home: the stock name
+        return True
+
+
 def her_names(cfg: dict | None = None) -> tuple[str, ...]:
     """Her name (crissa_home.her_name) and the spellings the ear has written for it: the wake's measured ones
     (wake.CRISSA_HEARD, 352 utterances) and the barge's near-names (self_echo.BARGE_NAMES: "Chris", "Krista", ...
@@ -309,6 +329,8 @@ def her_names(cfg: dict | None = None) -> tuple[str, ...]:
         names.append("crissa")
     names += [n for n in self_echo.BARGE_NAMES if n not in OLD_NAMES]
     names += [_phrase(n) for n in (cfg.get("names") or ()) if isinstance(n, str)]
+    if name_siblings_on() and _worn_is_crissa():
+        names += list(NAME_SIBLINGS)
     return tuple(n for n in dict.fromkeys(names) if n and n not in OLD_NAMES and n not in GREETING_ONLY_NAMES)
 
 
@@ -347,7 +369,7 @@ def near_name(words: list[str], names, hset=frozenset()) -> str | None:
     """The heard word that is her name with a stray sound stuck on, in a vocative place, else None."""
     if not near_name_on() or not words:
         return None
-    long_names = [n for n in names if " " not in n and len(n) >= NEAR_NAME_MIN]
+    long_names = [n for n in names if " " not in n and len(n) >= NEAR_NAME_MIN and n not in NAME_SIBLINGS]
     if not long_names:
         return None
     places = {0, len(words) - 1}
@@ -546,8 +568,42 @@ def words_over_her(text: str, t0: float, t1: float, *, lines: "self_echo.Lines |
     return {**v, "cut": v["strength"] >= 2, "her": spoken[:160]}
 
 
+_LANG_CACHE: dict = {"at": 0.0, "code": ""}
+_CJK_LANGS = ("zh", "ja", "ko")
+
+
+def kit_language(now: float | None = None) -> str:
+    """The kit's language code from Init (voice-tier.json facts.language.code), "" when unknown. Read at most every 30 s."""
+    t = time.monotonic() if now is None else now
+    if _LANG_CACHE["at"] and t - _LANG_CACHE["at"] < 30.0:
+        return _LANG_CACHE["code"]
+    code = ""
+    try:
+        rec = json.loads((HOME / "voice-tier.json").read_text(encoding="utf-8"))
+        code = str((((rec.get("facts") or {}).get("language") or {}).get("code")) or "").strip().lower()
+    except (OSError, ValueError, AttributeError):
+        code = ""
+    _LANG_CACHE.update(at=t, code=code)
+    return code
+
+
+def look_script_ok(text: str, language: str | None = None) -> bool:
+    """False when a look's letters are mostly in a script the kit's language does not use. Known only for a language
+    written in Latin letters (not zh / ja / ko): a quick listen that hears a scrap of voice comes back as Chinese
+    characters on the older ear, which cannot be told a language. Unknown language: True (nothing dropped here).
+    Kill: CRISSA_BARGE_LOOK_SCRIPT=0."""
+    if os.environ.get("CRISSA_BARGE_LOOK_SCRIPT", "1").strip().lower() in ("0", "false", "no", "off"):
+        return True
+    lang = (kit_language() if language is None else language or "").strip().lower()[:2]
+    if not lang or lang in _CJK_LANGS:
+        return True
+    from .quality import foreign_script_fraction
+    return foreign_script_fraction(text or "") <= 0.3
+
+
 def asr_look(url: str, pcm: bytes, sr: int, timeout: float = LOOK_TIMEOUT_S) -> dict[str, Any]:
-    """One look through the ASR's look lane: {"text", "ms", "error"?}."""
+    """One look through the ASR's look lane: {"text", "ms", "error"?}. A text in a script the kit's language does not
+    use comes back empty with "dropped": "script" (the older ear takes no language)."""
     t0 = time.monotonic()
     req = urllib.request.Request(url.rstrip("/") + "/stt", data=pcm, method="POST",
                                  headers={"Content-Type": "application/octet-stream", "X-Sample-Rate": str(int(sr)),
@@ -557,8 +613,12 @@ def asr_look(url: str, pcm: bytes, sr: int, timeout: float = LOOK_TIMEOUT_S) -> 
             body = json.loads(r.read().decode() or "{}")
     except Exception as e:  # noqa: BLE001 - a look that fails is no cut; the whole decode still comes
         return {"text": "", "ms": round((time.monotonic() - t0) * 1000.0, 1), "error": str(e)[:160]}
-    return {"text": str(body.get("text") or "").strip(), "ms": round((time.monotonic() - t0) * 1000.0, 1),
-            "asr_ms": body.get("decode_ms"), "lane": bool(body.get("probe"))}
+    text = str(body.get("text") or "").strip()
+    out = {"text": text, "ms": round((time.monotonic() - t0) * 1000.0, 1),
+           "asr_ms": body.get("decode_ms"), "lane": bool(body.get("probe"))}
+    if text and not look_script_ok(text):
+        out.update(text="", dropped="script")
+    return out
 
 
 def tell_bridge(body: dict, timeout: float = TELL_TIMEOUT_S) -> dict | None:
@@ -622,6 +682,7 @@ class Probe:
         self._cut_why: dict[str, str] = {}        # episode -> what the cutting look heard (stop, named, words, ...)
         self._prev: dict[str, tuple] = {}         # the last look's strength and window end, for its episode
         self._cover: dict[str, dict] = {}         # episode -> what its looks covered and found (hers_through)
+        self._last_text: dict[str, str] = {}      # episode -> what its newest look read (the held_no_open row, A14 part 2)
         self._n = 0
         self.stats: dict[str, Any] = {"looks": 0, "cuts": 0, "refused": 0, "look_ms_last": None, "last": None}
         self._thread = threading.Thread(target=self._run, name="ear-barge-probe", daemon=True)
@@ -650,6 +711,10 @@ class Probe:
                 self._told.append(eid)
         if tell:
             self.tell_end(eid, {}, why="no_utterance")
+
+    def last_text(self, eid: str | None) -> str | None:
+        """What this episode's newest look read, or None."""
+        return self._last_text.get(eid) if eid else None
 
     def fired(self, eid: str | None) -> bool:
         return eid is not None and eid in self._fired
@@ -754,6 +819,9 @@ class Probe:
         self.stats["looks"] += 1
         self.stats["look_ms_last"] = got.get("ms")
         text = str(got.get("text") or "")
+        self._last_text[eid] = text[:80]
+        while len(self._last_text) > 32:
+            self._last_text.pop(next(iter(self._last_text)))
         v = self._judge(text, t0, t1)
         strength = int(v.get("strength", 2 if v.get("cut") else 0))
         own = frozenset(v.get("own") or ())

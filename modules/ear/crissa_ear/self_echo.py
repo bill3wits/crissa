@@ -30,6 +30,7 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
+from . import numwords
 from .home import HOME
 
 TAIL_S = float(os.environ.get("CRISSA_SELF_ECHO_TAIL_S", "2.0"))
@@ -220,10 +221,16 @@ def _norm(s: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9 ]+", " ", s)).strip()
 
 
+def _mnorm(s: str) -> str:
+    """_norm with digits and number words in one form (numwords): for MATCHING her own line only."""
+    return numwords.canon(_norm(s))
+
+
 def text_match(heard: str, spoken: str) -> float:
     """How well `heard` matches some stretch of `spoken` (0..1): the best ratio against every window of about as many
-    spoken words (the bridge's own_voice.text_match, kept here so the ear needs no bridge import)."""
-    h, s = _norm(heard), _norm(spoken)
+    spoken words (the bridge's own_voice.text_match, kept here so the ear needs no bridge import). Digits and number words
+    are one thing ("Genesis 1" = "Genesis one"; build 28: the new ear writes digits)."""
+    h, s = _mnorm(heard), _mnorm(spoken)
     if not h or not s:
         return 0.0
     if h in s:
@@ -269,9 +276,9 @@ def residue(heard: str, spoken: str) -> tuple[str, int]:
     words that appears, in that order, anywhere in her line (the ASR repeats and reorders her clauses: "Yeah, the User.
     Yeah, the User. Got it."), longest run first. Her name and the vocative words are never taken out."""
     toks = re.findall(r"\S+", heard or "")
-    pairs = [(i, w) for i, t in enumerate(toks) for w in _norm(t).split()]
+    pairs = [(i, numwords.canon_word(w)) for i, t in enumerate(toks) for w in _norm(t).split()]
     words = [w for _, w in pairs]
-    sw = _norm(spoken).split()
+    sw = [numwords.canon_word(w) for w in _norm(spoken).split()]
     grams: dict[int, set] = {}
     for n in range(2, 9):
         grams[n] = {tuple(sw[k:k + n]) for k in range(0, max(0, len(sw) - n + 1))}

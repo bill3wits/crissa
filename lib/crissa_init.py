@@ -1066,7 +1066,7 @@ def start_visitor(name: str) -> dict[str, Any]:
     if st.get("status") == "running":
         return dict(snapshot(st), ok=False, error="Setup is already running: finish it there first.")
     if not _owner_id():
-        return {"ok": False, "error": "Run Setup first: Crissa adds visitors once she knows you."}
+        return {"ok": False, "error": "Run Setup first; visitors can be added after it."}
     display = re.sub(r"\s+", " ", str(name or "")).strip()[:40]
     if not looks_like_a_name(display):
         return {"ok": False, "error": "Type the visitor's name. A first name is fine.", "name_error": True}
@@ -1268,7 +1268,7 @@ def show_card(run_id: str = "") -> dict[str, Any]:
     try:
         import crissa_window
         if not crissa_window.enabled():
-            return {"ok": False, "why": "her window is off here"}
+            return {"ok": False, "why": "the window is off here"}
         got = crissa_window.open_page(url, front=True)
     except Exception as e:  # noqa: BLE001
         got = {"ok": False, "why": "%s: %s" % (type(e).__name__, str(e)[:80])}
@@ -2190,6 +2190,27 @@ def vid_wait_bg_on() -> bool:
     return os.environ.get("CRISSA_VID_WAIT_BG", "1").strip().lower() not in ("0", "off", "false", "no")
 
 
+_EAR_LINE_CACHE: dict[str, Any] = {"at": 0.0, "text": ""}
+
+
+def ear_voice_line(health=None) -> str:
+    """Setup's voice summary beside "Your counts are in": the voice prints' state and the interrupt verdicts, in the words of
+    the Control Panel's voice line (one source: crissa_panel_voice). '' when the ear does not answer or the line is off.
+    Read at most every 5 s. Kill CRISSA_SETUP_VOICE_LINE=0."""
+    if os.environ.get("CRISSA_SETUP_VOICE_LINE", "1").strip().lower() in ("0", "off", "false", "no"):
+        return ""
+    import crissa_panel_voice  # noqa: PLC0415
+    if health is not None:
+        return crissa_panel_voice.summary_line(health)
+    if time.time() - _EAR_LINE_CACHE["at"] < 5.0:
+        return str(_EAR_LINE_CACHE["text"])
+    def _open(url, timeout=1.0):
+        return crissa_egress.urlopen(url, timeout, "Init: the ear's voice line")
+    text = crissa_panel_voice.summary_line(crissa_panel_voice.fetch_health(crissa_ports.url("stt"), timeout=1.0, opener=_open))
+    _EAR_LINE_CACHE.update(at=time.time(), text=text)
+    return text
+
+
 def one_page_sections(st: dict[str, Any]) -> dict[str, Any]:
     """{section: {"done": bool, "summary": str}} for the one page, from the walk (the page decides which one Lila is
     on; a section done before she gets there is the page's "already")."""
@@ -2211,6 +2232,10 @@ def one_page_sections(st: dict[str, Any]) -> dict[str, Any]:
     vid = "voice_id" in sd or counted
     out["vid"] = {"done": vid, "summary": ("Already done: Crissa knows your voice" if reg.get("already") else
                                            "Your counts are in") if vid else ""}
+    if vid:
+        ear = ear_voice_line()
+        if ear:
+            out["vid"]["ear"] = ear
     # VOICE ID SAYS WHAT IT WAITS FOR (round 43, .101 round 42: Voice ID waited ~1 min, nothing on screen, until "This
     # computer: done in the background" - her voices spoke, the aligner installed). While the walk is still on This
     # computer with You done and This computer answered, Voice ID's section says so. Text only: the order is unchanged.
@@ -2246,7 +2271,7 @@ def one_page_sections(st: dict[str, Any]) -> dict[str, Any]:
         "from this computer" if not snd else "at %s" % snd, marks.get("door", "-"))) if "room" in sd and marks else ""}
     hr = st.get("hours") or {}
     over = _window(hr.get("overnight")) or hours_saved().get("overnight")
-    out["hours"] = {"done": "hours" in sd, "summary": ("Her working hours: %s" % window_text(over).replace(
+    out["hours"] = {"done": "hours" in sd, "summary": ("Working hours: %s" % window_text(over).replace(
         "-", " to ")) if "hours" in sd and over else ""}
     fs = st.get("files") or {}
     out["files"] = {"done": "files" in sd, "summary": (("%d folder%s, read again every %s days" % (
@@ -2596,7 +2621,7 @@ def mic(on: bool) -> dict[str, Any]:
             got = json.loads(r.read(8000).decode("utf-8", "replace") or "{}")
     except (urllib.error.URLError, OSError, ValueError) as e:
         return {"ok": False, "mic": mic_state(),
-                "error": "The ear is not answering (%s), so the microphone was not turned %s. Start Crissa with her "
+                "error": "The ear is not answering (%s), so the microphone was not turned %s. Start Crissa with the "
                          "ear, then try again." % (type(e).__name__, "on" if on else "off")}
     now = mic_state()
     if bool(got.get("voice_on")) != bool(on) or now["on"] != bool(on):
@@ -2703,8 +2728,8 @@ def done_view(st: dict[str, Any]) -> dict[str, Any]:
             "security_line": "" if person_only else crissa_home.security_pending_line(_home()),
             "voice_id_again": reg.get("state") != "done" and not (st.get("only") or []),
             "desk": desk_present(),
-            "mic_line": ("Microphone: on. She hears you; say \"Hey Crissa\"." if m["on"] else
-                         "Microphone: off. She cannot hear you until you turn it on.")}
+            "mic_line": ("Microphone: on. Crissa hears you; say \"Hey Crissa\"." if m["on"] else
+                         "Microphone: off. Crissa cannot hear you until you turn it on.")}
 
 
 def desk_present(home: Optional[Path] = None) -> bool:
@@ -2744,7 +2769,7 @@ def to_desk_wall(close=None, wall_open=None, delay_s: float = 0.8) -> dict[str, 
         except Exception:  # noqa: BLE001  the window stays; the Wall is the desktop under it
             pass
     threading.Thread(target=later, daemon=True, name="setup-to-wall").start()
-    return {"ok": True, "note": "Her Wall is your desktop now; this window closes."}
+    return {"ok": True, "note": "The Wall is your desktop now; this window closes."}
 
 
 _TO_DESK_WALL = to_desk_wall
@@ -2995,9 +3020,9 @@ def extra_card(sid: str) -> dict[str, Any]:
     if sid == "power_on":
         lv = login_view()
         return {"id": sid, "title": EXTRA_TITLES[sid], "body": lv.get("label") or "Start Crissa when this computer turns on",
-                "why": lv.get("why") or "", "options": [{"value": "on", "label": "Yes, start her when this computer turns on"},
-                                                        {"value": "off", "label": "No, I will start her myself"}],
-                "default": "on" if lv.get("on") else "off", "skip": "Skip (she starts when you start her)"}
+                "why": lv.get("why") or "", "options": [{"value": "on", "label": "Yes, start Crissa when this computer turns on"},
+                                                        {"value": "off", "label": "No, I will start Crissa myself"}],
+                "default": "on" if lv.get("on") else "off", "skip": "Skip (it starts when you start Crissa)"}
     if sid == "phone":
         ph = phone_access_view()
         if not ph or not ph.get("offer"):
@@ -3016,9 +3041,9 @@ def extra_card(sid: str) -> dict[str, Any]:
         opts = [{"value": x, "label": crissa_home.SECURITY_LABELS.get(x, x), "about": crissa_home.SECURITY_ABOUT.get(x, "")}
                 for x in pos]
         mins = int(round(float(os.environ.get("CRISSA_SECURITY_DELAY_S", "600") or 600) / 60.0))
-        note = ("Security turns on %d minutes after Crissa finishes loading her loops." % mins) \
+        note = ("Security turns on %d minutes after Crissa finishes loading." % mins) \
             if crissa_home.after_loading_on() else ""
-        return {"id": sid, "title": EXTRA_TITLES[sid], "body": "How should Crissa know who is talking to her?",
+        return {"id": sid, "title": EXTRA_TITLES[sid], "body": "How should Crissa know who is talking?",
                 "options": opts, "default": crissa_home.security_setup_default(home_dir=home), "note": note,
                 "skip": "Skip (keep what this computer starts with)"}
     return {"id": sid, "title": sid, "body": ""}
@@ -3029,7 +3054,7 @@ def extra_summary(sid: str, rec: dict[str, Any]) -> str:
     if st == "skipped":
         return rec.get("why") or "Skipped"
     if sid == "power_on":
-        return "Starts when this computer turns on" if val == "on" else "Starts when you start her"
+        return "Starts when this computer turns on" if val == "on" else "Starts when you start Crissa"
     if sid == "phone":
         return "Your phone is allowed" if val == "allowed" else "Skipped"
     if sid == "security":
@@ -3235,7 +3260,7 @@ def start_face_again(*, proof_hold: bool = False, led_by: str = "") -> dict[str,
         return dict(snapshot(st), ok=False, error="Setup is already running: finish it there first.")
     pid = _owner_id()
     if not pid:
-        return dict(snapshot(st), ok=False, error="Run Setup first: Crissa takes your photos once she knows you.")
+        return dict(snapshot(st), ok=False, error="Run Setup first; photos can be taken after it.")
     seq = steps()
     i = next((k for k, s_ in enumerate(seq) if s_.get("id") == "face"), None)
     if i is None:
@@ -3766,7 +3791,7 @@ def connect_later(run_id: str, by: str = "") -> dict[str, Any]:
         c = s.setdefault("connect", {})
         c.pop("later_ask", None)
         c.update(later=rec)
-        _note(s, "connect: set up later%s (she answers that she is not connected yet)" % (" on the %s" % by if by else ""))
+        _note(s, "connect: set up later%s (replies say it is not connected yet)" % (" on the %s" % by if by else ""))
     st = _mutate(run_id, fn)
     if st is not None:
         _advance(run_id, expect="connect")
@@ -3822,7 +3847,7 @@ def _mouth_tier(run_id: str) -> dict:
         mt = MT.ensure(_home(), library=_worn_library(),     # (2026-11-30) a long step's line shows while it runs
                        progress=lambda line: _mutate(run_id, lambda s: _note(s, str(line)[:300])))
     except Exception as e:  # noqa: BLE001  a probe that breaks never stops the walk: her tiles paint
-        mt = {"tier": "tiles", "say": ["face: the machine probe failed (%s); her stored tiles paint" % type(e).__name__]}
+        mt = {"tier": "tiles", "say": ["face: the machine probe failed (%s); the stored tiles paint" % type(e).__name__]}
 
     def _mt(s: dict[str, Any]) -> None:
         s["mouth_tier"] = {"tier": mt.get("tier"), "conductor": mt.get("conductor"), "why": str(mt.get("why") or "")[:300],
@@ -3846,7 +3871,7 @@ def _mouth_tier(run_id: str) -> dict:
             threading.Thread(target=_drawn_head_takes_over, args=(run_id,), name="init-drawn-head", daemon=True).start()
         else:
             _mutate(run_id, lambda s: _note(s, "face: the drawn head starts with the next start of Crissa; until then "
-                                               "her stored tiles paint"))
+                                               "the stored tiles paint"))
     return mt
 
 
@@ -3885,7 +3910,7 @@ def _drawn_head_takes_over(run_id: str, *, health=None, quiet=None, request=None
     health = health or _up
     quiet = quiet or (lambda: _her_quiet(home))
     request = request or (lambda name: crissa_procs.request(home, name, "restart"))
-    _mutate(run_id, lambda s: _note(s, "face: the drawn head is warming up (minutes on its first start); her stored "
+    _mutate(run_id, lambda s: _note(s, "face: the drawn head is warming up (minutes on its first start); the stored "
                                        "tiles paint until it is ready"))
     end = time.time() + (DRAWN_READY_WAIT_S if ready_wait_s is None else ready_wait_s)
     while not health():
@@ -3972,7 +3997,7 @@ def voice_install(run_id: str = "", *, retry: bool = False, put=None) -> dict[st
     try:
         res = mod.run(_home(), progress=progress, retry=retry, start=mod.launcher_start(_home()))
     except Exception as e:  # noqa: BLE001  a broken installer never stops the walk
-        res = {"ok": False, "chosen": "text", "line": "Her voice could not be installed: %s. She will speak in "
+        res = {"ok": False, "chosen": "text", "line": "The voice could not be installed: %s. Replies are in "
                "text for now; you can retry from the Connect page." % mod.plain("%s: %s" % (type(e).__name__, e))}
     state = "done" if res.get("ok") else "failed"
     if res.get("ok") and run_id:
@@ -4136,8 +4161,8 @@ def _card_text(mod) -> dict[str, Any]:
         return mod.card(quick=card_quick(), home=_home())
     except Exception as e:  # noqa: BLE001  a card that cannot be worked out still asks, in fewer words
         print("[init] machine card: %s: %s" % (type(e).__name__, e), flush=True)
-        return {"title": "Check this computer?", "what": "Crissa times how fast this computer plays her video and "
-                "suggests where her voice should run.", "facts": "No sound plays. Nothing leaves this computer.",
+        return {"title": "Check this computer?", "what": "Crissa times how fast this computer plays the video and "
+                "suggests where the voice should run.", "facts": "No sound plays. Nothing leaves this computer.",
                 "skip": "Skip, and the voice is chosen from this computer's hardware alone."}
 
 
@@ -4264,7 +4289,7 @@ def card_view(m: dict[str, Any], vi: dict[str, Any] | None = None) -> dict[str, 
         tier = str(m.get("tier") or "")
         secs = m.get("seconds")
         voice_ = (m.get("voice") or {}).get("label") or ""
-        v.update(title="Suggested: " + TIER_WORDS.get(tier, tier) + ((" - her voice: %s" % voice_) if voice_ else ""),
+        v.update(title="Suggested: " + TIER_WORDS.get(tier, tier) + ((" - voice: %s" % voice_) if voice_ else ""),
                  lines=list(m.get("reasons") or [])[:3],
                  hint=(("Measured in %.0f s. " % float(secs)) if isinstance(secs, (int, float)) else "")
                  + ("Use this, or No thanks: the voice is then chosen from this computer's hardware alone."
@@ -4278,7 +4303,7 @@ def card_view(m: dict[str, Any], vi: dict[str, Any] | None = None) -> dict[str, 
                  body=str(m.get("line") or "") if state == "voiced" else "")
     elif state == "voice_failed":
         v.update(title="The voice could not be installed", body=str(m.get("line") or ""),
-                 hint="She answers in text until it is. Retry, or continue and retry later from the Connect page.",
+                 hint="Replies are in text until it is. Retry, or continue and retry later from the Connect page.",
                  keys=[("retry", "Retry"), ("continue", "Continue")])
     v["lines"] = [x for x in v["lines"] if x]
     return v
@@ -6632,7 +6657,7 @@ def host_welcome(run_id: str) -> bool:
 
 
 def _host_leave_now() -> None:
-    drop_lila_cues("her plate is left")                       # R45-1: nothing queued walks her back on
+    drop_lila_cues("the plate is left")                       # R45-1: nothing queued walks her back on
     if _HOST["on"] and host_keys()["leave"] and not office_now() and _host_play(host_keys()["leave"], False):
         _sleep(clip_seconds(host_keys()["leave"]))
     _HOST["on"] = False
@@ -6730,7 +6755,7 @@ PICTURE_WORDS = {"true_handed": "your right hand is on the right of the picture"
 # a line per mark and the Save key); CRISSA_ROOM_NUDGE_S=0 (no second line).
 ROOM_ONE_LINE = {"say": "Now label the main sound source and door location based on this diagram.",
                  "nudge": "The camera in the middle is Crissa. The sound source is where media plays, like a TV or "
-                          "speakers, so she can filter it out. Then mark your door."}
+                          "speakers, so it can be filtered out. Then mark your door."}
 ROOM_ONE_KINDS = ("fixed", "none")
 ROOM_NUDGE_S = float(os.environ.get("CRISSA_ROOM_NUDGE_S", "25"))
 ROOM_ONE_DONE_S = float(os.environ.get("CRISSA_ROOM_ONE_DONE_S", "1.2"))
@@ -7077,7 +7102,7 @@ def room_act(io: CardIO, verb: str, body: dict[str, Any] | None = None) -> dict[
         return door_aim_act(io, m, verb)
     if verb in ("skip", "continue") and state == "mouths":
         _coach_post("/cancel", {}, 4.0)
-        _lip_sync_said(io, skipped="her lines were stopped")
+        _lip_sync_said(io, skipped="the lines were stopped")
         io.put(state="saved")
         io.done()
         return {"ok": True, "verb": verb}
@@ -7162,9 +7187,9 @@ def _room_done(io: CardIO, m: dict[str, Any]) -> dict[str, Any]:
             io.put(state="mouths")
             _spawn("room-mouths", _room_mouths, io)
             return {"ok": True, "saved": True, "mouths": True}
-        _lip_sync_said(io, skipped="her voice through the speakers was not needed: %s" % why)
+        _lip_sync_said(io, skipped="the voice through the speakers was not needed: %s" % why)
     else:
-        _lip_sync_said(io, skipped="her voice through the speakers is off here (%s)" % (
+        _lip_sync_said(io, skipped="the voice through the speakers is off here (%s)" % (
             "the cues are text only" if cues_mode() == "text" else "CRISSA_SETUP_MOUTHS=0"))
     io.put(state="saved")
     io.done()
@@ -7230,6 +7255,20 @@ def mouths_or_lip_wanted() -> tuple[bool, str]:
     return (True, "%s; %s" % (why, lwhy)) if lw else (False, why)
 
 
+def _speaking_engine(tier: dict | None = None) -> str:
+    """The engine the agent speaks with now: CRISSA_TTS, else agent.json's tts block (not Audio8: the ear's own), else the
+    voice tier's pick (the ear's her_prints reads it the same way)."""
+    env = (os.environ.get("CRISSA_TTS") or "").strip().lower()
+    if env:
+        return env
+    blk = _load_json(_home() / "agent.json").get("tts")
+    eng = str(blk.get("engine") or "").strip().lower() if isinstance(blk, dict) else ""
+    if eng and eng != "audio8":
+        return eng
+    t = tier if tier is not None else _load_json(_home() / "voice-tier.json")
+    return str(t.get("tier") or t.get("main") or "").strip().lower()
+
+
 def mouths_wanted() -> tuple[bool, str]:
     """(record them?, why) from the ear's own report (<home>/ear/her-prints.json, crissa_ear.her_prints, round16-ear):
     wanted when it asks (a print stale, or none in use), when there is no report yet, or when the voice tier record is
@@ -7253,11 +7292,18 @@ def mouths_wanted() -> tuple[bool, str]:
     ctx = rep.get("context") if isinstance(rep.get("context"), dict) else {}
     t_now = str(tier.get("tier") or tier.get("main") or "")
     a_now = str(tier.get("announcer") or t_now)
+    # A13 (build 28): the voice she really speaks with is agent.json's tts engine (the drawn head names Pocket there while the
+    # tier record still says Turbo); a report that records the engine is compared on it, an older report by the tier only
+    e_was = str(ctx.get("engine") or "")
+    e_now = _speaking_engine(tier)
+    if e_was and e_now and e_was != e_now and os.environ.get("CRISSA_HER_PRINTS_ENGINE", "1").strip().lower() not in (
+            "0", "off", "false", "no"):
+        return True, "the agent's voice changed (%s -> %s)" % (e_was, e_now)
     if t_now and (t_now != str(ctx.get("tier") or "") or a_now != str(ctx.get("announcer") or "")):
-        return True, "her voice is now %s" % t_now
+        return True, "the voice is now %s" % t_now
     if newer:
         return True, "the voice tier changed since the ear's report"
-    return False, "her prints hold (%d in use)" % int(rep.get("used") or 0)
+    return False, "voice prints hold (%d in use)" % int(rep.get("used") or 0)
 
 
 # LIP SYNC, SAID ONCE (round 17, the User 2026-10-13: "yes have setup measure the lip sync delay"). The six lines also
@@ -7328,14 +7374,14 @@ def _room_mouths(io: CardIO) -> None:
         ok, why = _coach_ready()
         if not ok:
             print("[init] her voice through the speakers: skipped (%s)" % why, flush=True)
-            _lip_sync_said(io, skipped="her lines did not play: %s" % why)
+            _lip_sync_said(io, skipped="the lines did not play: %s" % why)
             return
         got = _coach_post("/start", {"mode": "mouths", "person_id": "crissa_her_tts", "create": False, "station": "desk"},
                           20.0)
         if not got.get("_ok") or got.get("ok") is False:
             print("[init] her voice through the speakers: the coach said %s" % str(got.get("error") or
                                                                                    got.get("_error"))[:160], flush=True)
-            _lip_sync_said(io, skipped="her lines did not play")
+            _lip_sync_said(io, skipped="the lines did not play")
             return
         t0, seen, n = time.time(), False, 0
         polls = max(1, int(round(MOUTHS_TIMEOUT_S / POLL_S)))  # time AND polls: a no-op _sleep never spins
@@ -7353,7 +7399,7 @@ def _room_mouths(io: CardIO) -> None:
             _sleep(POLL_S)
         _coach_post("/cancel", {}, 4.0)
         print("[init] her voice through the speakers: did not finish in %d s" % int(MOUTHS_TIMEOUT_S), flush=True)
-        _lip_sync_said(io, skipped="her lines did not finish")
+        _lip_sync_said(io, skipped="the lines did not finish")
     finally:
         if (io.get() or {}).get("state") == "mouths":
             io.put(state="saved")
@@ -7656,10 +7702,10 @@ def room_view(m: dict[str, Any], cfg: dict[str, Any] | None = None) -> dict[str,
     elif state == "mouths":
         if mouths_heard_on():
             name = crissa_home.her_name()
-            body = ("You will hear %s, then the announcer, say a few lines through your speakers, so %s knows her own "
-                    "voice in this room. You meet her in a moment. Nothing to do." % (name, name))
+            body = ("You will hear %s, then the announcer, say a few lines through your speakers, so %s knows the "
+                    "voice in this room. You meet %s in a moment. Nothing to do." % (name, name, name))
         else:
-            body = ("Crissa is saying a few lines through your speakers so she knows her own voice in this room. "
+            body = ("Crissa is saying a few lines through your speakers so it knows the voice in this room. "
                     "Nothing to do.")
         v.update(body=body, keys=[("skip", "Skip")])
     elif state == "saved":
@@ -7874,7 +7920,7 @@ def hours_view(m: dict[str, Any], cfg: dict[str, Any] | None = None) -> dict[str
                          "lines": ["Overnight: %s (%s's own work, while you are away)." % (window_words(over),
                                                                                              crissa_home.her_name()),
                                    "Quiet hours: %s." % (window_words(quiet) if quiet else
-                                                         "none (her announcements can speak at any hour)")]}
+                                                         "none (announcements can speak at any hour)")]}
     if state == "ask":
         v.update(body=str(cfg.get("body") or ""), hint=str(m.get("error") or ""),
                  keys=[("save", "Save"), ("change", "Change"), ("skip", "Skip")])
@@ -8156,7 +8202,7 @@ CRISSA_INTRO = ("And I'm Crissa! I'm the one you'll be talking with.",
                 "Just say my name, any time you need me!")
 CLOSING_LINE = "What can we do today?"
 TEAM_MOUTHS_CAP_S = 90.0
-# Round 20, TWO VOICES (no krew): Lila hands over in one line and Crissa introduces herself while her prints are
+# Round 20, TWO VOICES (no krew): Lila hands over in one line and Crissa introduces the team while her prints are
 # recorded. Her lines are said through the player with her lips, and this machine's lip sync is timed on them (the
 # coach's HER PLAYER LINES ARE TIMED TOO): four lines, because the lip sync needs three that agree.
 TWO_VOICE_LINE = "We're all set. Now here's Crissa."
@@ -8661,7 +8707,7 @@ def _team_end_two(run_id: str) -> None:
     print("[init] Setup's end: Lila hands over to Crissa (two voices, no krew here)", flush=True)
     handover = HOURS_DONE_LINE if _hours_early(run_id) else TWO_VOICE_LINE     # QUICKER THAN HER LINES
     want, why = mouths_or_lip_wanted() if (voiced and mouths_on()) else (
-        False, "the cues are text only" if cues_mode() == "text" else "her lines are off here")
+        False, "the cues are text only" if cues_mode() == "text" else "the lines are off here")
     print("[init] her timing lines (her prints and the lip sync): %s (%s)" % ("played" if want else "not played", why),
           flush=True)
     timed, early, overlapped = False, False, False
@@ -8718,7 +8764,7 @@ def _team_end_two(run_id: str) -> None:
     if voiced and opener_one_line_on():          # round 28: one line, said as she lands; the mic on as it ends
         line = opener_line()
         if not timed:
-            _lip_sync_said(_RoomNote(run_id), skipped="her opener is one line and her timing lines did not play")
+            _lip_sync_said(_RoomNote(run_id), skipped="the opener is one line and the timing lines did not play")
         wav = opener_wav(line) if opener_ahead_on() else ""
         if opener_ahead_on():
             print("[init] her opener: %s" % ("rendered ahead; aligned before her first word" if wav else
@@ -8734,14 +8780,14 @@ def _team_end_two(run_id: str) -> None:
     if voiced and want:
         asked = time.time()
         said = _team_mouths({"ids": ["crissa_her_tts"], "lines": {"crissa_her_tts": list(CRISSA_INTRO_TWO)},
-                             "player": ["crissa_her_tts"]}, "Crissa introduces herself")
+                             "player": ["crissa_her_tts"]}, "Crissa introduces the team")
         if said:
             _lip_sync_said(_RoomNote(run_id), since=asked)
         else:
             _lip_sync_said(_RoomNote(run_id), skipped="Crissa's lines did not play")
     else:
         print("[init] Crissa's voice: not recorded (%s)" % why, flush=True)
-        _lip_sync_said(_RoomNote(run_id), skipped="her voice through the speakers was not needed: %s" % why)
+        _lip_sync_said(_RoomNote(run_id), skipped="the voice through the speakers was not needed: %s" % why)
     if voiced and not said:
         for line in CRISSA_INTRO_TWO:
             ran, _ = speak_turn(lambda line=line: _crissa_says(line), what="Crissa's line")
@@ -8809,7 +8855,7 @@ def _team_end_walk(run_id: str) -> None:
         if ran:
             _wait_said(team_line)
     want, why = mouths_wanted() if (voiced and mouths_on()) else (
-        False, "the cues are text only" if cues_mode() == "text" else "her lines are off here")
+        False, "the cues are text only" if cues_mode() == "text" else "the lines are off here")
     recorded = False
     if want and _running(run_id):                                              # 2
         _team_phase(run_id, "announcer")
@@ -8822,7 +8868,7 @@ def _team_end_walk(run_id: str) -> None:
             _lip_sync_said(_RoomNote(run_id), skipped="the announcer's lines did not play")
     else:
         print("[init] the team's voices: not recorded (%s)" % why, flush=True)
-        _lip_sync_said(_RoomNote(run_id), skipped="her voice through the speakers was not needed: %s" % why)
+        _lip_sync_said(_RoomNote(run_id), skipped="the voice through the speakers was not needed: %s" % why)
     if not _running(run_id):
         return                                                                 # cancelled meanwhile
     _team_phase(run_id, "crissa")                                              # 3
@@ -8832,7 +8878,7 @@ def _team_end_walk(run_id: str) -> None:
     _close_setup_window()                                                      # 5
     if voiced:                                                                 # 6
         said = recorded and _team_mouths({"ids": ["crissa_her_tts"], "lines": {"crissa_her_tts": list(CRISSA_INTRO)},
-                                          "player": ["crissa_her_tts"]}, "Crissa introduces herself")
+                                          "player": ["crissa_her_tts"]}, "Crissa introduces the team")
         if not said:
             for line in CRISSA_INTRO:
                 ran, _ = speak_turn(lambda line=line: _crissa_says(line), what="Crissa's line")
@@ -9101,13 +9147,13 @@ def say(text: str, voice: str = "crissa", wav: str = "") -> None:
 def _standin_voice_install() -> dict[str, Any]:
     mod = _voice_install_mod()
     if mod is None:
-        return dict(snapshot(), ok=False, error="installing her voice is switched off on this machine")
+        return dict(snapshot(), ok=False, error="installing the voice is switched off on this machine")
     if mod.running(_home()):
-        return dict(snapshot(), ok=True, note="her voice is already installing")
+        return dict(snapshot(), ok=True, note="the voice is already installing")
     st0 = load_state()
     rid0 = st0.get("run_id") if st0.get("status") == "running" else ""
     _spawn("voice_install", lambda: voice_install(rid0 or "", retry=True))
-    return dict(snapshot(), ok=True, note="installing her voice")
+    return dict(snapshot(), ok=True, note="installing the voice")
 
 
 # A STRANGER IS LOCKED OUT OF ADJUSTING (round 17 follow-ups, the User 2026-10-13): while the kit's Security is On or
@@ -9168,7 +9214,7 @@ def _ids_summaries(pid: str) -> dict[str, str]:
     out["room"] = ("Sound %s · door at %s" % ("from this computer" if not marks.get("speakers") else "at %s" % marks.get("speakers"),
                                              marks.get("door", "-"))) if marks else "Not set"
     over = hours_saved().get("overnight")
-    out["hours"] = ("Her working hours: %s" % window_text(over).replace("-", " to ")) if over else "Not set"
+    out["hours"] = ("Working hours: %s" % window_text(over).replace("-", " to ")) if over else "Not set"
     return out
 
 
@@ -9297,7 +9343,7 @@ def start_ids(name: str, *, led_by: str = "ids", proof: str = "") -> dict[str, A
     if st.get("status") == "running":
         return dict(snapshot(st), ok=False, error="Setup is already running: finish it there first.")
     if not _owner_id():
-        return {"ok": False, "error": "Run Setup first: Crissa adds people once she knows you."}
+        return {"ok": False, "error": "Run Setup first; people can be added after it."}
     display = re.sub(r"\s+", " ", str(name or "")).strip()[:40]
     if not looks_like_a_name(display):
         return {"ok": False, "error": "Type a name. A first name is fine.", "name_error": True}

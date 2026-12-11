@@ -357,3 +357,56 @@ def test_the_packs_dials_take_both_spellings(lib, schema, ok, monkeypatch):
     else:
         with pytest.raises(I.ImportRefused, match="not a zoeyos-pack-dials/1"):
             I.plan("p1", pose, home)
+
+
+# ---- a focused kit plays only its own list (house-rails-1e's real install, 10-29) ----------------------------------
+def _focus(pose: Path, focus=True, keys=("work",)):
+    inv = json.loads((pose / "inventory.json").read_text())
+    inv["clips"]["work"]["element"] = True
+    inv["kit"] = {"focus": focus, "keys": list(keys)} if focus is not None else {"keys": list(keys)}
+    (pose / "inventory.json").write_text(json.dumps(inv))
+
+
+def _addon_rows(element=True):
+    return {"clips": {"new": {"file": "clip-new.mp4", "role": "flourish", "start": "down", "end": "down", "element": element}},
+            "pools": {"work": ["new"]}}
+
+
+def test_a_new_element_joins_a_focused_kit_and_plays(lib):
+    from conductor import Graph
+    pose, home = lib
+    _focus(pose)
+    make_pack(home, rows=_addon_rows())
+    before_inv = (pose / "inventory.json").read_bytes()
+    plan = I.plan("p1", pose, home)
+    assert plan["kit_add"] == ["new"], "the plan says it"
+    I.apply("p1", pose, home, now=1.0)
+    inv = json.loads((pose / "inventory.json").read_text())
+    assert inv["kit"] == {"focus": True, "keys": ["work", "new"]}, "added at the end, nothing reordered or dropped"
+    kept = home / "packs" / "installed" / "p1"
+    assert (kept / "inventory.before.json").read_bytes() == before_inv
+    assert json.loads((kept / "receipt.json").read_text())["kit_added"] == ["new"]
+    g = Graph(inv["clips"], inv["pools"], kit=inv["kit"])
+    assert g.compose_ok("new"), "the imported flourish attaches on the focused kit"
+    # the same library WITHOUT the fix would have refused it: the kit list as it was
+    assert not Graph(inv["clips"], inv["pools"], kit={"focus": True, "keys": ["work"]}).compose_ok("new")
+
+
+def test_an_unfocused_kit_is_left_untouched(lib):
+    pose, home = lib
+    _focus(pose, focus=None, keys=("work",))         # keys but no focus: the conductor reads no list (kit_keys None)
+    make_pack(home, rows=_addon_rows())
+    assert I.plan("p1", pose, home)["kit_add"] == []
+    I.apply("p1", pose, home, now=1.0)
+    assert json.loads((pose / "inventory.json").read_text())["kit"] == {"keys": ["work"]}
+
+
+def test_a_focused_kit_takes_only_new_elements_never_twice(lib):
+    pose, home = lib
+    _focus(pose, keys=("work", "new"))               # already listed: nothing to add
+    make_pack(home, rows=_addon_rows())
+    assert I.plan("p1", pose, home)["kit_add"] == []
+    pose2 = pose
+    _focus(pose2, keys=("work",))
+    make_pack(home, "p2", rows={"clips": {"plain": {"file": "clip-new.mp4", "start": "down", "end": "down"}}})
+    assert I.plan("p2", pose2, home)["kit_add"] == [], "a clip that is not an element never joins the roster"

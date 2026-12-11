@@ -22,7 +22,7 @@ import crissa_render_comfy as rc  # noqa: E402
 import crissa_render_page as rp  # noqa: E402
 import crissa_render_runner as rr  # noqa: E402
 
-PIN = rr.pin()
+PIN = rr.pin(version="v0.46.2")   # these tests pull and update a runner with fakes; they model the kit's first tested pin
 rr._real_pull = rr.pull          # the page test stands a fake pull in front of the real one
 LOCKED = rr.lock_versions((ROOT / PIN["lock"]).read_text())
 
@@ -83,6 +83,29 @@ def test_the_pin_is_the_proven_comfyui_and_its_lock():
     assert PIN["license"] == "GPL-3.0"
     assert LOCKED["torch"] == "2.12.0+cu130" and len(LOCKED) == 103
     assert set(PIN["ports"]) == set(range(8460, 8466))
+
+
+def test_a_pull_with_no_pin_given_fetches_the_newest_proven_pin_and_its_own_lock(tmp_path):
+    """b28, 12-10: both sets are proven, so a fresh pull is v0.48.1 at its own commit and its own hashed lock."""
+    newest = rr.pin()
+    assert newest["version"] == "v0.48.1"
+    lock = rr.lock_versions((ROOT / newest["lock"]).read_text())
+
+    class Newest(Steps):
+        def __call__(self, argv, **kw):
+            argv = [str(a) for a in argv]
+            if argv[0].endswith("/python") and argv[1:2] == ["-c"]:
+                self.calls.append(argv)
+                return subprocess.CompletedProcess(argv, 0, json.dumps({"torch": lock["torch"], "torchvision": lock["torchvision"]}) + "\n", "")
+            return super().__call__(argv, **kw)
+    h, steps = _home(tmp_path), Newest(commit=newest["commit"])
+    got = rr.pull(h, runner=steps, env=_env(tmp_path))
+    assert got["ok"] and got["version"] == "v0.48.1", got
+    clone = next(c for c in steps.calls if "clone" in c)
+    assert clone[clone.index("--branch") + 1] == "v0.48.1"
+    inst = next(c for c in steps.calls if c[1:3] == ["pip", "install"])
+    assert inst[inst.index("-r") + 1] == str(ROOT / newest["lock"]) and "--require-hashes" in inst
+    assert rr.status(h)["version"] == "v0.48.1"
 
 
 # ---- the pull: lock + pinned tag ---------------------------------------------------------------------------------------------

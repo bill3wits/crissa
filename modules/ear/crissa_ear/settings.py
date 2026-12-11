@@ -55,7 +55,7 @@ from .home import HOME, EAR
 # the feed and the enroll coach by the house's ports; tests/test_crissa_loopback_guard.py holds the copy equal
 DEFAULT_PORTS = {"player": 8100, "asr": 8096, "stt": 8190, "align": 8195, "tts": 8189, "oracle": 8197, "turbo": 8186,
                  "multilingual": 8185, "audio8": 8187, "pocket": 8188, "presence": 8219, "camera": 8192,
-                 "enroll": 8196, "panel": 8097, "feed": 8099, "bridge": 8194, "comfy": 8184, "demo": 8124, "chip": 8218, "face_shell": 8088, "browser": 8183, "phone": 8226, "knowledge": 8227, "stills": 8181, "flashhead": 8392, "door": 8193}
+                 "enroll": 8196, "panel": 8097, "feed": 8099, "bridge": 8194, "comfy": 8184, "demo": 8124, "chip": 8218, "face_shell": 8088, "browser": 8183, "phone": 8226, "knowledge": 8227, "stills": 8181, "flashhead": 8392, "door": 8193, "forwarder": 8001}
 LEGACY_PORTS = {"player": "HOUSE_CONDUCTOR_PORT", "align": "CRISSA_ALIGN_PORT", "tts": "CRISSA_TTS_PORT",
                 "oracle": "CRISSA_ORACLE_PORT"}
 

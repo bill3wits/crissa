@@ -284,3 +284,30 @@ def test_the_line_is_not_said_if_idle_ends_just_before(world):
     time.sleep(0.5)
     stop.set()
     assert spoken == [] and team.next_line() is not None                 # kept for the next quiet moment
+
+
+def test_write_uses_a_unique_temp_name_per_caller_and_survives_concurrent_writers(tmp_path):
+    """12-10: parent and child settle() both call _write on one job folder; a shared job.json.tmp raced."""
+    errs = []
+
+    def go(n):
+        try:
+            for i in range(300):
+                team._write(tmp_path, {"id": "j", "n": n, "i": i, "pad": "x" * 2000})
+        except Exception as e:  # noqa: BLE001
+            errs.append(repr(e))
+
+    ts = [threading.Thread(target=go, args=(n,)) for n in range(4)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert errs == []
+    assert json.loads((tmp_path / "job.json").read_text())["id"] == "j"
+    assert not (tmp_path / "job.json.tmp").exists() and sorted(p.name for p in tmp_path.iterdir()) == ["job.json"]
+    seen = []
+    orig = os.replace
+    try:
+        os.replace = lambda a, b: (seen.append(Path(a).name), orig(a, b))[1]
+        team._write(tmp_path, {"id": "k"})
+    finally:
+        os.replace = orig
+    assert seen and seen[0] != "job.json.tmp" and str(os.getpid()) in seen[0]

@@ -224,7 +224,7 @@ window.agentText = (function () {
     r = r === undefined ? rec : r;
     if (!r || typeof s !== "string" || !s) return s;
     var p = r.pronoun || {}, subj = p.subject || "she", obj = p.object || "her", poss = p.possessive || "her";
-    return s.replace(/\bCrissa\b/g, r.name)
+    return s.replace(/\bCrissa\b(?!\s+(?:Kit|Tools|launcher|\d))/g, function () { return r.name; })
       .replace(/\bherself\b/gi, function (m) { return cap(obj + "self", m); })
       .replace(/\bhers\b/gi, function (m) { return cap(/s$/.test(poss) ? poss : poss + "s", m); })
       .replace(/\bshe\b/gi, function (m) { return cap(subj, m); })
@@ -310,8 +310,16 @@ async function getJSON(path) {
   if (!r.ok) { const e = new Error(path + " " + r.status); e.status = r.status; throw e; }
   return r.json();
 }
+// b28 E3: a tap dropped because another post is on its way now says so, in one line; the page's own automatic sends
+// (the "heard" retry, the name box's typing timer, a page-made connect_later) stay silent as before.
+function dropNotice(action, body) {
+  const b = body || {};
+  if (action === "machine" && (b.verb === "heard" || b.verb === "name")) return;
+  if (b.by === "page") return;
+  say("Still sending the last tap. Tap again in a moment.", "");
+}
 async function act(action, body) {
-  if (S.posting) return null;
+  if (S.posting) { dropNotice(action, body); return null; }
   S.posting = true;
   S.gen = (S.gen || 0) + 1;      // After-26 item 11: a read begun before this press is older than its answer
   try {
@@ -876,11 +884,17 @@ function idsDial(d) {
 function weatherBox(r) {
   const wx = (r || {}).weather || {};
   if (!wx.on) return null;
+  // a poll redraws this box (a failed lookup adds its error): what a person has typed and not saved is kept, never
+  // replaced by the saved place (b28 E3); the box in the page now still holds it while this one is built
+  const old = $("rm-weather-in"), saved = wx.place || "";
+  const typed = old && old.value !== (old.getAttribute("data-saved") || "") ? old.value : "";
+  if (old && typeof document !== "undefined" && document.activeElement === old && typeof setTimeout === "function")
+    setTimeout(() => { const n = $("rm-weather-in"); if (n) { n.focus(); try { n.setSelectionRange(n.value.length, n.value.length); } catch (e) {} } }, 0);
   return el("div", { class: "row", id: "rm-weather" },
     el("p", { class: "hint", id: "rm-weather-ask", text: wx.state === "saved" && wx.place
       ? "Weather for " + wx.place + (wx.text ? ": " + wx.text : "") + ". Type another town to change it."
       : (wx.state === "skipped" ? "Skipped. Type a town or postcode to set it after all." : (wx.ask || "")) }),
-    el("input", { type: "text", id: "rm-weather-in", placeholder: "Town or postcode", maxlength: "80", value: wx.place || "" }),
+    el("input", { type: "text", id: "rm-weather-in", placeholder: "Town or postcode", maxlength: "80", value: typed || saved, "data-saved": saved }),
     el("button", { type: "button", id: "rm-weather-save", text: "Save place",
       on: { click: () => act("room", { verb: "place", place: ($("rm-weather-in") || {}).value || "" }) } }),
     el("button", { type: "button", class: "quiet", id: "rm-weather-skip", text: "Skip",
@@ -1445,6 +1459,7 @@ function idsPlate(snap) {
                (d.dup || {}).pid || ""].join("|");
   if (sig === S.ids.sig) return;
   S.ids.sig = sig;
+  const typedPw = ($("op-ids-pw") || {}).value || "";      // a redraw never wipes a password being typed (b28 E3)
   box.textContent = "";
   // round 42 (.101's R41-4): the hint names the run's one exit by its own word (D8's Cancel; exitLabel)
   box.append(el("p", { class: "hint", id: "op-ids-name",
@@ -1500,6 +1515,7 @@ function idsPlate(snap) {
     if (d.need_password) {
       pw = el("input", { id: "op-ids-pw", type: "password", autocomplete: "current-password",
                          placeholder: "This computer's login password" });
+      if (typedPw) pw.value = typedPw;
       row.append(pw);
     }
     row.append(el("button", { type: "button", class: "primary", id: "op-ids-ready", text: "Ready",
@@ -1683,6 +1699,7 @@ function opPaint() {
     $("op-pill-" + sec.id).textContent = isDone ? "Done ✓" : now ? "Lila is here" : fold ? "Not in this run" : "Up next";
     $("op-body-" + sec.id).hidden = isDone || live !== sec.id;
     $("op-sum-" + sec.id).textContent = isDone ? (st.summary || "Done") : (st.wait || "");   // r43: what it waits for
+    if (isDone && st.ear) $("op-sum-" + sec.id).textContent += " \u00b7 " + st.ear;   // b28: the ear's voice line (the panel's words)
   }
   $("op-done").hidden = !done;
   opShowNow(live);
@@ -1698,12 +1715,12 @@ function opShowNow(live) {
   S.op.shownKey = key;
   const el = $("op-" + id);
   if (!el) return;
-  requestAnimationFrame(() => {
-    const r = el.getBoundingClientRect();
-    if (r.top >= 0 && r.bottom <= innerHeight) return;
-    const smooth = !(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches);
-    el.scrollIntoView({ block: r.height > innerHeight - 16 ? "start" : "nearest", behavior: smooth ? "smooth" : "auto" });
-  });
+  // b28 (a first tap on the room clock was lost): at once, in the same step that opens the section, never an animated
+  // scroll on a later frame - the keys were on screen and enabled while they slid, so a tap in that time met the
+  // clock's box instead of the hour. The layout is read here (forced), the section's contents are already drawn.
+  const r = el.getBoundingClientRect();
+  if (r.top >= 0 && r.bottom <= innerHeight) return;
+  el.scrollIntoView({ block: r.height > innerHeight - 16 ? "start" : "nearest", behavior: "auto" });
 }
 function opUpdate(snap) {
   const v = snap.one_page || {};

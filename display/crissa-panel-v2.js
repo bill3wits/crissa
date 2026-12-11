@@ -113,18 +113,23 @@ function applyDock(){ var dock=$("v2dock"); if(!dock) return;
   else dock.style.display="none"; }
 window.addEventListener("resize",function(){ applySize(); applyDock(); homeBox(); });
 /* the tab bar */
+var LEGEND="green = running and answering · amber = needs a look or has restarted · red = asks for a hand · grey = not running or unknown · hollow = a tool, no lamp";
+var legendOpen=false;   /* b28 E4: the key had a hover only; a tap (touch, or no hover) shows the same words under the bar */
 function render(){
   var root=$("v2root"); if(!root||!V) return; root.textContent="";
   var bar=el("div"); bar.id="v2tabs"; bar.setAttribute("role","tablist");
   V.tabs.forEach(function(t){ if(t.state==="empty") return; var b=el("button","v2tab"); b.type="button"; b.appendChild(icon(t.icon)); b.appendChild(document.createTextNode(t.title)); b.setAttribute("role","tab"); b.setAttribute("data-tab",t.id); b.setAttribute("aria-selected",t.id===tab?"true":"false"); b.title=t.sentence; b.onclick=function(){tab=t.id;render();}; bar.appendChild(b);});
   var sb=el("button","v2tab"); sb.type="button"; sb.appendChild(icon("gear")); sb.setAttribute("role","tab"); sb.setAttribute("data-tab","settings"); sb.title="Settings: ears and mouth, who and what was refused, the graphics card, the power keys and the old unit list"; sb.setAttribute("aria-selected",tab==="settings"?"true":"false"); sb.onclick=function(){tab="settings";render();}; bar.appendChild(sb);
-  var lg=ibtn("info","green = running and answering · amber = needs a look or has restarted · red = asks for a hand · grey = not running or unknown · hollow = a tool, no lamp",null); lg.setAttribute("data-legend","1"); bar.appendChild(lg);
+  var lg=ibtn("info",LEGEND,function(){ legendOpen=!legendOpen; render(); }); lg.setAttribute("data-legend","1"); lg.setAttribute("aria-pressed",String(legendOpen)); bar.appendChild(lg);
   var am=el("button","v2ib v2sz","A\u2212"); am.type="button"; am.title="smaller type"; am.setAttribute("data-size","-"); am.onclick=function(){ lset("v2fs",(parseInt(ls("v2fs","0"),10)||0)-1); applySize(); }; var ap=el("button","v2ib v2sz","A+"); ap.type="button"; ap.title="bigger type"; ap.setAttribute("data-size","+"); ap.onclick=function(){ lset("v2fs",(parseInt(ls("v2fs","0"),10)||0)+1); applySize(); }; bar.appendChild(am); bar.appendChild(ap);
   var mm=flow({mini:true,lit:litStation(),onclick:function(id){ var inf=stInfo()[id]; openBox((inf&&inf.item.unit)?inf.item.unit:"st:"+id,"diagram"); }}); if(two()) miniHome(mm); else bar.appendChild(mm); root.appendChild(bar);
+  if(legendOpen){ var ln=el("div","v2note",LEGEND); ln.setAttribute("data-legend-note","1"); root.appendChild(ln); }
   var S=$("v2settings"); if(S) S.hidden=tab!=="settings";
   if(tab==="settings") return;
   var T=V.tabs.filter(function(t){return t.id===tab;})[0]; if(!T){tab="core";return render();}
   var note=el("div","v2note",T.state==="ok"?T.sentence:(T.state==="hidden"?"hidden (Show Krew is off)":"not loaded")); note.setAttribute("data-state",T.state); root.appendChild(note);
+  if(T.pack&&T.pack.line){ var pk=el("div","v2note",T.pack.line); pk.setAttribute("data-pack-state",T.pack.state); root.appendChild(pk); }
+  (T.plugins||[]).forEach(function(g){ var pr=el("div","v2note",g.line); pr.setAttribute("data-plugin",g.id); root.appendChild(pr); });
   if(T.page){ var pg=el("a","v2tab","Open the "+(T.title||"Render")+" page"); pg.href=T.page; pg.target="_blank"; pg.rel="noopener"; pg.title=T.sentence||""; pg.style.textDecoration="none"; pg.setAttribute("data-page",T.id); root.appendChild(pg); }
   packDownloads(root,T);
   brainFollow(root,T);
@@ -136,15 +141,26 @@ function render(){
     if(two()) twoCols(grid,made,order); else order.forEach(function(id){ grid.appendChild(made[id]); });
     root.appendChild(grid); }
   else main.forEach(function(it){ addRow(root,it); });
-  if(more.length){ var mf=el("div","v2more"); mf.appendChild(icon("more")); mf.appendChild(document.createTextNode("more ("+more.length+")")); mf.setAttribute("data-fold","more"); var mb=el("div"); mb.hidden=true; mf.onclick=function(){mb.hidden=!mb.hidden;}; root.appendChild(mf); root.appendChild(mb); more.forEach(function(it){ addRow(mb,it); }); }
+  moreFold(root,more,tab,addRow);
 }
+/* b28 E4: the page is redrawn every 5 s; a fold the person opened stays open (its state is kept per tab), and a poll whose answer
+   is the same as the last one draws nothing (sameAsLast), so a control is never rebuilt under a hand for no reason. */
+var openFolds={};
+function moreFold(root,more,key,addRow){
+  if(!more.length) return;
+  var mf=el("div","v2more"); mf.appendChild(icon("more")); mf.appendChild(document.createTextNode("more ("+more.length+")")); mf.setAttribute("data-fold","more");
+  var mb=el("div"); mb.hidden=!openFolds[key]; mf.onclick=function(){ mb.hidden=!mb.hidden; openFolds[key]=!mb.hidden; };
+  root.appendChild(mf); root.appendChild(mb); more.forEach(function(it){ addRow(mb,it); });
+}
+var lastSig="", lastTab=null;
+function sameAsLast(d){ var s=JSON.stringify(d), same=(s===lastSig&&tab===lastTab); lastSig=s; lastTab=tab; return same; }
 /* Download Crissa Tools or Krew from the public repo. The button is on the tab even when that pack is not loaded. */
 var dlState={};
 function packDownloads(root,T){
   var list=T.downloads||[]; if(!list.length) return;
   var bar=el("div");
   list.forEach(function(d){
-    var st=dlState[d.id]||(dlState[d.id]={busy:false,text:""});
+    var st=dlState[d.id]||(dlState[d.id]={busy:false,text:d.pinned===false?(d.reason||""):""});
     var b=el("button","v2tab v2dl","Download "+d.title); b.type="button"; b.title=d.sentence||d.repo; b.setAttribute("data-download",d.id);
     b.disabled=!!st.busy;
     var line=el("div","v2dline",st.text||""); line.setAttribute("data-download-line",d.id);
@@ -168,6 +184,24 @@ function packDownloads(root,T){
 }
 /* Core names the Ops and Crew loads. A pack's tab says which it uses. Crissa's toolkit shows neither. */
 var krewNoted=false;
+/* C6: what the card allows for a pack with its own brain: the decision's sentence, a Start key (the pack's button: it decides,
+   starts the brain only when there is room, and starts the board) and Check again (asks again, starts nothing). No chooser. */
+function packDecision(root,d){
+  if(!d||!d.take) return;
+  var box=el("div","v2note"); box.setAttribute("data-pack-decision",d.take); box.setAttribute("data-pack-id",d.id||"");
+  var say=el("span",null,d.why||""); box.appendChild(say);
+  function post(url,done){
+    return fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:d.id})})
+      .then(function(r){return r.json();}).then(done).catch(function(e){ say.textContent=String(e&&e.message||e); });
+  }
+  var go=el("button","v2tab v2dl","Start "+(d.name||"the pack")); go.type="button"; go.setAttribute("data-pack-press",d.id||"");
+  go.title="Starts the pack. It uses its own brain when there is room on the card, else the brain already running.";
+  go.onclick=function(){ go.disabled=true; say.textContent="…"; post("/v1/pack-press",function(o){ say.textContent=(o&&(o.line||o.error))||"done"; go.disabled=false; }); };
+  var again=el("button","v2tab v2dl","Check again"); again.type="button"; again.setAttribute("data-pack-check",d.id||"");
+  again.title="Asks the card again. Starts nothing.";
+  again.onclick=function(){ post("/v1/pack-check",function(o){ say.textContent=(o&&(o.why||o.error))||""; }); };
+  box.appendChild(document.createTextNode(" ")); box.appendChild(go); box.appendChild(again); root.appendChild(box);
+}
 function brainName(s){ return s==="ops"?"Ops":(s==="crew"?"Crew":s); }
 function brainRole(s){ var r=(V&&V.brain_roles)||{}; return r[s]||""; }
 function brainChip(service, hover, text){
@@ -179,14 +213,19 @@ function brainChip(service, hover, text){
 function krewPopup(text){
   if(krewNoted||!text) return;
   krewNoted=true;
+  /* a note in front of the page, never a curtain over it: the tabs and rows under it stay clickable, a press anywhere else or Esc closes it */
   var dim=el("div"); dim.setAttribute("data-brain-popup","1");
-  dim.style.cssText="position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:80;display:flex;align-items:center;justify-content:center";
-  var card=el("div","v2note"); card.style.cssText="max-width:28rem;margin:16px;padding:16px;background:#151c24;border:1px solid #2c3640;border-radius:10px;color:#e8ecf0;box-shadow:0 12px 32px rgba(0,0,0,.6)";
+  dim.style.cssText="position:fixed;left:0;right:0;bottom:0;z-index:90;display:flex;justify-content:center;pointer-events:none";
+  var card=el("div","v2note"); card.style.cssText="pointer-events:auto;max-width:28rem;margin:16px;padding:16px;background:#151c24;border:1px solid #2c3640;border-radius:10px;color:#e8ecf0;box-shadow:0 12px 32px rgba(0,0,0,.6)";
   card.appendChild(document.createTextNode(text));
+  function shut(){ document.removeEventListener("pointerdown",away,true); document.removeEventListener("keydown",esc,true); if(dim.parentNode) dim.parentNode.removeChild(dim); }
+  function away(e){ if(!card.contains(e.target)) shut(); }
+  function esc(e){ if(e.key==="Escape") shut(); }
   var go=el("button","v2tab","OK"); go.type="button"; go.setAttribute("data-brain-popup","ok");
-  go.onclick=function(){ if(dim.parentNode) dim.parentNode.removeChild(dim); };
+  go.onclick=shut;
   card.appendChild(document.createElement("br")); card.appendChild(go);
   dim.appendChild(card); document.body.appendChild(dim);
+  setTimeout(function(){ document.addEventListener("pointerdown",away,true); document.addEventListener("keydown",esc,true); },0);
 }
 function brainFollow(root,T){
   if(T.assign&&T.assign.length){
@@ -210,6 +249,25 @@ function brainFollow(root,T){
     var fl=el("div","v2note");
     fl.setAttribute("data-brain-follow","crew");
     fl.setAttribute("data-brain-using", b.using||"crissa");
+    if(b.state){
+      /* the words are computed from what answers (lib/crissa_brain_state.py), never fixed */
+      fl.setAttribute("data-brain-state", b.state);
+      fl.setAttribute("data-brain-primary", b.primary||"");
+      fl.setAttribute("data-brain-backup", b.backup||"");
+      if(b.state==="crew_chain" && b.primary && b.backup){
+        fl.appendChild(document.createTextNode("Primary "));
+        fl.appendChild(brainChip(b.primary));
+        fl.appendChild(document.createTextNode(", backup "));
+        fl.appendChild(brainChip(b.backup));
+        fl.appendChild(document.createTextNode("."));
+      } else {
+        fl.appendChild(document.createTextNode(b.line||""));
+      }
+      root.appendChild(fl);
+      packDecision(root,b.decision);
+      if(b.popup) krewPopup(b.popup);
+      return;
+    }
     var rest=b.line||"";
     if(b.using==="crew" && b.primary){
       fl.setAttribute("data-brain-primary", b.primary);
@@ -224,6 +282,7 @@ function brainFollow(root,T){
     }
     fl.appendChild(document.createTextNode(rest));
     root.appendChild(fl);
+    packDecision(root,b.decision);
     if(b.popup) krewPopup(b.popup);
     return;
   }
@@ -251,8 +310,8 @@ function twoCols(grid,made,order){ var used={}, cols={};
 /* the small flow sits in the title row, beside the free-room line; the newest copy replaces the old */
 function miniHome(mm){ var h=document.querySelector(".panel.deck header.crown")||document.querySelector("header.crown"); if(!h){ var b=$("v2tabs"); if(b) b.appendChild(mm); return; } var old=h.querySelector("#v2mini"); if(old) old.remove(); h.appendChild(mm); }
 /* nothing open on a wide window = the home view: the bridge's Diagram (the config's layout.home) */
-var atHome=false;   /* the home view was opened by itself: on a narrow window it goes away rather than float over the list */
-function homeBox(){ if(!two()||host!=="page"||!wideNow()||shown()||!V.layout.home||!V.layout.home.station) return; var h=V.layout.home, inf=stInfo()[h.station]; openBox((inf&&inf.item&&inf.item.unit)?inf.item.unit:"st:"+h.station,h.view||"diagram"); atHome=true; }
+var atHome=false; var userClosed=false;   /* userClosed: the person pressed the box's X; nothing re-opens a box by itself until a press opens one */   /* the home view was opened by itself: on a narrow window it goes away rather than float over the list */
+function homeBox(){ if(userClosed||!two()||host!=="page"||!wideNow()||shown()||!V.layout.home||!V.layout.home.station) return; var h=V.layout.home, inf=stInfo()[h.station]; openBox((inf&&inf.item&&inf.item.unit)?inf.item.unit:"st:"+h.station,h.view||"diagram"); atHome=true; }
 function addRow(root,it){ var r=el("div","v2row"+(sel===(it.unit||("tool:"+it.station))?" sel":"")+(it.dark?" dark":"")); r.setAttribute("data-unit",it.unit||("tool:"+it.station)); r.setAttribute("data-kind",it.kind);
   r.appendChild(el("span","v2lamp "+lampOf(it))); r.appendChild(icon(it.icon,18)); r.appendChild(el("span","v2nm",it.short));
   if(it.shared&&it.shared.length) r.appendChild(el("span","v2sh","shared"));
@@ -281,6 +340,7 @@ function popOut(){
   if(window.documentPictureInPicture){ window.documentPictureInPicture.requestWindow({width:640,height:560}).then(function(w){ done(w,"pip"); w.addEventListener("pagehide",function(){ backInPage(); reDock(); paintBox(); }); }).catch(function(e){ tryPopup("picture-in-picture: "+(e&&e.name||"no")); }); }
   else tryPopup("");
 }
+function popOutOnly(){ if(host==="page") popOut(); }   /* the key that says Browser only opens the window; the header's key is the way back */
 setInterval(function(){ if(host==="popup"&&outWin&&outWin.closed){ backInPage(); reDock(); paintBox(); } },1000);
 var TOOLRE={web:"web_(read|search)",skills:"\\bskills?\\b",creative:"creative",todo:"\\btodo\\b",display:"display",read_source:"read_source",recall:"\\brecall\\b",remember:"\\bremember\\b"};
 function openTool(it){ var h=null; V.tabs.forEach(function(t){ t.items.forEach(function(x){ if(x.kind==="service"&&x.unit&&(it.depends||[]).indexOf(x.station)>=0&&(!h||x.station==="bridge")) h=x; }); });
@@ -292,7 +352,8 @@ function openTool(it){ var h=null; V.tabs.forEach(function(t){ t.items.forEach(f
   boxTool={unit:h.unit,name:it.short,re:new RegExp(TOOLRE[it.station]||it.station,"i")};
   boxMsg=it.short+" is one of the agent's tools"+(it.dark?" (switched off in this build)":"")+": "+((it.hover&&it.hover.sentence)||"")+" It runs inside "+h.short+((it.hover&&it.hover.file)?" ("+it.hover.file+")":"")+". Needs: "+(it.depends||[]).join(", ")+". The log shows only this tool\u2019s calls.";
   paintBox(); return true; }
-function openBox(u,view){ atHome=false; var keep=shown()?boxView:""; boxHome=u; boxUnit=u; boxView=keep||view||"logs"; boxMsg=""; boxTool=null; box.style.display="block"; applyDock(); paintBox(); }
+function openBox(u,view){ userClosed=false; var keep=(shown()&&!atHome)?boxView:""; atHome=false; boxHome=u; boxUnit=u; boxView=keep||view||"logs"; boxMsg=""; boxTool=null; box.style.display="block"; applyDock(); paintBox(); }
+function closePress(){ userClosed=true; closeBox(); }
 function closeBox(){ var w=outWin; backInPage(); box.style.display="none"; boxUnit=null; seq++; applyDock(); try{ if(w&&!w.closed) w.close(); }catch(e){} if(!unloading) homeBox(); }
 var unloading=false; function bye(){ unloading=true; closeBox(); } window.addEventListener("pagehide",bye); window.addEventListener("beforeunload",bye);
 function paintBox(){
@@ -300,7 +361,7 @@ function paintBox(){
   var prim=item(boxHome)||item(boxUnit), it=item(boxUnit)||prim, st0=stOf(boxUnit), S=V&&V.stations.filter(function(s){return s.id===st0;})[0];
   var name=(it&&it.hover.name)||(S&&S.full)||boxUnit;
   var h=el("header"); h.appendChild(el("b",null,name)); h.appendChild(el("span","v2note",boxUnit.indexOf("st:")===0?"":boxUnit)); h.appendChild(el("span","sp"));
-  h.appendChild(ibtn(host==="page"?"popout":"back",host==="page"?"pop out to its own window":"back into the page",popOut)); h.appendChild(ibtn("close","close",closeBox)); box.appendChild(h);
+  h.appendChild(ibtn(host==="page"?"popout":"back",host==="page"?"pop out to its own window":"back into the page",popOut)); h.appendChild(ibtn("close","close",closePress)); box.appendChild(h);
   if(boxMsg){ box.appendChild(el("div","v2line",boxMsg)); }
   if(prim&&prim.also&&prim.also.length){ var als=prim.also.filter(function(a){return a.unit.indexOf("build:")!==0;}).map(function(a){return a.unit;}); if(als.length){ var al=el("div","v2seg"); [prim.unit].concat(als).forEach(function(un){ var ab=el("button","v2v",un.replace(/^(crissa-|crissa-)/,"")); ab.type="button"; ab.setAttribute("data-also",un); ab.setAttribute("aria-selected",un===boxUnit?"true":"false"); ab.onclick=function(){boxUnit=un;paintBox();}; al.appendChild(ab);}); box.appendChild(al); } }
   var vb=el("div","v2seg"); [["logs","Logs"],["script","Script"],["restart","Restart"],["diagram","Diagram"]].forEach(function(p){ var b=el("button","v2v",p[1]); b.type="button"; b.setAttribute("data-view",p[0]); b.setAttribute("aria-selected",boxView===p[0]?"true":"false"); b.onclick=function(){boxView=p[0];paintBox();}; vb.appendChild(b);}); box.appendChild(vb);
@@ -317,7 +378,7 @@ function paintBox(){
     a.appendChild(lamp); a.appendChild(pb); a.appendChild(ibtn("refresh","reload the log",function(){paintBox();}));
     if(boxTool&&boxTool.unit===u){ var fb=el("button","v2btn","only "+boxTool.name+" \u2715"); fb.type="button"; fb.setAttribute("data-v2","toolfilter"); fb.title="show every line of this log"; fb.onclick=function(){ boxTool=null; boxMsg=""; paintBox(); }; a.appendChild(fb); }
     if(u){ a.appendChild(rbtn());
-      var bb=el("button","v2btn"); bb.type="button"; bb.setAttribute("data-v2","browser"); bb.title="the live log in its own browser window, large type"; bb.appendChild(icon("globe",15)); bb.appendChild(document.createTextNode(" Browser")); bb.onclick=popOut; a.appendChild(bb);
+      var bb=el("button","v2btn"); bb.type="button"; bb.setAttribute("data-v2","browser"); bb.title="the live log in its own browser window, large type"; bb.appendChild(icon("globe",15)); bb.appendChild(document.createTextNode(" Browser")); bb.onclick=popOutOnly; a.appendChild(bb);
       var cb=el("button","v2btn"); cb.type="button"; cb.setAttribute("data-v2","cli"); cb.title="a terminal window on this desktop following the same log (or the command, copied, if none can open)"; cb.appendChild(icon("term",15)); cb.appendChild(document.createTextNode(" CLI")); cb.onclick=function(){ cliOpen(u,res); }; a.appendChild(cb); }
     body.appendChild(a); body.appendChild(res);
     var info=el("div","v2line","\u2026"); body.appendChild(info); var pre=el("pre",null,"\u2026"); pre.id="v2log"; body.appendChild(pre);
@@ -375,6 +436,10 @@ function layout(){
   deck.appendChild(top); deck.appendChild(main); deck.appendChild(set); applySize();
 }
 applySize();
-function load(){ j("/v1/panel-v2").then(function(d){ if(!d||!d.ok) return; V=d; document.body.classList.add("v2"); document.body.classList.toggle("v2two",two()); layout(); render(); homeBox(); if(boxUnit&&box.style.display==="block"&&boxView==="diagram") paintBox(); }).catch(function(e){ var r=$("v2root"); if(r&&!V) r.textContent="the panel's second look could not load: "+e.message; }); }
+// A link of the Wall's menu names a place on the page (#skin: Choose skin, #updBox: Updates; both live in the Settings tab) or a
+// tab by its id (#render): the first load opens THAT tab, not the first one. "" = the link names none.
+function tabFromHash(h,tabs){ var k=String(h||"").replace(/^#/,""); if(k==="skin"||k==="updBox") return "settings"; for(var i=0;i<(tabs||[]).length;i++){ if(tabs[i].id===k) return k; } return ""; }
+var hashDone=false;
+function load(){ j("/v1/panel-v2").then(function(d){ if(!d||!d.ok) return; V=d; if(!hashDone){ hashDone=true; var ht=tabFromHash(location.hash,V.tabs); if(ht) tab=ht; } document.body.classList.add("v2"); document.body.classList.toggle("v2two",two()); layout(); if(!sameAsLast(d)) render(); homeBox(); if(boxUnit&&box.style.display==="block"&&boxView==="diagram") paintBox(); }).catch(function(e){ var r=$("v2root"); if(r&&!V) r.textContent="the panel's second look could not load: "+e.message; }); }
 load(); setInterval(load,5000);
 })();

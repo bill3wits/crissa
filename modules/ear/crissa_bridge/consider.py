@@ -71,7 +71,7 @@ QUESTION_OPENERS = ("what", "why", "how", "when", "where", "who", "which", "whos
                     "do you", "did you", "does", "is it", "is that", "is there", "are you", "should i", "should we", "may i")
 DANGLING = {"and", "or", "but", "to", "for", "of", "the", "a", "an", "so", "like", "with", "about", "maybe", "my", "your", "if",
             "because", "that", "then", "on", "in", "at", "from"}
-_LEAD = re.compile(r"^\s*((hey|okay|ok|so|and|but|well|oh|crissa|chrissa)[\s,.!]+)+", re.I)
+_LEAD = re.compile(r"^\s*((hey|okay|ok|so|and|but|well|oh|crissa|chrissa|krissa|cressa|krista|chris)[\s,.!]+)+", re.I)
 
 
 def question_guard_on(env=None) -> bool:

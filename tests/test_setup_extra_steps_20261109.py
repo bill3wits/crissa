@@ -182,7 +182,7 @@ def test_the_security_card_preselects_and_names_the_delay(monkeypatch, tmp_path)
     c = zi.extra_card("security")
     vals = [o["value"] for o in c["options"]]
     assert c["default"] == "on" and "on" in vals and "id_only" in vals and "off" in vals and "secure" in vals
-    assert c["note"] == "Security turns on 10 minutes after Crissa finishes loading her loops."
+    assert c["note"] == "Security turns on 10 minutes after Crissa finishes loading."
     d = tmp_path / "fixed"
     monkeypatch.setattr(zi, "_home", lambda: _home(d, motor=False))
     vals = [o["value"] for o in zi.extra_card("security")["options"]]

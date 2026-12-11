@@ -345,6 +345,43 @@ def words_of(code: int, got: dict) -> str:
     return str(got.get("error") or got.get("note") or "Not sent.")[:80]
 
 
+# 12-10, his words "can we clear text when sent": the box is empty once a line reached her (sent now, or held and going to be
+# answered) and stays empty; his words go back in ONLY when the line was truly not taken (a look / busy answer that does not
+# say `held` and whose `sent` is not true). HOUSE_WALL_QT_SAY_KEEP_ONLY_UNSENT=0 = every look / busy answer puts them back.
+def keep_only_unsent(env=None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get("HOUSE_WALL_QT_SAY_KEEP_ONLY_UNSENT", "1")).strip().lower() not in ("0", "off", "false", "no")
+
+
+def keeps_words(got, env=None) -> bool:
+    """1.0.27's put-back (kill switch 0 only): his words go back into the box after a look / busy answer. Pure."""
+    if keep_only_unsent(env):
+        return False                              # E1b: nothing ever puts words back by itself
+    return bool(isinstance(got, dict) and (got.get("look") or got.get("busy")))
+
+
+def taken(code, got) -> bool:
+    """Did the line reach her (sent now, or held and going to be answered)? Anything else is 'not taken': look / busy
+    without sent or held, 409, 404, no agent, no answer. Pure."""
+    if not isinstance(got, dict):
+        return False
+    if got.get("held") or got.get("sent") is True:
+        return True
+    if got.get("look") or got.get("busy") or got.get("connect"):
+        return False
+    return bool(got.get("ok")) and isinstance(code, int) and 200 <= code < 300
+
+
+UP_HINT = " (Up arrow brings it back)"
+
+
+def answer_log(code, got) -> str:
+    """ONE glass-log line per answer: the answer's KEYS only, never any text of the line. Pure."""
+    keys = ",".join(str(k) for k in got) if isinstance(got, dict) else "none"
+    sent = got.get("sent") if isinstance(got, dict) else None
+    return "qt glass: typed answer code=%s keys=%s sent=%s" % (code, keys, sent)
+
+
 def read_time(text: str) -> float:
     """How long her reply line stays: about 1 s per 3 words, 4 s to 20 s. Pure."""
     n = len(str(text or "").split())
@@ -425,6 +462,7 @@ class SayBar:
         self.reply_until = 0.0
         self.sent_at = 0.0
         self.last_reply_at = None
+        self.unsent = ""                      # E1b: the one last line that was truly not taken (Up in an empty box)
         self.answers = []                     # worker results, read on the picture's thread: (kind, value)
         self.busy = False
         self.text_mode = False
@@ -510,6 +548,13 @@ class SayBar:
 
         class _Esc(QObject):
             def eventFilter(self, obj, ev):
+                if (ev.type() == QEvent.Type.KeyPress and ev.key() == bar._Qt.Key.Key_Up and bar.unsent
+                        and not bar.edit.text()):
+                    bar.edit.setText(bar.unsent)
+                    bar.edit.deselect()
+                    bar.edit.setCursorPosition(len(bar.unsent))
+                    bar.unsent = ""
+                    return True
                 if ev.type() == QEvent.Type.KeyPress and ev.key() == bar._Qt.Key.Key_Escape:
                     bar.edit.clear()
                     bar.edit.clearFocus()
@@ -607,9 +652,16 @@ class SayBar:
                 done.set()
             got = got if isinstance(got, dict) else None
             words = words_of(code, got)
+            self.answers.append(("log", answer_log(code, got)))   # queued: the glass's log is written on its own thread
+            if keep_only_unsent():
+                if taken(code, got):
+                    self.answers.append(("taken", ""))
+                else:
+                    self.answers.append(("unsent", text))       # E1b: remembered; Up in an empty box brings it back
+                    words = (words or "Not sent.") + UP_HINT
+            elif keeps_words(got):
+                self.answers.append(("keep", text))     # 1.0.27 (switch 0): nothing was sent: his words go back in the box
             self.answers.append(("sent", words))
-            if got and (got.get("look") or got.get("busy")):
-                self.answers.append(("keep", text))     # B3: nothing was sent: his words go back in the box
             if quiet and got and got.get("reply"):
                 note_typed(str(got["reply"]), her=True)
                 self.answers.append(("reply", (time.time(), str(got["reply"]))))
@@ -687,6 +739,12 @@ class SayBar:
                 self.sent_at = 0.0               # nothing went: no reply to wait for
             elif kind == "phase" and v:
                 self._note(v)                       # "Looking for you…": the reply is still awaited
+            elif kind == "log" and v:
+                self.log(v)
+            elif kind == "unsent" and v:
+                self.unsent = str(v)
+            elif kind == "taken":
+                self.unsent = ""
             elif kind == "keep" and v and not self.edit.text():
                 self.edit.setText(str(v))           # B3: sending again is one key (Enter)
             elif kind == "reply" and v[0] != self.last_reply_at:

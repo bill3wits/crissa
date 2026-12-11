@@ -282,7 +282,7 @@ def test_close_agent_closes_her_agent_pages_and_keeps_the_panel_and_the_store(br
 def test_close_agent_never_touches_a_browser_on_another_profile(browser, pack):
     b = browser.start(PLAYER + "/wall", profile=pack / "someone-elses")
     got = W.close_agent_pages(PLAYER, env=b["env"], home=pack)
-    assert got["how"][0].startswith("not hers") and browser.urls(b["port"]) == [PLAYER + "/wall"]
+    assert got["how"][0].startswith("not its own") and browser.urls(b["port"]) == [PLAYER + "/wall"]
 
 
 def test_the_desk_walls_links_go_to_her_instance_and_say_so_when_they_cannot(monkeypatch):

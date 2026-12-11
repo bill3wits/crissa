@@ -866,7 +866,7 @@ def _take_voice(
     seconds = float(seconds) if seconds else record_seconds(line)
     wav = out_dir / f"enroll_{int(time.time())}_{slot}.wav"
     old_mic = os.environ.get("HOUSE_ENROLL_MIC")
-    if _vea.on():          # build 26 (dark): record from the source the live ear records from (voice_enrol_aec.py)
+    if _vea.source_on():   # build 26 (dark) / A14b: record from the source the live ear records from (voice_enrol_aec.py)
         mic, why = _vea.capture_source(mic, home=cues._state_home())
         print(f"  enrol source: {mic or '?'} ({why})", flush=True)
     os.environ["HOUSE_ENROLL_MIC"] = mic

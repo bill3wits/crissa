@@ -44,6 +44,32 @@ REQUIRED = ("schema", "id", "title", "version", "provides", "kind", "needs", "sw
 NEED_KEYS = ("wall", "hardware", "services", "env")
 
 
+INSTALLED = ".installed.json"                # <state home>/tools.d/.installed.json: what a pack download put in place (lib/crissa_pack_download)
+
+
+def pack_state(root=None, home=None) -> dict:
+    """The ONE answer to "is the tools pack here": {state built-in | installed | absent, tag, ids}.
+    built-in = this kit's own modules/tools holds manifests; installed = a download put manifests in <home>/tools.d and
+    left its record (.installed.json); absent = neither (a wall-only install). Built in wins, the tag is still told.
+    Plain reads only: nothing is imported from the pack and nothing runs."""
+    base = Path(root) if root else PACK_ROOT
+    tag, ids = "", []
+    if home:
+        try:
+            rec = json.loads((Path(home) / "tools.d" / INSTALLED).read_text(encoding="utf-8"))
+            if isinstance(rec, dict):
+                ids = [i for i in (rec.get("ids") or []) if isinstance(i, str)
+                       and (Path(home) / "tools.d" / i / "tool.json").is_file()]
+                tag = str(rec.get("tag") or "") if ids else ""
+        except (OSError, ValueError):
+            pass
+    try:
+        built = any((p / "tool.json").is_file() for p in (base / "modules" / "tools").iterdir() if p.is_dir())
+    except OSError:
+        built = False
+    return {"state": "built-in" if built else ("installed" if ids else "absent"), "tag": tag, "ids": ids}
+
+
 def on(env=None) -> bool:
     e = os.environ if env is None else env
     return str(e.get(SWITCH_ENV, "0")).strip().lower() in ("1", "true", "yes", "on")
@@ -94,6 +120,11 @@ def _check(m, folder: str) -> str:
     if not str(m["test"]).strip():
         return "test is empty"
     return ""
+
+
+def check_manifest(m, folder: str) -> str:
+    """The manifest check, public: '' when well formed, else the reason (the pack download asks this before it copies one)."""
+    return _check(m, folder)
 
 
 def _capability():
@@ -174,12 +205,13 @@ def statuses(env=None, facts=None) -> list:
 
 def offered(tools: list, env=None, facts=None) -> list:
     """`tools` (her schema list) without any tool a manifest speaks for that is not ok.
-    An empty loader (no manifests installed at all) offers ZERO toolkit tools (build 27: Core alone
-    without crissa-tools never leaks toolkit tools). When manifests exist, a name no manifest speaks
-    for still passes; any greyed or refused manifest withholds its tools."""
+    With NO manifest found anywhere the loader changes nothing (b28: it used to return [] = no tools at all) and says
+    so in one line. (There is no wall-only marker: no installer option writes one.)
+    When manifests exist, a name no manifest speaks for still passes; any greyed or refused manifest withholds its tools."""
     sts = statuses(env, facts)
     if not sts:
-        return []
+        print("tool loader: no manifests found; her tools are left as they were", file=sys.stderr)
+        return list(tools or [])
     held = set()
     for s in sts:
         if s["status"] != "ok":                    # greyed or refused: not offered (a refused one still names what it spoke for)

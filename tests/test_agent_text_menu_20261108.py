@@ -20,7 +20,9 @@ def home():
 
 
 def _view(h, **kw):
-    return zm.view(h, ear_up=lambda: True, presence={"headcount": 0, "people": []}, **kw)
+    # build 26 adds the new menu's own keys (v2, page_v2, her_name) to the view; they are not lines of text
+    v = zm.view(h, ear_up=lambda: True, presence={"headcount": 0, "people": []}, **kw)
+    return {k: x for k, x in v.items() if k not in ("v2", "page_v2", "her_name")}
 
 
 def _raw(h):

@@ -151,6 +151,13 @@ def front(widget, keyboard: bool = True) -> None:
         pass
 
 
+def tips_front_on() -> bool:
+    """THE HOVER POP-UPS IN FRONT (12-10, his picture: the size dial's pop-up half behind the type-to-her bar). The
+    picture's tips are shown by a window of their own above every window of the glass. HOUSE_WALL_QT_TIPS_FRONT=0
+    paints them into the picture again (behind the type bar and the panels)."""
+    return not _off("HOUSE_WALL_QT_TIPS_FRONT")
+
+
 def tile_mode_on() -> bool:
     """The Wall chip makes her render a small window. OFF unless HOUSE_WALL_QT_TILE_MODE=1; off is the 12-02 wallpaper-only toggle."""
     return _on("HOUSE_WALL_QT_TILE_MODE")
@@ -1933,11 +1940,12 @@ def _chrome(st, q: queue.Queue, W: int, H: int, chrome) -> None:
                 if (ptr and ora and len(ora) >= 3 and not pref.get("oracle_dot")
                         and math.hypot(ptr[0] - ora[0], ptr[1] - ora[1]) <= float(ora[2]) / 2.0):
                     view["dial_hover"] = True
-                layer = R.render_chrome(gh, view, on=True, menu=False)
+                tips = [] if tips_front_on() else None       # the hover pop-ups go to their own window in front of the glass
+                layer = R.render_chrome(gh, view, on=True, menu=False, tips_out=tips)
                 with chrome.lock:
                     chrome.hits = dict(R.CHROME_HITS)
                 _dump_hits(chrome)
-                _offer(q, {"chrome": layer})
+                _offer(q, {"chrome": layer, "tips": tips or []})
                 was_on = True
                 if not said_dials:
                     said_dials = True

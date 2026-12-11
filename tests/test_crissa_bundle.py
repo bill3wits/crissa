@@ -220,13 +220,27 @@ def test_the_speech_in_bundle_carries_wheels_for_this_python_and_installs_with_n
             (Path(cmd[3]) / "bin").mkdir(parents=True)
             (Path(cmd[3]) / "bin" / "python").write_text("")
 
-    def fetch(url, dest, *a):
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        if "/api/models/" in url:
-            dest.write_text(json.dumps([{"type": "file", "path": p} for p in
-                                        ("runtime_manifest.json", "infer_ark_audio_onnx.py", "llm_kv_a.json")]))
-        else:
-            dest.write_text("x")
+    import gzip
+    import hashlib
+    raws = {"encoder/model.onnx.data": b"E" * 40, "decoder/model.onnx.data": b"D" * 20, "cache_init/model.onnx.data": b"C" * 8}
+    served, files, unp = {}, {}, {}
+    for rel, raw in raws.items():
+        pk = gzip.compress(raw)            # shuffling four-byte groups of a constant byte is the identity
+        served[rel + ".bsgz"] = pk
+        files[rel + ".bsgz"] = (len(pk), hashlib.sha256(pk).hexdigest())
+        unp[rel] = (len(raw), hashlib.sha256(raw).hexdigest(), rel + ".bsgz")
+    for rel in ("config.json", "frontend.f32", "tokenizer.json", "LICENSE", "NOTICE.md", "encoder/model.onnx",
+                "decoder/model.onnx", "cache_init/model.onnx"):
+        served[rel] = rel.encode()
+        files[rel] = (len(rel), hashlib.sha256(rel.encode()).hexdigest())
+    monkeypatch.setattr(S, "COHERE_FILES", files)
+    monkeypatch.setattr(S, "COHERE_UNPACKED", unp)
+    monkeypatch.setattr(S, "COHERE", home / "cohere-nano")
+    monkeypatch.setattr(S, "COHERE_STAGE", home / ".cohere-staging")
+
+    def fetch(url, part, size):
+        part.parent.mkdir(parents=True, exist_ok=True)
+        part.write_bytes(served[url.split("/resolve/")[1].split("/", 1)[1]])
     tar = S.build_bundle(tmp_path / "out", run=run, fetch=fetch, log=lambda *a: None)
     man = json.loads(tarfile.open(tar).extractfile(B.MANIFEST).read())
     assert man["python"] == B.python_tag() and sum(1 for f in man["files"] if f.startswith("wheels/")) == 2
@@ -235,7 +249,7 @@ def test_the_speech_in_bundle_carries_wheels_for_this_python_and_installs_with_n
     rec = S.install_bundle(tar, run=run, log=lambda *a: None)
     pip = [c for c in calls if "install" in c][0]
     assert "--no-index" in pip and "--find-links" in pip and rec["from"] == "bundle"
-    assert (S.BUILD / "llm_kv_a.json").is_file() and (S.MODEL / "runtime_manifest.json").is_file()
+    assert S.cohere_ready(deep=True) and rec["model"] == S.COHERE_REPO
 
 
 def test_the_face_check_bundle_is_its_models_on_any_platform(monkeypatch, tmp_path):

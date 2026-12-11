@@ -9,7 +9,42 @@ release's own notes and its record test, before the release is cut: the docs che
 installing it will notice, in plain words, then what is known not to work; a number in it carries its date. Versions
 that were built but never published are named, not described one by one.
 
-## 1.0.27 (2026-12-09)
+## 1.0.28 (2026-12)
+
+- **Safe updates.** The Render page's Update builds the new version beside the old one, smoke-tests it, then switches. The new version is on trial: it counts as working after its first finished job, and goes back by itself if it does not come up or its first job fails. A Go back key stays.
+- **Clean House.** A Control Panel card lists older versions, unfinished downloads, older update files, old logs and models with their sizes, and removes only what the person ticks and confirms.
+- **A brain card with a Pull key.** The kit has its own brain picker, and a brain row on the brain card can have a Pull key.
+- **Plug-ins are found.** Every installed plug-in is listed on the Kit tab, and the desktop icon starts the installed Krew pack's board.
+- **A chooser for plug-in boards.** With more than one plug-in board installed, the Krew key in the Wall's menu (the desktop glass and the browser page) shows a list with each plug-in's own title and opens the one you pick. With one board it opens at once, as before.
+- **Four small faults on the Wall menus.** On the browser Wall, Remove a person asks for the login password the player asks for, and the phone key opens the QR card. A menu link that names an updates or skin section of the Control Panel opens its Settings tab, not the first tab. The desktop glass's Version row opens the Control Panel's updates section instead of saying it is not on the menu.
+- **A Krew pack that installs cleanly.** The panel finds the published Krew pack, its model box writes the pack's own settings file and starts nothing, and its model pull checks the disk first and names the licence.
+- **Downloads are pinned.** A pack Download is pinned by tag and sha256, the tools pack lands as data, and nothing downloaded is ever run.
+- **The tool loader is on.** Each tool states what it needs in a manifest, and a tool this computer cannot run is not offered.
+- **Crew first, Ops behind it.** The Krew pack's install writes a fallback chain into every profile that does work (Ops through the small hop, then Ops direct), and its front-door profile uses Ops. The pack's tab says which brain answers now: "Primary Crew, backup Ops.", "Using Ops. Crew is not loaded.", or a plain line to run the install again. Crew has no default model: its start asks for one on the Control Panel's Core tab, and the Krew model box offers the kit's own presets, the 27B dense one first.
+- **A pack with its own brain, decided on the card.** The Control Panel's button for the Krew pack starts Crew when there is room for a second brain beside what is loaded, else the pack uses the brain already running (Ops). Its tab shows which, with a Check again key. A pack that is not installed, or needs a graphics card this computer lacks, has no tile or tab at all.
+- **The type bar** is empty after Enter, and a line that was not taken returns by the Up arrow.
+- **Setup's room clock** keeps a tap made the moment it opens. A newly opened section of Setup now jumps into view instead of sliding there; while it slid, a quick first tap could be lost (in 1.0.27 too).
+- **An update on open.** The kit can install a newer release when it is opened; `CRISSA_UPDATE_ON_OPEN` switches it off.
+- **install.sh says** when the system library the Qt Wall needs (`libxcb-cursor.so.0`) is missing, and gives the one command to add it. It installs nothing itself.
+- **A faster start for the drawn head.** The kit keeps the encoded start pictures and the compiled code between starts, so a restart takes about a minute instead of about three. The kept pictures give the same result as a fresh start; the kept compile gives pictures that differ very slightly (measured, not yet judged by eye). `HOUSE_FLASHHEAD_COLD_CACHE_LATENTS=0` and `HOUSE_FLASHHEAD_COLD_CACHE_COMPILE=0` turn each half off; `HOUSE_FLASHHEAD_COLD_CACHE=0` turns both off.
+- **A new ear.** Speech recognition is now Cohere Transcribe 2.0 nano (Apache-2.0) on the CPU, with no card memory. A fresh install pulls it (about 284 MB, every file checked by size and sha256) instead of the older ear. An install made before keeps hearing with the older ear until you press Pull on the Control Panel's "A faster ear is available (284 MB)" line; nothing is downloaded without that press. `CRISSA_ASR_ENGINE` is `auto` (default), `cohere` or `ark`. The new ear writes her name as Chrissa, Krissa or Krista, writes digits ("Genesis 1"), and drops a leading "Okay"; the wake rules and the reading parser were taught to cope.
+- **The agent's update tool** (`update_item`: status, update, go back) is built and ships switched off (`CRISSA_AGENT_UPDATES`).
+- **The newest ComfyUI, by default.** The Render page has a choice, "Use the newest ComfyUI (not tested by the kit)", ticked unless you untick it. With it on, the Pull key builds the newest ComfyUI release first and uses it only if it passes the kit's checks on your computer; if it does not, the version the kit tested is installed instead, and one plain sentence says so. The Update key takes the newest release the same careful way: it is built beside the working one, the working one is never touched before the new one has passed its checks, and the new one goes back by itself if its first picture fails. It happens only when you press, never by itself and never in a kit update. The kit has not tested that version and says so wherever it is named. Untick the choice to stay on the tested version.
+- **A newest ComfyUI that does not draw.** If the first Pull took the newest release and its first picture fails, there is nothing to go back to. The page says that release did not draw on this computer and that the Pull key now installs the tested version; the release is never taken again by itself, Clean House lists its folder as removable, and nothing is downloaded until you press. Offline mode stops that Pull as it stops every other.
+- **One tested set.** The Render runner, its workflow files and the model files of the engines you have installed are tested together, and the Update key brings everything in line in one step: it builds and tests it all beside what is in use, switches it all together, and puts all of it back if the first job fails. Only what differs is fetched, and an engine you never installed is never added. The kit's own update only asks; it never does this by itself. The kit's tested ComfyUI is now 0.48.1: a first Pull fetches it, and the Update key brings an earlier tested version up to it. Its Qwen-Image, SDXL and Wan 2.2 workflows were each drawn on a card by the Render page's own draw call and the pictures were checked by eye; the earlier tested version, 0.46.2, was drawn with the Qwen-Image workflow only. After an update from 0.46.2, Go back returns to it.
+
+### Known not to work yet
+
+- Inkling has no tested download yet, so its Pull key is grey. Qwen4 and Qwen3.8 27B are listed, but a whole pull through the key has not been run end to end.
+- The newest-ComfyUI choice is proved with stand-in programs only. It has not been run against the real release list or a real card.
+- SDXL and Wan 2.2 can be pulled and each drew a picture on a card, on ComfyUI 0.48.1 only and on one computer. Wan 2.2 makes one still picture, not a film.
+- The pack's brain start is proved with stand-in servers and a stand-in card; it has not been pressed on a real card.
+- "Primary Crew, backup Ops" is routed by settings and proved with stand-in servers; it has not been run with two real brains on one card. A Crew that is not loaded steps down to Ops at once; nothing here loads or starts Crew.
+- Priority (Speech | Tasks) holds only an add-on pack's work that lands on Ops, through a small hop the Wall starts while such a pack is installed. Work on Crew's own brain is not held.
+- The agent's update tool ships switched off.
+- The new ear was measured on recorded clips and on synthetic voices only. A bare "Stop!" in a synthetic voice is heard less reliably than before; it has not been tried with a real voice on a real install, and her name's spellings have not been re-measured across the voices. Audio is cut at 30 seconds. It has not been run on macOS or on an Arm computer.
+
+## 1.0.27 (2026-12)
 
 - **Desktop Qt glass and browser Wall match by default.** The pinned Qt glass, the new Wall menu, and the browser Wall's
   matching menu and states are now on by default (`0` switches any piece back off). When PySide6 or `libxcb-cursor0` is
@@ -35,7 +70,7 @@ that were built but never published are named, not described one by one.
   reading (`EAR_BRIDGE_READ_VOICE_OVER`, `EAR_BRIDGE_READ_GLANCE_S`); hardened door request/reply framing (`CRISSA_DOOR`);
   slim Qt tile cache (`HOUSE_WALL_QT_TILE_SLIM`); tiles ghost cache (`HOUSE_FLASHHEAD_TILES_GHOST`).
 
-## 1.0.26 (2026-12-07)
+## 1.0.26 (2026-12-06)
 
 - **A pause instead of a stutter when the drawing falls behind.** When other work on the same graphics card slows the
   drawn face, Crissa takes one short silent pause at the end of a sentence (a sip of water, a swallow, a hair tuck, a
@@ -71,7 +106,7 @@ that were built but never published are named, not described one by one.
   coming back from work, Crissa finishes the look-up pose before speaking. One recorder serves the ear instead of one
   per frame, which removes a steady load from the desktop.
 - **Voice ID.** A voice-registration run that keeps no print now says so.
-- **Krew 1.0.26** ships with this release: it marries a fresh Crissa install (no engine tiles or stack members beside
+- **Krew 1.0.26** shipped alongside 1.0.26: it marries a fresh Crissa install (no engine tiles or stack members beside
   Crissa's brain; panel tiles kept), and its own version file now says 1.0.26.
 - **Known not to work yet.** Leaving Render returns Crissa to work at once, without letting the look-around loop reach
   its rest pose first. Keeping the camera lease under Secure is untried on a
@@ -111,14 +146,7 @@ that were built but never published are named, not described one by one.
     (`CRISSA_PANEL_PARKED_GREY=0`). The brain card, on a kit with no brain switcher, greys and disables its keys, says
     so in one line and says what the model server answers (`CRISSA_PANEL_BRAIN_NOPICKER=0`).
 
-## 1.0.25 (2026-12-04)
-
-- **The Wall is the Qt glass on a desktop with a card.** Where Setup chose the drawn face, the Wall is a Qt window that sits
-  as the desktop's background; her face window and the opened menu stay in front of everything. A laptop install keeps
-  the Tk Wall, and the Tk Wall draws by itself if the Qt glass cannot start (`install.sh --no-qt` leaves PySide6 out).
-- **The same controls on her opened face** wherever it is the centre: on the Wall, in Face only, and when she shows a page.
-- **A document she shows appears once,** in her own page window; the Wall no longer paints a second copy under it.
-- **Asked to read something, she fetches it** instead of reciting it from memory.
+## 1.0.25 (2026-12-05)
 
 - **She answers her name at once.** Say her name and she answers with a short "Hey" or "Hang on" (chosen at random)
   within about a second, before she has worked out who is speaking; a name said with a request gets the same short

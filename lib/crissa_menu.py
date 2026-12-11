@@ -1689,6 +1689,14 @@ def _act_raw(action: str, body: dict | None = None, home: Path | None = None, le
         import crissa_krew_button
         if not crissa_krew_button.on():
             return {"ok": False, "error": "The Krew key is off here (CRISSA_KREW_BUTTON)."}
+        found = crissa_krew_button.boards()
+        if len(found) > 1:                       # A10: more than one plug-in board, the Wall shows the list and asks again with `board`
+            ch = crissa_krew_button.choices(found)
+            want = str(body.get("board") or "").strip().lower()
+            pick = [b for b, c in zip(found, ch) if c["id"] == want]
+            if not pick:
+                return {"ok": True, "choose": ch, "note": "Pick a plug-in board."}
+            return crissa_krew_button.press(target=pick[0])
         return crissa_krew_button.press()
     if action == "desk":
         if not desk_item_on():

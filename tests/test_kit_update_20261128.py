@@ -131,7 +131,7 @@ def _world(tmp_path, monkeypatch, proof_ok=True):
 
 def test_off_is_nothing(monkeypatch, tmp_path):
     monkeypatch.setattr(crissa_home, "is_house", lambda: False)
-    monkeypatch.delenv(U.ON_ENV, raising=False)
+    monkeypatch.setenv(U.ON_ENV, "0")                               # default on since 12-08 (the open-install); 0 is off
     assert U.view(tmp_path) == {"on": False}
     assert U.start("install", tmp_path)["ok"] is False
     monkeypatch.setenv(U.ON_ENV, "1")

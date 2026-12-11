@@ -13,7 +13,7 @@ locks/python-env.json (micromamba from conda-forge; `CRISSA_EAR_PYENV=0` = a ven
                                      first)
 
 What is NOT installed here, and why:
-  - the ASR model: the voice module's crissa-asr.py serves /stt (ARK-ASR); the ear is its client (`asr_url`).
+  - the ASR model: the voice module's crissa-asr.py serves /stt (Cohere Transcribe 2.0 nano; ARK-ASR on older installs); the ear is its client (`asr_url`).
   - whisper (faster-whisper, CUDA): the house's second engine for its dual/consensus mode. Opt-in by hand
     (`pip install faster-whisper` into the env) - a GPU build is a machine's own choice, not a lock's.
   - the `wespeaker` package and its torch hub path: not on PyPI (git only), and it calls a torchaudio function the

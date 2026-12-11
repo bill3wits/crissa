@@ -200,10 +200,13 @@ def test_the_8097_page_folds_what_this_computer_cannot_run_and_keeps_the_rest_li
         assert pg.js("document.querySelectorAll('[data-voice=turbo],[data-voice=warm]').length") == 0
         assert pg.js("document.querySelectorAll('[data-voice=pocket],[data-voice=audio8]').length") == 2
         assert pg.js("document.querySelectorAll('#gpuKeys button').length") == 0
-        # krew greyed in its own section, never folded away (the User 2026-10-28: "grey out any krew services if not
-        # present"; the 10-29 scan of cut 12)
-        assert pg.js("document.querySelectorAll('.unit.ph[data-slot=krew]').length") == 1
-        assert pg.js("document.querySelector('.unit.ph[data-slot=krew]').textContent.indexOf('not installed') >= 0")
+        # b28 B7 part 2(b) (7bc4aa6c5), CHANGED ON PURPOSE (the User 2026-12-10: "If no gpu or no krew pack present then the
+        # tile should not appear in CP at all. Tiles should come from detecting the presence of the plug-in."). Was: a greyed
+        # krew placeholder tile. Now: even though this stub's answer still names a missing slot, the page draws no placeholder
+        # and no krew section; krew's absence is said once, in the "Not on this computer" list (asserted above).
+        assert pg.js("document.querySelectorAll('[data-slot]').length") == 0
+        assert pg.js("document.querySelectorAll('.unit.ph[data-slot=krew]').length") == 0
+        assert pg.js("document.body.textContent.indexOf('krew not installed') < 0")
         assert pg.js("!!document.getElementById('bVoice') && !document.getElementById('bVoice').disabled")
     finally:
         pg.close()

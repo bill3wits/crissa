@@ -43,14 +43,14 @@
   "journal_lines": 80,
   "areas": [
     {"_note": "Level 1 of the drill-down (lib/crissa_panel_attention.py). A row lands in the first area whose unit globs match it, else the first whose sections or add-on match, else Also running. An area with a switch is withheld until that setting is on (show_krew: <state home>/panel.json, the page's Show Krew switch, or krew's own installer)."},
-    {"id": "her", "title": "Her", "units": ["*-player", "*-pocket", "*-phone", "*-question-vetter", "proc:tts", "proc:pocket", "proc:player", "proc:turbo*", "lane:tts", "lane:player"], "sections": ["Voices"]},
+    {"id": "her", "title": "Crissa", "units": ["*-player", "*-pocket", "*-phone", "*-question-vetter", "proc:tts", "proc:pocket", "proc:player", "proc:turbo*", "lane:tts", "lane:player"], "sections": ["Voices"]},
     {"id": "senses", "title": "Ears and eyes", "units": ["*-asr", "*-stt", "*-bridge", "*-aligner", "*-camera", "*-oracle", "*-presence", "*-enroll", "*-ear", "lane:asr", "lane:stt", "lane:ear", "lane:aligner", "lane:presence", "lane:camera", "proc:asr", "proc:stt", "proc:ear", "proc:aligner"], "sections": ["Ear"]},
     {"id": "wall", "title": "Wall and screens", "units": ["*-feed", "*-wall", "*-panel", "*-faceshell", "*-demo", "*-window", "*-launcher", "launcher", "lane:wall", "lane:panel", "build:*"], "sections": ["Wall services", "Crissa lanes"]},
     {"id": "render", "title": "Render", "units": ["comfyui", "*-render*", "krew-render*", "krew-engine@*"], "sections": ["modes"], "studio": true},
     {"id": "krew", "title": "Krew", "addon": "krew", "sections": ["Krew", "krew services"], "switch": "show_krew"}
   ],
   "studio": {
-    "_note": "The Render area (lib/crissa_panel_studio.py). recipes: where the engines' own words are (the first file that names an id wins; krew's pointer may add its own). coach: the Render host's library (its folder and the two roles the Render host plays; name blank = its inventory's agent); she takes the coach seat when installed, else Crissa does. groups: what he wants to make, in his words, with the kinds each takes and the one line the seat says. cloud: the paid row, greyed until its key is set.",
+    "_note": "The Render area (lib/crissa_panel_studio.py). recipes: where the engines' own words are (the first file that names an id wins; krew's pointer may add its own). coach: the Render host's library (its folder and the two roles the Render host plays; name blank = its inventory's agent); Crissa takes the coach seat when installed, else the Render host does. groups: what he wants to make, in his words, with the kinds each takes and the one line the seat says. cloud: the paid row, greyed until its key is set.",
     "recipes": ["{root}/modules/render/recipes.json"],
     "coach": {"library": "display/lila-poses", "roles": ["lila-work", "lila-listen"], "name": ""},
     "groups": [
@@ -65,17 +65,9 @@
     ]
   },
   "addons": {
-    "_note": "The bottom section (lib/crissa_panel_addons.py). An installed add-on drops one manifest (*.json) in a folder under paths and its tiles show here; a slot with no manifest shows its placeholder, the off mark and these words, like the clock's mark for a missing camera. Add a slot or a folder for one install in <state home>/panel.json.",
-    "section": "krew services",
+    "_note": "The bottom section (lib/crissa_panel_addons.py). An installed add-on drops one manifest (*.json) in a folder under paths and its tiles show here; nothing installed means nothing shown: there are no slots and no placeholders (build 28). The heading is the installed add-on's own name followed by 'services' (its manifest's title), unless the manifest names its own sections. Add a folder for one install in <state home>/panel.json.",
     "home_env": "KREW_HOME",
  "home_from": {"file": "{state}/krew-render.json", "key": "krew_home"},
-    "paths": ["{state}/panel.d"],
-    "slots": [
-      {
-        "id": "krew",
-        "title": "Krew",
-        "missing": "krew not installed"
-      }
-    ]
+    "paths": ["{state}/panel.d"]
   }
 }

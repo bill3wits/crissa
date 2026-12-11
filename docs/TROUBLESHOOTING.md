@@ -72,3 +72,13 @@ card, the two together used about 48 GB of a 96 GB card on the reference desktop
 
 Open an issue on this repository with the version (`VERSION` in the install folder), what you said, what she did,
 and the end of `launcher.log` and `bridge.log`. Please read the logs first: they can hold what you said to her.
+
+## The Render page and the newest ComfyUI
+
+The Render page has a choice, "Use the newest ComfyUI (not tested by the kit)". It is ticked unless you untick it (or set `CRISSA_RENDER_NEWEST_RUNNER=0`).
+
+- **Pull** with no runner yet builds the newest ComfyUI release first. It is used only if it builds and passes the kit's five checks on this computer. If not, the version the kit tested is installed and the page says, for example, "ComfyUI v0.49.0 did not pass the kit's checks (...), so the tested version v0.48.1 was installed." With no network the newest release cannot be found, and the tested version is installed straight away.
+- **Update** with a runner installed says "ComfyUI v0.49.0 is out" and takes it only when you press. The new version is built beside the working one and tested first; the working one is never touched before the new one has passed. The new one counts as working after its first finished picture, and goes back by itself if that fails. A version that failed here is not taken again by itself.
+- The kit has not tested the newest version. It holds the tested torch family and installs the release's own plain package list, with no hashes to check, so the page says "not tested by the kit" wherever it names that version.
+- Untick the choice and the page offers "Go back to the tested version"; nothing is switched until you press it.
+- Nothing here happens by itself, and a kit update never does it.

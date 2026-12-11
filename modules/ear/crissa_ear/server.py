@@ -476,6 +476,16 @@ def _her_prints() -> dict:
         return {"n": None}
 
 
+def _interrupt_margin() -> dict:
+    """A14: the agent's level against the person's at the microphone, in plain words (interrupt_margin.py)."""
+    try:
+        from . import interrupt_margin
+
+        return interrupt_margin.status()
+    except Exception:  # noqa: BLE001
+        return {"verdict": "unknown"}
+
+
 def _id_trail_stats() -> dict:
     try:
         from . import id_trail
@@ -758,6 +768,7 @@ def make_handler(cfg: Config):
                         "voice_warm": _voice_warm(),
                         "asr_warm": getattr(tr, "asr_warm", None),   # round 33: warming | warm | cold | None
                         "her_prints": _her_prints(),
+                        "interrupt_margin": _interrupt_margin(),
                         # round 19: what the trailing voice recognition came to (ID-only), and the prints it added
                         "id_trail": _id_trail_stats(),
                         "ear": get_ear_loop().status(),

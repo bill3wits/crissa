@@ -1,5 +1,5 @@
 {
- "_about": "THE TESTED LIST (build 26, items 3 and 4 of share PLAN-20261205-render-included-in-26.md): one row per Render engine whose files the Render page may pull (lib/crissa_render_pull.py, scripts/render-pull.py; switch CRISSA_RENDER_PULL, default off). A row is pinned: the hub repo at one revision, each file with its path in the repo, the model subfolder it goes into, its size in bytes and its sha256. A file is used only when its size and sha256 match; a pull never writes past a file's listed size. Nothing here ships a weight: the person pulls them at their own press, after the licence tick. url = <hub>/<repo>/resolve/<revision>/<path>. margin_gb = the disk room kept free beyond what the pull still needs. need_gb = card memory (the page's fit adds the engine file's headroom).",
+ "_about": "THE TESTED LIST (build 26, items 3 and 4 of share PLAN-20261205-render-included-in-26.md): one row per Render engine whose files the Render page may pull (lib/crissa_render_pull.py, scripts/render-pull.py; switch CRISSA_RENDER_PULL, default off). A row is pinned: the hub repo at one revision, each file with its path in the repo, the model subfolder it goes into, its size in bytes and its sha256. A file is used only when its size and sha256 match; a pull never writes past a file's listed size. Nothing here ships a weight: the person pulls them at their own press, after the licence tick. url = <hub>/<repo>/resolve/<revision>/<path>. margin_gb = the disk room kept free beyond what the pull still needs. need_gb = card memory (the page's fit adds the engine file's headroom). BRAIN ROWS (build 28, plan C2): a row with \"kind\": \"brain\" is the Control Panel brain card's Pull key (lib/crissa_brain_pull.py): id = the preset id of config/crissa-brain-presets.json, repo, revision (one pinned commit), files [{path, size, sha256 optional}] (or patterns, which are not pullable yet), license, need_gb, optional license_text, license_card, use_restriction (true = the licence tick is required), notes. A BRAIN ROW IS ADDED ONLY AFTER its licence, revision, file sizes and sha256 are looked up on the hub's own records and checked by a person (the row's _repo says when and how); a brain with no row keeps a grey Pull key.",
  "margin_gb": 2,
  "pulls": [
   {
@@ -24,6 +24,154 @@
     {"name": "qwen_image_vae.safetensors", "path": "split_files/vae/qwen_image_vae.safetensors",
      "subfolder": "vae", "size": 253806246,
      "sha256": "a70580f0213e67967ee9c95f05bb400e8fb08307e017a924bf3441223e023d1f"}
+   ]
+  },
+  {
+   "id": "sdxl",
+   "engine": "sdxl",
+   "label": "SDXL",
+   "hub": "https://huggingface.co",
+   "repo": "stabilityai/stable-diffusion-xl-base-1.0",
+   "revision": "462165984030d82259a11f4367a4eed129e94a7b",
+   "proven": true,
+   "_proven": "Drawn 2026-12-10 in a card window on runner v0.48.1 by the Render page's own draw call at the workflow's default size and steps (1024 x 1024, 25 steps, 4 s); the owner saw the picture and passed it.",
+   "_repo": "Looked up 2026-12-10 on the hub's public file records at this revision (model info and file list; nothing downloaded): not gated, licence openrail++ on the card. Only the single checkpoint file is listed (the repository's other formats are not pulled). NOT YET PROVEN: no picture has been drawn from these files on the card by the kit; the page shows the row as untested until a card run.",
+   "license": "CreativeML Open RAIL++-M",
+   "license_text": "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/blob/462165984030d82259a11f4367a4eed129e94a7b/LICENSE.md",
+   "license_card": "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0",
+   "use_restriction": true,
+   "need_gb": 10,
+   "files": [
+    {
+     "name": "sd_xl_base_1.0.safetensors",
+     "path": "sd_xl_base_1.0.safetensors",
+     "subfolder": "checkpoints",
+     "size": 6938078334,
+     "sha256": "31e35c80fc4829d14f90153f4c74cd59c90b779f6afe05a74cd6120b893f7e5b"
+    }
+   ]
+  },
+  {
+   "id": "wan22-t2i",
+   "engine": "wan22-t2i",
+   "label": "Wan 2.2 still",
+   "hub": "https://huggingface.co",
+   "repo": "Comfy-Org/Wan-2.2",
+   "revision": "5df3a4a3ed0628002308022198249dbbbd045d09",
+   "proven": true,
+   "_proven": "Drawn 2026-12-10 in a card window on runner v0.48.1 by the Render page's own draw call at the workflow's default size and steps (1280 x 720, 20 steps, 12 s; one still); the owner saw the picture and passed it.",
+   "_repo": "Looked up 2026-12-10 on the hub's public file records at this revision (model info and the folder listings; nothing downloaded): not gated, licence apache-2.0 on the card. The repository Comfy-Org/Wan_2.2_ComfyUI_Repackaged, which config/crissa-render-updates.json named with the pin \"main\", is now served as Comfy-Org/Wan-2.2 (the hub redirects it); the row is pinned to one commit, never main. The three files are the ones config/crissa-render-workflows/wan22-t2i.json loads. NOT YET PROVEN: no picture has been drawn from these files on the card by the kit; the page shows the row as untested until a card run.",
+   "license": "Apache-2.0",
+   "license_text": "https://www.apache.org/licenses/LICENSE-2.0",
+   "license_card": "https://huggingface.co/Comfy-Org/Wan-2.2",
+   "need_gb": 40,
+   "files": [
+    {
+     "name": "wan2.2_t2v_high_noise_14B_fp8_scaled.safetensors",
+     "path": "split_files/diffusion_models/wan2.2_t2v_high_noise_14B_fp8_scaled.safetensors",
+     "subfolder": "diffusion_models",
+     "size": 14293923632,
+     "sha256": "cad711ae211c8b23455ec68cd6a190a33a3d874234a77eb57266d73f8f0e6c9f"
+    },
+    {
+     "name": "umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+     "path": "split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+     "subfolder": "text_encoders",
+     "size": 6735906897,
+     "sha256": "c3355d30191f1f066b26d93fba017ae9809dce6c627dda5f6a66eaa651204f68"
+    },
+    {
+     "name": "wan_2.1_vae.safetensors",
+     "path": "split_files/vae/wan_2.1_vae.safetensors",
+     "subfolder": "vae",
+     "size": 253815318,
+     "sha256": "2fc39d31359a4b0a64f55876d8ff7fa8d780956ae2cb13463b0223e15148976b"
+    }
+   ]
+  },
+  {
+   "id": "qwen4",
+   "kind": "brain",
+   "label": "Qwen4 35B",
+   "hub": "https://huggingface.co",
+   "repo": "RadixArk/Qwen4-35B-A3B-NVFP4",
+   "revision": "b5e5f103d0413640b83981af5b9cb932fd0e6d53",
+   "_repo": "Looked up 2026-12-10 on the hub's own records at this revision (model info and file list; no download): not gated, licence apache-2.0 on the card and in the repo's LICENSE; the base model Qwen/Qwen4-35B-A3B is apache-2.0 too. Sizes and sha256 are the hub's (LFS records); the reference machine's copy has the same revision and file sizes.",
+   "license": "Apache-2.0",
+   "license_text": "https://www.apache.org/licenses/LICENSE-2.0",
+   "license_card": "https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4",
+   "use_restriction": false,
+   "need_gb": 47,
+   "files": [
+    {"path": "LICENSE", "size": 11544},
+    {"path": "README-tokenizer.md", "size": 7431},
+    {"path": "README.md", "size": 7099},
+    {"path": "config.json", "size": 26083},
+    {"path": "configuration.json", "size": 29},
+    {"path": "encoding_qwen4.py", "size": 32745},
+    {"path": "generation_config.json", "size": 201},
+    {"path": "hf_quant_config.json", "size": 19278},
+    {"path": "model-00001-of-00011.safetensors", "size": 4320101152, "sha256": "566336d97ebfd9aeb83093cf024d40a73240790201dc6c4010e3aa442f189f63"},
+    {"path": "model-00002-of-00011.safetensors", "size": 4320101160, "sha256": "8cb0444328c504137fca8ade50c3b4a9f6220cdd94c4a41e25a0bd77d30d5ab5"},
+    {"path": "model-00003-of-00011.safetensors", "size": 4320101160, "sha256": "af172e98b6e71431dcaf0ce3c54c418af3b5771703d15d6bb11c19e52de9d35a"},
+    {"path": "model-00004-of-00011.safetensors", "size": 4320101168, "sha256": "082608a9178ef1ef898637e4efcdf538db94a22257f704cc9d359254e13950f3"},
+    {"path": "model-00005-of-00011.safetensors", "size": 3200074952, "sha256": "8fbb9547980711d6650a4711561d72df9495c657912726d5c567cf24070a970b"},
+    {"path": "model-00006-of-00011.safetensors", "size": 5001858732, "sha256": "ffb28872f4e6b7ded5d607543b3efe7a2e4227997cd6688b8d3a22da18c4899f"},
+    {"path": "model-00007-of-00011.safetensors", "size": 5003655704, "sha256": "a9c6ee89bdf9226257a667c6dde66d8a9ae981f1ae8282a8c8937439642b5bd3"},
+    {"path": "model-00008-of-00011.safetensors", "size": 4985053736, "sha256": "44312db528b88f06f84f33a2b18a5c8635ecbfa9d56fbfb10ab4474d2564239d"},
+    {"path": "model-00009-of-00011.safetensors", "size": 5003360472, "sha256": "268bd47f06b70c160ecd70a151e2ed5cc18c30af3c3b3f939b7841445fc8a307"},
+    {"path": "model-00010-of-00011.safetensors", "size": 4783456968, "sha256": "090252248c2837f16c172572f091256ec74f6af20f6911c111b66f9273f3168e"},
+    {"path": "model-00011-of-00011.safetensors", "size": 1620050576, "sha256": "367f88bb517355a26207ba4414cec3eca215340f5c0816bf7f2e21a9f29dade5"},
+    {"path": "model.safetensors.index.json", "size": 13708825, "sha256": "d9a3a102b669ec1be69fb9fd532e4f8dab63a6505240c677ae3a276ab215294c"},
+    {"path": "preprocessor_config.json", "size": 476},
+    {"path": "processing_qwen4.py", "size": 31336},
+    {"path": "processor_config.json", "size": 132},
+    {"path": "qwen4_detector.py", "size": 7781},
+    {"path": "test_compat_tool_order.py", "size": 10286},
+    {"path": "test_tokenization_qwen4.py", "size": 4003},
+    {"path": "tiktoken.model", "size": 4827458, "sha256": "0962a705e31bbe4a227efd28017240ad97378a5aeb16ea0fa0b818048dda7315"},
+    {"path": "tokenization_qwen4.py", "size": 14766},
+    {"path": "tokenizer-compat/chat_template.jinja", "size": 11897},
+    {"path": "tokenizer-compat/merges.txt", "size": 3600846},
+    {"path": "tokenizer-compat/tokenizer.json", "size": 13305274, "sha256": "acfb8b5f1aefe5b6705cb33f4bd82e0525efcd6c26658f26a15397696983262e"},
+    {"path": "tokenizer-compat/tokenizer_config.json", "size": 8645},
+    {"path": "tokenizer-compat/vocab.json", "size": 6970804},
+    {"path": "tokenizer_config.json", "size": 7334},
+    {"path": "video_preprocessor_config.json", "size": 471}
+   ]
+  },
+  {
+   "id": "qwen38-27b",
+   "kind": "brain",
+   "label": "Qwen3.8 27B dense",
+   "hub": "https://huggingface.co",
+   "repo": "nvidia/Qwen3.8-27B-NVFP4",
+   "revision": "482ca0f3832238542f8f5295dde86b5f22711d80",
+   "_repo": "Looked up 2026-12-10 on the hub's own records at this revision (model info and file list; no download): not gated, licence apache-2.0 on the card and in the repo's LICENSE; the base model Qwen/Qwen3.8-27B is apache-2.0 too. Sizes and sha256 are the hub's (LFS records); the reference machine's copy has the same revision and file sizes.",
+   "license": "Apache-2.0",
+   "license_text": "https://www.apache.org/licenses/LICENSE-2.0",
+   "license_card": "https://huggingface.co/nvidia/Qwen3.8-27B-NVFP4",
+   "use_restriction": false,
+   "need_gb": 22,
+   "files": [
+    {"path": ".quant_summary.txt", "size": 318035},
+    {"path": "LICENSE", "size": 11544},
+    {"path": "README.md", "size": 9578},
+    {"path": "chat_template.jinja", "size": 8952},
+    {"path": "config.json", "size": 87506},
+    {"path": "generation_config.json", "size": 214},
+    {"path": "hf_quant_config.json", "size": 53760},
+    {"path": "merges.txt", "size": 3353259},
+    {"path": "model-00001-of-00003.safetensors", "size": 9965652544, "sha256": "7d0fd155118901373eb0fd13ed3aae68f95be747bc205be72ebc41739c25ee80"},
+    {"path": "model-00002-of-00003.safetensors", "size": 9985757064, "sha256": "98a7e9486baa860c792c9463a770cb9d017696bdd17606300a5b9334149f4c27"},
+    {"path": "model-00003-of-00003.safetensors", "size": 1970287672, "sha256": "0506ad35dc21469708e7813bd76c592cef08bd0317b4a1fe899745ebe2435271"},
+    {"path": "model.safetensors.index.json", "size": 214866},
+    {"path": "preprocessor_config.json", "size": 390},
+    {"path": "processor_config.json", "size": 1191},
+    {"path": "tokenizer.json", "size": 12809320, "sha256": "0997f410c57a1f4e53b09e4be8f4a172d90edd9564368fb0847030937229b9f3"},
+    {"path": "tokenizer_config.json", "size": 1121},
+    {"path": "video_preprocessor_config.json", "size": 385},
+    {"path": "vocab.json", "size": 6722759}
    ]
   }
  ]

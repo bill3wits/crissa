@@ -1,4 +1,4 @@
-"""Rolling raw camera feed on /data for security review (the User 2026-08-02).
+"""Rolling raw camera feed on the data disk for security review (the User 2026-08-02).
 
 The live grabber ring is only ~5s in RAM. Door event packs are ~5s / episode
 subsamples. That is not enough for leave reconstruction or stranger-inject
@@ -135,7 +135,7 @@ def status() -> dict[str, Any]:
         "newest_ms": newest,
         "stats": st,
         "note": (
-            "Rolling raw on /data for security. Live grabber ring remains ~5s RAM. "
+            "Rolling raw on the data disk for security. Live grabber ring remains ~5s RAM. "
             "Door events pin surrounding raw; stranger inject freezes full retain window."
         ),
     }

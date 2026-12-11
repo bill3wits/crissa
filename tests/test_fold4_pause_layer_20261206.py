@@ -48,11 +48,17 @@ def test_worth_still_gates_the_quiet_pause_so_it_ships_as_his_wall_has_it(layer,
     assert rv.worth_on({}) is True
 
 
-def test_no_install_or_launcher_starts_the_face_first_forwarder():
+def test_only_the_stack_starts_the_face_first_forwarder_and_only_with_a_pack_installed():
+    """CHANGED ON PURPOSE in build 28 (R5): the forwarder ships and the kit's stack starts it, but ONLY through lib/crissa_forwarder.py
+    (which starts nothing itself: it hands the launcher a child row, and only while an add-on pack that names its address is installed).
+    No install script, unit file, drop-in or shell script names it; scripts/crissa.py asks lib/crissa_forwarder and never names the script."""
     out = subprocess.run(["git", "-C", str(ROOT), "grep", "-l", "face-first-forwarder"], capture_output=True, text=True).stdout.split()
     started = [f for f in out if any(t in f.lower() for t in ("install", "launcher", ".service", ".conf", ".sh", "setup", "systemd"))
-               and not f.startswith("tests/")]
+               and not f.startswith("tests/") and not f.startswith("docs/") and not f.startswith("config/")]
     assert started == [], started
+    assert "face-first-forwarder" not in (ROOT / "scripts" / "crissa.py").read_text(encoding="utf-8")
+    assert "crissa_forwarder.child(" in (ROOT / "scripts" / "crissa.py").read_text(encoding="utf-8")
+    assert "wanted(" in (ROOT / "lib" / "crissa_forwarder.py").read_text(encoding="utf-8")
 
 
 def test_the_shipped_defaults_do_not_carry_his_machine_paths_or_dark_switches():

@@ -1041,6 +1041,8 @@ body.chrome{cursor:default}
   box-shadow:inset 0 1px 0 rgba(255,255,255,.12), inset 0 -2px 0 #D9A05B;
   cursor:default;
 }
+/* framed (the browser Wall's glass): the frame draws the tips, see tipsToTheFrame */
+html.framed .tip{visibility:hidden !important}
 #rail .railsep{width:1px;height:22px;background:#2B2F36;margin:0 2px}
 /* tips hang BELOW a top rail or they render off the top of the glass */
 #rail .tip{
@@ -1644,7 +1646,7 @@ body.wallpaper-off #arZoom{visibility:hidden}
        them match ours but theirs opens tabs not wallpaper mode"). The menu
        still carries the mode switch. Nothing ELSE here follows the wallpaper:
        the page is the reference for the glass, not the other way round. -->
-  <a href="http://wall.home.arpa:8099/" id="rbWall" class="railbtn sym" aria-current="page" aria-label="Wall">⌂<span class="tip">The wall — __HER_NAME__'s glass, the room and the roll</span></a>
+  <a href="http://127.0.0.1:8099/" id="rbWall" class="railbtn sym" aria-current="page" aria-label="Wall">⌂<span class="tip">The wall — __HER_NAME__'s glass, the room and the roll</span></a>
   <a href="" id="rbKrew" class="railbtn sym" aria-label="Krew">⚒<span class="tip">Krew — the agent dashboard and the board board</span></a>
   <a href="https://store.zoeyos.dev/store/" id="rbComposer" class="railbtn sym" aria-label="__COMPOSER_LABEL__">▶<span class="tip">__COMPOSER_TIP__</span></a>
   <a href="http://127.0.0.1:8097/" id="rbPanel" class="railbtn sym" aria-label="Control Panel">⚙<span class="tip">Control Panel — voice, display, presence, Render</span></a>
@@ -7342,6 +7344,33 @@ function paintKrewChips(h){
     try{ window.parent.postMessage({crissa:"pointer"}, "*"); }catch(e){} }
   ["mousemove","pointerdown","keydown","touchstart"].forEach(function(ev){
     document.addEventListener(ev, tell, {passive:true}); });
+})();
+/* TIPS IN FRONT (12-10, his picture: the size row's pop-up half behind the type box): a tip inside this frame can never rise
+   above the frame's parent's own type box and menu. Framed, the page hides its own tips (html.framed) and tells the frame
+   where the tip is and how it looks; the frame draws it above everything of its own. Words only. */
+(function tipsToTheFrame(){
+  if(window.parent===window) return;
+  document.documentElement.classList.add("framed");
+  var KEYS=["fontFamily","fontSize","lineHeight","letterSpacing","color","backgroundColor","borderTop","borderRadius","padding","textAlign","boxShadow","fontWeight"];
+  function host(el){ while(el && el.nodeType===1){ if(el.querySelector(":scope > .tip")) return el; el=el.parentElement; } return null; }
+  function say(m){ try{ window.parent.postMessage(m, "*"); }catch(e){} }
+  var shown=null;
+  function show(el){
+    var h=host(el); if(!h){ hide(); return; }
+    var t=h.querySelector(":scope > .tip"); if(!t) return;
+    requestAnimationFrame(function(){
+      var r=t.getBoundingClientRect(); if(!r.width){ return; }
+      var cs=getComputedStyle(t), css={}; KEYS.forEach(function(k){ css[k]=cs[k]; });
+      var op=1; for(var n=t.parentElement; n; n=n.parentElement){ var o=parseFloat(getComputedStyle(n).opacity); if(o===o) op*=o; }
+      shown=t; say({crissa:"tip", on:true, text:t.textContent||"", x:r.left, y:r.top, w:r.width, h:r.height, opacity:op, css:css});
+    });
+  }
+  function hide(){ if(shown){ shown=null; say({crissa:"tip", on:false}); } }
+  document.addEventListener("mouseover", function(ev){ show(ev.target); }, {passive:true});
+  document.addEventListener("focusin", function(ev){ show(ev.target); }, {passive:true});
+  document.addEventListener("mouseout", function(ev){ if(!ev.relatedTarget || host(ev.relatedTarget)!==host(ev.target)) hide(); }, {passive:true});
+  document.addEventListener("focusout", hide, {passive:true});
+  document.addEventListener("pointerdown", hide, {passive:true});
 })();
 function pull(){
   fetch("/v1/house",{cache:"no-store"})

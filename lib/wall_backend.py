@@ -474,6 +474,63 @@ def _build_glass_window():
             super().__init__()
             self.call.connect(lambda fn: fn())
 
+    class TipWindow(QWidget):
+        """THE HOVER POP-UPS IN FRONT OF ALL OF THE GLASS (12-10, his picture and words: "need hover popup to front all";
+        the size dial's pop-up was half behind the type-to-her bar). The picture's tips used to be painted into the
+        wallpaper picture, which lies BEHIND every window of the glass (the type bar, her floating window, the menu
+        panel, the log chips, the top bar). Now the picture hands each tip as its own small image and place; this one
+        frameless window, always on top, taking no focus and no click, shows them and raises itself over any sibling
+        that came up after. Qt's own tooltips are separate top-level windows already and need nothing."""
+
+        def __init__(self):
+            super().__init__(None)
+            self.setWindowTitle("wallTip")
+            self.setObjectName("wallTip")
+            self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+            self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+            self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+            self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool
+                                | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.WindowDoesNotAcceptFocus
+                                | Qt.WindowType.WindowTransparentForInput)
+            self._tips: list = []             # (QImage, x, y)
+            self._keep = QTimer(self)
+            self._keep.setInterval(250)
+            self._keep.timeout.connect(self._front)
+
+        def set_tips(self, tips) -> None:
+            got = []
+            for im, pos in (tips or []):
+                got.append((pil_to_qimage(im), int(pos[0]), int(pos[1])))
+            self._tips = got
+            if not got:
+                self._keep.stop()
+                if self.isVisible():
+                    self.hide()
+                return
+            x0 = min(t[1] for t in got)
+            y0 = min(t[2] for t in got)
+            x1 = max(t[1] + t[0].width() for t in got)
+            y1 = max(t[2] + t[0].height() for t in got)
+            self.setGeometry(x0, y0, x1 - x0, y1 - y0)
+            self.update()
+            if not self.isVisible():
+                self.show()
+            self._front()
+            self._keep.start()
+
+        def _front(self) -> None:
+            try:
+                self.raise_()
+            except Exception:  # noqa: BLE001  a tip that cannot come forward is still shown
+                pass
+
+        def paintEvent(self, _event):
+            painter = QPainter(self)
+            ox, oy = self.x(), self.y()
+            for img, x, y in self._tips:
+                painter.drawImage(QPoint(x - ox, y - oy), img)
+            painter.end()
+
     class GlassWindow(QWidget):
         """RGBA layer stack. The Tk wall does not construct this.
 
@@ -712,6 +769,8 @@ def _build_glass_window():
                         if key in pkt:
                             self.last_im[key] = pkt[key]
                             self.layers[key] = (pil_to_qimage(pkt[key]), 0, 0)
+                    if "chrome" in pkt:
+                        self._set_tips(pkt.get("tips"))      # every chrome picture says its tips: none = none
                     for key in ("lobe", "beam", "scan", "door", "register", "init", "cinema", "show"):
                         if key in pkt:
                             got = pkt[key]
@@ -732,6 +791,18 @@ def _build_glass_window():
                 self.update()
             if self.on_pump_tick:
                 self.on_pump_tick()
+
+        def _set_tips(self, tips) -> None:
+            if not tips and getattr(self, "_tipwin", None) is None:
+                return
+            try:
+                if getattr(self, "_tipwin", None) is None:
+                    self._tipwin = TipWindow()
+                self._tipwin.set_tips(tips)
+            except Exception as e:  # noqa: BLE001  a tip that cannot show must never stop the glass
+                if "tipwin" not in self._noted:
+                    self._noted.add("tipwin")
+                    print("qt glass: tip window failed (%s)" % type(e).__name__, flush=True)
 
         def paintEvent(self, _event):
             painter = QPainter(self)

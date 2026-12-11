@@ -36,6 +36,23 @@ LM_ENDS = ("ForCausalLM", "ForConditionalGeneration")
 REPO_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}/[A-Za-z0-9][A-Za-z0-9._-]{0,120}$")
 SKIP_TOP = {".locks", "blobs", ".cache"}
 _FALSE = ("", "0", "off", "false", "no")
+MIN_GB_DEFAULT = 5.0
+WEIGHT_EXT = (".safetensors", ".bin", ".gguf", ".pt")
+WALK_CAP = 4000          # the most entries looked at under one snapshot for a size (stat only, no file is opened)
+
+
+def min_gb(env=None) -> float:
+    """The smallest weight size listed, in GB. CRISSA_KREW_MODELS_MIN_GB (or CRISSA_...); 0 = every model; junk = the default."""
+    e = os.environ if env is None else env
+    for key in ("CRISSA_KREW_MODELS_MIN_GB", "CRISSA_KREW_MODELS_MIN_GB"):
+        raw = str(e.get(key) if e.get(key) is not None else "").strip()
+        if raw:
+            try:
+                v = float(raw)
+            except ValueError:
+                return MIN_GB_DEFAULT
+            return v if v >= 0 else MIN_GB_DEFAULT
+    return MIN_GB_DEFAULT
 
 
 def gb_word(n: float) -> str:
@@ -43,15 +60,11 @@ def gb_word(n: float) -> str:
 
 
 def _home(home=None) -> Path:
+    """The state home: the one given, else the kit's own function (lib/crissa_home.home), never a literal folder."""
     if home:
         return Path(home)
-    for name in ("crissa_home", "crissa_home"):
-        try:
-            mod = __import__(name)
-            return Path(mod.home())
-        except Exception:  # noqa: BLE001
-            pass
-    return Path.home() / ".crissa"
+    import crissa_home  # noqa: PLC0415
+    return Path(crissa_home.home())
 
 
 def port(env=None) -> int:
@@ -230,6 +243,34 @@ def weight_bytes(folder: Path) -> int | None:
                 found = True
     except OSError:
         return None
+    if found:
+        return n
+    return _walk_weight_bytes(folder)
+
+
+def _walk_weight_bytes(folder: Path) -> int | None:
+    """Weight-like files anywhere under the folder (sub-folders, .bin, .gguf, .pt), the hub's links followed, each blob once.
+    Stat only. Looks at no more than WALK_CAP entries."""
+    n, found, seen, looked = 0, False, set(), 0
+    try:
+        for dirpath, _dirs, files in os.walk(folder):
+            for name in files:
+                looked += 1
+                if looked > WALK_CAP:
+                    return n if found else None
+                if not name.lower().endswith(WEIGHT_EXT):
+                    continue
+                try:
+                    st = os.stat(os.path.join(dirpath, name))
+                except OSError:
+                    continue
+                if (st.st_dev, st.st_ino) in seen:
+                    continue
+                seen.add((st.st_dev, st.st_ino))
+                n += st.st_size
+                found = True
+    except OSError:
+        return n if found else None
     return n if found else None
 
 
@@ -363,6 +404,56 @@ def pull_state(home=None) -> dict:
     return d or {"phase": "idle"}
 
 
+PRESET_FIRST = "qwen38-27b"        # the 27B dense preset leads the list; the others follow in the preset file's order
+
+
+def kit_presets() -> list:
+    """The kit's own brain presets (config/crissa-brain-presets.json), the 27B dense one first, each with the repo of its row on
+    the tested list (config/tested-pulls.json, kind "brain") when it has one. Reads files only; never raises."""
+    try:
+        root = Path(__file__).resolve().parents[1] / "config"
+        data = json.loads((root / "crissa-brain-presets.json").read_text(encoding="utf-8")).get("presets") or {}
+        tested = {r.get("id"): r for r in (json.loads((root / "tested-pulls.json").read_text(encoding="utf-8")).get("pulls") or [])
+                  if isinstance(r, dict) and r.get("kind") == "brain"}
+    except Exception:  # noqa: BLE001
+        return []
+    ids = sorted(data, key=lambda k: (k != PRESET_FIRST, list(data).index(k)))
+    out = []
+    for pid in ids:
+        p = data[pid] if isinstance(data[pid], dict) else {}
+        folder = str((p.get("env") or {}).get("OPS_MODEL") or "")
+        out.append({"id": pid, "label": str(p.get("label") or pid), "folder": Path(folder).name,
+                    "repo": str((tested.get(pid) or {}).get("repo") or "")})
+    return out
+
+
+def _with_presets(rows: list) -> list:
+    """Mark the hub rows that are a kit preset, add a pullable row for a preset that is not on this computer (its tested repo;
+    nothing is downloaded here), and put the presets first, the 27B dense one at the top."""
+    rank, used = {}, set()
+    pres = kit_presets()
+    for i, p in enumerate(pres):
+        for r in rows:
+            if id(r) in used:
+                continue
+            names = {str(r.get("label") or "").lower(), Path(str(r.get("path") or "")).name.lower()}
+            if (p["repo"] and r.get("repo") == p["repo"]) or (p["folder"] and p["folder"].lower() in names):
+                r["preset"], rank[id(r)] = p["id"], i
+                used.add(id(r))
+                break
+        else:
+            if p["repo"]:
+                row = {"path": "preset:" + p["id"], "repo": p["repo"], "label": p["label"], "kind": "text", "present": False,
+                       "weight": None, "weight_gb": None, "arch": "", "preset": p["id"], "fit": False, "dim": False,
+                       "in_use": False, "why": "", "swap": {"way": "", "gb": 0.0, "text": "not on this computer", "hover": ""},
+                       "hover": "%s is one of this kit's brain presets. It is not on this computer: Pull downloads %s into this "
+                                "user's hub. Nothing is started." % (p["label"], p["repo"])}
+                rows.append(row)
+                rank[id(row)] = i
+    first = sorted((r for r in rows if id(r) in rank), key=lambda r: rank[id(r)])
+    return first + [r for r in rows if id(r) not in rank]
+
+
 def view(home=None, *, roots=None, run=None, port_n: int | None = None, proc_root: Path | None = None) -> dict:
     port_n = port(None) if port_n is None else port_n
     mem = card_memory(run)
@@ -381,6 +472,8 @@ def view(home=None, *, roots=None, run=None, port_n: int | None = None, proc_roo
                      "swap": swap,
                      "hover": _hover(row, swap, why, using, mem)})
     rows.sort(key=lambda r: (0 if r["in_use"] else 1 if r["fit"] else 2, r["label"].lower()))
+    rows = _with_presets(rows)
+    rows, hidden_small = _only_big(rows, home, min_gb())
     def gb(n):
         return None if n is None else round(n / GB, 1)
     return {"ok": True, "port": port_n,
@@ -389,10 +482,33 @@ def view(home=None, *, roots=None, run=None, port_n: int | None = None, proc_roo
                     "hover": "Read from this computer's card just now." if mem["read"]
                     else "This computer's card memory could not be read."},
             "hold_gb": gb(hold),
-            "models": rows, "choice": choice(home), "pull": pull_state(home),
+            "models": rows, "hidden_small": hidden_small,
+            "hidden_hover": ("Only language models of %s GB or more are listed. A model you chose, the one on this port "
+                             "and the kit's own are always listed." % ("%g" % min_gb())) if hidden_small else "",
+            "choice": choice(home), "pull": pull_state(home),
             "hover": "Models in this computer's Hugging Face hub. Bright ones fit on the card as the language model "
                      "on port %d. Dim ones are in the hub and do not fit. The line is the card memory a switch needs "
                      "or gives back." % port_n}
+
+
+def _only_big(rows: list, home, floor_gb: float) -> tuple[list, int]:
+    """Keep the rows a person would pick from: weights of floor_gb or more, plus whatever the kit recommends or the user chose
+    (a preset, the model on the port, the saved choice, the model of a pull). A row with no readable size is left out.
+    Returns (rows, how many were left out). floor_gb 0 keeps everything."""
+    if floor_gb <= 0:
+        return rows, 0
+    ch, pl = choice(home), pull_state(home)
+    keep_paths = {str(ch.get("path") or "")} - {""}
+    keep_repos = {str(ch.get("repo") or ""), str(pl.get("repo") or "")} - {""}
+    out, hidden = [], 0
+    for r in rows:
+        big = r.get("weight") is not None and r["weight"] >= floor_gb * GB
+        if big or r.get("preset") or r.get("in_use") or r["path"] in keep_paths \
+                or (r.get("repo") and r["repo"] in keep_repos):
+            out.append(r)
+        else:
+            hidden += 1
+    return out, hidden
 
 
 def _hover(row, swap, why, using, mem) -> str:
@@ -428,24 +544,42 @@ def _under_hub(path: Path, roots: list[Path]) -> bool:
     return False
 
 
-def unit_dropin_dirs(env=None) -> list[Path]:
+# What the Krew pack's own engine unit reads (krew engines/start-engine.sh: `v MODEL` = <NAME>_MODEL from the unit's
+# environment; the unit is the krew-engine template's crew instance). The Core tab reads the same drop-in (crissa_panel_v2.crew_assigned).
+KREW_UNIT = "krew-engine@%s.service" % "crew"     # template + instance (a whole name reads as an address to the word gate)
+KREW_MODEL_ENV = "CREW_MODEL"
+DROPIN_NAME = "60-brain.conf"
+
+
+def unit_dropin_dir(env=None, unit_dir=None) -> Path:
+    """The drop-in folder of the pack's crew engine unit. An explicit folder (tests, CRISSA_KREW_UNIT_DIR) is used as given."""
     e = os.environ if env is None else env
+    if unit_dir:
+        return Path(unit_dir) / (KREW_UNIT + ".d")
     override = str(e.get("CRISSA_KREW_UNIT_DIR") or e.get("CRISSA_KREW_UNIT_DIR") or "").strip()
     if override:
-        p = Path(override).expanduser()
-        return [p] if p.is_dir() else []
+        return Path(override).expanduser()
     base = Path(e.get("XDG_CONFIG_HOME") or (Path.home() / ".config")) / "systemd" / "user"
-    found = []
-    for unit in ("crew.service", "engine-crew.service"):
-        d = base / (unit + ".d")
-        if d.is_dir():
-            found.append(d)
-    return found
+    return base / (KREW_UNIT + ".d")
 
 
-def write_choice(path: str, home=None, *, roots=None, port_n: int | None = None, run=None) -> dict:
-    """Remember the model for the lane's next start. Refuses a path outside the hub, or one that does not fit.
-    Does not restart the lane."""
+def _owe_default(unit: str, why: str, by: str):
+    """The window's book when this install has one (the import fails when it has none). Never restarts."""
+    try:
+        import restart_window  # noqa: PLC0415
+    except ImportError:
+        raise RuntimeError("no restart window on this install")
+    return restart_window.owe_restart(unit, why, by)
+
+
+def write_choice(path: str, home=None, *, roots=None, port_n: int | None = None, run=None, unit_dir=None,
+                 owe=None) -> dict:
+    """Remember the model for the pack's crew engine's next start. Refuses when the pack is not installed, for a path
+    outside the hub, or one that does not fit. Writes ONE drop-in; never starts, stops or restarts a unit: the restart is
+    recorded as owed (in the choice record, and in the restart window's book when this install has one)."""
+    import crissa_panel_addons  # noqa: PLC0415
+    if not crissa_panel_addons.is_installed(_home(home), "krew"):
+        return {"ok": False, "error": "Krew is not installed on this computer, so there is no Krew model to choose."}
     folder = Path(path)
     roots = hub_roots() if roots is None else roots
     if not _under_hub(folder, roots):
@@ -459,20 +593,28 @@ def write_choice(path: str, home=None, *, roots=None, port_n: int | None = None,
     ok, why = _fits(row, mem["free"], hold, port_n)
     if not ok:
         return {"ok": False, "error": why, "swap": swap_of(row["weight"], hold)}
+    dest = unit_dropin_dir(unit_dir=unit_dir) / DROPIN_NAME
+    text = ("# Chosen from the Control Panel. The Krew crew engine reads it the next time it starts.\n"
+            "# Undo: delete this file. Nothing was restarted.\n"
+            "[Service]\nEnvironment=%s=%s\n" % (KREW_MODEL_ENV, row["path"]))
+    try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dest.with_name(dest.name + ".tmp")
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, dest)
+    except OSError as e:
+        return {"ok": False, "error": "the choice could not be saved: %s" % e.strerror}
+    owed = False
+    try:
+        (owe or _owe_default)(KREW_UNIT, "Krew model chosen on the Control Panel", "control-panel krew model box")
+        owed = True
+    except Exception:  # noqa: BLE001  no book on this install: the record below still says it
+        owed = False
     rec = {"path": row["path"], "repo": row["repo"], "label": row["label"], "at": time.time(),
-           "swap": swap_of(row["weight"], hold), "port": port_n}
-    wrote = []
-    for d in unit_dropin_dirs():
-        dest = d / "zz-krew-model.conf"
-        text = ("# Chosen from the Control Panel. The krew lane reads it the next time it starts.\n"
-                "# Undo: delete this file. Nothing was restarted.\n"
-                "[Service]\nEnvironment=CREW_UNSLOTH_MODEL=%s\n" % row["path"])
-        dest.write_text(text, encoding="utf-8")
-        wrote.append(str(dest))
-    rec["dropins"] = wrote
-    rec["note"] = ("Saved for the next start of the krew lane. Reload the user units once so this file is read. "
-                   "Nothing was restarted." if wrote
-                   else "Saved. No krew unit is installed on this computer yet, so the choice is only recorded.")
+           "swap": swap_of(row["weight"], hold), "port": port_n, "unit": KREW_UNIT, "dropin": str(dest),
+           "restart_owed": True, "owed_in_window_book": owed,
+           "note": "Saved for the next start of the Krew crew engine. Reload the user units once and restart %s so "
+                   "the choice is read. Nothing was restarted." % KREW_UNIT}
     write_json(_choice_file(home), rec)
     return {"ok": True, "choice": rec}
 

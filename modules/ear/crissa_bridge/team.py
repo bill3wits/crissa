@@ -141,7 +141,7 @@ def _read(d: Path) -> dict:
 
 
 def _write(d: Path, job: dict) -> None:
-    tmp = d / "job.json.tmp"
+    tmp = d / ("job.json.%d.%d.tmp" % (os.getpid(), threading.get_ident()))     # one name per caller: settle() races
     tmp.write_text(json.dumps(job, indent=1), encoding="utf-8")
     os.replace(tmp, d / "job.json")
 

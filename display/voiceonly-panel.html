@@ -897,12 +897,15 @@ body.drill:not(.render-studio) #bDrawerClose{display:inline-flex}
   </header>
 
   <!-- HER VERSION AND THE UPDATE BUTTON (the User 2026-11-28: "Can we add an update button somewhere?"; lib/crissa_update.py,
-       GET / POST /v1/update, kit switch CRISSA_UPDATE=1). Hidden unless the server says it is on: the same block on both
+       GET / POST /v1/update, kit switch CRISSA_UPDATE, default on). Hidden unless the server says it is on: the same block on both
        panel pages (the 10-28 two-pages rule); the house's feed has no /v1/update, so there it stays hidden. -->
   <section class="update" id="updBox" hidden style="margin:.4rem 0 .6rem; padding:.5rem .8rem; border:1px solid rgba(255,255,255,.08); border-radius:4px">
     <div id="updRun" style="font-size:.85rem">—</div>
     <div id="updLine" style="font-size:.85rem; margin-top:.25rem"></div>
     <ul id="updNotes" style="margin:.25rem 0 .25rem 1.1rem; padding:0; font-size:.8rem"></ul>
+    <label style="display:flex; gap:.45rem; align-items:center; font-size:.85rem; margin-top:.35rem">
+      <input type="checkbox" id="updAuto" checked> Install updates when Crissa opens
+    </label>
     <div class="acts" style="margin-top:.3rem">
       <button type="button" class="key small" id="updInstall" hidden>Install</button>
       <button type="button" class="key small" id="updInstallNow" hidden title="Install, and restart at once, even mid-sentence or while mouths are being built">Install and restart now</button>
@@ -1120,7 +1123,7 @@ body.drill:not(.render-studio) #bDrawerClose{display:inline-flex}
        "unify all nav buttons for user"): ⌂ back to the wall · ⚒ Krew ·
        ▶ Composer · ⚙ Control Panel. No VO key — Voice-Only is the
        wallpaper's job. The words stay in the tip and the aria-label. -->
-  <a href="http://wall.home.arpa:8099/" id="rbWall" class="railbtn sym" aria-label="Wall">⌂<span class="tip">The wall — __HER_NAME__'s glass, the room and the roll</span></a>
+  <a href="http://127.0.0.1:8099/" id="rbWall" class="railbtn sym" aria-label="Wall">⌂<span class="tip">The wall — __HER_NAME__'s glass, the room and the roll</span></a>
   <a href="" id="rbKrew" class="railbtn sym" aria-label="Krew">⚒<span class="tip">Krew — the agent dashboard and the board board</span></a>
   <a href="https://store.zoeyos.dev/store/" id="rbComposer" class="railbtn sym" aria-label="Composer">▶<span class="tip">Composer — the cue rack for __HER_NAME__'s body: queue, seams, freelance</span></a>
   <a href="http://127.0.0.1:8097/" id="rbPanel" class="railbtn sym" aria-current="page" aria-label="Control Panel">⚙<span class="tip">Control Panel — voice, display, presence, Render</span></a>
@@ -2296,7 +2299,7 @@ function paintMonitorTips(){
   });
 }
 /* ── THE DRILL-DOWN (2026-11-09): the kit panel's areas, client side (this page's server is the feed, untouched) ── */
-var HOUSE_AREAS=[{"id":"her","title":"Her","units":["*-player","*-pocket","*-phone","*-question-vetter","proc:tts","proc:pocket","proc:player","proc:turbo*","lane:tts","lane:player"],"sections":["Voices"]},{"id":"senses","title":"Ears and eyes","units":["*-asr","*-stt","*-bridge","*-aligner","*-camera","*-oracle","*-presence","*-enroll","*-ear","lane:asr","lane:stt","lane:ear","lane:aligner","lane:presence","lane:camera","proc:asr","proc:stt","proc:ear","proc:aligner"],"sections":["Ear"]},{"id":"wall","title":"Wall and screens","units":["*-feed","*-wall","*-panel","*-faceshell","*-demo","*-window","*-launcher","launcher","lane:wall","lane:panel","build:*"],"sections":["Wall services","Crissa lanes"]},{"id":"render","title":"Render","units":["comfyui","*-render*","krew-render*","krew-engine@*"],"sections":["modes"],"studio":true},{"id":"krew","title":"Krew","addon":"krew","sections":["Krew","krew services"],"switch":"show_krew"}];
+var HOUSE_AREAS=[{"id":"her","title":"Crissa","units":["*-player","*-pocket","*-phone","*-question-vetter","proc:tts","proc:pocket","proc:player","proc:turbo*","lane:tts","lane:player"],"sections":["Voices"]},{"id":"senses","title":"Ears and eyes","units":["*-asr","*-stt","*-bridge","*-aligner","*-camera","*-oracle","*-presence","*-enroll","*-ear","lane:asr","lane:stt","lane:ear","lane:aligner","lane:presence","lane:camera","proc:asr","proc:stt","proc:ear","proc:aligner"],"sections":["Ear"]},{"id":"wall","title":"Wall and screens","units":["*-feed","*-wall","*-panel","*-faceshell","*-demo","*-window","*-launcher","launcher","lane:wall","lane:panel","build:*"],"sections":["Wall services","Crissa lanes"]},{"id":"render","title":"Render","units":["comfyui","*-render*","krew-render*","krew-engine@*"],"sections":["modes"],"studio":true},{"id":"krew","title":"Krew","addon":"krew","sections":["Krew","krew services"],"switch":"show_krew"}];
 var DRILL = window.HOUSE_PANEL_DRILL !== false && !/[?&]drill=0\b/.test(location.search);
 var AREA=null, FIND="", drillInit=false;
 function globHit(g, n){ return new RegExp("^"+g.replace(/[.+^${}()|[\]\\]/g,"\\$&").replace(/\*/g,".*").replace(/\?/g,".")+"$").test(n); }
@@ -4067,7 +4070,7 @@ if($("bWanted")) $("bWanted").addEventListener("click", function(){
 <script>
 /* HER VERSION AND THE UPDATE BUTTON (2026-11-28, lib/crissa_update.py): the build that runs, when it was installed, the
    newest gated release in her releases folder with its notes; his click is the install word (the server asks his face
-   while Security is On). Never installs by itself. The same script on both panel pages. */
+   while Security is On). Opening the icon installs the offer unless the box is unticked. The same script on both panel pages. */
 (function(){
   var $u=function(id){return document.getElementById(id);};
   var offer=null;
@@ -4077,9 +4080,10 @@ if($("bWanted")) $("bWanted").addEventListener("click", function(){
     if(!v||!v.on){box.hidden=true; return;}
     box.hidden=false;
     var r=v.running||{};
+    var autoEl=$u("updAuto"); if(autoEl) autoEl.checked = v.auto_on_open !== false;
     txt($u("updRun"),"Crissa "+(r.version||"?")+(r.installed_at?" · installed "+r.installed_at:"")+(r.sha8?" · "+r.sha8:""));
     offer=v.offer||null;
-    txt($u("updLine"),v.line||v.note||"");
+    txt($u("updLine"),(v.line||v.note||"")+(v.render_set_line?" "+v.render_set_line:""));
     var ul=$u("updNotes"); if(ul){ul.innerHTML="";
       var rows=offer?[].concat((offer.notes||[]).map(function(n){return n;}),(offer.limits||[]).map(function(n){return "Known limit: "+n;})):[];
       rows.forEach(function(n){var li=document.createElement("li"); li.textContent=n; ul.appendChild(li);});}
@@ -4097,7 +4101,8 @@ if($("bWanted")) $("bWanted").addEventListener("click", function(){
       .catch(function(){txt($u("updState"),"The panel did not answer.");});
   }
   function wire(){
-    var a=$u("updInstall"), n=$u("updInstallNow"), b=$u("updBack"); if(!a) return;
+    var a=$u("updInstall"), n=$u("updInstallNow"), b=$u("updBack"), c=$u("updAuto"); if(!a) return;
+    if(c) c.onchange=function(){press({action:"auto", on:!!c.checked});};
     a.onclick=function(){if(offer) press({action:"install",sha8:offer.sha8},"Install "+offer.version+"? It installs beside the build that runs; the restart waits for an idle moment, and a failed check puts the previous build back.");};
     n.onclick=function(){if(offer) press({action:"install",sha8:offer.sha8,now:true},"Install "+offer.version+" and restart now, even mid-sentence?");};
     b.onclick=function(){press({action:"go-back"},"Go back to the previous build? The restart onto it waits for an idle moment.");};

@@ -25,7 +25,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 FAKE = ROOT / "tests" / "crissa_panel_fake"
 SHIPPED = ("lib/crissa_panel_conf.py", "lib/crissa_units.py", "lib/crissa_os_power.py", "lib/crissa_home.py",
-           "lib/crissa_panel_addons.py", "lib/crissa_panel_attention.py", "lib/crissa_panel_studio.py", "lib/crissa_panel_v2.py", "lib/crissa_panel_logterm.py", "lib/crissa_voice_panel.py", "lib/crissa_guard.py", "lib/crissa_audit.py",
+           "lib/crissa_panel_addons.py", "lib/crissa_plugins.py", "lib/crissa_panel_attention.py", "lib/crissa_panel_studio.py", "lib/crissa_panel_v2.py", "lib/crissa_panel_logterm.py", "lib/crissa_voice_panel.py", "lib/crissa_guard.py", "lib/crissa_audit.py",
            "lib/glass_prefs.py", "lib/house_wall_prefs.py",
            "lib/crissa_watch.py", "config/crissa-watch.json", "lib/crissa_service.py",
            "lib/crissa_procs.py", "lib/crissa_addon_link.py", "lib/crissa_capability.py",

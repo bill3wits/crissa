@@ -62,7 +62,7 @@ JS_FILES = [
     "display/crissa-panel-krew-models.js",
     "display/phone-app/app.js",
 ]
-JSON_FILES = ["config/crissa-panel-v2.json", "config/crissa-panel-brain.json"]
+JSON_FILES = ["config/crissa-panel-v2.json", "config/crissa-panel-brain.json", "config/crissa-panel.json"]
 # Glass files: texts carry {A}; the file's own resolver must remove it (test_glass_tokens_are_resolved).
 GLASS_PY = ["lib/wall_qt_menu_v2.py", "lib/wall_qt_menu.py", "lib/wall_qt_black.py"]
 PY_FILES = GLASS_PY + [
@@ -70,24 +70,24 @@ PY_FILES = GLASS_PY + [
     "lib/crissa_menu_v2.py",
     "lib/crissa_lipsync.py",
     "lib/crissa_wall_key.py",
+    "lib/crissa_face.py",      # swept in build 28 (E2)
+    "lib/crissa_build.py",
+    "lib/crissa_procs.py",
+    "lib/crissa_talk.py",
+    "lib/crissa_init.py",      # swept in build 28 (E2 remainder)
+    "lib/crissa_window.py",    # swept in build 28 (E2 remainder)
 ]
 
 # Deliberately outside the guard for now: their texts are not swept yet. They are NOT scanned. The list exists so a
 # file cannot vanish or be renamed unnoticed (test_not_yet_swept_files_exist); when one is swept, move it to PY_FILES.
-NOT_YET_SWEPT = [
-    "lib/crissa_init.py",
-    "lib/crissa_window.py",
-    "lib/crissa_face.py",
-    "lib/crissa_build.py",
-    "lib/crissa_procs.py",
-    "lib/crissa_talk.py",
-    "config/crissa-panel.json",
-]
+NOT_YET_SWEPT: list[str] = []
 
 # --------------------------------------------------------------------------------------------------------------------
 # Allowlist: path -> exact strings that are allowed to match. Each needs a reason. Never a regex, never a line number.
 # --------------------------------------------------------------------------------------------------------------------
 ALLOWLIST: dict[str, list[str]] = {
+    # the Control Panel's area id for the avatar tab (a.id === "her" in display/crissa-panel.html); an id, never shown
+    "config/crissa-panel.json": ["her"],
     # The page filter's own source (it rewrites pronouns for a he/she/they agent): the defaults it falls back to.
     "display/crissa-wall.html": ["she", "her"],        # "she"/"her": the filter's default subject / object+possessive
     "display/crissa-panel.html": [
@@ -101,6 +101,10 @@ ALLOWLIST: dict[str, list[str]] = {
         "#op-her-voice button",                        # a CSS selector for that id
     ],
     "display/crissa-render.html": ["her"],             # the DOM id of the agent's picture box: $("her")
+    "lib/crissa_init.py": [
+        "her-prints.json",     # the ear's own file name (crissa_ear.her_prints), never shown
+        "not hers",            # a status code of the IDs run's page close ('closed' | 'kept' | 'off' | 'not hers' | 'none')
+    ],
     "lib/crissa_lipsync.py": [
         # The three pieces of the lip-sync report's "log" line. rep["log"] is only ever printed by Setup
         # ("[init] ..." in lib/crissa_init.py, console only); the person's own text is rep["line"], which says _who().

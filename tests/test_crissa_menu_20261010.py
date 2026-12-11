@@ -160,11 +160,17 @@ def test_the_keys_menu_lists_every_item_and_exit_full_screen_only_in_full_screen
     sk = ["skin"] if v.get("skin") else []
     # 2026-10-31 (1.0.6, the Agent Look pop-up): where the player offers `look`, the row opens it instead of the link
     sk = ["look"] if (v.get("look") or {}).get("action") else sk
-    assert verbs == ["composer", "panel", "krew", *sk, "mic", *desk, *ao, "security", "connect", "voice_id", "lip_sync",
-                     *face, "help", "agent_close", "stop"]
+    # 2026-12-10 (b28): two rows of the places row that the test predates (lib/crissa_wall_key.py place_items, the menu's own order):
+    # build 25 leaves the Krew key out when the pack has no page of its own (here: Krew is not installed), and build 26's Render
+    # page row follows it where the page is on. The menu was right; the test now follows both.
+    krew = [] if (v.get("krew") or {}).get("hide") else ["krew"]
+    ver = ["version"] if isinstance(v.get("version"), dict) else []     # 11-28: the build that runs, before Help
+    rend = ["render"] if (v.get("render") or {}).get("url") else []
+    assert verbs == ["composer", "panel", *krew, *rend, *sk, "mic", *desk, *ao, "security", "connect", "voice_id", "lip_sync",
+                     *face, *ver, "help", "agent_close", "stop"]
     verbs = [vb for _l, vb, _on in K.menu_items(v, fullscreen=True) if vb and vb != "na"]
-    assert verbs == ["composer", "panel", "krew", *sk, "mic", *desk, *ao, "security", "connect", "voice_id", "lip_sync",
-                     *face, "help", "fullscreen", "agent_close", "stop"]
+    assert verbs == ["composer", "panel", *krew, *rend, *sk, "mic", *desk, *ao, "security", "connect", "voice_id", "lip_sync",
+                     *face, *ver, "help", "fullscreen", "agent_close", "stop"]
     labels = {vb: lab for lab, vb, _on in K.menu_items(v, fullscreen=True) if vb}
     assert labels["mic"] == M.LABELS["mic_off"] and labels["stop"] == "All OS Off"
     assert labels["agent_close"] == "Close Agent"

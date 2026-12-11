@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""The voice module's ASR service (2026-10-01): ARK-ASR 0.6B INT8 ONNX on the CPU, the /stt contract.
+"""The voice module's ASR service (2026-10-01): speech to text on the CPU, the /stt contract.
+
+Build 28: the ear is Cohere Transcribe 2.0 nano (ONNX, the kit's own decode, crissa_voice/cohere_asr.py). One switch,
+CRISSA_ASR_ENGINE = auto | cohere | ark (default auto): auto takes the new model when its verified files are there, else
+the older ARK-ASR where an install made before 1.0.28 still has its files, else says which Setup step to use. The routes
+and the answer are unchanged either way; the engine in use is in /health, in the answer and in the first log line.
 
     POST /stt   raw int16 mono PCM (X-Sample-Rate, default 16000) -> {"text", "duration_s", "decode_ms", "engine"}
     GET  /health
@@ -9,7 +14,8 @@
 
 The port follows the shared table (CRISSA_PORT_ASR, CRISSA_PORT_OFFSET); a taken one is one line and exit 2.
 
-Loopback only. The model is Apache-2.0 (Edge0/ark-asr-0.6b-int8-onnx); see crissa_voice/asr_setup.py.
+Loopback only. The models are Apache-2.0 (Cohere Labs' Transcribe 2.0 nano, in a third party's ONNX conversion; the older
+Edge0/ark-asr-0.6b-int8-onnx); see crissa_voice/asr_setup.py.
 """
 from __future__ import annotations
 
@@ -26,6 +32,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE))
 from crissa_voice import asr_setup as S  # noqa: E402
+from crissa_voice import cohere_asr as CA  # noqa: E402
 from crissa_voice import guard as _guard  # noqa: E402
 
 # EVERY ROUTE IS THIS MACHINE'S (round 46, the local review of kit crissa-063a2813, 2026-10-23): any web page open in the buyer's browser could post audio here and read back the words. The module's
@@ -44,7 +51,7 @@ def body_len(headers, cap):
         n = int(headers.get("Content-Length") or 0)
     return n
 
-RT = {"rt": None, "load_s": None}
+RT = {"rt": None, "load_s": None, "kind": None}      # kind: "cohere" | "ark"
 # ONE DECODE AT A TIME, ON A FEW THREADS (round 13, 2026-10-12, .101): ARK-ASR's runtime opens its ONNX sessions with
 # default options - every core, and ORT's spinning threads busy-wait between ops - and this server is threaded, so the
 # ear's turns decoded side by side. On .101 (16 threads) the ASR ran at 677 % while she read Moby-Dick and the player's
@@ -65,6 +72,7 @@ DECODE_LOCK = threading.Lock()
 # .101's warm rtf 0.4 is ~1.3x these). Kill: CRISSA_ASR_PROBE_LANE=0 (a look queues behind the decodes like any request).
 PROBE_LOCK = threading.Lock()
 PROBE_TOKENS = int(os.environ.get("CRISSA_ASR_PROBE_TOKENS", "24") or 24)
+ARK_ENGINE = "ark-asr-0.6b-int8"
 
 
 def probe_lane_on(env=None) -> bool:
@@ -154,36 +162,62 @@ def _bind(name: str, port: int, handler, how: str = "--port N"):
         return None
 
 
-def transcribe(pcm: bytes, sr: int, probe: bool = False) -> dict:
-    t0 = time.monotonic()
-    n = len(pcm) // 2
-    dur = n / float(max(sr, 1))
-    out = {"text": "", "duration_s": round(dur, 2), "decode_ms": 0.0, "engine": "ark-asr-0.6b-int8"}
-    probe = bool(probe) and probe_lane_on()
-    if probe:
-        out["probe"] = True
-    if n < int(0.05 * sr):
-        return out
+def not_set_up_message() -> str:
+    return "crissa-asr: speech in is not set up yet. " + CA.SETUP_HINT
+
+
+def engine_label() -> str:
+    return CA.ENGINE_NAME if RT.get("kind") == "cohere" else ARK_ENGINE
+
+
+def health_doc() -> dict:
+    if RT.get("kind") == "cohere":
+        rt = RT["rt"]
+        model, rev = getattr(rt, "model", "") or S.COHERE_REPO, getattr(rt, "rev", "") or S.COHERE_REV
+    else:
+        model, rev = S.MODEL_REPO, S.MODEL_REV
+    return {"ok": RT["rt"] is not None, "engine": engine_label(), "model": model, "rev": rev,
+            "load_s": RT["load_s"], "device": "cpu"}
+
+
+def _decode_ark(pcm: bytes, sr: int, dur: float, probe: bool) -> str:
     fd, path = tempfile.mkstemp(suffix=".wav", prefix="crissa-asr-")
     os.close(fd)
     try:
         with wave.open(path, "wb") as w:
             w.setnchannels(1); w.setsampwidth(2); w.setframerate(int(sr)); w.writeframes(pcm)
+        return RT["rt"].transcribe(audio_path=path, max_new_tokens=PROBE_TOKENS if probe else 128,
+                                   max_audio_seconds=min(30.0, max(1.0, dur + 0.5)), precision="int8",
+                                   asr_block_token_id_from=151670)
+    finally:
+        os.unlink(path)
+
+
+def transcribe(pcm: bytes, sr: int, probe: bool = False) -> dict:
+    t0 = time.monotonic()
+    n = len(pcm) // 2
+    dur = n / float(max(sr, 1))
+    out = {"text": "", "duration_s": round(dur, 2), "decode_ms": 0.0, "engine": engine_label()}
+    probe = bool(probe) and probe_lane_on()
+    if probe:
+        out["probe"] = True
+    if n < int(0.05 * sr):
+        return out
+    try:
         lock = PROBE_LOCK if probe else (DECODE_LOCK if asr_threads() > 0 else None)
         if lock is not None:
             lock.acquire()
         try:
-            text = RT["rt"].transcribe(audio_path=path, max_new_tokens=PROBE_TOKENS if probe else 128,
-                                       max_audio_seconds=min(30.0, max(1.0, dur + 0.5)), precision="int8",
-                                       asr_block_token_id_from=151670)
+            if RT.get("kind") == "cohere":
+                text = RT["rt"].transcribe_pcm(pcm, int(sr), probe=probe)
+            else:
+                text = _decode_ark(pcm, sr, dur, probe)
         finally:
             if lock is not None:
                 lock.release()
         out["text"] = (text or "").strip()
     except Exception as e:  # noqa: BLE001
         out["error"] = ("%s: %s" % (type(e).__name__, e))[:240]
-    finally:
-        os.unlink(path)
     out["decode_ms"] = round((time.monotonic() - t0) * 1000.0, 1)
     return out
 
@@ -206,8 +240,7 @@ class H(BaseHTTPRequestHandler):
         if not _guard.check(self):
             return
         if self.path.split("?")[0] in ("/health", "/"):
-            return self._json(200, {"ok": RT["rt"] is not None, "engine": "ark-asr-0.6b-int8", "model": S.MODEL_REPO,
-                                    "rev": S.MODEL_REV, "load_s": RT["load_s"], "device": "cpu"})
+            return self._json(200, health_doc())
         self._json(404, {"ok": False})
 
     def do_POST(self):
@@ -224,7 +257,7 @@ class H(BaseHTTPRequestHandler):
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="ARK-ASR on the CPU with the /stt contract")
+    ap = argparse.ArgumentParser(description="speech to text on the CPU with the /stt contract")
     ap.add_argument("--port", type=int, default=_port("asr"))
     ap.add_argument("--install", action="store_true", help="build the env and fetch the model, then exit")
     a = ap.parse_args(argv)
@@ -235,8 +268,10 @@ def main(argv=None) -> int:
             return 2
         S.install()
         return 0
-    if not S.installed():
-        print("crissa-asr: not installed yet; run with --install first (about 2.7 GB)", file=sys.stderr)
+    kind, why = CA.choose_engine(os.environ.get("CRISSA_ASR_ENGINE", "auto"),
+                                 S.cohere_ready(deep=True), S.ark_ready())
+    if kind is None or not S.env_python().exists():
+        print("crissa-asr: " + (why or CA.SETUP_HINT), file=sys.stderr)
         return 2
     if not S.in_env():
         os.execv(str(S.env_python()), [str(S.env_python()), __file__, *sys.argv[1:]])
@@ -244,14 +279,19 @@ def main(argv=None) -> int:
     if srv is None:
         return 2
     t0 = time.monotonic()
-    sys.path.insert(0, str(S.MODEL))
-    os.environ.setdefault("HF_HOME", str(S.ROOT / "hf"))
-    import infer_ark_audio_onnx
     n = asr_threads()
-    capped = cap_runtime(infer_ark_audio_onnx, n)
-    RT.update(rt=infer_ark_audio_onnx.ArkAsrOnnxRuntime(S.ROOT), load_s=round(time.monotonic() - t0, 2))
-    print("crissa-asr: ready in %.1fs on http://127.0.0.1:%d (%s)" % (
-        RT["load_s"], a.port, ("%d threads, no spinning, one decode at a time" % n) if capped
+    if kind == "cohere":
+        eng = CA.CohereAsr(S.COHERE, threads=n, model=S.COHERE_REPO, rev=S.COHERE_REV)
+        RT.update(rt=eng, kind="cohere", load_s=round(time.monotonic() - t0, 2))
+        capped = n > 0
+    else:
+        sys.path.insert(0, str(S.MODEL))
+        os.environ.setdefault("HF_HOME", str(S.ROOT / "hf"))
+        import infer_ark_audio_onnx
+        capped = cap_runtime(infer_ark_audio_onnx, n)
+        RT.update(rt=infer_ark_audio_onnx.ArkAsrOnnxRuntime(S.ROOT), kind="ark", load_s=round(time.monotonic() - t0, 2))
+    print("crissa-asr: ready in %.1fs on http://127.0.0.1:%d, engine %s (%s)" % (
+        RT["load_s"], a.port, engine_label(), ("%d threads, no spinning, one decode at a time" % n) if capped
         else "the runtime's own thread defaults"), flush=True)
     try:
         srv.serve_forever()

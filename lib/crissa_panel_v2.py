@@ -44,11 +44,37 @@ def load(path) -> dict:
     return json.loads(Path(path).read_text())
 
 
-def pack_present(root) -> dict:
-    """Which named pack this install holds. The Crissa Kit tab loads from crissa-tools, and that pack is here when
-    its recall manifest is (modules/tools/recall/tool.json). A missing root means the pack is not here."""
+def pack_info(root, home=None) -> dict:
+    """{state built-in | installed | absent, tag, line}: the Kit tab's one sentence about the tools pack.
+    Asks tool_loader.pack_state (the loader's own check, this kit's copy, aimed at `root`); no loader module = no pack."""
+    import sys
     base = Path(root) if root else Path()
-    return {"crissa-tools": (base / "modules" / "tools" / "recall" / "tool.json").is_file()}
+    st = {"state": "absent", "tag": ""}
+    here = Path(__file__).resolve().parents[1]               # the loader of THIS kit; `root` is only the place it looks at
+    ear = str(here / "modules" / "ear")
+    if (here / "modules" / "ear" / "crissa_bridge" / "tool_loader.py").is_file():
+        added = ear not in sys.path
+        if added:
+            sys.path.insert(0, ear)
+        try:
+            from crissa_bridge import tool_loader
+            st = tool_loader.pack_state(base, home)
+        except Exception:  # noqa: BLE001 - a loader that cannot be read means no pack is claimed
+            pass
+        finally:
+            if added and ear in sys.path:
+                sys.path.remove(ear)
+    line = {"built-in": "Crissa Tools: built in with this kit.",
+            "installed": "Crissa Tools %s: installed from a download." % st.get("tag", "") if st.get("tag")
+            else "Crissa Tools: installed from a download.",
+            "absent": "Crissa Tools: not here (a wall-only install). Download it below."}[st["state"]]
+    return {"state": st["state"], "tag": st.get("tag", ""), "line": line}
+
+
+def pack_present(root, home=None) -> dict:
+    """Which named pack this install holds. The Crissa Kit tab loads from crissa-tools, and that pack is here when the
+    loader's one check (pack_info) says built in or installed. A missing root means the pack is not here."""
+    return {"crissa-tools": pack_info(root, home)["state"] != "absent"}
 
 
 def _pack_loads(tab_id: str, loaded_by: dict, packs) -> bool:
@@ -178,32 +204,50 @@ def fold(items: list) -> list:
 _BRAIN_SERVICES = ("ops", "crew")
 
 
-def crew_assigned(unit_dir) -> str:
-    """The model name written for Crew on the Core tab. Empty when that drop-in names none. Starts nothing."""
-    if not unit_dir:
-        return ""
-    path = Path(unit_dir) / "crew.service.d" / "60-brain.conf"
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError:
-        return ""
-    model = ""
-    for line in text.splitlines():
-        s = line.strip()
-        if not s or s.startswith("#") or "CREW_UNSLOTH_MODEL=" not in s:
-            continue
-        model = s.split("CREW_UNSLOTH_MODEL=", 1)[1].strip().strip('"').strip("'")
-        break
+# Where Crew's model is written, newest first: the Krew pack's own engine unit (its model box and the Core tab's
+# drop-in), then the older crew unit's drop-in.
+_CREW_DROPINS = (("krew-engine@%s.service.d" % "crew", "60-brain.conf", "CREW_MODEL="),
+                 ("crew.service.d", "60-brain.conf", "CREW_UNSLOTH_MODEL="))
+
+
+def _crew_model_name(model: str) -> str:
     if not model or "://" in model or any(ch.isspace() for ch in model) or len(model) > 180:
         return ""
-    name = Path(model).name
+    p = Path(model)
+    name = p.name
+    if p.parent.name == "snapshots" and p.parent.parent.name.startswith("models--"):
+        name = p.parent.parent.name[len("models--"):].split("--")[-1]       # a hub folder: the repo's name, not the hash
     if not name or name in (".", "..") or "://" in name:
         return ""
     return name[:80]
 
 
-def brain_follow(tab: dict, env=None, crew_model: str = "") -> dict:
-    """Crissa's toolkit uses Ops and shows nothing. Krew's tab says share Ops, or Crew primary and Ops backup."""
+def crew_assigned(unit_dir) -> str:
+    """The model name written for Crew (the Krew engine's drop-in, else the older crew drop-in). Empty when none names
+    one. Reads files only; starts nothing."""
+    if not unit_dir:
+        return ""
+    for folder, fname, key in _CREW_DROPINS:
+        try:
+            text = (Path(unit_dir) / folder / fname).read_text(encoding="utf-8")
+        except OSError:
+            continue
+        model = ""
+        for line in text.splitlines():
+            s = line.strip()
+            if not s or s.startswith("#") or key not in s:
+                continue
+            model = s.split(key, 1)[1].strip().strip('"').strip("'")
+            break
+        name = _crew_model_name(model)
+        if name:
+            return name
+    return ""
+
+
+def brain_follow(tab: dict, env=None, crew_model: str = "", brain_state: dict | None = None) -> dict:
+    """Crissa's toolkit uses Ops and shows nothing. Krew's tab says share Ops, or Crew primary and Ops backup. With
+    `brain_state` (lib/crissa_brain_state.state) the words are the computed ones, never the constants."""
     raw = tab.get("brain")
     if not isinstance(raw, dict):
         return {}
@@ -221,10 +265,13 @@ def brain_follow(tab: dict, env=None, crew_model: str = "") -> dict:
             primary = "crew"
         if backup not in _BRAIN_SERVICES or backup == primary:
             backup = "ops"
-        if model:
+        if isinstance(brain_state, dict) and brain_state.get("state"):
+            out = {"follow": "crew", "primary": str(brain_state.get("primary") or ""),
+                   "backup": str(brain_state.get("backup") or ""), "using": str(brain_state.get("using") or ""),
+                   "model": model, "state": str(brain_state["state"]), "line": str(brain_state.get("line") or "")}
+        elif model:
             out = {"follow": "crew", "primary": primary, "backup": backup, "using": "crew", "model": model,
-                   "line": ("Primary Crew (%s), backup Ops. Ops steps down to Inkling or Qwen 27B so Crew has room. "
-                            "Skills stack on Crissa.") % model}
+                   "line": "Primary Crew (%s), backup Ops. Skills stack on Crissa." % model}
         else:
             out = {"follow": "crew", "primary": primary, "backup": backup, "using": "crissa", "model": "",
                    "line": "Shares Ops with Crissa, so Render keeps the card. Skills stack on Crissa."}
@@ -280,8 +327,55 @@ def page_url(page: str, player: str) -> str:
     return path
 
 
+NO_CARD_LINE = "Installed. It needs a graphics card, so it is not shown on this computer."
+
+
+def needs_card(pid, home=None) -> bool:
+    """True when plug-in `pid` needs an NVIDIA card: its manifest's own `needs`, else the kit's one table (lib/crissa_pack_brain).
+    Reads files only."""
+    try:
+        import crissa_pack_brain
+        return "nvidia" in (crissa_pack_brain.declared(str(pid), home).get("hardware") or [])
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def plugin_rows(plugins, has_card=None, home=None) -> list:
+    """[{id, name, line}] for the Kit tab: "Name 1.0: 3 panel tiles, 23 tools, documents, a board." or, for a plug-in whose
+    manifest could not be read, "Name: <the sentence>". The tools pack has its own line above, so it is not doubled here."""
+    try:
+        import crissa_plugins
+    except ImportError:                       # a panel beside a core that has no plug-in list: the built-in row only
+        return []
+    out = []
+    for p in plugins or []:
+        if not isinstance(p, dict) or p.get("id") == crissa_plugins.TOOLS_ID:
+            continue
+        name = " ".join(x for x in (str(p.get("name") or p.get("id") or ""), str(p.get("version") or "")) if x)
+        line = ("%s: %s" % (p.get("name") or p.get("id"), p["error"]) if p.get("error")
+                else "%s: %s." % (name, crissa_plugins.brings(p)))
+        if has_card is False and needs_card(p.get("id"), home):
+            line = "%s: %s" % (p.get("name") or p.get("id"), NO_CARD_LINE)
+        out.append({"id": str(p.get("id") or ""), "name": str(p.get("name") or ""), "line": line})
+    return out
+
+
+def _extra_downloads(cfg: dict, root: str = "") -> list:
+    """Packs the kit's pin file names beyond the ones the panel's own list carries, offered on the Crissa Kit tab
+    (A10: the pin file, not a fixed pair, says what can be downloaded)."""
+    try:
+        import crissa_pack_download as _dl
+        have = {d.get("id") for d in cfg.get("downloads") or []}
+        return [{"id": o["id"], "tab": "kit", "title": o["title"], "repo_name": o["name"],
+                 "sentence": "Downloads the %s release this kit pins and checks it. Starts and installs nothing; the line shows the one command to run." % o["title"]}
+                for o in _dl.offered(root=root or None) if o["id"] not in have]
+    except Exception:  # noqa: BLE001  no pin reader = the panel's own two
+        return []
+
+
 def view(cfg: dict, rows: list, *, unit_dirs=(), root: str = "", settings=None, areas=None, lookup=None,
-         lamps=None, env=None, packs=None, points=None, crew_model: str = "") -> dict:
+         lamps=None, env=None, packs=None, points=None, crew_model: str = "", pack_info=None, plugins=None, brain_state=None, pack_decision=None,
+         has_card=None, home=None) -> dict:
     """{tabs:[{id,title,icon,sentence,state,items,depends}], stations:[...], edges}. Items: services (a row each) and the
     kit's tools (no lamp). A dependency that is a core station is marked shared on the tab that names it.
     packs=None (the default) means the tools pack is installed, so the Crissa Kit tab loads. A map from pack_present
@@ -321,6 +415,10 @@ def view(cfg: dict, rows: list, *, unit_dirs=(), root: str = "", settings=None, 
             held = int(a.get("held") or 0)
     tabs = []
     for t in cfg.get("tabs") or []:
+        want = t.get("needs_addon")
+        if want and plugins is not None:        # C6: a pack's tab comes from detection: none installed, or no card for it = no tab
+            if want not in {p.get("id") for p in plugins if isinstance(p, dict)} or (has_card is False and needs_card(want, home)):
+                continue
         items = fold(by_tab.get(t["id"], []))
         items.sort(key=lambda i: (i["kind"] == "tool", stations.get(i["station"], {}).get("path") == "support", stations.get(i["station"], {}).get("stage", 0), i["short"]))
         deps = []
@@ -342,8 +440,10 @@ def view(cfg: dict, rows: list, *, unit_dirs=(), root: str = "", settings=None, 
         if t.get("hide_empty") and not items:
             state = "empty"
         downs = []
-        for d in cfg.get("downloads") or []:
+        for d in list(cfg.get("downloads") or []) + _extra_downloads(cfg, root):
             if d.get("tab") == t["id"] and d.get("id"):
+                if has_card is False and needs_card(d["id"], home):
+                    continue                   # a pack that needs a card is not offered where there is none
                 repo = str(d.get("repo") or "")
                 if not repo:
                     try:
@@ -352,17 +452,39 @@ def view(cfg: dict, rows: list, *, unit_dirs=(), root: str = "", settings=None, 
                     except Exception:
                         repo = ""
                 repo = repo or str(d.get("repo_name") or "")
+                pinned, why = True, ""
+                try:
+                    import crissa_pack_download as _dl
+                    pinned = bool(_dl.pin_for(str(d["id"]), root=root or None))
+                    if not pinned:
+                        why = "This kit has no pinned %s release; nothing was downloaded." % (d.get("title") or d["id"])
+                except Exception:
+                    pass
                 if repo:
-                    downs.append({"id": d["id"], "title": d.get("title") or d["id"], "repo": repo,
-                                  "sentence": d.get("sentence") or ""})
+                    downs.append({"id": d["id"], "title": d.get("title") or d["id"], "repo": repo, "pinned": pinned,
+                                  "reason": why, "sentence": d.get("sentence") or ""})
         row = {"id": t["id"], "title": t["title"], "icon": t.get("icon", ""), "sentence": t["sentence"],
                "state": state, "items": items, "depends": deps, "downloads": downs}
         page = str(t.get("page") or "")
+        if page == "/render":                               # the Render page answers only with its switch on (CRISSA_RENDER_PAGE)
+            try:
+                import crissa_render_page as _rp
+                if not _rp.on(env):
+                    page = ""
+            except Exception:  # noqa: BLE001 - no page module: no link to a page that cannot answer
+                page = ""
         if page.startswith("/") and "://" not in page:
             row["page"] = page
         if t.get("loaded_by"):
             row["loaded_by"] = t["loaded_by"]
-        follow = brain_follow(t, env, crew_model=crew_model)
+            if pack_info and t["loaded_by"] == "crissa-tools":
+                row["pack"] = dict(pack_info)                  # built-in | installed (with its tag) | absent, and the line
+            rows_p = plugin_rows(plugins, has_card, home)
+            if rows_p:
+                row["plugins"] = rows_p                        # A10: one row per installed plug-in, after the built-in row
+        follow = brain_follow(t, env, crew_model=crew_model, brain_state=brain_state)
+        if follow and follow.get("follow") == "crew" and isinstance(pack_decision, dict) and pack_decision.get("take"):
+            follow["decision"] = {k: str(pack_decision.get(k) or "") for k in ("id", "name", "take", "why")}   # C6: what the card allows
         if follow:
             row["brain"] = follow
         assign = brain_assign(t, roles)

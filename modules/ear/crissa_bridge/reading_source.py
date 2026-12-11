@@ -33,6 +33,8 @@ import time
 import urllib.parse
 from pathlib import Path
 
+from . import numwords
+
 ENV = "EAR_BRIDGE_READ_SOURCE"
 CAPS_ENV = "EAR_BRIDGE_READ_SOURCE_CAPS"
 CAPS_DEFAULT = (1.5, 1.5, 8.0)
@@ -121,18 +123,17 @@ _AND_SHOW = re.compile(
     r"[\s,;:]+(?:and|then)\s+(?:also\s+|then\s+)?(?:put|show|display|bring)\s+(?:me\s+)?(?:it|that|them|the\s+(?:text|words|page))"
     r"(?:\s+up)?(?:\s+(?:on|onto|to)\s+(?:the\s+|my\s+)?(?:screen|wall)|\s+on\s+screen)?"
     r"(?:\s+(?:to me|for me|for us|please|too|as well|when you do|when you read(?: it)?|as you (?:go|read)))*\s*$", re.I)
-_CHAPTER = re.compile(r"\b(?:chapter|ch\.?)\s+(\d{1,3}|%s)\b" % "|".join(_NUM), re.I)
+# (build 28) a chapter is said or written as digits or number words, tens and "twenty one" included (numwords)
+_CHAPTER = re.compile(r"\b(?:chapter|ch\.?)\s+(%s)\b" % numwords.NUMBER_RE, re.I)
 
 
 def _num(tok: str) -> int | None:
-    t = (tok or "").lower()
-    if t.isdigit():
-        return int(t)
-    return _NUM.get(t)
+    return numwords.value(tok)
 
 
 def _words(s: str) -> list[str]:
-    return [w for w in re.findall(r"[a-z0-9']+", (s or "").lower().replace("’", "'")) if w not in _STOP]
+    raw = [w for w in re.findall(r"[a-z0-9']+", (s or "").lower().replace("’", "'")) if w not in _STOP]
+    return numwords.canon_tokens(raw)             # build 28: "Catch twenty two" and "Catch-22" are one title
 
 
 class Named(dict):
@@ -147,7 +148,7 @@ LAST_TTL_S = 3600.0
 LAST: dict = {"named": None, "private": False, "at": 0.0}
 _BARE_REST = re.compile(r"(?:it|that|this|the same|the same (?:one|thing|text|chapter|book)|that one|this one|that chapter|"
                         r"this chapter|the chapter)", re.I)
-_BARE_CHAPTER = re.compile(r"^(?:chapter|ch\.?)\s+(\d{1,3}|%s)\b(.*)$" % "|".join(_NUM), re.I)
+_BARE_CHAPTER = re.compile(r"^(?:chapter|ch\.?)\s+(%s)\b(.*)$" % numwords.NUMBER_RE, re.I)
 
 
 def last_title_on(env=None) -> bool:
@@ -201,7 +202,7 @@ def named_text(ask: str) -> Named | None:
         rest = rest[:am.start()].strip()
     rest = re.sub(r"^the\s+", "", rest, flags=re.I) if not re.match(r"^the\s+\w+$", rest, re.I) else rest
     # a trailing number is the chapter ("Genesis 1", "Genesis one", "Psalm 23")
-    tm = re.search(r"\s+(\d{1,3}|%s)$" % "|".join(_NUM), rest, re.I)
+    tm = re.search(r"\s+(%s)$" % numwords.NUMBER_RE, rest, re.I)
     if tm and chapter is None:
         chapter = _num(tm.group(1))
         rest = rest[:tm.start()].strip()

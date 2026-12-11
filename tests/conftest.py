@@ -23,6 +23,7 @@ if str(LIB) not in sys.path:
 _GATE_DIR = Path(tempfile.mkdtemp(prefix="crissa-test-gate-"))
 os.environ.setdefault("HOUSE_TTS_GATE", str(_GATE_DIR / "tts-gate.json"))
 os.environ.setdefault("VO_MOUTH_URL", "http://127.0.0.1:9/v1/mouth")
+# A public CI runner has no ComfyUI: the Render page must not look for one or read the latest tag.
 os.environ.setdefault("CRISSA_RENDER_UPDATES", "0")
 
 # The tests' recorded times are the reference machine's (US Eastern), so on another zone (GitHub's runners are UTC) a

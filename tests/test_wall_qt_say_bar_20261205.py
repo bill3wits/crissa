@@ -189,7 +189,7 @@ def test_enter_sends_by_glass_clears_and_a_refusal_is_one_line(tmp_path, monkeyp
         QTest.keyClicks(bar.edit, "find the March invoice")
         QTest.keyClick(bar.edit, Qt.Key.Key_Return)
         assert bar.edit.text() == ""
-        assert _wait(h, lambda: net.sent and bar.edit.placeholderText() == "No agent connected.")
+        assert _wait(h, lambda: net.sent and bar.edit.placeholderText() == "No agent connected." + say.UP_HINT)
         assert net.sent == [{"text": "find the March invoice", "by": "glass"}]
         bar.popped_until = 0
         bar.edit.clearFocus()
@@ -517,8 +517,8 @@ def test_b3_no_face_under_secure_shows_the_note_and_keeps_his_words(tmp_path, mo
         bar.pop()
         bar.edit.setText("what is on my desk today?")
         bar.send()
-        assert _wait(h, lambda: bar.edit.text() == "what is on my desk today?")
-        assert bar.edit.placeholderText() == note or note in bar.edit.placeholderText()
+        assert _wait(h, lambda: bar.unsent == "what is on my desk today?")      # 12-10 E1b: the box stays empty, Up brings it
+        assert bar.edit.text() == "" and note in bar.edit.placeholderText()
 
 
 def test_b3_busy_is_not_called_no_agent():

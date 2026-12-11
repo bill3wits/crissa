@@ -101,6 +101,10 @@ def test_the_key_uses_the_effects_only_behind_the_switch_and_the_switch_is_a_dia
 
 def test_the_index_round_trips_and_follows_a_growing_file(tmp_path, monkeypatch):
     monkeypatch.setenv("HOUSE_MOUTH_PATCH_DISK_DIR", str(tmp_path))
+    # b28 (12-10): the loader thread is stood down here and the test makes the loader's steps itself. With the thread running as well, both
+    # read the same new lines about 3 times in 100 and each key was counted twice: it stopped the public build of 1.0.28 once. In the product
+    # only the loader thread makes this step, so there is nothing to race with.
+    monkeypatch.setattr(D.DiskTier, "_idx_loop", lambda self: None)
     t = D.DiskTier("p", log=lambda m: None)
     t.index_append("clip", 3, "KG", "aa" * 16); t.index_append("clip", 3, "KG", "aa" * 16); t.index_append("clip", 3, "KG", "bb" * 16)
     t.index_warm(); t._idx_read_new()            # the index loads off the caller since 11-14 (THE INDEX IS NEVER READ ON THE PAINT): one loader step

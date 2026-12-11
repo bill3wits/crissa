@@ -22,4 +22,4 @@ Python standard library and systemd; no GPU, nothing to install.
 Settings: `config/crissa-panel.json`, then `<state>/panel.json` (`~/.crissa`; `CRISSA_HOME` moves it).
 `CRISSA_PORT_PANEL` or `CRISSA_PORT_OFFSET` moves the port.
 
-Built from ref `687309235afd2f5903a7a64edddd928d45a250d8` by `scripts/crissa-export.py`.
+Built from ref `8ef852465b9c25749a7f2cf5100a9a917ea74655` by `scripts/crissa-export.py`.

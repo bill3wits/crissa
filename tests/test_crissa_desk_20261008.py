@@ -314,4 +314,6 @@ def test_the_pack_rail_opens_the_desk_panel_without_a_url_in_the_key():
     body = src.split("    def rail_key(name):")[1].split("    def on_click(ev):")[0]
     assert "HOUSE_WALL_PANEL" in body
     assert "http://" not in body
-    assert "krew not installed" in (ROOT / "config" / "crissa-panel.json").read_text()
+    # C6 (2026-12-10), CHANGED ON PURPOSE. Was: assert "krew not installed" in config/crissa-panel.json (the shipped placeholder
+    # words). The shipped panel has no slot and no placeholder now; nothing says an add-on is missing.
+    assert "not installed" not in (ROOT / "config" / "crissa-panel.json").read_text()

@@ -36,7 +36,7 @@
     "follow": "crew",
     "primary": "crew",
     "backup": "ops",
-    "popup": "Krew's skills stack on Crissa. Krew can share Ops, so Render keeps the card, or use Crew as primary and Ops as backup. A split steps Ops down to Inkling or Qwen 27B so Crew has room. The two loads are chosen on the Core tab. Nothing here starts a brain."
+    "popup": "Krew's skills stack on Crissa. Krew can share Ops, so Render keeps the card, or use Crew as primary and Ops as backup. The Ops and Crew loads are shown on the Core tab. Start Krew decides by the card: Krew's own brain when there is room, else the brain already running."
    },
    "sentence": "Board skills for Crissa. They stack on Crissa. Added when Krew is installed.",
    "needs_addon": "krew"
@@ -68,14 +68,14 @@
    "tab": "kit",
    "title": "Crissa Tools",
    "repo_name": "crissa-tools",
-   "sentence": "Downloads the latest Crissa Tools release into this install. Starts nothing."
+   "sentence": "Downloads the Crissa Tools release this kit pins, checks it, and puts its tool list in place. Starts nothing."
   },
   {
    "id": "krew",
-   "tab": "krew",
+   "tab": "kit",
    "title": "Krew",
    "repo_name": "krew",
-   "sentence": "Downloads the latest Krew release into this install. Starts nothing."
+   "sentence": "Downloads the Krew release this kit pins and checks it. Starts and installs nothing; the line shows the one command to run."
   }
  ],
  "tools": [

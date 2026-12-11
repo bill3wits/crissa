@@ -528,22 +528,12 @@ def gpu_honest_on(env: dict | None = None) -> bool:
 
 def blank_unavailable(data: dict, cap: dict) -> None:
     """A tile this computer cannot run is marked blank with its reason (the page folds it into "Not on this
-    computer", never a live key or an error): the GPU voices and the keep-warm, krew's placeholder, the GPU keys."""
+    computer", never a live key or an error): the GPU voices and the keep-warm, the GPU keys."""
     feats = cap.get("features") or {}
     for v in ((data.get("voices") or {}).get("tiles") or []):
         f = feats.get(VOICE_FEATURE.get(str(v.get("id") or ""), ""))
         if f and not f.get("ok"):
             v["blank"] = f.get("why") or "not on this computer"
-    for ph in ((data.get("addons") or {}).get("missing") or []):
-        f = feats.get(str(ph.get("slot") or ""))
-        if f and not f.get("ok"):
-            # GREYED, NEVER HIDDEN (the User 2026-10-28: "grey out any krew services if not present"; the 10-29 scan of
-            # cut 12: blanking folded the whole krew section into one line under "Not on this computer"): the
-            # placeholder stays in its section, greyed, with the reason as its note. CRISSA_PANEL_ADDON_FOLD=1 = the fold.
-            if os.environ.get("CRISSA_PANEL_ADDON_FOLD", "0").strip().lower() in ("1", "on", "true", "yes"):
-                ph["blank"] = f.get("why") or "not installed"
-            else:
-                ph["note"] = ph.get("note") or f.get("why") or "not installed"
     g = feats.get("gpu_modes")
     if data.get("gpu") and g and not g.get("ok"):
         data["gpu"] = None                            # no Mode row on a computer without its GPU
@@ -573,11 +563,22 @@ def gpu_snapshot() -> dict | None:
             "os_off": POWER.summary()}
 
 
+def card_known():
+    """True / False when this computer's NVIDIA card is known (lib/crissa_capability), None when it cannot be told."""
+    try:
+        import crissa_capability
+        v = crissa_capability.facts().get("nvidia")
+        return v if isinstance(v, bool) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def addons_view(reg: dict | None = None) -> dict:
-    """The bottom section (lib/crissa_panel_addons.py); an add-on that breaks never blanks the panel."""
+    """The bottom section (lib/crissa_panel_addons.py); an add-on that breaks never blanks the panel. An add-on that needs a
+    card this computer lacks has no tile (C6)."""
     reg = registry() if reg is None else reg
     try:
-        return addons.view(CFG, reg.get("units") or [])
+        return addons.view(CFG, reg.get("units") or [], has_card=card_known())
     except Exception as e:  # noqa: BLE001
         log(f"add-ons: {e!r}")
         return {"section": addons.settings(CFG)["section"], "installed": [], "missing": [], "tiles": [], "claimed": [],
@@ -2645,7 +2646,7 @@ def face_refused(path: str, body: dict) -> dict | None:
 # HER VERSION AND THE UPDATE BUTTON (the User 2026-11-28: "Can we add an update button somewhere?"; lib/crissa_update.py):
 # GET /v1/update = the build that runs, when it was installed, the newest gated release in her releases folder; POST
 # {action: install, sha8, now} | {action: go-back} starts the kit's own installer in a unit of its own (his face first
-# while Security is On: the gate name panel_v1_update). Off (CRISSA_UPDATE unset) = 404, as before.
+# while Security is On: the gate name panel_v1_update). {action: auto, on} is the checkbox. Off (CRISSA_UPDATE=0) = 404.
 def update_view() -> tuple:
     try:
         import crissa_update
@@ -2657,7 +2658,7 @@ def update_view() -> tuple:
 
 
 def pack_download_post(body: dict) -> tuple:
-    """POST /v1/pack-download {id}: Crissa Tools or Krew, from the public repo, into the state home. Starts nothing."""
+    """POST /v1/pack-download {id}: a pack this kit pins (Crissa Tools, Krew, or another the pin file names), into the state home. Starts nothing."""
     try:
         import crissa_pack_download
     except ImportError:
@@ -2668,6 +2669,21 @@ def pack_download_post(body: dict) -> tuple:
     return (200 if out.get("ok") else 409), out
 
 
+def pack_press_post(body: dict) -> tuple:
+    """POST /v1/pack-press {id}: the pack's button. Decides own or shared on the card; "own" starts the pack's brain, the one
+    place a brain is started by the kit. Starts the pack's board either way."""
+    import crissa_home
+    import crissa_krew_button
+    return crissa_krew_button.panel_press(body if isinstance(body, dict) else {}, crissa_home.HOME)
+
+
+def pack_check_post(body: dict) -> tuple:
+    """POST /v1/pack-check {id}: the tab's Check again. Re-runs the decision; starts nothing."""
+    import crissa_home
+    import crissa_krew_button
+    return crissa_krew_button.panel_check(body if isinstance(body, dict) else {}, crissa_home.HOME)
+
+
 def update_post(body: dict) -> tuple:
     try:
         import crissa_update
@@ -2676,6 +2692,9 @@ def update_post(body: dict) -> tuple:
     if not crissa_update.on():
         return 404, {"ok": False, "error": "the update button is off here"}
     b = body if isinstance(body, dict) else {}
+    if str(b.get("action") or "") == "auto":
+        crissa_update.set_auto_on_open(bool(b.get("on")), _state_home())
+        return 200, dict(crissa_update.view(_state_home()), ok=True)
     out = crissa_update.start(str(b.get("action") or ""), _state_home(), sha8=str(b.get("sha8") or "")[:8],
                               now_ok=bool(b.get("now")))
     return (200 if out.get("ok") else 409), out
@@ -2956,6 +2975,24 @@ def page_bytes(env: dict | None = None) -> bytes:
             page = page.replace(b"</body>", b"<script id=\"brainjs\">" + js + b"</script>\n</body>", 1)
         except OSError as e:
             log(f"panel brain: {e!r}")
+    if _clean_on():                                # the Clean House card (build 28, CRISSA_PANEL_CLEAN_HOUSE); off = as before
+        try:
+            js = (ROOT / "display" / "crissa-panel-clean.js").read_bytes()
+            page = page.replace(b"</body>", b"<script id=\"cleanjs\">" + js + b"</script>\n</body>", 1)
+        except OSError as e:
+            log(f"panel clean house: {e!r}")
+    if _ear_shown():                               # the faster ear's key (build 28, A12): only while on offer or pulling
+        try:
+            js = (ROOT / "display" / "crissa-panel-ear.js").read_bytes()
+            page = page.replace(b"</body>", b"<script id=\"earjs\">" + js + b"</script>\n</body>", 1)
+        except OSError as e:
+            log(f"panel ear: {e!r}")
+    if _voice_line_on():                           # the voice line (build 28): prints, interrupt level, room; hidden while the ear is silent
+        try:
+            js = (ROOT / "display" / "crissa-panel-voiceline.js").read_bytes()
+            page = page.replace(b"</body>", b"<script id=\"voicelinejs\">" + js + b"</script>\n</body>", 1)
+        except OSError as e:
+            log(f"panel voice line: {e!r}")
     if _krew_models_on():                          # Krew settings / model box (build 27): only when Krew pack is present
         try:
             js = (ROOT / "display" / "crissa-panel-krew-models.js").read_bytes()
@@ -2989,12 +3026,100 @@ def brain_post(body: dict) -> "tuple[int, dict]":
     return crissa_panel_brain.panel_post(body, CFG.get("_state") or None)
 
 
+# THE FASTER EAR'S KEY (build 28, plan A12; lib/crissa_ear_pull.py): an install made before 1.0.28 still hears with the older
+# files. GET /v1/ear = {available, state, line, hover}; POST /v1/ear {pull: true} starts the checked pull of the new ear's
+# files (a press only; nothing else changes, the service is not restarted). The page gets the one-line card only while it is
+# on offer or pulling; otherwise the page is byte for byte as before. Kill: CRISSA_PANEL_EAR=0 (both routes 404).
+def _ear_on() -> bool:
+    return str(os.environ.get("CRISSA_PANEL_EAR", "1")).strip().lower() not in ("0", "off", "false", "no")
+
+
+def _ear_shown() -> bool:
+    if not _ear_on():
+        return False
+    try:
+        import crissa_ear_pull  # noqa: PLC0415
+        v = crissa_ear_pull.view(CFG.get("_state") or None)
+        return bool(v.get("available") or v.get("state") == "failed")
+    except Exception as e:  # noqa: BLE001 - a card never breaks the panel
+        log(f"panel ear: {e!r}")
+        return False
+
+
+def ear_get() -> "tuple[int, dict]":
+    if not _ear_on():
+        return 404, {"ok": False, "error": "the ear card is off (CRISSA_PANEL_EAR)"}
+    import crissa_ear_pull  # noqa: PLC0415
+    return 200, crissa_ear_pull.view(CFG.get("_state") or None)
+
+
+def ear_post(body: dict) -> "tuple[int, dict]":
+    if not _ear_on():
+        return 404, {"ok": False, "error": "the ear card is off (CRISSA_PANEL_EAR)"}
+    if locked():
+        return 200, {"ok": False, "error": "The lock file is on - the panel is frozen"}
+    if not (body or {}).get("pull"):
+        return 400, {"ok": False, "error": "Nothing to do."}
+    import crissa_ear_pull  # noqa: PLC0415
+    out = crissa_ear_pull.start(CFG.get("_state") or None)
+    return (200 if out.get("ok") else 409), out
+
+
+# THE VOICE LINE (build 28, lander 3; lib/crissa_panel_voice.py): GET /v1/voice-line = the ear's voice prints, interrupt level and
+# room noise in plain words; POST {action: record_prints} runs the kit's own voice-prints command (a press only; it plays the
+# lines aloud and refuses while the agent speaks). Kill: CRISSA_PANEL_VOICE_LINE=0 (both routes 404, the page as before).
+def _voice_line_on() -> bool:
+    return str(os.environ.get("CRISSA_PANEL_VOICE_LINE", "1")).strip().lower() not in ("0", "off", "false", "no")
+
+
+def voice_line_get() -> "tuple[int, dict]":
+    if not _voice_line_on():
+        return 404, {"ok": False, "error": "the voice line is off (CRISSA_PANEL_VOICE_LINE)"}
+    import crissa_panel_voice  # noqa: PLC0415
+    return 200, crissa_panel_voice.view(ear_url())
+
+
+def voice_line_post(body: dict) -> "tuple[int, dict]":
+    if not _voice_line_on():
+        return 404, {"ok": False, "error": "the voice line is off (CRISSA_PANEL_VOICE_LINE)"}
+    if locked():
+        return 200, {"ok": False, "error": "The lock file is on - the panel is frozen"}
+    if str((body or {}).get("action") or "") != "record_prints":
+        return 400, {"ok": False, "error": "Nothing to do."}
+    import crissa_panel_voice  # noqa: PLC0415
+    out = crissa_panel_voice.record_prints(ROOT)
+    return (200 if out.get("ok") else 409), out
+
+
+# CLEAN HOUSE (build 28, part B4; lib/crissa_panel_clean.py over lib/crissa_clean_house.py): GET /v1/clean = the survey, POST
+# /v1/clean {action: clean_survey | clean_remove, ids, model_ids, confirm: true}. Nothing is removed without confirm and no
+# timer exists. Kill: CRISSA_PANEL_CLEAN_HOUSE=0 (the default in code): both routes 404, the page byte for byte as before.
+def _clean_on() -> bool:
+    return str(os.environ.get("CRISSA_PANEL_CLEAN_HOUSE", "0")).strip().lower() not in ("", "0", "off", "false", "no")
+
+
+def clean_get() -> "tuple[int, dict]":
+    if not _clean_on():
+        return 404, {"ok": False, "error": "Clean House is off (CRISSA_PANEL_CLEAN_HOUSE)"}
+    import crissa_panel_clean  # noqa: PLC0415
+    return crissa_panel_clean.panel_get(CFG.get("_state") or None)
+
+
+def clean_post(body: dict) -> "tuple[int, dict]":
+    if not _clean_on():
+        return 404, {"ok": False, "error": "Clean House is off (CRISSA_PANEL_CLEAN_HOUSE)"}
+    if locked():
+        return 200, {"ok": False, "error": "The lock file is on - the panel is frozen"}
+    import crissa_panel_clean  # noqa: PLC0415
+    return crissa_panel_clean.panel_post(body, CFG.get("_state") or None)
+
+
 def _krew_pack_present() -> bool:
-    """True when the Krew pack is present on this install (addon manifest or krew unit/dir)."""
+    """True when the Krew pack is present on this install (an add-on manifest in panel.d or addons.d, or a krew unit)."""
     state = CFG.get("_state")
     if state:
-        ad = Path(state) / "addons.d"
-        if ad.is_dir() and any(ad.glob("*krew*.json")):
+        import crissa_panel_addons  # noqa: PLC0415
+        if crissa_panel_addons.is_installed(state, "krew"):
             return True
     try:
         rows = (services_snapshot().get("services") or [])
@@ -3125,12 +3250,24 @@ def v2_lamps() -> dict:
 _tools_load = None
 
 
+def _home_dir():
+    try:
+        import crissa_home
+        return crissa_home.HOME
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def tools_pack_here() -> bool:
+    return panel_v2.pack_present(ROOT, _home_dir())["crissa-tools"]
+
+
 def tools_index_on_load() -> None:
     """The tools pack inserts its index schema when the Crissa Kit tab loads. No service is started.
     A missing loader, or a home the panel cannot see, leaves the tab as it was."""
     global _tools_load
     path = ROOT / "modules" / "tools" / "load.py"
-    if not path.is_file():
+    if not path.is_file() or not tools_pack_here():       # the loader's one check (a download's code is never run from here)
         return
     try:
         if _tools_load is None:
@@ -3153,7 +3290,8 @@ def v2_view() -> dict:
     and that load inserts the pack's index schema."""
     if not panel_v2.on(os.environ):
         return {"ok": False, "error": "the second look is off (CRISSA_PANEL_V2)"}
-    packs = panel_v2.pack_present(ROOT)
+    packs = panel_v2.pack_present(ROOT, _home_dir())
+    pinfo = panel_v2.pack_info(ROOT, _home_dir())
     if packs.get("crissa-tools"):
         tools_index_on_load()
     cfg = panel_v2.load(ROOT / "config" / "crissa-panel-v2.json")
@@ -3164,9 +3302,32 @@ def v2_view() -> dict:
         crew_model = panel_v2.crew_assigned(os.path.expanduser("~/.config/systemd/user"))
     except Exception:  # noqa: BLE001 - no Crew model written: Krew uses Crissa's connection
         crew_model = ""
+    brain_state = None
+    try:       # which brain the pack is really using: three short looks, cached, never raising (lib/crissa_brain_state.py)
+        import crissa_brain_state
+        import crissa_panel_addons
+        import crissa_panel_krew_models
+        if crissa_panel_addons.is_installed(_home_dir(), "krew"):
+            brain_state = crissa_brain_state.state(pack_root=crissa_brain_state.pack_root(_home_dir()),
+                                                   krew_port=crissa_panel_krew_models.port())
+    except Exception:  # noqa: BLE001 - no look: the tab keeps its plain line
+        brain_state = None
+    try:
+        import crissa_plugins
+        plugins = crissa_plugins.installed(_home_dir())
+    except Exception:  # noqa: BLE001 - no plug-in list: the tab shows its built-in row only
+        plugins = []
+    pack_decision = None
+    try:       # C6: the card's decision for a pack with its own brain (read only; nothing is started)
+        import crissa_krew_button
+        pack_decision = crissa_krew_button.pack_decision_view(plugins, _home_dir())
+    except Exception:  # noqa: BLE001 - no decision line: the tab keeps its brain words
+        pack_decision = None
     out = panel_v2.view(cfg, snap.get("services") or [], unit_dirs=[ud] if ud else [], root=str(ROOT),
                         settings=snap.get("settings") or {}, areas=snap.get("areas") or [], lookup=_v2_exec_lookup,
-                        lamps=v2_lamps(), packs=packs, crew_model=crew_model)
+                        lamps=v2_lamps(), packs=packs, crew_model=crew_model, pack_info=pinfo, plugins=plugins,
+                        brain_state=brain_state, pack_decision=pack_decision,
+                        has_card=card_known(), home=_home_dir())
     player = player_root()
     for t in out.get("tabs") or []:
         if t.get("page"):
@@ -3235,6 +3396,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, services_snapshot())
             if path == "/v1/brain":
                 return self._json(*brain_get())
+            if path == "/v1/clean":
+                return self._json(*clean_get())
+            if path == "/v1/ear":
+                return self._json(*ear_get())
+            if path == "/v1/voice-line":
+                return self._json(*voice_line_get())
             if path == "/v1/krew-models":
                 return self._json(*krew_models_get())
             if path == "/v1/panel-v2":
@@ -3346,9 +3513,17 @@ class Handler(BaseHTTPRequestHandler):
                     _clear_expired()
                     return self._json(200, {"ok": True, "doc": _screen.get("doc"), "doc_title": _screen.get("doc_title"),
                                             "doc_font": None, "doc_mug": None, "doc_gag": False, "rev": _screen.get("rev")})
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            # The browser closed while the services list (or any other body) was still
+            # being written. Sending a 500 on that same socket raises again and the
+            # server prints a traceback for a client that has already left.
+            return
         except Exception as e:  # noqa: BLE001 - one bad read must not take the panel down
             log(f"GET {path}: {e!r}")
-            return self._json(500, {"ok": False, "error": f"{type(e).__name__}: {e}"[:200]})
+            try:
+                return self._json(500, {"ok": False, "error": f"{type(e).__name__}: {e}"[:200]})
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                return
         return self._json(404, {"ok": False, "error": "not found"})
 
     def do_POST(self) -> None:
@@ -3397,6 +3572,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, security_set(body))
             if path == "/v1/brain":
                 return self._json(*brain_post(body))
+            if path == "/v1/clean":
+                return self._json(*clean_post(body))
+            if path == "/v1/ear":
+                return self._json(*ear_post(body))
+            if path == "/v1/voice-line":
+                return self._json(*voice_line_post(body))
             if path == "/v1/krew-models":
                 return self._json(*krew_models_post(body))
             if path == "/v1/avatar":
@@ -3407,6 +3588,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(code, out)
             if path == "/v1/pack-download":
                 code, out = pack_download_post(body)
+                return self._json(code, out)
+            if path == "/v1/pack-press":
+                code, out = pack_press_post(body)
+                return self._json(code, out)
+            if path == "/v1/pack-check":
+                code, out = pack_check_post(body)
                 return self._json(code, out)
             if path == "/v1/avatar/week":
                 out = avatar_week_set(body)

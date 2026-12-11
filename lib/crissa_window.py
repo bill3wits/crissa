@@ -171,11 +171,11 @@ def firefox_here(which=None, plat: str | None = None, isfile=None) -> bool:
 def no_browser_message(url: str, which=None, plat: str | None = None, isfile=None) -> str:
     """What the person is told when no Chromium-family browser is here: plainly, with what to do."""
     if firefox_here(which, plat, isfile):
-        return ("Crissa opens her own window in Brave, Chromium or Google Chrome, and this computer has only Firefox. "
-                "She never opens Setup as a tab in your own browser, so Setup runs on her desk Wall here. To give her "
-                "a window of her own, install one of those three; or open %s in Firefox yourself." % url)
-    return ("Crissa opens her own window in Brave, Chromium or Google Chrome, and none of them is on this computer. "
-            "Install one of them to give her a window of her own; until then her desk Wall carries Setup, or open %s "
+        return ("Crissa opens its own window in Brave, Chromium or Google Chrome, and this computer has only Firefox. "
+                "It never opens Setup as a tab in your own browser, so Setup runs on the desk Wall here. To give it "
+                "a window of its own, install one of those three; or open %s in Firefox yourself." % url)
+    return ("Crissa opens its own window in Brave, Chromium or Google Chrome, and none of them is on this computer. "
+            "Install one of them to give it a window of its own; until then the desk Wall carries Setup, or open %s "
             "in any web browser yourself." % url)
 
 
@@ -284,9 +284,9 @@ def session_x11(env: dict | None = None, plat: str | None = None, read=None, exi
     d = got.get("DISPLAY", "")
     m = re.fullmatch(r":(\d+)(?:\.\d+)?", d)
     if not m:
-        return {}, "the Wayland session names no X display (no Xwayland): her window stays a Wayland window, which the AR key cannot follow"
+        return {}, "the Wayland session names no X display (no Xwayland): the window stays a Wayland window, which the AR key cannot follow"
     if not exists("%s/X%s" % (X11_SOCKETS, m.group(1))):
-        return {}, "the session's X display %s has no socket: her window stays a Wayland window" % d
+        return {}, "the session's X display %s has no socket: the window stays a Wayland window" % d
     add = {"DISPLAY": d}
     xa = got.get("XAUTHORITY", "")
     if xa and not str(e.get("XAUTHORITY") or "").strip() and exists(xa):
@@ -299,7 +299,7 @@ def _note(home: Path | None, text: str) -> None:
         logs = _home(home) / "logs"
         logs.mkdir(parents=True, exist_ok=True)
         with open(logs / LOG, "a", encoding="utf-8") as f:
-            f.write("%s her window: %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), text))
+            f.write("%s window: %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), text))
     except OSError:
         pass
 
@@ -420,7 +420,7 @@ def keep_her_sound(log=print) -> bool:
                 if proc is not None:
                     crissa_audio_child.stop(proc)
             time.sleep(2.0)
-    threading.Thread(target=loop, name="her-window-sound", daemon=True).start()
+    threading.Thread(target=loop, name="agent-window-sound", daemon=True).start()
     return True
 
 
@@ -501,7 +501,7 @@ def spawn(cmd: list[str], env: dict | None = None, popen=None, home: Path | None
 # ── the debugging port: HTTP reads and a minimal WebSocket client (loopback only, no package) ────────────────────────
 def _http(path: str, port_: int, timeout: float = 1.0, method: str = "GET"):
     req = urllib.request.Request("http://%s:%d%s" % (crissa_ports.HOST, int(port_), path), method=method)
-    with crissa_egress.urlopen(req, timeout, "her window") as r:
+    with crissa_egress.urlopen(req, timeout, "window") as r:
         return json.loads(r.read(400000).decode("utf-8", "replace") or "null")
 
 
@@ -527,7 +527,7 @@ class _WS:
         u = urllib.parse.urlsplit(url)
         if u.hostname not in (crissa_ports.HOST, "localhost") or u.scheme != "ws":
             raise OSError("not a loopback DevTools address: %s" % url)
-        crissa_egress.ws_opts(url, "her window")        # the one switch's check (loopback: always allowed)
+        crissa_egress.ws_opts(url, "window")        # the one switch's check (loopback: always allowed)
         self.sock = socket.create_connection((u.hostname, u.port or 80), timeout=timeout)
         key = base64.b64encode(os.urandom(16)).decode()
         path = (u.path or "/") + (("?" + u.query) if u.query else "")
@@ -995,7 +995,7 @@ def pager_raise(env: dict | None = None, run=None, send=None, plat: str | None =
     except Exception as ex:  # noqa: BLE001  a raise is a nicety; bringToFront already ran
         return "could not list windows (%s)" % type(ex).__name__
     if not ids:
-        return "no window of hers"
+        return "no window of its own"
     try:
         ok = (send or x11_activate)(ids[-1], str(e.get("DISPLAY") or ""))
     except Exception as ex:  # noqa: BLE001
@@ -1100,7 +1100,7 @@ def _bring(port_: int, page: dict, url: str, front: bool, after_launch: bool = F
             how.append("activated")
         if after_launch and not _off(os.environ.get(RETRY_SWITCH, "1")) and not _in_test():
             # round 19: again once GNOME has shown the new window (see RETRY_AT_S); the launcher keeps running
-            threading.Thread(target=_raise_after_launch, name="her-window-raise", daemon=True).start()
+            threading.Thread(target=_raise_after_launch, name="agent-window-raise", daemon=True).start()
             how.append("raise again until active")
     return {"ok": True, "how": how, "id": str(page.get("id") or "")[:8]}
 
@@ -1129,7 +1129,7 @@ def show(url: str, *, front: bool = True, launch: bool = True, env: dict | None 
     new instance started on it. {"ok", "how", "launched", "why", "message"}. Never the person's own browser."""
     e = os.environ if env is None else env
     if not enabled(e):
-        return {"ok": False, "why": "off", "message": "her own window is off here (CRISSA_OWN_WINDOW=0, or the house)"}
+        return {"ok": False, "why": "off", "message": "the window is off here (CRISSA_OWN_WINDOW=0, or the house)"}
     if _in_test(e) and popen is None:
         return {"ok": False, "why": "test", "message": "a test never opens a real browser"}
     p_ = port(e)
@@ -1139,7 +1139,7 @@ def show(url: str, *, front: bool = True, launch: bool = True, env: dict | None 
             tid = _open_target(p_, url)
             page = _wait_page(p_, url, PAGE_WAIT_S, sleep) if tid else None
             if page is None:
-                return {"ok": False, "why": "no page", "message": "her window did not open a page for %s" % url}
+                return {"ok": False, "why": "no page", "message": "the window did not open a page for %s" % url}
             out = _bring(p_, page, url, front)
             out["how"] = ["opened"] + out["how"]
             return dict(out, launched=False)
@@ -1290,7 +1290,7 @@ def show_face(url: str, bounds: dict | None, *, env: dict | None = None, above: 
     forward as it is. Never the person's browser; the bounds are only ever the ones this window had."""
     e = os.environ if env is None else env
     if not enabled(e):
-        return {"ok": False, "why": "off", "message": "her own window is off here"}
+        return {"ok": False, "why": "off", "message": "the window is off here"}
     if _in_test(e) and kw.get("popen") is None:
         return {"ok": False, "why": "test", "message": "a test never opens a real browser"}
     p_ = port(e)
@@ -1316,7 +1316,7 @@ def show_face(url: str, bounds: dict | None, *, env: dict | None = None, above: 
             ws = _browser_ws(p_)
             got = cdp(ws, [("Target.createTarget", {"url": url, "newWindow": True})])[0] if ws else {}
             if not got.get("targetId"):
-                return {"ok": False, "why": "no window", "message": "her browser did not open the face window"}
+                return {"ok": False, "why": "no window", "message": "the browser did not open the face window"}
             page = _wait_page(p_, url, PAGE_WAIT_S)
         fresh = True
     else:
@@ -1447,7 +1447,7 @@ def show_panel(url: str, player_url: str, *, env: dict | None = None, **kw) -> d
     starts on it (show). Never the person's own browser. Same answer as show()."""
     e = os.environ if env is None else env
     if not enabled(e):
-        return {"ok": False, "why": "off", "message": "her own window is off here (CRISSA_OWN_WINDOW=0, or the house)"}
+        return {"ok": False, "why": "off", "message": "the window is off here (CRISSA_OWN_WINDOW=0, or the house)"}
     if _in_test(e) and kw.get("popen") is None:
         return {"ok": False, "why": "test", "message": "a test never opens a real browser"}
     p_ = port(e)
@@ -1510,7 +1510,7 @@ def open_page(url: str, *, env: dict | None = None, front: bool = True, home: Pa
     when this computer has no browser of her family, and the caller opens the page in the default browser and says so."""
     e = os.environ if env is None else env
     if not enabled(e):
-        return {"ok": False, "why": "off", "message": "her own window is off here (CRISSA_OWN_WINDOW=0, or the house)"}
+        return {"ok": False, "why": "off", "message": "the window is off here (CRISSA_OWN_WINDOW=0, or the house)"}
     if _in_test(e) and kw.get("popen") is None:
         return {"ok": False, "why": "test", "message": "a test never opens a real browser"}
     p_ = port(e)
@@ -1528,7 +1528,7 @@ def open_page(url: str, *, env: dict | None = None, front: bool = True, home: Pa
             if page is None:
                 kw.get("sleep", time.sleep)(0.2)
         if page is None:
-            return {"ok": False, "why": "no page", "message": "her window did not open a page for %s" % url,
+            return {"ok": False, "why": "no page", "message": "the window did not open a page for %s" % url,
                     "launched": False}
         out = _bring(p_, page, str(page.get("url") or url), front)
         out["how"] = ["opened"] + list(out.get("how") or [])
@@ -1588,7 +1588,7 @@ def open_phone(url: str, *, env: dict | None = None, **kw) -> dict:
     """The phone page in an app window of her instance, phone-shaped; one already open comes forward as it is."""
     e = os.environ if env is None else env
     if not enabled(e):
-        return {"ok": False, "why": "off", "message": "her own window is off here (CRISSA_OWN_WINDOW=0, or the house)"}
+        return {"ok": False, "why": "off", "message": "the window is off here (CRISSA_OWN_WINDOW=0, or the house)"}
     if _in_test(e) and kw.get("popen") is None:
         return {"ok": False, "why": "test", "message": "a test never opens a real browser"}
     p_ = port(e)
@@ -1642,7 +1642,7 @@ def close_agent_pages(player_url: str, env: dict | None = None, home: Path | Non
                 continue
             return {"ok": True, "how": closed or ["not running"]}
         if not _hers_on_port(p_, home, plat):
-            return {"ok": True, "how": ["not hers: the browser on her port runs on another profile"]}
+            return {"ok": True, "how": ["not its own: the browser on that port runs on another profile"]}
         mine = [p for p in pages(p_, timeout=3.0) if hers(p, player_url)]
         if not mine:
             return {"ok": True, "how": closed or ["no page of the agent's"]}
@@ -1661,7 +1661,7 @@ def close_agent_pages(player_url: str, env: dict | None = None, home: Path | Non
         if not left:
             return {"ok": True, "how": closed}
     return {"ok": False, "retry": True, "how": closed + ["still open after %d tries" % tries],
-            "error": "her browser did not close every page of the agent's"}
+            "error": "the browser did not close every page of the agent's"}
 
 
 # ── Setup in front of the desk Wall (round 15, 2026-10-12) ───────────────────────────────────────────────────────────
@@ -1776,6 +1776,29 @@ DESKTOP_ID = "crissa.desktop"
 ICON_NAME = "crissa-icon.png"
 DOCK_RECORD = "dock-entry.json"
 PIN_SWITCH = "CRISSA_DOCK_PIN"
+DESKTOP_SWITCH = "CRISSA_DESKTOP_ICON"          # 12-10 (his ask): the same entry on the person's desktop, once; 0 = none
+
+
+def desktop_file_name() -> str:
+    """The desktop icon's file name from DESKTOP_ID, so the kit's rename (crissa.desktop -> <agent>.desktop) carries it:
+    Crissa.desktop."""
+    return DESKTOP_ID.capitalize()
+
+
+def desktop_dir(e: dict, run) -> Path | None:
+    """The person's desktop folder: `xdg-user-dir DESKTOP`, else ~/Desktop; None when it is not a folder."""
+    home = str(e.get("HOME") or "").strip()
+    if not home:                                  # an env with no HOME names no person's desktop (tests pass such dicts)
+        return None
+    got = ""
+    try:
+        r = run(["xdg-user-dir", "DESKTOP"], capture_output=True, text=True, timeout=5)
+        if getattr(r, "returncode", 1) == 0:
+            got = (r.stdout or "").strip()
+    except (OSError, subprocess.SubprocessError):
+        pass
+    d = Path(got) if got else Path(home) / "Desktop"
+    return d if d.is_dir() else None
 
 
 def apps_dir(env: dict | None = None) -> Path:
@@ -1799,7 +1822,7 @@ def desktop_text(python: str, launcher: Path, icon: Path, port_offset: int = 0) 
         "[Desktop Entry]",
         "Type=Application",
         "Name=Crissa",
-        "Comment=Crissa's Wall, in her own window",
+        "Comment=Crissa's Wall, in its own window",
         "Exec=%s" % exe,
         "Icon=%s" % icon,
         "Terminal=false",
@@ -1918,6 +1941,28 @@ def install_dock(python: str, launcher: Path, *, home: Path | None = None, env: 
                     out["pinned"] = False
             rec["pinned_once"] = True
             rec["pinned_by_crissa"] = bool(out["pinned"]) or bool(rec.get("pinned_by_crissa"))
+    out["desktop"] = ""
+    if _off(e.get(DESKTOP_SWITCH, "1")):
+        out["desktop_why"] = "off"
+    elif rec.get("desktop_once"):
+        out["desktop_why"] = "written once before; never re-created"
+    else:
+        dd = desktop_dir(e, run)
+        if dd is None:
+            out["desktop_why"] = "no desktop folder"
+        else:
+            df = dd / desktop_file_name()
+            dtmp = df.with_name(".%s.%d.tmp" % (df.name, os.getpid()))
+            dtmp.write_text(f.read_text(encoding="utf-8"), encoding="utf-8")
+            os.chmod(dtmp, 0o755)
+            os.replace(dtmp, df)
+            try:                                  # Ubuntu's desktop icons run only entries marked trusted; a failure is no error
+                run(["gio", "set", str(df), "metadata::trusted", "true"], capture_output=True, timeout=10)
+            except (OSError, subprocess.SubprocessError):
+                pass
+            rec["desktop_once"] = True
+            rec["desktop_file"] = str(df)
+            out["desktop"] = str(df)
     rec.update(file=str(f), at=time.strftime("%Y-%m-%dT%H:%M:%S%z"))
     h.mkdir(parents=True, exist_ok=True)
     (h / DOCK_RECORD).write_text(json.dumps(rec, indent=1) + "\n", encoding="utf-8")
@@ -1940,7 +1985,8 @@ def remove_dock(*, home: Path | None = None, env: dict | None = None, run=None) 
                 out["unpinned"] = getattr(r, "returncode", 1) == 0
             except (OSError, subprocess.SubprocessError):
                 pass
-    for p in (apps_dir(e) / DESKTOP_ID, h / ICON_NAME, h / DOCK_RECORD):
+    for p in ([Path(str(rec["desktop_file"]))] if rec.get("desktop_file") else []) + [
+            apps_dir(e) / DESKTOP_ID, h / ICON_NAME, h / DOCK_RECORD]:
         try:
             p.unlink()
             out["removed"] = out["removed"] or p.name == DESKTOP_ID
@@ -2096,7 +2142,7 @@ def show_sheet(player_url: str, url: str | None, bounds: dict | None, *, env: di
     shows a web address, placed at `bounds` when it is new, brought forward and kept above. {"ok", "how", ...}"""
     e = os.environ if env is None else env
     if not enabled(e):
-        return {"ok": False, "why": "off", "message": "her own window is off here"}
+        return {"ok": False, "why": "off", "message": "the window is off here"}
     if _in_test(e) and kw.get("popen") is None:
         return {"ok": False, "why": "test", "message": "a test never opens a real browser"}
     sheet = player_url.rstrip("/") + "/letter"

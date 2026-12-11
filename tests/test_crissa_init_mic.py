@@ -99,7 +99,7 @@ def test_the_done_plate_says_the_microphone_is_off_and_never_that_she_is_listeni
     assert not ear["lock"].exists()
     d = zi.done_view(_done_state())
     assert d["mic"] == {"on": False}
-    assert d["mic_line"] == "Microphone: off. She cannot hear you until you turn it on."
+    assert d["mic_line"] == "Microphone: off. Crissa cannot hear you until you turn it on."
     assert "listening" not in d["body"], d["body"]
     seq = json.loads((ROOT / "config" / "init-sequence-pack.json").read_text(encoding="utf-8"))
     assert "listening" not in json.dumps(seq["done"]), "the walk's own done text must not claim she hears you"

@@ -3,7 +3,7 @@
 His ask 12-08: the latest of the open-source programs Render uses; when the copy on this machine is behind, a small green
 mark beside the download / update button and the words that an upgrade is available. TEMP HOMES ONLY, A FAKE FETCH, NO
 NETWORK: every test passes its own fetch (the suite sets CRISSA_RENDER_UPDATES=0, so a view with none reads nothing).
-The only program is ComfyUI; the kit's tested pull stays v0.46.2 and a press fetches nothing."""
+The only program is ComfyUI; the kit's tested pull is the newest proven pin (v0.48.1 since b28) and a press fetches nothing."""
 from __future__ import annotations
 
 import json
@@ -57,7 +57,7 @@ def test_the_config_has_one_unit_comfyui_and_the_kit_pin_is_untouched():
     u = ru.units()
     assert [(x["id"], x["title"], x["repo"], x["license"]) for x in u] == [
         ("comfyui", "ComfyUI", "https://github.com/Comfy-Org/ComfyUI", "GPL-3.0")]
-    assert rr.pin()["version"] == "v0.46.2" and "comfyanonymous" in rr.pin()["repo"]
+    assert rr.pin()["version"] == "v0.48.1" and "comfyanonymous" in rr.pin()["repo"]
 
 
 def test_behind_the_newest_tag_is_an_upgrade_with_a_mark(tmp_path):
@@ -150,23 +150,23 @@ def test_update_press_fetches_nothing_and_says_why(tmp_path, monkeypatch):
     _comfy(tmp_path)
     calls = []
     monkeypatch.setattr(rr, "pull", lambda *a, **k: calls.append("runner.pull") or {"ok": True})
-    monkeypatch.setattr(ru, "http_fetch", lambda url: [{"name": "v0.47.5"}, {"name": "v0.47.4"}])
+    monkeypatch.setattr(ru, "http_fetch", lambda url: [{"name": "v0.49.5"}, {"name": "v0.49.4"}])
     monkeypatch.setenv("CRISSA_RENDER_UPDATES", "1")
     boom = lambda *a, **k: (_ for _ in ()).throw(AssertionError("a press must not run anything"))   # noqa: E731
     monkeypatch.setattr(subprocess, "run", boom)
     monkeypatch.setattr(subprocess, "Popen", boom)
     got = rp.act("update", {"id": "comfyui"}, h=tmp_path)
-    assert got["ok"] is False and got["latest"] == "v0.47.5"
-    assert got["error"] == ("The latest ComfyUI tag is v0.47.5, and this kit's tested install is still v0.46.2, "
-                            "so Update does not fetch it.")
+    assert got["ok"] is False and got["latest"] == "v0.49.5"
+    assert got["error"] == ("The latest ComfyUI tag is v0.49.5, and this kit's tested install is still %s, "
+                            "so Update does not fetch it.") % rr.pin()["version"]
     assert calls == [] and not (tmp_path / "render" / "runner").exists()
     assert rp.act("update", {"id": "nope"}, h=tmp_path)["ok"] is False
     assert rp.act("update", {"id": "comfyui"}, h=tmp_path / "x", env={"CRISSA_RENDER_UPDATES": "0"})["error"].startswith(
-        "The latest ComfyUI tag was not read, and this kit's tested install is still v0.46.2")
+        "The latest ComfyUI tag was not read, and this kit's tested install is still " + rr.pin()["version"])
 
 
 def test_the_pin_file_is_unchanged():
-    p = json.loads((ROOT / "config" / "crissa-render-runner.json").read_text())
+    p = rr.pins()[0]        # b28 B6: the file is a list now; the first pin keeps its content
     assert p["tag"] == "v0.46.2" and p["commit"].startswith("10cdd126") and "comfyanonymous" in p["repo"]
 
 
@@ -254,3 +254,20 @@ def test_every_offered_open_engine_has_pull_and_update_notification(tmp_path):
         assert r["words"] in ("Not installed", "Upgrade available")
     ref = ru.update_refusal("sdxl", tmp_path, fetch=lambda _u: {"sha": "deadbeef1234"}, now=NOW)
     assert ref["ok"] is False and "SDXL" in ref["error"] and "deadbeef" in ref["error"]
+
+
+# ---- build 28 (scan finding): the Wan chip read "Upgrade available" for ever ---------------------------------------------
+def test_an_engine_that_follows_a_branch_is_never_called_behind():
+    """Wan 2.2's row is pinned to the branch name "main", not a revision. A branch name can never equal the hub's newest
+    revision (8 hex characters), so the chip compared two different kinds of thing and read Upgrade available for ever."""
+    # (b28 D1: the shipped Wan row is now pinned to a revision, so the branch case is shown on a copy of it)
+    unit = dict(next(u for u in ru.engine_units() if u["id"] == "wan22-t2i"), pinned="main")
+    assert unit["pinned"] == "main"
+    got = ru.engine_row(unit, "main", "deadbeef")
+    assert got["upgrade"] is False and got["mark"] is False and got["words"] == "Follows the hub's main branch"
+
+
+def test_a_pinned_revision_that_differs_from_the_newest_is_still_behind():
+    unit = next(u for u in ru.engine_units() if u["id"] == "sdxl")
+    assert ru.engine_row(unit, "46216598", "deadbeef")["words"] == "Upgrade available"
+    assert ru.engine_row(unit, "46216598", "46216598")["words"] == "Up to date"

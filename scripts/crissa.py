@@ -106,7 +106,10 @@ sys.path.insert(0, str(ROOT / "lib"))
 # the service's own import adds the same once - not twice (the acceptance's service case compares the two modes live).
 import crissa_tuning  # noqa: E402  his tuned values (<home>/tuning.local.json, 2026-11-08): they join the environment BEFORE it is captured below
 TUNING = crissa_tuning.apply()
-PERSON_ENV = dict(os.environ)
+# b28: what the kit's own files filled (defaults, tuning) is not what the person gave: the launcher's unit must not pin it, or a
+# later default change never reaches an installed kit (ultra scan G2). The service's own start fills them again.
+_FILLED = set(TUNING.get("applied") or ()) | set(TUNING.get("defaults_applied") or ())
+PERSON_ENV = {k: v for k, v in os.environ.items() if k not in _FILLED}
 
 import crissa_egress  # noqa: E402  the one switch for what leaves (2026-10-05); off = urllib's own call
 import crissa_ports  # noqa: E402
@@ -406,7 +409,8 @@ PLAIN_LANES = {"player": "her picture", "wall": "the Wall", "panel": "the Contro
                "audio8": "the Audio8 voice",
                "asr": "speech recognition", "stt": "listening", "ear": "the ear", "bridge": "the ear bridge",
                "aligner": "the mouth aligner",
-               "warm": "the voice warmer", "phone": "her phone app", "knowledge": "what she knows"}
+               "warm": "the voice warmer", "phone": "her phone app", "knowledge": "what she knows",
+               "forwarder": "the pack's brain hop"}
 
 
 def open_page(page: str, plat: str | None = None, which=None, popen=None, log=None) -> bool:
@@ -1100,6 +1104,15 @@ def plan(a, env_in: dict | None = None, feed_script: Path | None = None) -> dict
             if k["name"] in ("bridge", "ear", "player"):
                 k["env"].setdefault("CRISSA_KNOWLEDGE_URL", k_url)
         player_env.setdefault("CRISSA_KNOWLEDGE_URL", k_url)
+    # THE BRAIN HOP FOR AN ADD-ON PACK'S OWN WORK (build 28, R5): started and stopped with the stack like any small service, and ONLY
+    # while an add-on pack is installed whose configs name its address (lib/crissa_forwarder). Her own turns never go through it.
+    try:
+        import crissa_forwarder
+        fwd = crissa_forwarder.child(py, ROOT, ports, common, env=env_in)
+    except Exception:  # noqa: BLE001  no hop: the pack's chain goes on to Ops direct
+        fwd = None
+    if fwd:
+        kids.append(fwd)
     panel_url = "http://127.0.0.1:%d/" % ports["panel"]
     if (ROOT / "scripts" / "crissa-panel-server.py").is_file():
         kids.append({"name": "panel", "port": ports["panel"],
@@ -1210,6 +1223,7 @@ ROSTER = (
     ("render", "opt-in", "the render order runner on your ComfyUI (modules/render); on: --with-render / CRISSA_RENDER=1"),
     ("panel", "when shipped", "the Control Panel (the panel pack); no switch, absent in the player pack"),
     ("knowledge", "when installed", "what she knows: the local index over her docs, the camera's, this install, your approved folders (modules/knowledge, crissa-knowledge.py --install); off: CRISSA_KNOWLEDGE=0"),
+    ("forwarder", "with an add-on pack", "the brain hop for an add-on pack's own work (lib/crissa_forwarder.py): started only while such a pack is installed; off: CRISSA_FORWARDER=0"),
     ("wall", "the desk", "the Tk Wall; off: --no-desk / CRISSA_NO_DESK=1 (the Wall page in a browser is the screen)"),
 )
 
@@ -1863,8 +1877,49 @@ def _panel_up(panel_url: str, timeout: float = 1.0) -> bool:
         return False
 
 
+def icon_start_packs(env=None) -> None:
+    """After her window is asked for: every installed pack's own start (today the Krew board; the tools pack has no
+    process, its tools load inside her bridge). One log line on a result, nothing when absent; never an error."""
+    try:
+        import crissa_home
+        if crissa_home.is_house():
+            return
+        import crissa_krew_button
+        note = crissa_krew_button.icon_start(os.environ if env is None else env)
+        if note:
+            _log("window  pack start: " + note)
+    except Exception as e:  # noqa: BLE001
+        _log("window  pack start: %s: %s" % (type(e).__name__, e))
+
+
+def offer_update_on_open(env) -> None:
+    """Opening the icon installs the release on offer (12-08; the panel's checkbox turns this off). All the rules are
+    lib/crissa_update.open_install's; this only says its one line. Nothing here may stop the window from opening."""
+    started, msg = False, ""
+    try:
+        import crissa_update
+        out = crissa_update.open_install(env=env)
+        started, msg = bool(out.get("started")), str(out.get("line") or "")
+    except Exception as e:  # noqa: BLE001
+        _log("window  update: %s: %s" % (type(e).__name__, e), error=True)
+        msg = "The update check did not finish. Crissa opens as usual."
+    if msg:
+        _log("window  " + msg, error=not started)
+        _notify(msg)
+
+
 def window_cmd(a, env=None, show=None, run=None, popen=None, sleep=time.sleep, wait_s: float | None = None,
                show_panel=None) -> int:
+    if env is None:              # the dock press itself; a caller that hands its own env (a test, a fenced run) is never offered
+        offer_update_on_open(os.environ)
+    rc = _window_cmd(a, env, show, run, popen, sleep, wait_s, show_panel)
+    if rc == 0:                                  # her window is up; the packs start after it, never before
+        icon_start_packs(env)
+    return rc
+
+
+def _window_cmd(a, env=None, show=None, run=None, popen=None, sleep=time.sleep, wait_s: float | None = None,
+                show_panel=None) -> int:
     """`--window`, the dock entry's press: start Crissa when she is not running, then show her own window - on Setup
     while Setup is due (and the desk Wall then shows only "Setup is open in Crissa's window"), else on her Wall - and
     bring it forward. Never the person's own browser.
@@ -2717,6 +2772,11 @@ def run(a) -> int:
     CON.write("---- start (pid %d): %s" % (os.getpid(), " ".join(sys.argv)))
     why = {"text": ""}
     rec = crissa_service.launcher_started(crissa_home.HOME)
+    # b28 E5: an install made before 1.0.28 pinned the names the kit's own files fill in its launcher unit: dropped once,
+    # here, at the kit's own start (a backup beside the unit; nothing is restarted). Kill CRISSA_UNIT_REFRESH=0.
+    _refreshed = crissa_service.refresh_launcher_unit(crissa_home.HOME, _FILLED)
+    if _refreshed.get("removed"):
+        _log("launcher unit: %d pinned default(s) dropped (a backup is beside it)" % len(_refreshed["removed"]))
     try:
         ended = crissa_watch.agent_at_start(crissa_home.HOME, rec)   # round 17: Close Agent is a pause of one session
     except Exception:  # noqa: BLE001  never a start's failure
@@ -2976,7 +3036,7 @@ def _run(a, crissa_home, why: dict) -> int:
             if kid["name"] == "player":     # Init installs the launcher's service with the flags it was given
                 # ...and with the person's environment, by name (lib/crissa_service.carried_env, 2026-10-10)
                 kid["env"] = dict(kid["env"], CRISSA_LAUNCHER_ARGS=json.dumps(list(getattr(a, "args", None) or [])),
-                                  CRISSA_LAUNCHER_ENV_KEYS=json.dumps(sorted(crissa_service.carried_env(os.environ))))
+                                  CRISSA_LAUNCHER_ENV_KEYS=json.dumps(sorted(k for k in crissa_service.carried_env(os.environ) if k not in _FILLED)))
             if kid["name"] in (getattr(a, "standby", None) or ()):
                 # NO ROLE USES THIS VOICE (round 17, 2026-10-13): planned, held, started when a line needs it
                 LATE_LANES[kid["name"]] = kid

@@ -389,7 +389,7 @@ def mouths_plate(mv: dict) -> dict:
     pct = (int(100 * d / n) if (n and raw > 100) else raw)
     pct = max(0, min(99, pct))
     line = ("%d of %d loops" % (d, n)) if n else ("%d %%" % pct)
-    return {"show": True, "title": "Building her mouths\u2026", "line": line, "done": pct / 100.0, "mouths": True}
+    return {"show": True, "title": "Building Crissa's mouths\u2026", "line": line, "done": pct / 100.0, "mouths": True}
 
 
 def plate_view(b: dict) -> dict:
@@ -427,7 +427,7 @@ def plate_view(b: dict) -> dict:
         left = _left(lt - lb, plate_rate(b))
         line = "%s of %s pictures%s" % (format(lb, ","), format(lt, ","), (" \u00b7 " + left) if left else "")
     else:
-        line = "counting her pictures"
+        line = "counting Crissa's pictures"
     return {"show": True, "title": "Building %s\u2026" % name, "line": line,
             "done": (lb / lt) if (lt and b.get("loops_counted")) else 0.0}
 

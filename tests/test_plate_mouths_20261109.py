@@ -15,9 +15,9 @@ def _built(mouths):
 def test_the_plate_shows_the_mouths_while_they_build(monkeypatch):
     monkeypatch.delenv("CRISSA_PLATE_MOUTHS", raising=False)
     pv = zb.plate_view(_built({"running": True, "pct": 40, "loops": 7, "loops_done": 2, "done": False, "stopped": ""}))
-    assert pv["show"] and pv["title"].startswith("Building her mouths") and pv["line"] == "2 of 7 loops" and pv["done"] == 0.4
+    assert pv["show"] and pv["title"].startswith("Building Crissa's mouths") and pv["line"] == "2 of 7 loops" and pv["done"] == 0.4
     text = wk.building_text(pv)
-    assert "Building her mouths" in text and "2 of 7 loops" in text and "40%" in text and "timing sharpens" in text
+    assert "Building Crissa's mouths" in text and "2 of 7 loops" in text and "40%" in text and "timing sharpens" in text
 
 
 def test_a_count_past_its_total_never_reads_100(monkeypatch):

@@ -63,6 +63,42 @@ Her knowledge lane (`127.0.0.1:8227`: `/v1/query`, `/v1/read`, `/v1/status`) ans
 installed krew's docs index is read live beside hers. Its sources, and what it never reads, are in
 [docs/packs/knowledge.md](packs/knowledge.md).
 
+## One list of what is installed
+
+The Control Panel's Crissa Kit tab lists every installed plug-in, one row each ("Name 1.0: 3 panel tiles, 23 tools,
+documents, a board."), built only from the files a plug-in leaves: its panel manifest (seam 2), its tool manifests in
+`~/.crissa/tools.d/<id>/tool.json` and its knowledge manifest in `~/.crissa/knowledge.d/<id>.json` (seam 4). A plug-in
+that names a board (a tile for a `*dashboard.service` unit with a page) gets that board started when the person
+double-clicks the program icon, and the menu's pack key offers a choice when there is more than one. A plug-in cannot
+add new tool code to the agent. A pack appears on the Download list when the kit's release file pins it
+(`config/knowledge-release.json`, `packs`): the download is checked against its tag and checksum, unpacked, and never run.
+
+## A pack with its own brain
+
+A pack may bring a brain of its own (today: the Krew pack's Crew). The Control Panel's button for it decides, and there
+are only two ways:
+
+- **Its own brain**, when there is room on the card for a second brain beside what is loaded. The press starts it, or
+  finds it already answering. The room is the brain's size plus a safety margin of 2 GB, and the memory the drawn head
+  still needs when it is not loaded yet. A size the kit does not know counts as no room.
+- **The brain already running**, when there is not. Nothing is started but the pack's board; the pack's chain already
+  steps down to the brain Crissa uses.
+
+If no brain answers and nothing fits, the press says so and does nothing ("none").
+
+Where to change it: the card decides, and the pack's tab only shows the answer and a **Check again** key (it starts
+nothing). To make room, unload a brain on the Core tab and check again; to give the pack its own brain, free the card
+and press the pack's button.
+
+What decides it lives in the pack's own panel manifest: `"brain": {"unit", "endpoint", "model_env"}` names the pack's brain
+and `"needs": {"hardware": ["nvidia"]}` says it needs a graphics card. The pack then has no tile and no tab on a computer
+without that card, and a pack that is not installed has none anywhere. The Kit tab's Download list stays, except that a pack
+which needs a card is not offered on a computer with none.
+
+This button is the one place the kit starts a pack's brain. The desktop icon, the menu's key and every other road still
+refuse it, and no road ever starts a twin of the camera or recognizer, or a gateway. A press while Crissa is speaking, or while
+a brain is still loading, is refused and starts nothing.
+
 ## Writing your own
 
 - Keep it on loopback, and name ports from [the port table](CONFIGURATION.md#ports) (`CRISSA_PORT_OFFSET` moves them

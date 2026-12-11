@@ -136,6 +136,7 @@
   "CRISSA_EAR_ONE_RECORDER": "1",
   "CRISSA_LOG_OPEN_GROWS": "1",
   "CRISSA_PANEL_BRAIN": "1",
+  "CRISSA_PANEL_CLEAN_HOUSE": "1",
   "CRISSA_REASONING_FIRST_CHOICE": "1",
   "HOUSE_RELIEF_VALVE": "1",
   "HOUSE_RELIEF_VALVE_PARAGRAPH_CUT": "1",
@@ -159,9 +160,13 @@
   "HOUSE_RELIEF_VALVE_SENTENCE_ENDS": "1",
   "CRISSA_RENDER_PAGE": "1",
   "CRISSA_RENDER_COMFY": "1",
-  "CRISSA_RENDER_CREATIVE": "1",
+  "CRISSA_RENDER_CREATIVE": "0",
+  "CRISSA_RENDER_NEWEST_RUNNER": "1",
   "CRISSA_RENDER_PULL": "1",
   "CRISSA_RENDER_RUNNER_PULL": "1",
+  "CRISSA_OFFLINE": "0",
+  "CRISSA_CLEAN_HOUSE_TIMER": "0",
+  "CRISSA_AGENT_UPDATES": "0",
   "CRISSA_RENDER_FACE_HOLD": "1",
   "CRISSA_KREW_BUTTON": "1",
   "HOUSE_FLASHHEAD_LOAD_NOTE": "1",
@@ -170,7 +175,10 @@
   "EAR_BRIDGE_POLL_FAST": "0.05",
   "HOUSE_HOST_UNLOCK_PROBE": "1",
   "HOUSE_WALL_CARD_POP": "1",
-  "EAR_BRIDGE_AGENT_THINKING": "1"
+  "EAR_BRIDGE_AGENT_THINKING": "1",
+  "CRISSA_TOOL_LOADER": "1",
+  "CRISSA_ICON_STARTS_PACKS": "1",
+  "HOUSE_WALL_QT_SAY_KEEP_ONLY_UNSENT": "1"
  },
  "why": {
   "HOUSE_FLASHHEAD_SLOT_AT_BOOT": "parity row 7: build 23, the first line after a restart is drawn",
@@ -331,9 +339,14 @@
   "HOUSE_RELIEF_VALVE_SENTENCE_ENDS": "pause layer (cb 12-06, build 26 fold4): cutter A: under load a piece ends only at a sentence end (cap 530), an abbreviation is never one, a prepared piece is re-cut when the load is first read (F2, on his Wall 12-06 10:00)",
   "CRISSA_RENDER_PAGE": "Render included in 26 (his decision 12-05: 'We can wait on build until render is included'; plan item 5): the Render key and page are on for a stranger. No card = a grey row with the reason in its hover. Kill: set 0.",
   "CRISSA_RENDER_COMFY": "Render included in 26: the comfy engine row draws through a runner on this machine. With no runner or no files it stays a grey row. Kill: set 0.",
-  "CRISSA_RENDER_CREATIVE": "Render included in 26 (plan item 6): the agent's creative briefs reach the Render page's inbox. Kill: set 0.",
+  "CRISSA_RENDER_NEWEST_RUNNER": "Build 28 (B7), the owner's ruling: the Render page's choice 'Use the newest ComfyUI (not tested by the kit)' ships ticked. The Pull key then builds the newest ComfyUI release first and uses it only if its build and the kit's five checks pass on that computer; otherwise the tested version is built and one plain sentence says so. The Update key takes the newest release the same careful way (built beside, tested, switched, on trial, back by itself if its first job fails). Only at a press, never by itself, never by a kit update. A person's own tick on the page wins either way; 0 here starts it unticked and the page behaves as it did. Default 1.",
+  "CRISSA_RENDER_CREATIVE": "Build 28 (D4): ships off. The agent's creative briefs reach the Render page's inbox only when this is on, and the kit has no tool that makes a picture brief, so with it off the page shows no inbox, no From-the-agent block and refuses a filed brief. A box that has such a tool turns it on by its own drop-in. Default 0.",
   "CRISSA_RENDER_PULL": "Render included in 26 (plan items 3 and 4): the engine's files are pulled only at the person's press, after the licence tick, or found if already on disk. Nothing is fetched by itself. Kill: set 0.",
   "CRISSA_RENDER_RUNNER_PULL": "Render included in 26 (plan item 2): the runner (ComfyUI, GPL-3.0, never shipped) is pulled only at the person's press, after the licence tick. Kill: set 0.",
+  "CRISSA_OFFLINE": "Build 28 (safe updates): set 1 for an office that stays offline; an update never fetches or builds anything then. Default 0 (updates allowed at the person's press).",
+  "CRISSA_PANEL_CLEAN_HOUSE": "Build 28 (Clean House): the card on the Crissa Kit tab lists older versions, unfinished downloads, older update files, old logs and models with their sizes; it removes only what the person ticks and confirms, and a model only by its own tick. Nothing is cleaned by itself. Kill: set 0 (both routes answer 404 and the page is as before).",
+  "CRISSA_AGENT_UPDATES": "Build 28 (B3): ships off. When on, the agent has one tool, update_item (status, update, go_back), that runs the same governed update as the Render page's Update key, for the identified person only; it cannot skip or override a check, and says an update worked only after its trial is confirmed. The Update key works without it. Kill: set 0.",
+  "CRISSA_CLEAN_HOUSE_TIMER": "Build 28 (Clean House): ships off: nothing is ever cleaned by itself. Clean House removes only what the person ticks and confirms on the Control Panel; no timer is built, and models are never proposed. Default 0.",
   "CRISSA_RENDER_FACE_HOLD": "Render included in 26 (plan item 1): a picture waits for the line on the air; every new line during the job is tiles; the drawn head returns after. Kill: set 0.",
   "CRISSA_KREW_BUTTON": "Build 26 (his words 12-05: 'can we make Krew button start plugin if present?'): the Krew key starts the pack's board when the pack is installed, and is not offered otherwise. Kill: set 0.",
   "HOUSE_FLASHHEAD_LOAD_NOTE": "pause layer (cb 12-06, fold4): the drawing service writes <state home>/logs/relief-valve-load-svc.json the moment its median turns slow, so the bridge re-cuts an armed piece before it is said (his named fault 1: a 663-character piece went whole to tiles); the flip back to quiet writes loaded false at once",
@@ -342,6 +355,9 @@
   "EAR_BRIDGE_POLL_FAST": "Parity (Build 27, 2026-12-09): faster 50 ms ear bridge poll while waiting on a final transcript, matching the live desk. Kill: set 0.",
   "HOUSE_HOST_UNLOCK_PROBE": "Parity (Build 27, 2026-12-09): checks loginctl LockedHint for screen unlock state when the host session allows it, matching the live desk. Kill: set 0.",
   "HOUSE_WALL_CARD_POP": "Build 27 (2026-12-09): pops her render window up beside her display letter when a page opens, and sends it home when the page closes. Kill: set 0.",
-  "EAR_BRIDGE_AGENT_THINKING": "Build 27 (2026-12-09): keeps model reasoning enabled on main spoken turns for Qwen4 default Ops preset (measured: enable_thinking=False mode-collapses into repeating the prior turn; enable_thinking=True answers in 838 ms with clean tool calls). Kill: set 0."
+  "EAR_BRIDGE_AGENT_THINKING": "Build 27 (2026-12-09): keeps model reasoning enabled on main spoken turns for Qwen4 default Ops preset (measured: enable_thinking=False mode-collapses into repeating the prior turn; enable_thinking=True answers in 838 ms with clean tool calls). Kill: set 0.",
+  "CRISSA_TOOL_LOADER": "Build 28 (2026-12-10): the tool loader is on. Each tool states what it needs in a manifest (modules/tools/<id>/tool.json, plus any a Download put in the state home's tools.d), and a tool this computer cannot run is not offered, so Crissa never promises it. Proven by tests/ear/bridge/test_tool_loader_parity_20261210.py: with every need met the tool list is identical with the loader off and on, and in a stock kit no tool she has today is withheld. A Download's manifests are offered on the next turn, no restart. Kill: set 0 (the tool list is then built from each tool's own switch alone).",
+  "CRISSA_ICON_STARTS_PACKS": "Build 28 (E8 / A10): the desktop icon's press starts every installed plug-in's board, each through the same guard as the Krew button. 0 gives the icon's own window only, as before. Kill: set 0.",
+  "HOUSE_WALL_QT_SAY_KEEP_ONLY_UNSENT": "Build 28 (E1): the type bar is empty after Enter and only a line that was not taken comes back by the Up arrow; a look or busy answer no longer puts back lines that were sent. Kill: set 0."
  }
 }

@@ -1,21 +1,22 @@
 """The Control Panel's add-on slot: the bottom section, where an installed add-on registers its own tiles.
 
 The User 2026-10-06: one Control Panel, in the Wall; an agent framework adds only its few extra tiles at the
-bottom, and the Wall says so when its plugin is not installed, the way the clock and the door feed show a small
-mark when their camera is missing. So:
+bottom. Build 28 (C6, the owner's word 12-10): a tile comes ONLY from detecting an installed manifest. A plug-in that is not
+installed has no tile, no slot and no placeholder anywhere; one that needs a graphics card this computer lacks has none
+either. So:
 
-  * The panel names no add-on in code. Where add-ons drop their manifests, and which add-ons the bottom section
-    expects, are settings (lib/crissa_panel_conf.py, key "addons"):
+  * The panel names no add-on in code. Where add-ons drop their manifests is a setting (lib/crissa_panel_conf.py, key
+    "addons"); there is no list of slots:
 
         "addons": {
           "section": "Add-ons",                       # the bottom section's heading
-          "paths": ["{state}/panel.d"],               # every *.json here is one add-on's manifest
-          "slots": [{"id": "...", "title": "...", "missing": "... not installed"}]
+          "paths": ["{state}/panel.d"]                # every *.json here is one add-on's manifest
         }
 
   * A manifest (one JSON file, written by the add-on's own installer, removed by its uninstaller):
 
-        {"schema": "crissa-panel-addon/v1", "id": "<slot id>", "title": "<heading words>", "by": "<package>",
+        {"schema": "crissa-panel-addon/v1", "id": "<id>", "title": "<heading words>", "by": "<package>",
+         "needs": {"hardware": ["nvidia"]},                                     # optional: no tile without that hardware
          "tiles": [
            {"unit": "<name>.service", "label": "Name - what it is", "port": 1234, "href": "http://127.0.0.1:1234/"},
            {"match": "<prefix>-*-<suffix>.service", "label": "{unit}"},          # one tile per unit that matches
@@ -26,10 +27,6 @@ mark when their camera is missing. So:
     A unit tile is a full tile: its state, journal, script and Restart/Start/Stop, and All OS Off covers it (its
     units count as this install's, "add-on <id>"). A status tile paints the `level` (ok|warn|bad) and `headline`
     of a JSON file the add-on writes, judged stale here (a reporter that stopped cannot say so itself).
-
-  * A slot with no manifest is a placeholder tile: the off mark and a few plain words (the same marks as
-    lib/crissa_status.py: ● ok, ◐ fallback, ○ off). Like the clock's "no beam sig": no key, no error, nothing lit,
-    and it is not counted as a service.
 
 A manifest that cannot be read, or a tile that breaks a rule, is named in `errors` and skipped; the panel never
 fails because of an add-on.
@@ -54,13 +51,8 @@ _KINDS = (".service", ".timer", ".path", ".socket")
 
 def settings(cfg: dict | None) -> dict:
     a = dict((cfg or {}).get("addons") or {})
-    slots = []
-    for s in a.get("slots") or []:
-        if isinstance(s, dict) and _ID.fullmatch(str(s.get("id") or "")):
-            slots.append({"id": str(s["id"]), "title": str(s.get("title") or s["id"])[:80],
-                          "missing": str(s.get("missing") or "not installed")[:160]})
     paths = [str(p) for p in a.get("paths") or [] if str(p or "").strip()]
-    return {"section": str(a.get("section") or DEFAULT_SECTION)[:60], "paths": paths, "slots": slots,
+    return {"section": str(a.get("section") or DEFAULT_SECTION)[:60], "paths": paths,
             "home_env": str(a.get("home_env") or "")[:40],
             "home_from": a.get("home_from") if isinstance(a.get("home_from"), dict) else {}}
 
@@ -236,6 +228,42 @@ def _tile(t, i: int, errors: list, where: str, home_env: str = "", home_from: di
     return None
 
 
+ADDON_FOLDERS = ("panel.d", "addons.d")   # an add-on pack's installer writes panel.d; the tools pack writes addons.d
+
+
+def installed_manifests(home) -> list:
+    """The ONE answer to "which add-on manifests are installed": every readable *.json in <home>/panel.d and
+    <home>/addons.d, one row per add-on id ({"id", "path", "folder"}); the panel's own folder wins when both hold one.
+    A file that cannot be read is skipped. Reads files only; starts nothing."""
+    out, seen = [], set()
+    if not home:
+        return out
+    for folder in ADDON_FOLDERS:
+        try:
+            files = sorted((Path(home) / folder).glob("*.json"))
+        except OSError:
+            continue
+        for f in files:
+            try:
+                m = json.loads(f.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(m, dict):
+                continue
+            aid = str(m.get("id") or f.stem)
+            if aid in seen:
+                continue
+            seen.add(aid)
+            out.append({"id": aid, "path": str(f), "folder": folder})
+    return out
+
+
+def is_installed(home, name: str) -> bool:
+    """True when an installed add-on's id or file name carries `name` (case ignored)."""
+    n = str(name or "").lower()
+    return bool(n) and any(n in m["id"].lower() or n in Path(m["path"]).stem.lower() for m in installed_manifests(home))
+
+
 def manifests(cfg: dict | None) -> "tuple[list, list]":
     """(manifests, errors). Files are read in name order; the first manifest for an id wins."""
     st = settings(cfg)
@@ -269,8 +297,10 @@ def manifests(cfg: dict | None) -> "tuple[list, list]":
                 name = str(s or "").strip()[:60]
                 if name and name not in sections:
                     sections.append(name)
+            needs = m.get("needs") if isinstance(m.get("needs"), dict) else {}
             found.append({"id": aid, "title": str(m.get("title") or aid)[:80], "by": str(m.get("by") or "")[:80],
-                          "file": where, "sections": sections, "tiles": tiles})
+                          "file": where, "sections": sections, "tiles": tiles,
+                          "hardware": [str(x) for x in needs.get("hardware") or [] if isinstance(x, str)]})
     return found, errors
 
 
@@ -291,11 +321,6 @@ def claims(name: str, patterns) -> str:
         if fnmatch.fnmatchcase(name, pat):
             return aid
     return ""
-
-
-def placeholder(slot: dict, section: str) -> dict:
-    return {"slot": slot["id"], "label": slot["title"], "note": slot["missing"], "state": "off",
-            "mark": GLYPH["off"], "section": section, "placeholder": True}
 
 
 def read_status(path: str, stale_s: float, now: float | None = None) -> dict:
@@ -320,11 +345,26 @@ def read_status(path: str, stale_s: float, now: float | None = None) -> dict:
     return {"health": health, "note": note}
 
 
-def view(cfg: dict | None, reg_units) -> dict:
-    """The bottom section: tile specs in manifest order (a match expanded over the registry's units),
-    which slots are filled, the placeholders for the rest, and what was refused."""
+def needs_card(m: dict) -> bool:
+    """True when an installed add-on needs an NVIDIA card: its manifest's own `needs`, else the kit's one table of what an
+    add-on's manifest does not yet say (lib/crissa_pack_brain)."""
+    hw = m.get("hardware")
+    if not hw:
+        try:
+            import crissa_pack_brain
+            hw = crissa_pack_brain.TABLE.get(m["id"], {}).get("hardware") or []
+        except Exception:  # noqa: BLE001
+            hw = []
+    return "nvidia" in hw
+
+
+def view(cfg: dict | None, reg_units, has_card=None) -> dict:
+    """The bottom section: tile specs in manifest order (a match expanded over the registry's units), and what was
+    refused. has_card False (this computer has no NVIDIA card) leaves out an add-on that needs one; None = not asked."""
     st = settings(cfg)
     ms, errors = manifests(cfg)
+    if has_card is False:
+        ms = [m for m in ms if not needs_card(m)]
     names = sorted({str(r.get("unit")) for r in reg_units or [] if r.get("role") not in ("timer", "path", "socket", "job")
                     or str(r.get("unit", "")).endswith(".timer")})
     scope_of = {str(r.get("unit")): r.get("scope") or "" for r in reg_units or []}
@@ -336,7 +376,7 @@ def view(cfg: dict | None, reg_units) -> dict:
         want = t.get("want_section") or ""
         if listed:
             return want if want in listed else m["title"]
-        return st["section"]
+        return ("%s services" % m["title"]) if m.get("title") else st["section"]
 
     def _keep(name: str) -> None:
         if name and name not in sections:
@@ -363,11 +403,7 @@ def view(cfg: dict | None, reg_units) -> dict:
                 base.update(scope=scope_of.get(t["unit"]) or t.get("scope") or "",
                             masked=role_of.get(t["unit"]) == "masked")
             tiles.append(base)
-    have = {m["id"] for m in ms}
-    missing = [placeholder(s, st["section"]) for s in st["slots"] if s["id"] not in have]
-    for p in missing:
-        _keep(p["section"])
     return {"section": st["section"], "sections": sections,
             "installed": [{"id": m["id"], "title": m["title"], "by": m["by"], "tiles": len(m["tiles"])} for m in ms],
-            "missing": missing,
+            "missing": [],                       # kept for the page: nothing is a placeholder any more
             "errors": errors, "tiles": tiles, "claimed": sorted(claimed)}

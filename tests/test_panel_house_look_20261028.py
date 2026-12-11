@@ -35,8 +35,11 @@ def test_the_lanes_and_the_gpu_block_grey_out_with_the_reason_never_hide():
     gpu = PAGE.split("function paintGpu(){", 1)[1].split("\nfunction paintServices", 1)[0]
     assert 'blk.classList.toggle("inhibited", !g)' in gpu and "gpu_modes" in gpu
     assert ".lane.inhibited" in MARKUP and ".occupancy.inhibited" in MARKUP
-    # an add-on slot nothing fills is the greyed placeholder, not a key
-    assert ".unit.ph{cursor:default" in MARKUP and "function placeholderTile" in PAGE
+    # b28 B7 part 2(b) (7bc4aa6c5), CHANGED ON PURPOSE: an add-on slot nothing fills is NOT drawn at all (the User: "If no gpu or
+    # no krew pack present then the tile should not appear in CP at all"); the greyed keyless tile style stays only for a voice
+    # the kit offers but this computer does not run (voiceTile), and the placeholder drawing is gone
+    assert ".unit.ph{cursor:default" in MARKUP and "function voiceTile" in PAGE and "ph" in PAGE.split("function voiceTile", 1)[1].split("\nfunction ", 1)[0]
+    assert "function placeholderTile" not in PAGE and "placeholderTile(" not in PAGE
 
 
 def test_the_log_keys_say_what_they_watch():

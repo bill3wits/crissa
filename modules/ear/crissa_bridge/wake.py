@@ -4,8 +4,8 @@ Everyone is a *strict vocative*, so a sentence that merely mentions a name ("I t
 dispatch: hey/hi/ok/okay/yo + name, a leading "Name," / "Name.", the name alone, or her name as word 1 or 2 (the
 speech-to-text service garbles the greeting or drops the comma).
 
-HER NAME AS THE EAR HEARS IT (measured 2026-10-10, never guessed). The pack's own speech-to-text (ARK-ASR 0.6B INT8,
-modules/voice) never spelled her "Crissa" (0 of 352 utterances): over the pack's shipped voices (Pocket's 18 stock
+HER NAME AS THE EAR HEARS IT (measured 2026-10-10, never guessed). The pack's speech-to-text (ARK-ASR 0.6B INT8 when this was measured;
+since 1.0.28 Cohere Transcribe 2.0 nano, which writes Chrissa, Krissa or Krista; modules/voice) never spelled her "Crissa" (0 of 352 utterances): over the pack's shipped voices (Pocket's 18 stock
 voices, Kokoro af_heart, af_bella, bf_emma, am_michael; clean and with room noise) it wrote Chrissa, Chrisa, Krisa,
 Prisa, Chrysa, ... CRISSA_HEARD is every spelling it produced for her name, each counted as her name; the
 transcripts are the fixture tests/ear/bridge/fixtures/crissa-wake-asr.json. A spelling that is also an ordinary word

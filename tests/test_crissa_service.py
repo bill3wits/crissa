@@ -360,3 +360,31 @@ def test_uninstall_takes_this_installs_pieces_and_dock_and_no_one_elses(tmp_path
     assert (units / S.desk_unit_name("camera")).exists()                 # another install's unit stays
     assert ["systemctl", "--user", "disable", "--now", S.desk_unit_name("oracle")] in run.calls
     assert out["dock"]["removed"] and not (apps / W.DESKTOP_ID).exists()
+
+
+def test_the_glass_unit_carries_a_watchdog_and_counts_no_window_as_a_clean_end(tmp_path):
+    """b28 E5: the glass pings systemd (lib/wall_qt_glass, house_wall_ascii) and exits 4 when it could not open a window
+    (a person with no display): the kit's own unit says both, so a frozen glass is restarted and a no-window start is not a
+    failed unit. Only the wall lane; CRISSA_WALL_WATCHDOG=0 leaves it out."""
+    wall = S.desk_unit_text("wall", ["/py", "w.py"], {}, home=tmp_path)
+    assert "WatchdogSec=30\n" in wall and "NotifyAccess=main\n" in wall and "SuccessExitStatus=4\n" in wall
+    off = S.desk_unit_text("wall", ["/py", "w.py"], {"CRISSA_WALL_WATCHDOG": "0"}, home=tmp_path)
+    assert "WatchdogSec" not in off and "SuccessExitStatus" not in off
+    other = S.desk_unit_text("panel", ["/py", "p.py"], {}, home=tmp_path)
+    assert "WatchdogSec" not in other and "SuccessExitStatus=4" not in other
+
+
+def test_a_house_style_crissa_unit_is_not_claimed_by_the_kits_name_prefix(tmp_path):
+    """b28 E5 (the crissa- unit-prefix hazard): after the rename the kit's prefix is crissa-, which units of another
+    program on the same machine may also carry (a stills server, a phone app). The kit's shipped rules are strict: the
+    prefix AND the program in this install's folder, so All OS Off never takes the other program's units."""
+    import json
+    import crissa_panel_conf as C
+    import crissa_units as U
+    shipped = json.loads((C.SHIPPED).read_text(encoding="utf-8"))
+    assert shipped["registry"].get("strict_prefix") is True
+    rules = U.Rules(name_prefixes=("crissa-",), exec_markers=("/opt/kit",), strict_prefix=True)
+    other = {"ExecStart": "{ path=/opt/another-program/serve.py ; argv[]=/opt/another-program/serve.py }"}
+    mine = {"ExecStart": "{ path=/opt/kit/scripts/x.py ; argv[]=/opt/kit/scripts/x.py }"}
+    assert U.install_reason("user", "crissa-stills.service", other, {}, rules) == ""
+    assert U.install_reason("user", "crissa-asr.service", mine, {}, rules) != ""

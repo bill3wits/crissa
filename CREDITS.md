@@ -168,8 +168,11 @@ some made her data, and some we used or tried along the way while we made her. T
 
 **Her ears**
 
-- ARK-ASR, by AutoArk, and its open training recipe, which hears what you say:
-  https://huggingface.co/AutoArk-AI/ARK-ASR-0.6B · https://github.com/AutoArk/open-audio-opd
+- Cohere Transcribe 2.0 nano, by Cohere Labs (Apache-2.0), which hears what you say, on the CPU: https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano.
+  Run as ONNX from the conversion published on the model hub by `whisperian`, whose decoder is Masterx's ONNX conversion:
+  https://huggingface.co/whisperian/cohere-transcribe-2.0-nano-onnx · https://huggingface.co/Masterx/cohere-transcribe-2.0-nano-ONNX
+- ARK-ASR, by AutoArk, which heard what you say before 1.0.28 and still does on an install made before it, until the new ear is
+  pulled: https://huggingface.co/AutoArk-AI/ARK-ASR-0.6B · https://github.com/AutoArk/open-audio-opd
 - Whisper, by OpenAI, and faster-whisper, by SYSTRAN: https://github.com/openai/whisper ·
   https://github.com/SYSTRAN/faster-whisper
 - Silero VAD and py-webrtcvad (with the WebRTC project's voice detector), which hear when you start and stop:

@@ -409,7 +409,7 @@ def wall_off(player_url: str, home: Path | None = None) -> str:
     """The Wall was closed: her face on top. Returns the line for the person ('' when off)."""
     if not wall_off_on():
         return ""
-    return ("Her face stays on top in a window of its own." if open_window(player_url, home, above=True) else "")
+    return ("Crissa's face stays on top in a window of its own." if open_window(player_url, home, above=True) else "")
 
 
 def wall_on(player_url: str) -> bool:
