@@ -22,5 +22,15 @@
     "default": "on"
   },
   "test": "tests/test_her_skills_20261203.py::test_the_shipped_light_board_example_uses_her_team_and_no_shell",
-  "licence": "Apache-2.0"
+  "licence": "Apache-2.0",
+  "permissions": {
+    "reads_local": false,
+    "writes_local": false,
+    "calls_out": false,
+    "calls_local_service": false,
+    "shows": false,
+    "spends": false,
+    "delegates": true,
+    "office": "allowed"
+  }
 }

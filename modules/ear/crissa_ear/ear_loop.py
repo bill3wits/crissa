@@ -110,6 +110,34 @@ def decode_meta() -> dict:
 # a clip that the ASR turned into text in a silent room) stays a count of 2 speech frames; while one of her lines is on
 # the air they may be 2 of the last 3 (CRISSA_EAR_ON_AIR_OPEN_K / _N). Off the air, and for the paused wake rule, nothing
 # changes. Kill: CRISSA_EAR_ON_AIR_OPEN=0 (the old 2 of 2, byte for byte).
+def _tell_heard_over(look: str) -> None:
+    """12-15: his words over her that opened no turn go to the bridge for the Wall's log and her next turn's context
+    (visibility only: the open rule is unchanged). One short POST on its own thread; a refusal or no answer is nothing."""
+    look = " ".join(str(look or "").split())
+    if not look or os.environ.get("CRISSA_EAR_HELD_TELL", "1").strip().lower() in ("0", "off", "false", "no"):
+        return
+
+    def _go() -> None:
+        try:
+            from . import barge as _b
+            _b.tell_bridge({"phase": "heard_over", "text": look[:200]}, timeout=1.0)
+        except Exception:  # noqa: BLE001 - never takes the ear down
+            pass
+    threading.Thread(target=_go, name="ear-heard-over", daemon=True).start()
+
+
+def _tell_held_long(held_s: float, eid, words: int = 2, text: str = "") -> None:
+    """2c: the talk over her has lasted this long and still opened no turn: the bridge may pause her line (its own switch,
+    default off). The open rule is untouched."""
+    def _go() -> None:
+        try:
+            from . import barge as _b
+            _b.tell_bridge({"phase": "held_long", "held_s": float(held_s), "id": str(eid), "words": int(words), "text": str(text)[:200]}, timeout=1.0)
+        except Exception:  # noqa: BLE001
+            pass
+    threading.Thread(target=_go, name="ear-held-long", daemon=True).start()
+
+
 def _held_no_open_row_on() -> bool:
     """A14: one drop row for an episode that held frames and never opened. Kill CRISSA_EAR_HELD_NO_OPEN_ROW=0."""
     return os.environ.get("CRISSA_EAR_HELD_NO_OPEN_ROW", "1").strip().lower() not in ("0", "off", "false", "no")
@@ -384,8 +412,9 @@ class EarLoop:
                 pend["left"] -= 1
                 if pend["left"] <= 0:
                     bp["pend"] = None
-                    _drop_log.note("held_no_open", frames=pend["held"],
-                                   look=(probe.last_text(pend.get("eid")) if pend.get("eid") else None) or pend["look"])
+                    _look = (probe.last_text(pend.get("eid")) if pend.get("eid") else None) or pend["look"]
+                    _drop_log.note("held_no_open", frames=pend["held"], look=_look)
+                    _tell_heard_over(_look)
             else:
                 bp["pend"] = None
                 bp["carry"] = int(pend["held"]) if action == "hold" else 0
@@ -397,6 +426,14 @@ class EarLoop:
                           held=int(bp.pop("carry", 0) or 0))
             if action == "hold":
                 bp["held"] = int(bp.get("held") or 0) + 1
+                if (not bp.get("long_sent") and her_air_now() and int(bp["held"]) * float(frame) >= 2.5
+                        and os.environ.get("EAR_BRIDGE_HELD_PAUSE", "0").strip().lower() in ("1", "on", "true", "yes")):
+                    bp["long_sent"] = True
+                    try:
+                        _t = str(((getattr(probe, "stats", None) or {}).get("last") or {}).get("text") or "")
+                    except Exception:  # noqa: BLE001
+                        _t = ""
+                    _tell_held_long(int(bp["held"]) * float(frame), bp.get("id"), len(_t.split()), _t)
             # Mic OFF (the Control Panel's voice lock): no ASR at all, looks included
             if probe.wants(bp["id"]) and self._barge_armed() and not self._voice_locked_off():
                 wav, t0, t1 = barge.window(frames, int(bp["start"]), frame)
@@ -415,7 +452,7 @@ class EarLoop:
                         last_look = bool(probe.offer(eid, wav, sr, t0, t1, bp.get("onset")))
                 except Exception:  # noqa: BLE001 - a look never takes the ear down
                     last_look = False
-            bp.update(id=None, start=0.0, onset=None, held=0)
+            bp.update(id=None, start=0.0, onset=None, held=0, long_sent=False)
             if held and _held_no_open_row_on():
                 # A14: an episode that held frames and never opened is on record (a lost interrupt is never silent)
                 try:
@@ -427,6 +464,7 @@ class EarLoop:
                         row["left"] = max(row["left"], 1)         # the row waits for the last look's text
                     if row["left"] <= 0:
                         _drop_log.note("held_no_open", frames=held, look=row["look"])
+                        _tell_heard_over(row["look"])
                     else:
                         bp["pend"] = row
                 except Exception:  # noqa: BLE001 - logging only

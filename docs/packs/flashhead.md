@@ -20,4 +20,4 @@ wav2vec2-base-960h, TAEHV; about 7 GB), then one chunk is timed on this card. Th
 `docs/licences/FLASHHEAD-NOTICE.md`). It carries no weights, no picture and no library: a library brings its own
 `flashhead.json`.
 
-Built from ref `8ef852465b9c25749a7f2cf5100a9a917ea74655` by `scripts/crissa-export.py`.
+Built from ref `7ea054f275b7d9b468d190197150f82e2ebe2e91` by `scripts/crissa-export.py`.

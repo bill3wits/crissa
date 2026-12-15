@@ -20,5 +20,25 @@
     "default": "on"
   },
   "test": "tests/test_display_tool_20261016.py::test_the_tool_is_one_openai_function",
-  "licence": "Apache-2.0"
+  "licence": "Apache-2.0",
+  "permissions": {
+    "reads_local": false,
+    "writes_local": false,
+    "calls_out": true,
+    "calls_local_service": true,
+    "shows": true,
+    "spends": false,
+    "office": "paused_with_document",
+    "office_args": {
+      "arg": "what",
+      "values": [
+        "page",
+        "lookup"
+      ],
+      "infer": {
+        "url": "page",
+        "query": "lookup"
+      }
+    }
+  }
 }

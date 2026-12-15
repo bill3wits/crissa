@@ -1298,6 +1298,31 @@
    "status_why": "Crissa desk v2 (2026-10-23..27): rendered by the store's Imagine runner on the xAI API from the v2 bezel anchor; the request records are kept in the house's stage folder (renders-loop/desk/stage/listen-test/request-*.json). The API's downloads carry no signature.",
    "segments": []
   },
+  "libraries/crissa-desk-v2/clip-v2-knees-loop-listen.mp4": {
+   "status": "traced, no signature on the source",
+   "status_why": "Crissa desk v2 (2026-10-23..27): rendered by the store's Imagine runner on the xAI API from the v2 bezel anchor; the request records are kept in the house's stage folder (renders-loop/desk/stage/listen-test/request-*.json). The API's downloads carry no signature.",
+   "segments": []
+  },
+  "libraries/crissa-desk-v2/clip-v2-knees-loop-multitask.mp4": {
+   "status": "traced, no signature on the source",
+   "status_why": "Crissa desk v2 (2026-10-23..27): rendered by the store's Imagine runner on the xAI API from the v2 bezel anchor; the request records are kept in the house's stage folder (renders-loop/desk/stage/listen-test/request-*.json). The API's downloads carry no signature.",
+   "segments": []
+  },
+  "libraries/crissa-desk-v2/clip-v2-knees-loop-read.mp4": {
+   "status": "traced, no signature on the source",
+   "status_why": "Crissa desk v2 (2026-10-23..27): rendered by the store's Imagine runner on the xAI API from the v2 bezel anchor; the request records are kept in the house's stage folder (renders-loop/desk/stage/listen-test/request-*.json). The API's downloads carry no signature.",
+   "segments": []
+  },
+  "libraries/crissa-desk-v2/clip-v2-knees-way-down.mp4": {
+   "status": "traced, no signature on the source",
+   "status_why": "Crissa desk v2 (2026-10-23..27): rendered by the store's Imagine runner on the xAI API from the v2 bezel anchor; the request records are kept in the house's stage folder (renders-loop/desk/stage/listen-test/request-*.json). The API's downloads carry no signature.",
+   "segments": []
+  },
+  "libraries/crissa-desk-v2/clip-v2-knees-way-up.mp4": {
+   "status": "traced, no signature on the source",
+   "status_why": "Crissa desk v2 (2026-10-23..27): rendered by the store's Imagine runner on the xAI API from the v2 bezel anchor; the request records are kept in the house's stage folder (renders-loop/desk/stage/listen-test/request-*.json). The API's downloads carry no signature.",
+   "segments": []
+  },
   "libraries/crissa-desk-v2/clip-v2-listen-door.mp4": {
    "status": "traced, no signature on the source",
    "status_why": "Crissa desk v2 (2026-10-23..27): rendered by the store's Imagine runner on the xAI API from the v2 bezel anchor; the request records are kept in the house's stage folder (renders-loop/desk/stage/listen-test/request-*.json). The API's downloads carry no signature.",
@@ -1353,12 +1378,47 @@
    "status_why": "Bought from Imagine 2026-11-29 (grok-imagine-video-1.5, 10 s 720p, the plate pinned at 0 / 3.33 / 6.67 / 10 s), order class stall-segments, take sha256 aa4ad820 (request 0d5fe68e); cut losslessly at frames 160-240 of the take's 0-240 (24 fps) and taken in by pose-slide-intake.py (as is 1280x720, own ends 0.999/0.999 vs the plate, 8-frame ease + the hub still each end); passed by the owner's eye 2026-11-29.",
    "segments": []
   },
+  "libraries/crissa-desk-v2/clip-v2-walk-in-2.mp4": {
+   "status": "traced, no signature on the source",
+   "status_why": "Crissa desk v2 (2026-10-23..27): rendered by the store's Imagine runner on the xAI API from the v2 bezel anchor; the request records are kept in the house's stage folder (renders-loop/desk/stage/listen-test/request-*.json). The API's downloads carry no signature.",
+   "segments": []
+  },
+  "libraries/crissa-desk-v2/clip-v2-walk-in-8-casual.mp4": {
+   "status": "traced, no signature on the source",
+   "status_why": "Crissa desk v2 (2026-10-23..27): rendered by the store's Imagine runner on the xAI API from the v2 bezel anchor; the request records are kept in the house's stage folder (renders-loop/desk/stage/listen-test/request-*.json). The API's downloads carry no signature.",
+   "segments": []
+  },
   "libraries/crissa-desk-v2/clip-v2-walk-in-casual.mp4": {
    "status": "traced, no signature on the source",
    "status_why": "Crissa desk v2 (2026-10-23..27): rendered by the store's Imagine runner on the xAI API from the v2 bezel anchor; the request records are kept in the house's stage folder (renders-loop/desk/stage/listen-test/request-*.json). The API's downloads carry no signature.",
    "segments": []
   },
   "libraries/crissa-desk-v2/clip-v2-walk-in.mp4": {
+   "status": "traced, no signature on the source",
+   "status_why": "Crissa desk v2 (2026-10-23..27): rendered by the store's Imagine runner on the xAI API from the v2 bezel anchor; the request records are kept in the house's stage folder (renders-loop/desk/stage/listen-test/request-*.json). The API's downloads carry no signature.",
+   "segments": []
+  },
+  "libraries/crissa-desk-v2/clip-v2-walk-out-10-casual.mp4": {
+   "status": "traced, no signature on the source",
+   "status_why": "Crissa desk v2 (2026-10-23..27): rendered by the store's Imagine runner on the xAI API from the v2 bezel anchor; the request records are kept in the house's stage folder (renders-loop/desk/stage/listen-test/request-*.json). The API's downloads carry no signature.",
+   "segments": []
+  },
+  "libraries/crissa-desk-v2/clip-v2-walk-out-2.mp4": {
+   "status": "traced, no signature on the source",
+   "status_why": "Crissa desk v2 (2026-10-23..27): rendered by the store's Imagine runner on the xAI API from the v2 bezel anchor; the request records are kept in the house's stage folder (renders-loop/desk/stage/listen-test/request-*.json). The API's downloads carry no signature.",
+   "segments": []
+  },
+  "libraries/crissa-desk-v2/clip-v2-walk-out-5-ref.mp4": {
+   "status": "traced, no signature on the source",
+   "status_why": "Crissa desk v2 (2026-10-23..27): rendered by the store's Imagine runner on the xAI API from the v2 bezel anchor; the request records are kept in the house's stage folder (renders-loop/desk/stage/listen-test/request-*.json). The API's downloads carry no signature.",
+   "segments": []
+  },
+  "libraries/crissa-desk-v2/clip-v2-walk-out-8-casual.mp4": {
+   "status": "traced, no signature on the source",
+   "status_why": "Crissa desk v2 (2026-10-23..27): rendered by the store's Imagine runner on the xAI API from the v2 bezel anchor; the request records are kept in the house's stage folder (renders-loop/desk/stage/listen-test/request-*.json). The API's downloads carry no signature.",
+   "segments": []
+  },
+  "libraries/crissa-desk-v2/clip-v2-walk-out-9.mp4": {
    "status": "traced, no signature on the source",
    "status_why": "Crissa desk v2 (2026-10-23..27): rendered by the store's Imagine runner on the xAI API from the v2 bezel anchor; the request records are kept in the house's stage folder (renders-loop/desk/stage/listen-test/request-*.json). The API's downloads carry no signature.",
    "segments": []

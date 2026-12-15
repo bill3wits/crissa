@@ -1418,7 +1418,7 @@ window.crissaWall = W;            // for a test that reads what the page did
 // opens the menu as it was.
 const V2_ICONS = {"globe":[["c",12,12,9],["p","M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"]],"sliders":[["p","M4 7h10M18 7h2M4 17h2M10 17h10"],["c",16,7,2],["c",8,17,2]],"help":[["c",12,12,9],["p","M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7M12 17h.01"]],"close":[["p","M6 6l12 12M18 6L6 18"]],"view":[["r",3,4,18,13,2],["p","M8 21h8"]],"look":[["c",12,8,4],["p","M4 21c1-5 15-5 16 0"]],"model":[["r",5,5,14,14,2],["p","M9 1v4M15 1v4M9 19v4M15 19v4M1 9h4M1 15h4M19 9h4M19 15h4"]],"mic":[["r",9,3,6,11,3],["p","M5 11a7 7 0 0 0 14 0M12 18v3"]],"shield":[["p","M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z"]],"ids":[["c",9,8,3.5],["p","M2 20c1-5 13-5 14 0M17 6v6M14 9h6"]],"phone":[["r",7,2,10,20,2],["p","M11 18h2"]],"star":[["p","M12 3l2 6 6 .5-4.6 4 1.6 6L12 16l-5 3.5 1.6-6L4 9.5 10 9z"]],"sun":[["c",12,12,4],["p","M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"]],"grid":[["r",3,3,18,18,1],["p","M3 9h18M3 15h18M9 3v18M15 3v18"]],"moon":[["p","M20 14a8 8 0 1 1-9-11 6 6 0 0 0 9 11z"]],"folder":[["p","M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"]],"wave":[["p","M3 12h3l2-6 4 12 3-9 2 3h4"]],"info":[["c",12,12,9],["p","M12 7v6M12 16.5h.01"]],"power":[["p","M12 3v9M6.5 6.5a8 8 0 1 0 11 0"]],"more":[["p","M5 12h.01M12 12h.01M19 12h.01"]],"chevron":[["p","M7 10l5 5 5-5"]],"right":[["p","M10 7l5 5-5 5"]],"check":[["p","M5 12.5l4.5 4.5L19 7.5"]],"image":[["r",3,4,18,16,2],["c",9,10,2],["p","M21 16l-5-5-9 9"]]};
 const V2_ORDER = ["view", "look", "model", "sep1", "mic", "security", "ids", "where", "sep2", "flourish", "brightness",
-                  "resolution", "face", "priority", "pause_share", "day", "folders", "lip", "more", "sep3", "agent", "stop"];
+                  "resolution", "face", "priority", "lift", "pause_share", "day", "folders", "lip", "more", "sep3", "agent", "stop"];
 const V2_FACE_SIZES = [["low", "Low", 384], ["med", "Med", 448], ["high", "High", 512]];
 const V2_IDLE_MS = 30000;
 const ZW_V2 = {old: false, state: "home", dials: null, page: "main", idle: null, drop: "", idleMs: V2_IDLE_MS};
@@ -1602,6 +1602,14 @@ function v2Rows(v) {
              tip: (r ? "Speech: Tasks sent through the kit's gate wait while the agent speaks, then resume.\nTasks: Tasks never wait. The agent may pause to stay drawn, then use the laptop look.\nClick: switch." : noRoute),
              controls: [{type: "val", text: r ? (r.priority === "tasks" ? "Tasks" : "Speech") : ""},
                         {type: "switch", id: "priority", on: !!(r && r.priority !== "tasks"), act: r ? () => v2Post({action: "priority", value: (r.priority === "tasks" ? "speech" : "tasks")}, "Priority") : null}]});
+
+  // 10b2 Lift: Smooth | Fast (build 29 part I-3; directly under Priority): one stored setting like Priority. lift_fixed = the kit operator's switch decides
+  const liftFix = r ? (r.lift_fixed || "") : "";
+  const liftNow = liftFix === "on" ? "smooth" : (liftFix === "off" ? "fast" : (r && r.lift === "fast" ? "fast" : "smooth"));
+  rows.push({id: "lift", icon: "sliders", label: "Look up",
+             tip: (r ? (liftNow === "fast" ? "Fast: the voice starts at once; the head eases up while it speaks." : "Smooth: the head comes up first, then the voice starts (a short wait, 2 seconds at most).") + (liftFix ? "\nFixed by this computer's setup; the row cannot change it." : "\nClick: switch.") : noRoute),
+             controls: [{type: "val", text: r ? (liftNow === "fast" ? "Fast" : "Smooth") : ""},
+                        {type: "switch", id: "lift", on: liftNow !== "fast", act: (r && !liftFix) ? () => v2Post({action: "lift", value: (liftNow === "fast" ? "smooth" : "fast")}, "Look up") : null}]});
 
   // 10c Pause up to: N % (his word 12-06 "If work is priority then offer slider"; shown only in Tasks): the ceiling after which a whole sentence is painted with tiles
   if (r && r.priority === "tasks" && r.pause_share != null) rows.push({id: "pause_share", icon: "sliders", label: "Pause up to",

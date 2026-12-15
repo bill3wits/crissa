@@ -18,5 +18,14 @@
     "default": "on"
   },
   "test": "tests/test_self_tools_answer_20261203.py::test_the_note_lists_this_turns_tools_and_keeps_recall_out_of_it",
-  "licence": "Apache-2.0"
+  "licence": "Apache-2.0",
+  "permissions": {
+    "reads_local": false,
+    "writes_local": false,
+    "calls_out": false,
+    "calls_local_service": false,
+    "shows": false,
+    "spends": false,
+    "office": "allowed"
+  }
 }

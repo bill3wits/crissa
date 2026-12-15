@@ -41,7 +41,7 @@ def _pin_shift_fn(pin_picture_key: bool):
         return M, (x - 100.0, 0.0), 0.97
 
     g = {"np": np, "pin_nose_pixel": pin_nose_pixel, "pin_shift_cached": pin_shift_cached, "picture_sig": picture_sig,
-         "PIN_PICTURE_KEY": pin_picture_key, "_PIN_PIC_REFUSED": [0], "MOUTH_NOSE_U": 0.0, "MOUTH_NOSE_V": 0.0}
+         "PIN_PICTURE_KEY": pin_picture_key, "MAPS_KEEP_GUARD": False, "_PIN_PIC_REFUSED": [0], "MOUTH_NOSE_U": 0.0, "MOUTH_NOSE_V": 0.0}
     exec(compile(code, "house-conductor.py:_pin_shift", "exec"), g)
     return g["_pin_shift"], calls, g
 

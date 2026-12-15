@@ -214,7 +214,7 @@ def after_hey(*, t_hey_end: float, granted, status, words, n0: int, hearing, bus
 # ---- 2. name + request ---------------------------------------------------------------------------------------------------
 
 def request_hang_on(*, t0: float, speaking, say, log, wait_s: float, clock=time.time, sleep=time.sleep,
-                    poll_s: float = POLL_S, script=None) -> str:
+                    poll_s: float = POLL_S, script=None, job=None) -> str:
     """Her name with a request: 'Hang on.' only when her first clause is not in hand `wait_s` after the wake (t0), and she is
     not already speaking. Returns 'clause' (nothing said) | 'said'. script() true (qq): the arrival script holds his request
     and owns the lines of this phase: nothing said here ('script')."""
@@ -222,6 +222,9 @@ def request_hang_on(*, t0: float, speaking, say, log, wait_s: float, clock=time.
         if script is not None and script():
             log({"event": "wake_hang_on_skipped", "why": "arrival_script", "first_clause_ms": None, "wait_s": wait_s})
             return "script"
+        if job is not None and job():                  # part S3b: a document job's tool call is in: her face fills the wait
+            log({"event": "wake_hang_on_skipped", "why": "job", "first_clause_ms": None, "wait_s": wait_s})
+            return "clause"
         c = clause_since(t0)
         if c is not None or speaking():
             log({"event": "wake_hang_on_skipped", "why": "first_clause" if c is not None else "speaking",

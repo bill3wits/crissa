@@ -25,6 +25,8 @@ the phone packs, and her voice with its mouth sheet.
                                 page gets an HttpOnly cookie its video and pack requests carry; "want_token" returns the
                                 token for the app's Keychain). Refused: 403 {"why": used|expired|unknown, "error"}
     POST /api/handoff/leave     Disconnect: this phone's own pairing is forgotten and its cookie cleared
+    (CRISSA_PHONE_HANDOFF_USE=1, part T, default off: a claim also counts as one use of the phone, so the desk Wall's room
+     empties at the scan, and a leave ends the session at once; a refused claim starts nothing)
     GET  /api/connection        {"handoff", "house", "pairing", "paired"}: whether a page opened without the QR waits on
                                 its Connect card (CRISSA_PHONE_HANDOFF=0: never; the page is on the house as before);
                                 answered before pairing, so a page can tell it must scan
@@ -196,6 +198,12 @@ def _session(why: str = "floor", hold_s: float = 0.0, end: bool = False) -> dict
     except Exception as e:  # noqa: BLE001  the session never holds up a line
         print("[phone-app] session: %s: %s" % (type(e).__name__, e), file=sys.stderr, flush=True)
         return {}
+
+
+def _handoff_use() -> bool:
+    """PART T (2026-12-13), the one place the switch is read: a claimed QR hand-off counts as one use of the phone, so the
+    desk Wall's room empties at the scan. CRISSA_PHONE_HANDOFF_USE=1 turns it on; the default is off (the old rule)."""
+    return os.environ.get("CRISSA_PHONE_HANDOFF_USE", "0").strip().lower() in ("1", "true", "yes", "on")
 
 
 def _floor(for_s: float = 0.0, on: bool = True, line: bool = False) -> dict:
@@ -837,6 +845,8 @@ class H(BaseHTTPRequestHandler):
             if why != "ok":
                 return self._json(403, {"ok": False, "why": why, "error": phone_handoff.WHY[why]})
             print("[phone-app] handoff: a phone took the house's session from the QR", flush=True)
+            if _handoff_use():                        # part T: the claim is one use, as a floor press is
+                _session("handoff", 0.0)
             res, hdr = {"ok": True, "house": _house(), "paired": False}, {}
             if CFG.get("pairing"):                    # the claim is the pairing: the page gets a cookie, the app a token
                 import phone_pairing
@@ -848,6 +858,8 @@ class H(BaseHTTPRequestHandler):
                     res["token"] = tok
             return self._json(200, res, hdr)
         if path == "/api/handoff/leave":              # Disconnect: this phone gives its own pairing back
+            if _handoff_use():                        # part T: leaving also ends the session at once
+                _session(end=True)
             forgot = False
             if CFG.get("pairing"):
                 import phone_pairing

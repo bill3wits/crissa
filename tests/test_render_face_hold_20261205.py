@@ -406,7 +406,7 @@ def _ns(monkeypatch, slot, held=""):
     fh.Live = lambda **kw: slot
     monkeypatch.setitem(sys.modules, "flashhead_live", fh)
     rp = types.SimpleNamespace(face_hold_on=lambda: RP.face_hold_on(), face_hold_reason=lambda: held)
-    ns = {"W2L_MODE": "flashhead", "_W2L_LIVE": None, "_W2L_TRIED": 0.0, "W2L_RETRY_S": 60.0, "W2L_FPS": 24.0,
+    ns = {"W2L_MODE": "flashhead", "_W2L_LIVE": None, "_W2L_TRIED": 0.0, "W2L_RETRY_S": 60.0, "W2L_FPS": 24.0, "POSE_SET": False,
           "POSE_DIR": Path("/nowhere"), "time": time, "_occupancy_mode": lambda: "", "os": os, "STATE": {},
           "crissa_render_page": rp, "say_pending": lambda: 0}
     return _lift({"_flashhead_field", "_w2l_device", "_w2l_live", "_flashhead_loop_clock", "_render_card_held",

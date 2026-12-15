@@ -517,8 +517,19 @@ def capability_view() -> dict:
 VOICE_FEATURE = {"turbo": "turbo", "multilingual": "multilingual", "warm": "keep_warm"}
 
 
-GPU_NOT_WIRED = ("this computer has an NVIDIA GPU, but no mode switch is wired to this panel yet "
-                 "(krew's mode switch is not offered here), so Render is entered from krew")
+GPU_NOT_WIRED = "this computer has an NVIDIA GPU. No card mode switch here: rendering is done from the Krew pack"
+# build 29 (the User 12-13, reading the old line on his panel: it "does now offer a render screen. Krew can render also. but
+# needs edit"): with the Render page on (CRISSA_RENDER_PAGE) the line says where Render is, and no longer sends him to Krew.
+GPU_NOT_WIRED_RENDER_PAGE = ("this computer has an NVIDIA GPU. No card mode switch here: Render has its own page "
+                             "(the Render button), and the Krew pack can render too")
+
+
+def gpu_not_wired_why(env: dict | None = None) -> str:
+    try:
+        import crissa_render_page
+        return GPU_NOT_WIRED_RENDER_PAGE if crissa_render_page.on(env) else GPU_NOT_WIRED
+    except Exception:  # noqa: BLE001  never blanks the panel
+        return GPU_NOT_WIRED
 
 
 def gpu_honest_on(env: dict | None = None) -> bool:
@@ -542,7 +553,7 @@ def blank_unavailable(data: dict, cap: dict) -> None:
         # (the kit's config `gpu: {}`, no add-on gives one) was told "GPU modes ok" while the block drew no key and the
         # Render area could never be entered. Measured 11-12: krew has its mode switch (krew-mode) but its panel
         # manifest offers none. Say that, plainly; wiring krew's switch in is cut 12. Kill CRISSA_PANEL_GPU_HONEST=0.
-        feats["gpu_modes"] = dict(g, ok=False, why=GPU_NOT_WIRED)
+        feats["gpu_modes"] = dict(g, ok=False, why=gpu_not_wired_why())
     # the launcher's own piece for a GPU voice (proc:multilingual "starts when Init has installed it", .101 round 3):
     # folded into "Not on this computer" with its voice, never a red tile
     gone = {"proc:" + p for p, f in (("turbo", "turbo"), ("multilingual", "multilingual"), ("warm", "keep_warm"))
@@ -2993,6 +3004,18 @@ def page_bytes(env: dict | None = None) -> bytes:
             page = page.replace(b"</body>", b"<script id=\"voicelinejs\">" + js + b"</script>\n</body>", 1)
         except OSError as e:
             log(f"panel voice line: {e!r}")
+    if _privacy_on():                              # the Privacy row (build 29 part Q, CRISSA_PRIVACY_MODE): off = the page, byte for byte
+        try:
+            js = (ROOT / "display" / "crissa-panel-privacy.js").read_bytes()
+            page = page.replace(b"</body>", b"<script id=\"privacyjs\">" + js + b"</script>\n</body>", 1)
+        except OSError as e:
+            log(f"panel privacy: {e!r}")
+    if _casual_on():                               # the Casual clips row (build 29 part V, CRISSA_CASUAL_SWITCH; row shown by default, the setting ships Off, 0 = page as before)
+        try:
+            js = (ROOT / "display" / "crissa-panel-casual.js").read_bytes()
+            page = page.replace(b"</body>", b"<script id=\"casualjs\">" + js + b"</script>\n</body>", 1)
+        except OSError as e:
+            log(f"panel casual: {e!r}")
     if _krew_models_on():                          # Krew settings / model box (build 27): only when Krew pack is present
         try:
             js = (ROOT / "display" / "crissa-panel-krew-models.js").read_bytes()
@@ -3000,6 +3023,93 @@ def page_bytes(env: dict | None = None) -> bytes:
         except OSError as e:
             log(f"panel krew models: {e!r}")
     return page
+
+
+# THE PRIVACY ROW (build 29, part Q, slice A; lib/crissa_privacy_mode.py): Home / Office in the Security lane. GET /v1/privacy
+# the row's data; POST /v1/privacy {mode} changes it, after his face (face_refused above, gate name panel_v1_privacy).
+# Kill: CRISSA_PRIVACY_MODE=0 (the default): both routes 404 and the page is byte for byte as before.
+def _privacy_on() -> bool:
+    return str(os.environ.get("CRISSA_PRIVACY_MODE", "0")).strip().lower() in ("1", "on", "true", "yes")
+
+
+def face_forced(name: str) -> dict | None:
+    """The face-match sequence, asked whatever the Security setting is (face_refused only asks while Security is On or above).
+    None = go on (his face seen, or no User is enrolled yet, or this is the house); else the refusal, nothing changes."""
+    try:
+        import crissa_home
+        import crissa_menu
+    except ImportError:
+        return None
+    if crissa_home.is_house():
+        return None
+    own = crissa_home.owner_id(_state_home())
+    if not own:
+        return None
+    try:
+        presence = crissa_menu._presence() or {}
+    except Exception:  # noqa: BLE001
+        presence = {"_err": "unreachable"}
+    got = crissa_home.face_sequence(crissa_menu._presence, uid=crissa_home.presence_user(presence) or own,
+                                    presence=presence, look=crissa_menu._face_look)
+    if got.get("ok"):
+        return None
+    log(f"POST /v1/privacy: refused, his face was not seen ({got.get('why')})")
+    return {"ok": False, "face": "refused", "why": got.get("why"), "error": got.get("line"), "action": name,
+            "ask": crissa_home.FACE_SEQ_ASK}
+
+
+# THE CASUAL CLIPS ROW (build 29, part V; lib/crissa_casual_clips.py): On / Off in the Security lane. GET /v1/casual-clips the row's
+# data; POST /v1/casual-clips {on: true|false} changes it, behind the same face check as the rest of Security (gate name
+# panel_v1_casual-clips, face_refused above). Kill: CRISSA_CASUAL_SWITCH=0 = both routes 404, the page as before, the setting reads On.
+def _casual_on() -> bool:
+    return str(os.environ.get("CRISSA_CASUAL_SWITCH", "1")).strip().lower() not in ("0", "false", "off", "no")
+
+
+def casual_clips_get() -> "tuple[int, dict]":
+    if not _casual_on():
+        return 404, {"ok": False, "error": "the casual clips row is off (CRISSA_CASUAL_SWITCH)"}
+    import crissa_casual_clips
+    return 200, crissa_casual_clips.view(_state_home())
+
+
+def casual_clips_post(body: dict) -> "tuple[int, dict]":
+    if not _casual_on():
+        return 404, {"ok": False, "error": "the casual clips row is off (CRISSA_CASUAL_SWITCH)"}
+    import crissa_casual_clips
+    b = body if isinstance(body, dict) else {}
+    ok, why = crissa_casual_clips.set_casual(b.get("on"), "panel", _state_home())
+    out = crissa_casual_clips.view(_state_home())
+    out["ok"] = ok
+    out["note"] = "done" if ok else why
+    if not ok:
+        out["error"] = why
+    return (200 if ok else 409), out
+
+
+def privacy_get() -> "tuple[int, dict]":
+    if not _privacy_on():
+        return 404, {"ok": False, "error": "the privacy row is off (CRISSA_PRIVACY_MODE)"}
+    import crissa_privacy_mode
+    return 200, crissa_privacy_mode.view(_state_home())
+
+
+def privacy_post(body: dict) -> "tuple[int, dict]":
+    if not _privacy_on():
+        return 404, {"ok": False, "error": "the privacy row is off (CRISSA_PRIVACY_MODE)"}
+    import crissa_privacy_mode
+    b = body if isinstance(body, dict) else {}
+    if (str(b.get("mode") or "").strip().lower() == "home"
+            and crissa_privacy_mode.mode(_state_home()) == "office"):
+        refused = face_forced("privacy_leave_office")      # leaving Office always asks for his face, whatever Security says
+        if refused is not None:
+            return 200, dict(refused, note=refused.get("error"))
+    ok, why = crissa_privacy_mode.set_mode(str(b.get("mode") or ""), "panel", _state_home())
+    out = crissa_privacy_mode.view(_state_home())
+    out["ok"] = ok
+    out["note"] = "done" if ok else why
+    if not ok:
+        out["error"] = why
+    return (200 if ok else 409), out
 
 
 # THE BRAIN CARD AND THE FREE ROOM (build 26, slices a + c; lib/crissa_panel_brain.py): the either / or brain control,
@@ -3489,6 +3599,12 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/v1/update":
                 code, out = update_view()
                 return self._json(code, out)
+            if path == "/v1/privacy":
+                code, out = privacy_get()
+                return self._json(code, out)
+            if path == "/v1/casual-clips":
+                code, out = casual_clips_get()
+                return self._json(code, out)
             if path == "/v1/avatar/picture":
                 code, body, ctype = avatar_picture((q.get("key") or [""])[0])
                 return self._send(code, body, ctype)
@@ -3585,6 +3701,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(int(out.pop("code", 200)), out)
             if path == "/v1/update":
                 code, out = update_post(body)
+                return self._json(code, out)
+            if path == "/v1/privacy":
+                code, out = privacy_post(body)
+                return self._json(code, out)
+            if path == "/v1/casual-clips":
+                code, out = casual_clips_post(body)
                 return self._json(code, out)
             if path == "/v1/pack-download":
                 code, out = pack_download_post(body)

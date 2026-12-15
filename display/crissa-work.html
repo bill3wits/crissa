@@ -1,0 +1,606 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Work on screen</title>
+<!--
+  WORK SEEN ON SCREEN (build 29 part P, slice 1; made from MOCK-WORK-ON-SCREEN-20261212/index.html).
+  The job runs at full speed. This page reads the recorded tool steps from the player that serves it (GET /v1/work-steps)
+  and replays them at a calm pace, with a pointer DRAWN INSIDE THIS PAGE. Nothing here moves the real mouse, clicks another
+  program or controls the desktop. Self-contained: no outside address, no outside file, no fetch to anything but its own player.
+-->
+<style>
+:root{
+  --void:#14171c; --chrome:#1f2228; --chrome-2:#272b33; --edge:#323742; --edge-soft:#2c3039;
+  --ink-light:#e4e8ee; --silk:#9ca4b0; --silk-dim:#78808c;
+  --paper:#fbfaf6; --paper-2:#f3f0e7; --paper-ink:#1d1c1a; --paper-muted:#656157; --paper-line:#e2ddd0;
+  --lamp-g:#49b372; --lamp-a:#e5a03b; --lamp-r:#d9534f; --accent:#2e6b9e;
+  --hi-bg:#fff0c2; --hi-border:#e0a12b; --hi-glow:rgba(229,160,59,.35);
+  --serif:Georgia,"Iowan Old Style","Times New Roman",serif;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--void);color:var(--ink-light);font-family:var(--sans);font-size:14px;line-height:1.45}
+button,select{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--lamp-a);outline-offset:2px}
+
+.app{display:flex;flex-direction:column;height:100vh;overflow:hidden}
+
+/* Top bar */
+.topbar{
+  flex:0 0 auto;display:flex;flex-wrap:wrap;align-items:center;gap:10px;
+  padding:9px 14px;background:linear-gradient(180deg,#282c34 0%,#1f2228 100%);
+  border-bottom:1px solid #0d0f13;box-shadow:0 1px 0 rgba(255,255,255,.05);
+}
+.brand{display:flex;align-items:center;gap:8px;margin-right:auto;min-width:220px}
+.brand-dot{width:9px;height:9px;border-radius:50%;background:var(--lamp-g);box-shadow:0 0 8px rgba(73,179,114,.7)}
+.brand-title{font-weight:700;letter-spacing:.04em;font-size:13px;text-transform:uppercase;color:#eef1f5}
+.brand-sub{font-size:12px;color:var(--silk);margin-left:4px}
+
+.controls{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.btn{
+  background:var(--chrome-2);border:1px solid var(--edge);border-radius:6px;
+  padding:5px 10px;font-size:12.5px;font-weight:600;cursor:pointer;
+  display:inline-flex;align-items:center;gap:5px;transition:background .12s,border-color .12s;
+}
+.btn:hover{background:#323742;border-color:#495060}
+.btn.primary{background:#2d5b3e;border-color:#43895d;color:#f3fff7}
+.btn.primary:hover{background:#356d49}
+.btn.active{background:#3c3526;border-color:var(--lamp-a);color:#ffe4b5}
+.btn:disabled{opacity:.42;cursor:not-allowed}
+
+.ctrl-sep{width:1px;height:20px;background:var(--edge);margin:0 2px}
+.pill{
+  font-family:var(--mono);font-size:11.5px;padding:4px 8px;border-radius:999px;
+  background:#171a20;border:1px solid var(--edge);color:var(--silk);white-space:nowrap;
+}
+.pill.local{border-color:#2f5c41;color:#8ee0aa;background:#16241c}
+.pill.step{color:#eef1f5;border-color:#464e5d}
+
+.sel{
+  background:var(--chrome-2);border:1px solid var(--edge);border-radius:6px;
+  padding:4px 7px;font-size:12px;cursor:pointer;
+}
+
+/* Main workspace */
+.workspace{flex:1 1 auto;display:grid;grid-template-columns:minmax(0,1fr) 330px;min-height:0;overflow:hidden}
+@media (max-width:960px){.workspace{grid-template-columns:1fr;grid-template-rows:1fr 240px}}
+
+/* Sheet host (simulates Crissa's 8.5x11 display window on right of screen) */
+.sheet-pane{
+  position:relative;overflow:hidden;display:flex;flex-direction:column;
+  background:radial-gradient(circle at 30% 10%,#262a33 0%,#171a20 80%);
+  padding:16px 20px 14px;
+}
+.sheet-frame{
+  position:relative;flex:1 1 auto;min-height:0;max-width:920px;width:100%;margin:0 auto;
+  background:var(--paper);color:var(--paper-ink);border-radius:8px;
+  box-shadow:0 16px 40px rgba(0,0,0,.48),0 0 0 1px rgba(255,255,255,.08);
+  display:flex;flex-direction:column;overflow:hidden;
+}
+.sheet-head{
+  flex:0 0 auto;display:flex;align-items:center;gap:10px;padding:11px 18px;
+  background:var(--paper-2);border-bottom:1px solid var(--paper-line);
+}
+.stage-badge{
+  font-family:var(--mono);font-size:11px;font-weight:700;text-transform:uppercase;
+  letter-spacing:.05em;padding:3px 8px;border-radius:4px;background:#e7e2d3;color:#4a463c;
+}
+.stage-badge.doc{background:#e4eef7;color:#1d4a73}
+.stage-badge.calc{background:#e6f4ea;color:#1e5c34}
+.stage-badge.fill{background:#f3eaf7;color:#5a2d73}
+.stage-badge.flag{background:#fdeceb;color:#992420}
+.sheet-title{font-family:var(--serif);font-size:16.5px;font-weight:700;color:var(--paper-ink);margin:0;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sheet-meta{font-family:var(--mono);font-size:11.5px;color:var(--paper-muted);white-space:nowrap}
+
+.sheet-body{
+  position:relative;flex:1 1 auto;overflow-y:auto;padding:18px 24px 36px;
+  scroll-behavior:smooth;
+}
+.sheet-foot{
+  flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:7px 16px;background:var(--paper-2);border-top:1px solid var(--paper-line);
+  font-size:11.5px;color:var(--paper-muted);
+}
+
+/* Drawn pointer strictly INSIDE the display sheet */
+.drawn-pointer{
+  position:absolute;top:0;left:0;z-index:40;pointer-events:none;
+  transform:translate3d(40px,40px,0);
+  transition:transform 620ms cubic-bezier(.22,.9,.28,1), opacity 220ms ease;
+  opacity:0;
+}
+.drawn-pointer.visible{opacity:1}
+.pointer-halo{
+  position:absolute;top:-11px;left:-11px;width:26px;height:26px;border-radius:50%;
+  background:radial-gradient(circle,rgba(229,160,59,.45) 0%,rgba(229,160,59,0) 72%);
+  animation:pulse 1.8s ease-out infinite;
+}
+@keyframes pulse{0%{transform:scale(.75);opacity:.9}70%{transform:scale(1.55);opacity:.15}100%{transform:scale(1.7);opacity:0}}
+.pointer-tag{
+  position:absolute;left:22px;top:16px;background:#1f2228;color:#fff7e6;
+  font-family:var(--sans);font-size:11px;font-weight:600;padding:2px 7px;border-radius:4px;
+  white-space:nowrap;box-shadow:0 3px 10px rgba(0,0,0,.28);border:1px solid var(--lamp-a);
+}
+
+/* Content styles inside the warm letter sheet */
+.flag-strip{
+  margin:0 0 14px;padding:10px 13px;border-radius:6px;
+  background:#fff4f2;border:1px solid #eab7b2;border-left:4px solid var(--lamp-r);
+  color:#6c1b18;font-size:13px;display:flex;align-items:flex-start;gap:8px;
+}
+.flag-strip b{color:#8c1d18}
+
+.doc-pre{
+  font-family:var(--serif);font-size:14.5px;line-height:1.62;color:#24221e;
+  white-space:pre-wrap;word-break:break-word;margin:0;
+}
+.doc-line{padding:2px 6px;border-radius:4px;transition:background .25s}
+.doc-line.hl{
+  background:var(--hi-bg);box-shadow:inset 3px 0 0 var(--hi-border), 0 0 0 1px rgba(224,161,43,.35);
+  font-weight:600;color:#14120e;
+}
+
+.sheet-table{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:6px}
+.sheet-table th{
+  text-align:left;padding:7px 9px;background:#efeae0;border-bottom:2px solid #d5cebe;
+  font-weight:700;color:#3d3930;position:sticky;top:0;
+}
+.sheet-table td{padding:6px 9px;border-bottom:1px solid var(--paper-line);vertical-align:top}
+.sheet-table tr.hl td{background:var(--hi-bg);font-weight:600}
+.sheet-table tr.hl td:first-child{box-shadow:inset 3px 0 0 var(--hi-border)}
+.sheet-table tr.clickable{cursor:pointer}
+.sheet-table tr.clickable:hover td{background:#f7f2e4}
+
+/* Scan limit box */
+.scan-box{
+  border:2px dashed #c8b89a;background:#f7f3e8;border-radius:8px;padding:24px;text-align:center;margin:16px 0;
+}
+.scan-box h3{margin:0 0 8px;font-family:var(--serif);font-size:18px;color:#5a4420}
+.scan-box p{margin:6px auto;max-width:520px;color:#555046;font-size:13.5px}
+.scan-raw{
+  display:inline-block;margin-top:10px;font-family:var(--mono);font-size:12px;
+  padding:5px 10px;background:#ece6d6;border-radius:4px;color:#4a4337;
+}
+
+/* Calculator card */
+.calc-card{
+  background:#ffffff;border:1px solid var(--paper-line);border-radius:8px;padding:18px 20px;
+  box-shadow:0 2px 10px rgba(0,0,0,.04);margin-bottom:16px;
+}
+.calc-label{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--paper-muted);margin-bottom:6px}
+.calc-inputs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+.input-chip{
+  background:#f5f2e9;border:1px solid #dfd8c7;border-radius:6px;padding:6px 10px;
+  display:flex;flex-direction:column;gap:2px;
+}
+.input-chip .ik{font-size:11px;color:var(--paper-muted)}
+.input-chip .iv{font-family:var(--mono);font-size:13px;font-weight:700;color:var(--paper-ink)}
+.input-chip .is{font-size:10.5px;color:#2e6b9e}
+.calc-formula{
+  font-family:var(--mono);font-size:13.5px;background:#f7f5ee;border:1px solid var(--paper-line);
+  border-radius:6px;padding:10px 12px;margin-bottom:14px;color:#2f2c26;
+}
+.calc-result-box{
+  padding:14px 16px;border-radius:7px;background:var(--hi-bg);border:1.5px solid var(--hi-border);
+  display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;
+}
+.calc-result-val{font-family:var(--mono);font-size:22px;font-weight:700;color:#14120e}
+.calc-raw{font-family:var(--mono);font-size:11.5px;color:#554f43;margin-top:8px;word-break:break-word}
+.verdict{
+  margin-top:12px;padding:10px 13px;border-radius:6px;font-weight:700;font-size:13.5px;
+  display:flex;align-items:center;gap:8px;
+}
+.verdict.pass{background:#e7f6ec;border:1px solid #9bd2ae;color:#16582e}
+.verdict.fail{background:#fdecea;border:1px solid #e7a4a0;color:#8c1d18}
+
+.ledger{margin-top:14px;border-top:1px solid var(--paper-line);padding-top:12px}
+.ledger-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(195px,1fr));gap:8px;margin-top:8px}
+.ledger-item{
+  background:#f7f5ee;border:1px solid var(--paper-line);border-radius:5px;padding:6px 9px;font-size:12px;
+}
+.ledger-item.active{border-color:var(--hi-border);background:var(--hi-bg)}
+.ledger-item .lk{color:var(--paper-muted);font-size:11px}
+.ledger-item .lv{font-family:var(--mono);font-weight:700;color:var(--paper-ink)}
+
+/* Template inspect chips & fill table */
+.chip-grid{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.ph-chip{
+  font-family:var(--mono);font-size:11.5px;padding:4px 8px;border-radius:5px;
+  background:#f2eee4;border:1px solid #dbd3c2;color:#3d382e;
+}
+.ph-chip.hl{background:var(--hi-bg);border-color:var(--hi-border);font-weight:700}
+
+.src-pill{
+  display:inline-block;font-family:var(--mono);font-size:10.5px;padding:2px 6px;border-radius:4px;
+  background:#eae5d8;color:#4a453b;white-space:nowrap;
+}
+.src-pill.calc{background:#e4f2e8;color:#1d5932}
+.src-pill.flag{background:#fdeceb;color:#8c1d18;font-weight:700}
+.src-pill.open{background:#fff3d6;color:#7a5108;font-weight:700}
+
+/* Finished deliverable view */
+.done-banner{
+  background:#ebf7ef;border:1px solid #9fd4b0;border-left:4px solid var(--lamp-g);
+  border-radius:7px;padding:13px 16px;margin-bottom:16px;
+}
+.done-banner h3{margin:0 0 4px;font-family:var(--serif);font-size:17px;color:#144d28}
+.done-banner .path{font-family:var(--mono);font-size:12.5px;color:#1f5e36;font-weight:700}
+.flags-list{display:flex;flex-direction:column;gap:10px;margin-bottom:18px}
+.flag-card{
+  background:#fff;border:1px solid var(--paper-line);border-left:4px solid var(--lamp-r);
+  border-radius:6px;padding:11px 14px;cursor:pointer;transition:background .12s;
+}
+.flag-card:hover{background:#fffaf5}
+.flag-card.open{border-left-color:var(--lamp-a)}
+.flag-card h4{margin:0 0 4px;font-size:13.5px;color:#7c1915;display:flex;justify-content:space-between;gap:8px}
+.flag-card.open h4{color:#784d06}
+.flag-card p{margin:0 0 5px;font-size:12.8px;color:#33302a}
+.flag-card .fsrc{font-family:var(--mono);font-size:11px;color:var(--paper-muted)}
+
+
+/* Right rail: running step list */
+.rail{
+  background:var(--chrome);border-left:1px solid #0d0f13;
+  display:flex;flex-direction:column;min-height:0;
+}
+.rail-head{
+  flex:0 0 auto;padding:10px 14px;border-bottom:1px solid var(--edge-soft);
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+}
+.rail-head h2{margin:0;font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--silk)}
+.rail-progress{font-family:var(--mono);font-size:11.5px;color:var(--lamp-g)}
+.step-list{flex:1 1 auto;overflow-y:auto;padding:8px}
+.step-row{
+  display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:7px;align-items:center;
+  padding:7px 8px;border-radius:6px;cursor:pointer;border:1px solid transparent;margin-bottom:3px;
+  transition:background .1s,border-color .1s;
+}
+.step-row:hover{background:#292e38}
+.step-row.active{background:#2d3340;border-color:var(--lamp-a)}
+.step-row.done .s-icon{color:var(--lamp-g)}
+.step-row.active .s-icon{color:var(--lamp-a)}
+.step-row.pending .s-icon{color:var(--silk-dim)}
+.step-row.pending .s-title{color:var(--silk)}
+.s-icon{font-family:var(--mono);font-size:12px;text-align:center;font-weight:700}
+.s-title{font-size:12.5px;color:#eef1f5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.s-sub{font-family:var(--mono);font-size:10.5px;color:var(--silk-dim)}
+.s-flag{width:7px;height:7px;border-radius:50%;background:var(--lamp-r);display:inline-block;margin-left:4px}
+
+.rail-foot{
+  flex:0 0 auto;padding:9px 12px;border-top:1px solid var(--edge-soft);
+  background:#191c22;font-family:var(--mono);font-size:10.8px;color:var(--silk-dim);
+  display:flex;flex-direction:column;gap:3px;
+}
+.rail-foot strong{color:var(--silk)}
+.hidden{display:none !important}
+.empty{color:var(--paper-muted);font-family:var(--sans);font-size:14px;padding:40px 10px;text-align:center}
+.pace-note{font-size:11.5px;color:var(--silk)}
+
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand" title="The recorded steps of the work, replayed at a calm pace inside this sheet">
+      <span class="brand-dot" aria-hidden="true"></span>
+      <span class="brand-title">Work on Screen</span>
+      <span class="brand-sub" id="brandSub">Waiting for the first step</span>
+    </div>
+    <div class="controls">
+      <button id="btnPlay" class="btn primary" type="button" title="Play or pause the walkthrough (Space)">Pause</button>
+      <button id="btnPrev" class="btn" type="button" title="Previous step (Left Arrow)">&larr; Step</button>
+      <button id="btnNext" class="btn" type="button" title="Next step (Right Arrow)">Step &rarr;</button>
+      <button id="btnReset" class="btn" type="button" title="Back to the first step (R)">Restart</button>
+      <span class="ctrl-sep" aria-hidden="true"></span>
+      <select id="selDwell" class="sel" aria-label="Step pace" title="How long to stay on each step during the walkthrough. The work itself is not slowed.">
+        <option value="1500">Pace: 1.5s Fast</option>
+        <option value="3000" selected>Pace: 3.0s Calm</option>
+        <option value="5000">Pace: 5.0s Slow</option>
+        <option value="0">Pace: Manual</option>
+      </select>
+      <button id="btnAll" class="btn" type="button" title="Partner view skips routine file checks. All steps shows every recorded step.">All steps: Off</button>
+      <span class="pill step" id="pillStep" title="The step on the sheet and how many are recorded">Step 0 / 0</span>
+      <span class="pill local" title="Every step on this sheet ran on this machine. Nothing was sent out.">Local only</span>
+    </div>
+  </header>
+  <div class="workspace">
+    <section class="sheet-pane" aria-label="Display sheet">
+      <div class="sheet-frame" id="sheetFrame">
+        <div class="sheet-head">
+          <span class="stage-badge" id="stageBadge">WAITING</span>
+          <h1 class="sheet-title" id="sheetTitle">Waiting for the first step</h1>
+          <span class="sheet-meta" id="sheetMeta"></span>
+        </div>
+        <div class="sheet-body" id="sheetBody">
+          <div id="stageContent"><div class="empty">Waiting for the first step.</div></div>
+          <div class="drawn-pointer" id="drawnPointer" aria-hidden="true">
+            <div class="pointer-halo"></div>
+            <svg width="24" height="26" viewBox="0 0 24 26" fill="none">
+              <path d="M3 2L20 13.5L12.3 15.1L15.8 22.8L12.7 24.2L9.2 16.5L3.8 20.6L3 2Z" fill="#1f2228" stroke="#fbfaf6" stroke-width="1.8" stroke-linejoin="round"/>
+            </svg>
+            <div class="pointer-tag" id="pointerTag">Reading</div>
+          </div>
+        </div>
+        <div class="sheet-foot">
+          <span id="footSource">Recorded steps of the local work</span>
+          <span title="The pointer is drawn only inside this sheet. It never moves the real mouse or another program.">Pointer drawn inside this sheet</span>
+        </div>
+      </div>
+    </section>
+    <aside class="rail" aria-label="Steps done">
+      <div class="rail-head"><h2>Steps Done</h2><span class="rail-progress" id="railProgress">0 / 0</span></div>
+      <div class="step-list" id="stepList"></div>
+      <div class="rail-foot">
+        <div id="railNote"><strong>Pace:</strong> the sheet replays; the work is not slowed</div>
+        <div><strong>Keys:</strong> Space play/pause &middot; &larr;/&rarr; step &middot; R restart</div>
+      </div>
+    </aside>
+  </div>
+</div>
+<script>
+"use strict";
+let steps = [];            // every step received, in order
+let after = 0, job = null;
+let showAll = false;       // partner view by default
+let playing = true;        // the replay starts by itself and waits at the end for the next step
+let idx = 0, timerId = null, walkTimers = [];
+let offMsg = "";
+
+function esc(s) { return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
+function $(id) { return document.getElementById(id); }
+
+/* ---------- the list the replay walks: recorded steps + one closing summary ---------- */
+function summaryStep() {
+  const fills = steps.filter(s => s.stage === "template_fill");
+  const disp = steps.filter(s => s.stage === "display");
+  if (!fills.length && !disp.length) return null;
+  return { seq: 0, round: 0, tool: "summary", stage: "finished", title: "Finished: the file and the items to look at", payload: {}, flag: "", highlight: "", source_ref: "" };
+}
+function visible() {
+  const l = steps.filter(s => showAll || (s.stage !== "meta"));
+  const f = summaryStep();
+  if (f) l.push(f);
+  return l;
+}
+
+/* ---------- finding the passage a later step used ---------- */
+function needlesAfter(seq) {
+  const out = new Set();
+  const add = v => {
+    String(v == null ? "" : v).split(/[^0-9A-Za-z.,$%]+/).forEach(tok => {
+      const m = tok.replace(/^[$]/, "").replace(/[,.%]+$/, "");
+      const digits = m.replace(/[^0-9]/g, "");
+      if (digits.length >= 3 && /[0-9]/.test(m)) { out.add(m); out.add(m.replace(/,/g, "")); }
+    });
+  };
+  steps.filter(s => s.seq > seq).forEach(s => {
+    const p = s.payload || {};
+    if (s.stage === "calc") Object.values(p.inputs || {}).forEach(add);
+    if (s.stage === "template_fill") (p.fields || []).forEach(f => add(f.value));
+  });
+  return Array.from(out);
+}
+function lineHits(line, needles) { return needles.some(n => n && line.indexOf(n) >= 0); }
+
+/* ---------- the drawn pointer: inside the sheet only ---------- */
+function movePointerTo(el, tag) {
+  const ptr = $("drawnPointer"), body = $("sheetBody");
+  if (!el || !ptr || !body) return;
+  $("pointerTag").textContent = tag || "Viewing";
+  const b = body.getBoundingClientRect(), e = el.getBoundingClientRect();
+  const relTop = (e.top - b.top) + body.scrollTop, relLeft = (e.left - b.left) + body.scrollLeft;
+  const y = Math.max(12, relTop + Math.min(20, e.height * 0.45));
+  const x = Math.max(18, Math.min(body.clientWidth - 150, relLeft + Math.min(180, e.width * 0.32)));
+  if (relTop < body.scrollTop + 20 || relTop > body.scrollTop + body.clientHeight - 70) body.scrollTo({ top: Math.max(0, relTop - 85), behavior: "smooth" });
+  ptr.style.transform = "translate3d(" + Math.round(x) + "px," + Math.round(y) + "px,0)";
+  ptr.classList.add("visible");
+}
+
+function parseTable(text) {
+  const rows = [];
+  String(text || "").split("\n").forEach(ln => {
+    const t = ln.trim();
+    if (t.startsWith("|") && t.endsWith("|")) {
+      const cells = t.slice(1, -1).split("|").map(c => c.trim());
+      if (!cells.every(c => /^:?-{2,}:?$/.test(c))) rows.push(cells);
+    }
+  });
+  return rows;
+}
+
+function docLines(text, needles) {
+  let marked = false, html = '<div class="doc-pre">';
+  String(text || "").split("\n").forEach(ln => {
+    const hl = lineHits(ln, needles);
+    const ptr = (hl && !marked) ? (marked = true, ' data-ptr="1"') : "";
+    html += '<div class="doc-line' + (hl ? " hl" : "") + '"' + ptr + '>' + (esc(ln) || "&nbsp;") + '</div>';
+  });
+  return html + "</div>";
+}
+
+function flagsAll() {
+  const out = [];
+  steps.forEach(s => { if (s.flag) out.push({ seq: s.seq, label: s.title, text: s.flag, src: s.source_ref || s.tool }); });
+  steps.filter(s => s.stage === "template_fill").forEach(s => ((s.payload || {}).fields || []).forEach(f => {
+    if (/^not stated$/i.test(String(f.value || "").trim())) out.push({ seq: s.seq, label: f.name, text: "Marked Not stated: the documents did not give it.", src: s.title });
+  }));
+  return out;
+}
+
+function renderStep(step) {
+  walkTimers.forEach(t => clearTimeout(t)); walkTimers = [];
+  const p = step.payload || {};
+  const needles = needlesAfter(step.seq);
+  let html = step.flag && step.stage !== "finished" ? '<div class="flag-strip"><b>Flagged:</b> <span>' + esc(step.flag) + '</span></div>' : "";
+  let badge = "STEP", cls = "stage-badge", ptrTag = "Reading", foot = "Recorded step";
+  if (step.stage === "folder") {
+    cls += " doc"; badge = "FOLDER"; ptrTag = "Checking the folder";
+    html += '<p style="margin:0 0 10px;color:var(--paper-muted)">Folder: ' + esc(p.folder || "documents") + ' (' + (p.files || []).length + ' files)</p>';
+    html += '<table class="sheet-table"><thead><tr><th>File</th><th>Size</th><th>Modified</th></tr></thead><tbody>';
+    (p.files || []).forEach((f, i) => { html += '<tr' + (i === 0 ? ' class="hl" data-ptr="1"' : "") + '><td><code>' + esc(f.name) + '</code></td><td>' + esc(f.size) + '</td><td>' + esc(f.when) + '</td></tr>'; });
+    html += "</tbody></table>"; foot = "Tool: list_documents";
+  } else if (step.stage === "meta") {
+    cls += " doc"; badge = "CHECK FILE"; ptrTag = "Checking structure";
+    html += '<div class="calc-card" data-ptr="1"><div class="calc-label">File check (no text read)</div><div style="font-family:var(--mono);font-size:13px;margin-bottom:8px">' + esc(p.file) + '</div><div class="calc-result-box"><span class="calc-result-val" style="font-size:16px">' + esc(p.info) + '</span></div></div>';
+    foot = "File: " + (p.file || "");
+  } else if (step.stage === "scan_limit") {
+    cls += " flag"; badge = "NO TEXT LAYER"; ptrTag = "No readable text";
+    html += '<div class="scan-box" data-ptr="1"><h3>Scanned image: no readable text layer</h3><p><strong>' + esc(p.file) + '</strong> holds a picture of a page, not text. Nothing was read from it, and nothing is guessed. Any field that depends on it stays open.</p><div class="scan-raw">' + esc(p.message) + '</div></div>';
+    foot = "File: " + (p.file || "");
+  } else if (step.stage === "table") {
+    cls += " doc"; badge = "READ SOURCE"; ptrTag = "Checking figure";
+    const rows = parseTable(p.text);
+    html += '<p style="margin:0 0 8px;color:var(--paper-muted);font-family:var(--mono);font-size:11.5px">' + esc(p.file + (p.sheet ? " · Sheet: " + p.sheet : "")) + '</p>';
+    if (rows.length) {
+      html += '<table class="sheet-table"><thead><tr>' + rows[0].map(h => "<th>" + esc(h) + "</th>").join("") + "</tr></thead><tbody>";
+      let marked = false;
+      rows.slice(1).forEach(r => { const hl = lineHits(r.join(" "), needles); const ptr = (hl && !marked) ? (marked = true, ' data-ptr="1"') : ""; html += '<tr class="' + (hl ? "hl" : "") + '"' + ptr + ">" + r.map(c => "<td>" + esc(c) + "</td>").join("") + "</tr>"; });
+      html += "</tbody></table>";
+    } else { html += docLines(p.text, needles); }
+    if (p.truncated) html += '<p class="pace-note" style="color:var(--paper-muted)">Only the first part of this file is shown on the sheet.</p>';
+    foot = "Source: " + (step.source_ref || p.file || "");
+  } else if (step.stage === "doc") {
+    cls += " doc"; badge = "READ SOURCE"; ptrTag = "Reading passage";
+    html += docLines(p.text, needles);
+    if (p.truncated) html += '<p class="pace-note" style="color:var(--paper-muted)">Only the first part of this passage is shown on the sheet.</p>';
+    foot = "Source: " + (step.source_ref || p.file || "");
+  } else if (step.stage === "calc") {
+    cls += " calc"; badge = "CALCULATE"; ptrTag = p.verdict_kind === "fail" ? "Limit missed" : (p.verdict_kind === "pass" ? "Limit met" : "Computed");
+    const chips = Object.entries(p.inputs || {}).map(([k, v]) => '<div class="input-chip"><span class="ik">' + esc(k) + '</span><span class="iv">' + esc(v) + '</span></div>').join("");
+    const verdict = p.verdict ? '<div class="verdict ' + esc(p.verdict_kind || "pass") + '" data-ptr="1">' + (p.verdict_kind === "fail" ? "&#9888; " : "&#10003; ") + esc(p.verdict) + "</div>" : "";
+    html += '<div class="calc-card"><div class="calc-label">Inputs</div><div class="calc-inputs">' + chips + '</div><div class="calc-label">Formula</div><div class="calc-formula">' + esc(p.formula) + '</div><div class="calc-label">Exact Result</div><div class="calc-result-box"' + (p.verdict ? "" : ' data-ptr="1"') + '><span class="calc-result-val">' + esc(p.headline || p.label || "") + '</span><span class="src-pill calc">calculate(' + esc(p.action) + ')</span></div>' + verdict + '<div class="calc-raw">Tool return: ' + esc(p.result) + "</div></div>";
+    foot = "Tool: calculate(" + (p.action || "") + ")";
+  } else if (step.stage === "template_inspect") {
+    cls += " fill"; badge = "TEMPLATE"; ptrTag = (p.fields || []).length + " fields found";
+    html += '<div class="calc-card"><div class="calc-label">Template: ' + esc(p.template) + '</div><p style="margin:0 0 8px;font-size:13px;color:var(--paper-muted)">Found <strong>' + (p.fields || []).length + '</strong> fields to fill.</p><div class="chip-grid">' + (p.fields || []).map((n, i) => '<span class="ph-chip' + (i === 0 ? ' hl" data-ptr="1' : "") + '">{{' + esc(n) + "}}</span>").join("") + "</div></div>";
+    foot = "Tool: fill_template (look only)";
+  } else if (step.stage === "template_fill") {
+    cls += " fill"; badge = "TEMPLATE"; ptrTag = "Filling field";
+    const f = p.fields || [];
+    if (p.banner) html += '<div class="flag-strip" style="margin-bottom:10px;text-align:center"><b>' + esc(p.banner) + "</b></div>";
+    html += '<div class="done-banner" style="margin-bottom:12px"><h3>Filled ' + esc(p.filled) + " of " + esc(p.found) + ' fields into <code>' + esc(p.output) + '</code></h3></div>';
+    html += '<table class="sheet-table"><thead><tr><th style="width:26%">Template Field</th><th>Value Written</th><th style="width:24%">Where It Was Found</th></tr></thead><tbody>';
+    f.forEach((r, i) => { const ns = /^not stated$/i.test(String(r.value || "").trim()); html += '<tr class="clickable' + (ns ? " hl" : "") + '" data-field="' + esc(r.name) + '" title="Move the pointer to this field"' + (i === 0 ? ' data-ptr="1"' : "") + "><td><code>{{" + esc(r.name) + "}}</code></td><td>" + esc(r.value) + '</td><td><span class="src-pill ' + (ns ? "open" : (/^calculate/.test(r.source || "") ? "calc" : "")) + '">' + esc(r.source || (ns ? "Not stated" : "typed in the step")) + "</span></td></tr>"; });
+    html += "</tbody></table>";
+    foot = "Output: " + (p.output || "");
+  } else if (step.stage === "review") {
+    const bad = p.verdict !== "CHECKED"; cls += bad ? " flag" : " fill"; badge = bad ? "REVIEW FAILED" : "CHECKED"; ptrTag = bad ? "Problems found" : "Every figure traced";
+    html += '<div class="' + (bad ? "flag-strip" : "done-banner") + '" data-ptr="1" style="margin-bottom:12px;text-align:center"><b>' + esc(bad ? "DRAFT - not cleared: " + (p.flags || []).length + " problem(s)" : (p.stamp || "CHECKED")) + "</b></div>";
+    if (bad) html += '<div class="flags-list">' + (p.flags || []).map(x => '<div class="flag-card open" title="A problem the review found"><p>' + esc(x) + "</p></div>").join("") + "</div>";
+    html += '<table class="sheet-table"><thead><tr><th style="width:26%">Field</th><th>Value</th><th style="width:34%">Where it was traced</th></tr></thead><tbody>';
+    (p.rows || []).forEach(r => { const nt = r.status === "NOT TRACED"; html += "<tr" + (nt ? ' class="hl"' : "") + "><td><code>" + esc(r.field) + "</code></td><td>" + esc(r.value) + '</td><td><span class="src-pill ' + (nt ? "flag" : "") + '">' + esc(r.status) + (r.where ? " - " + esc(r.where) : "") + "</span></td></tr>"; });
+    html += "</tbody></table>";
+    foot = "Tool: review_deliverable" + (p.checked_file ? " - wrote " + p.checked_file : "");
+  } else if (step.stage === "display") {
+    cls += " calc"; badge = "WRAP-UP"; ptrTag = "Summary posted";
+    html += '<div class="calc-card" data-ptr="1"><div class="calc-label">' + esc(p.title || "Summary") + '</div><div class="doc-pre">' + esc(p.text) + "</div></div>";
+    foot = "Tool: display";
+  } else if (step.stage === "finished") {
+    cls += " calc"; badge = "DELIVERABLE"; ptrTag = "Done";
+    const fills = steps.filter(s => s.stage === "template_fill"), last = fills.length ? fills[fills.length - 1] : null, lp = last ? (last.payload || {}) : {};
+    const fl = flagsAll();
+    html += '<div class="done-banner" data-ptr="1"><h3>' + (last ? "Finished file written" : "Finished") + "</h3>" + (last ? '<div class="path">' + esc(lp.output) + " &middot; " + esc(lp.filled) + " of " + esc(lp.found) + " fields filled</div>" : "") + "</div>";
+    html += '<div class="calc-label" style="margin-bottom:8px">Flagged items (' + fl.length + ")</div>";
+    html += fl.length ? '<div class="flags-list">' + fl.map(x => '<div class="flag-card" data-jump="' + x.seq + '" title="Go to the step that raised this"><h4><span>&#9888; ' + esc(x.label) + '</span><span class="src-pill flag">step #' + (visible().findIndex(s => s.seq === x.seq) + 1 || x.seq) + "</span></h4><p>" + esc(x.text) + '</p><div class="fsrc">' + esc(x.src) + "</div></div>").join("") + "</div>" : '<p class="pace-note" style="color:var(--paper-muted)">Nothing was flagged.</p>';
+    const d = steps.filter(s => s.stage === "display").pop();
+    if (d) html += '<div class="calc-card"><div class="calc-label">Summary shown at the end</div><div class="doc-pre">' + esc((d.payload || {}).text) + "</div></div>";
+    foot = "Complete";
+  } else {
+    badge = "NOTE"; html += '<div class="calc-card" data-ptr="1"><div class="calc-label">' + esc(step.tool) + '</div><div class="doc-pre">' + esc(p.message) + "</div></div>";
+  }
+  $("stageBadge").className = cls; $("stageBadge").textContent = badge;
+  $("sheetTitle").textContent = step.title; $("sheetMeta").textContent = step.round ? "Round " + step.round + " · " + step.tool : step.tool;
+  $("footSource").textContent = foot;
+  const c = $("stageContent"); c.innerHTML = html;
+  c.querySelectorAll("tr[data-field]").forEach(row => row.addEventListener("click", () => { c.querySelectorAll("tr[data-field]").forEach(r => r.classList.remove("hl")); row.classList.add("hl"); movePointerTo(row, "Field: " + row.dataset.field); }));
+  c.querySelectorAll("[data-jump]").forEach(card => card.addEventListener("click", () => { const l = visible(); const i = l.findIndex(s => s.seq === Number(card.dataset.jump)); if (i >= 0) { stopPlay(); idx = i; syncAll(); } }));
+  requestAnimationFrame(() => {
+    movePointerTo(c.querySelector('[data-ptr="1"]') || c.firstElementChild, ptrTag);
+    if (step.stage === "template_fill") {
+      const rows = Array.from(c.querySelectorAll("tr[data-field]")), n = Math.min(6, rows.length);
+      for (let k = 1; k < n; k++) { const row = rows[Math.floor(k * (rows.length - 1) / (n - 1))]; walkTimers.push(setTimeout(() => { c.querySelectorAll("tr[data-field]").forEach(r => r.classList.remove("hl")); row.classList.add("hl"); movePointerTo(row, "Filled: " + row.dataset.field); }, 450 + k * 650)); }
+    }
+  });
+}
+
+function renderRail() {
+  const l = visible();
+  $("railProgress").textContent = (l.length ? Math.min(idx + 1, l.length) : 0) + " / " + l.length;
+  $("stepList").innerHTML = l.map((s, i) => {
+    const st = i < idx ? "done" : (i === idx ? "active" : "pending");
+    const icon = st === "done" ? "&#10003;" : (st === "active" ? "&#9679;" : "&#9675;");
+    return '<div class="step-row ' + st + '" data-i="' + i + '" title="' + esc(s.title) + '"><span class="s-icon">' + icon + '</span><div style="min-width:0"><div class="s-title">' + (i + 1) + ". " + esc(s.title) + (s.flag && s.stage !== "finished" ? '<span class="s-flag" title="This step raised a flag"></span>' : "") + '</div><div class="s-sub">' + (s.round ? "R" + s.round + " &middot; " : "") + esc(s.tool) + '</div></div><span class="s-sub">' + (st === "done" ? "done" : (st === "active" ? "now" : "")) + "</span></div>";
+  }).join("");
+  $("stepList").querySelectorAll(".step-row").forEach(r => r.addEventListener("click", () => { stopPlay(); idx = Number(r.dataset.i); syncAll(); }));
+  const a = $("stepList").querySelector(".step-row.active"); if (a) a.scrollIntoView({ block: "nearest" });
+}
+
+function syncButtons() {
+  const l = visible();
+  $("btnPrev").disabled = idx <= 0; $("btnNext").disabled = idx >= l.length - 1;
+  $("btnPlay").textContent = playing ? "Pause" : "Play";
+  $("pillStep").textContent = "Step " + (l.length ? idx + 1 : 0) + " / " + l.length;
+  $("btnAll").textContent = "All steps: " + (showAll ? "On" : "Off"); $("btnAll").classList.toggle("active", showAll);
+}
+function syncAll() {
+  const l = visible();
+  if (idx >= l.length) idx = l.length - 1;
+  if (idx < 0) idx = 0;
+  if (l.length) { renderStep(l[idx]); try { sessionStorage.setItem("work_idx_" + job, String(idx)); } catch (e) {} }
+  renderRail(); syncButtons();
+  $("brandSub").textContent = l.length ? "Local steps, replayed calmly" : (offMsg || "Waiting for the first step");
+}
+
+function dwellMs() { return Number($("selDwell").value); }
+function stopPlay() { playing = false; if (timerId) { clearTimeout(timerId); timerId = null; } syncButtons(); }
+function schedule() {
+  if (timerId) { clearTimeout(timerId); timerId = null; }
+  if (!playing) return;
+  const d = dwellMs(); if (d <= 0) return;      // Manual: stay put
+  const l = visible(), cur = l[idx];
+  const wait = cur && cur.stage === "template_fill" ? Math.max(d, 3600) : d;
+  timerId = setTimeout(() => { timerId = null; const l2 = visible(); if (!playing) return; if (idx < l2.length - 1) { idx += 1; syncAll(); } schedule(); }, wait);
+}
+function startPlay() { playing = true; const l = visible();  syncAll(); schedule(); }
+
+$("btnPlay").addEventListener("click", () => { if (playing) stopPlay(); else startPlay(); });
+$("btnPrev").addEventListener("click", () => { stopPlay(); if (idx > 0) { idx -= 1; syncAll(); } });
+$("btnNext").addEventListener("click", () => { stopPlay(); if (idx < visible().length - 1) { idx += 1; syncAll(); } });
+$("btnReset").addEventListener("click", () => { stopPlay(); idx = 0; syncAll(); });
+$("selDwell").addEventListener("change", () => { try { localStorage.setItem("work_dwell", $("selDwell").value); } catch (e) {} if (playing) schedule(); });
+$("btnAll").addEventListener("click", () => { const l = visible(), cur = l[idx]; showAll = !showAll; const l2 = visible(); const i = cur ? l2.findIndex(s => s.seq === cur.seq && s.stage === cur.stage) : -1; idx = i >= 0 ? i : Math.min(idx, Math.max(0, l2.length - 1)); syncAll(); schedule(); });
+window.addEventListener("keydown", e => {
+  if (e.target && (e.target.tagName === "SELECT" || e.target.tagName === "INPUT")) return;
+  if (e.code === "Space") { e.preventDefault(); if (playing) stopPlay(); else startPlay(); }
+  else if (e.key === "ArrowRight") { e.preventDefault(); stopPlay(); if (idx < visible().length - 1) { idx += 1; syncAll(); } }
+  else if (e.key === "ArrowLeft") { e.preventDefault(); stopPlay(); if (idx > 0) { idx -= 1; syncAll(); } }
+  else if (e.key === "r" || e.key === "R") { e.preventDefault(); stopPlay(); idx = 0; syncAll(); }
+});
+
+/* ---------- the poll: this page's own player, nothing else ---------- */
+async function poll() {
+  let v = null;
+  try {
+    const r = await fetch("/v1/work-steps?after=" + after, { cache: "no-store" });
+    v = await r.json();
+  } catch (e) { return; }
+  if (!v || v.ok === false && v.on === false) { offMsg = "Work on screen is off"; syncAll(); return; }
+  if (job !== null && (v.job !== job || v.count < steps.length)) { steps = []; after = 0; idx = 0; job = v.job; playing = true; return poll(); }
+  if (job === null) { job = v.job; try { const k = Number(sessionStorage.getItem("work_idx_" + job)); if (k > 0) idx = k; } catch (e) {} }
+  const fresh = (v.steps || []).filter(s => s.seq > after);       // a late answer never doubles a step
+  if (fresh.length) {
+    fresh.forEach(s => { steps.push(s); after = Math.max(after, s.seq); });
+    syncAll();
+    schedule();
+  } else if (!steps.length) { syncAll(); }
+}
+try { const d = localStorage.getItem("work_dwell"); if (d !== null) $("selDwell").value = d; } catch (e) {}
+syncAll();
+poll();
+setInterval(poll, 1000);
+</script>
+</body>
+</html>

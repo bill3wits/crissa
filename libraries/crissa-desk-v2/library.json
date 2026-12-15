@@ -3,6 +3,35 @@
  "listen_loop": "v2-listen-screen",
  "boot_loop": "v2-listen-screen",
  "rest_loop": "v2-listen-screen",
+ "alert_sequence": {
+  "_note": "(build 29 part R, dark behind HOUSE_ALERT_WINDOW) the ready window's alert sequence: named stretches of the head-up work clips (first and last frame, both played), chained in `order` and round again, with a `fade_frames` cross-fade at every change; the owner's eye 12-13: stretches A B C and the chained film of RESULT-20261212-b29-alert-loop-fade-and-mix. Read by lib/alert_sequence.py.",
+  "stretches": {
+   "A": {
+    "clip": "v2-work-a",
+    "first": 24,
+    "last": 71
+   },
+   "B": {
+    "clip": "v2-work-a",
+    "first": 104,
+    "last": 163
+   },
+   "C": {
+    "clip": "v2-work-b",
+    "first": 42,
+    "last": 89
+   }
+  },
+  "order": [
+   "A",
+   "B",
+   "A",
+   "B"
+  ],
+  "_order_note": "C stays defined, unused: its change back to B left a faint double on mouth and brow in one blended frame (foreman 12-13, worst frame rule); add it to `order` only after a phase-matched exit",
+  "fade_frames": 2,
+  "land_clip": "v2-work-a"
+ },
  "_note": "written into the carried copy as library.json (scripts/kit-carry-library.py); lib/avatar reads it for a library no avatar manifest names",
  "roles": {
   "walk_in": [
@@ -16,11 +45,12 @@
    "v2-walk-out-9"
   ],
   "walk_in_casual": [
-   "v2-walk-in-casual"
+   "v2-walk-in-casual",
+   "v2-walk-in-8-casual"
   ],
   "walk_out_casual": [
    "v2-walk-out-casual",
-   "v2-walk-out-8-casual"
+   "v2-walk-out-10-casual"
   ],
   "glance": "v2-fl-glance-door",
   "door": "v2-fl-turn-door",

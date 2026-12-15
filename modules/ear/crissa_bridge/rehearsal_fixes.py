@@ -18,6 +18,7 @@ import re
 LEAD_IN_ENV = "EAR_BRIDGE_LEAD_IN_REST"
 SAVE_ENV = "EAR_BRIDGE_SAVE_CLAIM"
 SERVING_ENV = "EAR_BRIDGE_SERVING_NAME"
+CLARITY_ENV = "EAR_BRIDGE_SERVING_CLARITY"
 OWN_CLAUSE_ENV = "EAR_BRIDGE_OWN_CLAUSE_ANSWER"
 
 
@@ -124,3 +125,91 @@ def serving_line(who: str) -> str:
     return (" You run on a language model served by %s. Its serving label is a machine key, not a name: never say it "
             "as your name or your brain's name. If they ask which model you are, say only that you run on a language "
             "model on this computer and that you do not know its brand." % who)
+
+
+# ---- (d2) build 29 part J: clarity about the serving label, not a ban ------------------------------------------------
+# His ruling 12-12: "let her know its okay to answer as per the start script or her innate understanding. Just don't
+# preclude her from reporting the underlying model for the server named ops. Just clarity not hard coded 'don'ts' list".
+# Item 24 (d) cured "I am ops" but told her to say she does not know her brand. With this switch ON (default) a serving
+# label gets a line that STATES what the label is (the server's start name, neither the model's name nor hers) and lets her
+# answer from what she knows of herself and from what the engine itself reports (a fact read live from the engine on this
+# computer, never typed by a person). Kill: EAR_BRIDGE_SERVING_CLARITY=0 = build 28's line exactly.
+# The engine's report: GET <root>/get_model_info (SGLang; 0.5 ms here, never /health or /get_server_info, which are slow).
+# It is read OFF the turn's path: model_line only reads a cache; a background thread refreshes it (0.5 s timeout, loopback
+# only). No answer yet or ever = no "the server reports" clause.
+import threading
+import time
+import urllib.parse
+import urllib.request
+
+REPORT_TTL_S = 600.0
+REPORT_TIMEOUT_S = 0.5
+_SAFE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.\- ]{0,59}")
+_report_cache: dict = {}          # root -> (read at, clause text)
+_report_busy: set = set()
+_report_lock = threading.Lock()
+
+
+def clarity_on() -> bool:
+    return os.environ.get(CLARITY_ENV, "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def _root_of(url: str) -> str:
+    """The engine's root for a LOOPBACK url (.../v1 or .../v1/chat/completions); "" for any other host."""
+    u = urllib.parse.urlsplit(str(url or ""))
+    if (u.hostname or "").lower() not in ("127.0.0.1", "localhost", "::1") or u.scheme not in ("http", "https"):
+        return ""
+    return "%s://%s" % (u.scheme, u.netloc)
+
+
+def _fetch_info(root: str) -> dict:
+    import json  # noqa: PLC0415
+    with urllib.request.urlopen(root + "/get_model_info", timeout=REPORT_TIMEOUT_S) as r:   # noqa: S310 - loopback only
+        raw = r.read(65536)
+    obj = json.loads(raw.decode("utf-8", "replace"))
+    return obj if isinstance(obj, dict) else {}
+
+
+def report_clause(info: dict) -> str:
+    """What the engine reports, as a sentence, from the model type alone (an architecture is a code class name, never passed). A path
+    ("/model") or anything not name-shaped is never passed. "" when nothing usable."""
+    bits = []
+    mt = info.get("model_type")
+    if isinstance(mt, str) and _SAFE.fullmatch(mt):
+        bits.append('model type "%s"' % mt)
+    return " The server itself reports its %s." % " and ".join(bits) if bits else ""
+
+
+def _refresh(root: str) -> None:
+    try:
+        clause = report_clause(_fetch_info(root))
+    except Exception:  # noqa: BLE001 - a silent or slow engine is just no clause
+        clause = ""
+    with _report_lock:
+        _report_cache[root] = (time.time(), clause)
+        _report_busy.discard(root)
+
+
+def engine_report(url: str) -> str:
+    """The cached clause for this engine ("" if none yet); never waits: a stale or missing entry starts a refresh."""
+    root = _root_of(url)
+    if not root:
+        return ""
+    with _report_lock:
+        at, clause = _report_cache.get(root, (0.0, ""))
+        stale = time.time() - at > REPORT_TTL_S
+        start = stale and root not in _report_busy
+        if start:
+            _report_busy.add(root)
+    if start:
+        threading.Thread(target=_refresh, args=(root,), name="engine-report", daemon=True).start()
+    return clause
+
+
+def clarity_line(who: str, label: str, report: str = "") -> str:
+    """The model line for a serving label under the clarity rule: facts, and leave to her what she knows."""
+    return (' You run on a language model served by %s under the label "%s". That label is the '
+            "server's start name, not the model's name and not your name.%s If they ask which model you are, answer "
+            "plainly from what you know of yourself%s; if you are not sure, say what you do know and that the label "
+            "is only a start name." % (who, label, report, " and from what the server reports" if report else ""))
+

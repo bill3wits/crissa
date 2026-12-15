@@ -118,7 +118,20 @@ def _line(r: dict) -> str:
 
 
 # ---- the verbs -----------------------------------------------------------------------------------------------------------
+def _permit_write() -> str | None:
+    """(12-14, the Office tool gate) a to-do is a note: none while Office holds a document open."""
+    try:
+        from . import tool_gate_call
+        return tool_gate_call.leaf_refusal("a to-do", "writes_local")
+    except Exception:  # noqa: BLE001
+        return ("NOT DONE: the Office check could not be loaded, so a to-do is not written."
+                if str(os.environ.get("CRISSA_PRIVACY_MODE") or "").strip().lower() in ("1", "on", "true", "yes") else None)
+
+
 def add(text: str, due: str = "", now: float | None = None) -> str:
+    _no = _permit_write()
+    if _no:
+        return _no
     text = " ".join(str(text or "").split())
     if not text:
         return "NOT DONE: say what the item is"
@@ -149,6 +162,9 @@ def list_open() -> str:
 
 
 def done(rid=None, text: str = "", now: float | None = None) -> str:
+    _no = _permit_write()
+    if _no:
+        return _no
     now = time.time() if now is None else now
     with _LOCK:
         items = _items()

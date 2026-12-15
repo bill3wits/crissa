@@ -1024,7 +1024,32 @@ HIST = 200
 IDLE_S = 15.0           # his word 12-05 13:27: a frozen log rolls again after 15 s with no action
 STEP_LINES = 3
 FLING_HALF_S = 0.35     # momentum halves this often
+EASE_HALF_S = 0.04      # the wheel's ease: the remaining distance halves this often (HOUSE_WALL_QT_LOG_SMOOTH)
 DRAG_PX = 4             # a press that moves less than this is a click
+# 15 Dec, his words: 'i can't drag logs while printing' / 'dragging now that it is not full. Maybe allow it to generate in
+# background if scroll paused or moved below the line' / 'maybe double click brings to live?' / 'or 5 sec timeout?'.
+# (1) a freeze takes a SNAPSHOT of the kept history: lines printed while he holds the view are kept in the background and never
+# move his view or its reach (before, every printed line re-measured the reach and a full history evicted its oldest line, so the
+# view crept back to the tail); (2) a quick second press is a double click = live at once; (3) RETURN_S (5) with no touch
+# and the view glides back to the live tail by itself, never while he holds a drag. HOUSE_WALL_QT_LOG_RETURN_S (0 = off: the
+# 15 s rule only).
+DOUBLE_S = 0.45
+GLIDE_HALF_S = 0.12
+
+
+def return_s(env=None) -> float:
+    e = os.environ if env is None else env
+    try:
+        return float(e.get("HOUSE_WALL_QT_LOG_RETURN_S", "5"))
+    except (TypeError, ValueError):
+        return 5.0
+
+
+def log_smooth_on(env=None) -> bool:
+    """HOUSE_WALL_QT_LOG_SMOOTH=1 (14 Dec, dark: default 0 = as today). The roll is drawn between the chrome pass's sleeps (15 a
+    second live, 30 while it is dragged or flung) and the wheel eases to its target instead of jumping a notch."""
+    e = os.environ if env is None else env
+    return str(e.get("HOUSE_WALL_QT_LOG_SMOOTH", "0")).strip().lower() in ("1", "true", "yes", "on")
 
 
 def log_hold_on(env=None) -> bool:
@@ -1039,6 +1064,11 @@ class LogHold:
         self.t_freeze = 0.0
         self.offset = 0.0       # px back into the past (a drag down = older lines come into view)
         self.max_px = 0.0
+        self.speed = 0.0        # px a second the roll climbs, as the last draw knew it (lets a press measure at once)
+        self.measured = False   # max_px is known for THIS freeze (14 Dec: a first drag was clamped to 0 until the first draw)
+        self.ease = False       # the wheel eases to a target (HOUSE_WALL_QT_LOG_SMOOTH), else it jumps a notch
+        self.target = None      # px the wheel is easing toward
+        self.report = ""        # one plain line when a drag ends: what the owner's log shows of it
         self.v = 0.0
         self.touch = 0.0
         self.drag_y = None
@@ -1049,26 +1079,58 @@ class LogHold:
         self.line_px = 20.0
         self.hist = deque(maxlen=HIST)
         self._ids = set()
+        self.snap = None        # the kept history as it stood at the freeze: the held view reads this, never the growing hist
+        self.gliding = False    # the 5 s return: the view eases back to the tail
+        self.last_press = 0.0
 
     def inside(self, x, y) -> bool:
         b = self.box
         return bool(b) and b[0] <= float(x) <= b[2] and b[1] <= float(y) <= b[3]
 
     def _clamp(self) -> None:
-        self.offset = max(0.0, min(float(self.max_px), self.offset))
+        # 14 Dec live run: a press freezes at once but the history's reach is only measured by the next draw (a sixth of a
+        # second on). A press-and-drag as one gesture met max_px 0 and was thrown away whole. Until it is measured, only
+        # the lower end holds; the draw clamps the top.
+        top = float(self.max_px) if self.measured else float("inf")
+        self.offset = max(0.0, min(top, self.offset))
+
+    def _measure(self, speed: float) -> None:
+        """How far back the kept history reaches, in px, at this roll speed (call under the lock)."""
+        at = self.t_freeze - self.offset / max(1e-6, float(speed))
+        oldest = min((float(ln.get("at") or at) for ln in (self.snap if self.snap is not None else self.hist)), default=at)
+        self.max_px = max(0.0, (self.t_freeze - oldest) * float(speed))
+        self.measured = True
+
+    def moving(self) -> bool:
+        """Frozen and being dragged or flung: the glass draws the roll at once, not at its idle rate."""
+        return bool(self.frozen and ((self.drag_y is not None and self.moved) or abs(self.v) > 1.0 or self.target is not None))
 
     def press(self, x, y, now=None) -> bool:
         now = time.time() if now is None else now
         with self.lock:
             if not self.inside(x, y):
                 return False
+            if self.frozen and 0.0 < now - self.last_press <= DOUBLE_S and self.drag_y is None:
+                self._live()                       # a double click: live at once, following again
+                self.last_press = 0.0
+                self.froze_now = False
+                self.drag_y, self.moved = None, False
+                self.touch = now
+                return True
+            self.last_press = now
+            self.gliding = False
             if not self.frozen:
                 self.frozen, self.t_freeze, self.offset, self.v = True, now, 0.0, 0.0
+                self.snap = list(self.hist)
                 self.froze_now = True
+                self.measured = False
+                if self.speed > 0.0:
+                    self._measure(self.speed)
             else:
                 self.froze_now = False
             self.drag_y, self.drag_t, self.moved, self.touch = float(y), now, False, now
             self.v = 0.0
+            self.target = None
             return True
 
     def drag(self, x, y, now=None) -> bool:
@@ -1079,6 +1141,7 @@ class LogHold:
             dy = float(y) - self.drag_y
             if abs(dy) >= DRAG_PX or self.moved:
                 self.moved = True
+                self.gliding = False
                 self.offset += dy
                 self._clamp()
                 dt = max(1e-3, now - self.drag_t)
@@ -1092,10 +1155,14 @@ class LogHold:
         with self.lock:
             if self.drag_y is None:
                 return False
+            self.report = ""
             if not self.moved and not self.froze_now:
                 self._live()                    # a second click: back to live
             elif not self.moved:
                 self.v = 0.0
+            elif self.moved:
+                self.report = "the log moved %d px, history %d lines (reaches %d px, fling %d px/s)" % (
+                    int(self.offset), len(self.hist), int(self.max_px if self.measured else 0), int(self.v))
             if now - self.drag_t > 0.15:
                 self.v = 0.0                    # held still before the let-go: no fling
             self.drag_y = None
@@ -1108,18 +1175,53 @@ class LogHold:
         with self.lock:
             if not self.frozen or not self.inside(x, y):
                 return False
-            self.offset += (STEP_LINES if up else -STEP_LINES) * self.line_px
+            step = (STEP_LINES if up else -STEP_LINES) * self.line_px
+            self.gliding = False
+            if self.ease:
+                base = self.offset if self.target is None else self.target
+                top = float(self.max_px) if self.measured else float("inf")
+                self.target = max(0.0, min(top, base + step))
+                self.v, self.touch = 0.0, now
+                return True
+            self.offset += step
             self._clamp()
             self.v, self.touch = 0.0, now
             return True
 
     def _live(self) -> None:
         self.frozen, self.offset, self.v, self.drag_y, self.moved = False, 0.0, 0.0, None, False
+        self.target = None
+        self.snap = None
+        self.gliding = False
+
+    def new_below(self) -> int:
+        """How many lines printed since the freeze (kept in the background). No mark is drawn for it today."""
+        with self.lock:
+            return sum(1 for ln in self.hist if float(ln.get("at") or 0) > self.t_freeze) if self.frozen else 0
 
     def tick(self, now, dt) -> None:
         with self.lock:
             if not self.frozen:
                 return
+            rs = return_s()
+            if (rs > 0 and not self.gliding and self.drag_y is None and now - self.touch > rs):
+                self.gliding, self.target, self.v = True, None, 0.0       # 5 s of no touch: glide back to the tail
+            if self.gliding:
+                if self.drag_y is not None:
+                    self.gliding = False
+                else:
+                    self.offset *= 0.5 ** (dt / GLIDE_HALF_S)
+                    if self.offset < 0.5:
+                        self._live()
+                    return
+            if self.target is not None and self.drag_y is None:
+                diff = self.target - self.offset
+                if abs(diff) < 0.5:
+                    self.offset, self.target = self.target, None
+                else:
+                    self.offset += diff * (1.0 - 0.5 ** (dt / EASE_HALF_S))
+                    self._clamp()
+                self.touch = now
             if self.drag_y is None and abs(self.v) > 1.0:
                 self.offset += self.v * dt
                 self._clamp()
@@ -1143,10 +1245,12 @@ class LogHold:
         with self.lock:
             if not self.frozen:
                 return None
+            self.speed = float(speed)
+            self._measure(speed)
+            self._clamp()
             at = self.t_freeze - self.offset / max(1e-6, float(speed))
-            oldest = min((float(ln.get("at") or at) for ln in self.hist), default=at)
-            self.max_px = max(0.0, (self.t_freeze - oldest) * float(speed))
-            lines = [dict(ln, open=False) for ln in self.hist if float(ln.get("at") or 0) <= at]
+            src = self.snap if self.snap is not None else self.hist
+            lines = [dict(ln, open=False) for ln in src if float(ln.get("at") or 0) <= at]
             return lines, at
 
 
@@ -1162,6 +1266,7 @@ def paint_roll(roll, gh, t0, pref, draw_kw: dict):
     if not log_hold_on():
         return roll.draw(gh, t0, pref, **draw_kw)
     LOG.keep(roll.lines)
+    LOG.ease = log_smooth_on()
     dt = max(0.0, min(0.5, t0 - getattr(LOG, "_ticked", t0)))
     LOG._ticked = t0
     LOG.tick(t0, dt)

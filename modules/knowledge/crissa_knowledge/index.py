@@ -28,6 +28,14 @@ KIT_BOOST = 1.6
 _VERSION_Q = re.compile(r"\b(this version|this release|what'?s new|what is new|new in|changelog|change log|release notes)\b",
                         re.I)
 TOP = 60
+# build 29 part K: a pack's REFERENCE LIBRARY (third-party documentation about a tool, not about her) is ranked as a tier
+# of its own, so a big one cannot push her own answers out. CRISSA_KNOWLEDGE_REFERENCE_TIER=0 = the old single ranking.
+REFERENCE_ENV = "CRISSA_KNOWLEDGE_REFERENCE_TIER"
+REFERENCE_SOURCE = "reference"   # &source=reference asks the reference tier alone
+REF_POOL = 300        # candidates read from the keyword ranking before the tiers are split
+REF_HANDICAP = 0.0225  # a reference page must be this much closer (cosine) to the question than one of her own to rank above it
+REF_ADDRESSED = 0.03  # ...and this much more when the question speaks to her (you, your, her name): it is about her
+_ADDRESSED = re.compile(r"\b(you|your|yours|yourself|crissa)\b", re.I)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS docs(
@@ -91,6 +99,12 @@ def chunk_text(text: str) -> list[tuple[str, str]]:
                 break
             i += max(1, len(piece) - OVERLAP)
     return [(h, b) for h, b in out if len(b) > 40]
+
+
+def reference_on(env=None) -> bool:
+    e = os.environ if env is None else env
+    v = e.get(REFERENCE_ENV)
+    return str("1" if v is None else v).strip().lower() not in ("0", "off", "false", "no")
 
 
 def fts_query(q: str) -> str:
@@ -242,11 +256,145 @@ class Index:
                 break
         return out
 
-    def query(self, q: str, n: int = 8, *, source: str | None = None, extra: list | None = None) -> list[dict]:
+    # ---- the reference tier (build 29 part K) ------------------------------------------------------------------------
+    @staticmethod
+    def _ref_ids(con: sqlite3.Connection, prefixes: list) -> set:
+        ids: set = set()
+        for pre in prefixes:
+            like = str(pre).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            ids.update(r[0] for r in con.execute("SELECT c.id FROM chunks c JOIN docs d ON d.id = c.doc_id "
+                                                 "WHERE d.title LIKE ? ESCAPE '\\'", (like,)))
+        return ids
+
+    @staticmethod
+    def _pools(con: sqlite3.Connection, q: str, qv: bytes | None, vectors_ok: bool):
+        """The keyword ranking (REF_POOL deep) and every vector's cosine, ready to be split by tier."""
+        try:
+            rows = con.execute("SELECT rowid FROM chunks_fts WHERE chunks_fts MATCH ? ORDER BY bm25(chunks_fts) LIMIT ?",
+                               (fts_query(q), REF_POOL)).fetchall()
+        except sqlite3.OperationalError:
+            rows = []
+        bm = [r[0] for r in rows]
+        vec = None
+        if qv is not None and vectors_ok:
+            try:
+                import numpy as np
+                vrows = con.execute("SELECT chunk_id, v FROM vecs").fetchall()
+            except (ImportError, sqlite3.Error):
+                vrows = []
+            if vrows:
+                ids = np.array([r[0] for r in vrows])
+                mat = np.frombuffer(b"".join(bytes(r[1]) for r in vrows), dtype="float32").reshape(len(ids), -1)
+                qa = np.frombuffer(qv, dtype="float32")
+                if mat.shape[1] == qa.shape[0]:
+                    vec = (ids, mat @ qa)
+        return bm, vec
+
+    @staticmethod
+    def _tier_rank(bm: list, vec, member) -> tuple[dict, dict, dict]:
+        """One tier's own reciprocal-rank fusion over the chunks `member(chunk_id)` says belong to it, and the cosine of
+        every one of its chunks (so the big tier cannot crowd the other tier's candidates out of a shared top 60)."""
+        ranks: dict = {}
+        why: dict = {}
+        cos: dict = {}
+        for i, cid in enumerate([c for c in bm if member(c)][:TOP]):
+            ranks[cid] = ranks.get(cid, 0.0) + 1.0 / (K_RRF + i + 1)
+            why.setdefault(cid, []).append("bm25")
+        if vec is not None:
+            import numpy as np
+            ids, sims = vec
+            keep = np.array([member(int(c)) for c in ids], dtype=bool)
+            if keep.any():
+                kid, ks = ids[keep], sims[keep]
+                cos = {int(c): float(x) for c, x in zip(kid, ks)}
+                for i, j in enumerate(np.argsort(-ks)[:TOP]):
+                    cid = int(kid[j])
+                    ranks[cid] = ranks.get(cid, 0.0) + 1.0 / (K_RRF + i + 1)
+                    why.setdefault(cid, []).append("vec %.2f" % float(ks[j]))
+        return ranks, why, cos
+
+    @staticmethod
+    def _tier_rows(con, ranks: dict, why: dict, cos: dict, label: str, source: str | None, n: int, tier: str) -> list[dict]:
+        out = []
+        for cid in sorted(ranks, key=lambda c: -ranks[c]):
+            row = con.execute("SELECT c.text, c.heading, c.ord, d.source, d.ref, d.title, d.nchunks FROM chunks c "
+                              "JOIN docs d ON d.id = c.doc_id WHERE c.id = ?", (cid,)).fetchone()
+            if not row:
+                continue
+            src = (label + ":" + row["source"]) if label else row["source"]
+            if source and src != source and row["source"] != source:
+                continue
+            out.append({"score": round(ranks[cid], 5), "why": ",".join(why.get(cid, [])), "source": src,
+                        "ref": row["ref"], "title": row["title"], "heading": row["heading"], "part": row["ord"],
+                        "parts": row["nchunks"], "text": row["text"], "tier": tier, "cos": cos.get(cid)})
+            if len(out) >= n:
+                break
+        return out
+
+    def _query_tiered(self, q: str, n: int, source: str | None, extra: list, reference: dict, qv) -> list[dict]:
+        """Her own tier (kit, release, memory, files, camera, a pack's own pages) and the reference tier are each ranked
+        among themselves, then their candidates are ordered by how close each is to the question (cosine), a reference
+        page counting REF_HANDICAP less: it leads only where it is clearly the better answer. Without vectors her tier is
+        listed first and the reference tier fills what is left. source=reference asks the reference tier alone."""
+        prefixes = [str(p) for p in (reference.get("prefixes") or [])]
+        labels = set(str(x) for x in (reference.get("labels") or []))
+        ref_only = source == REFERENCE_SOURCE
+        hits: list = []
+        dbs = [("", self.con, True)]
+        opened = []
+        for label, path, vok in extra or []:
+            try:
+                dbs.append((label, connect(Path(path), create=False), bool(vok)))
+                opened.append(dbs[-1][1])
+            except sqlite3.Error:
+                continue
+        try:
+            for label, con, vok in dbs:
+                try:
+                    ids = None if label else (self._ref_ids(con, prefixes) if prefixes else set())
+                    bm, vec = self._pools(con, q, qv, vok)
+                    for tier_is_ref in (False, True):
+                        if label:
+                            if tier_is_ref != (label in labels):
+                                continue
+                            member = lambda c: True  # noqa: E731
+                        elif tier_is_ref:
+                            member = lambda c, ids=ids: c in ids  # noqa: E731
+                        else:
+                            member = lambda c, ids=ids: c not in ids  # noqa: E731
+                        ranks, why, cos = self._tier_rank(bm, vec, member)
+                        hits += self._tier_rows(con, ranks, why, cos, label, None if ref_only else source, n * 3,
+                                                "reference" if tier_is_ref else "own")
+                except sqlite3.Error:
+                    continue
+        finally:
+            for c in opened:
+                c.close()
+        if ref_only:
+            hits = [h for h in hits if h["tier"] == "reference"]
+        if _VERSION_Q.search(q or "") and os.environ.get("CRISSA_KNOWLEDGE_KIT_FIRST", "1") != "0":
+            for h in hits:
+                if h["source"] == "kit":
+                    h["score"] = round(h["score"] * KIT_BOOST, 5)
+        def key(h):
+            if h["cos"] is None:                       # keywords only: her tier first, then the reference tier, by fused rank
+                return (1 if h["tier"] == "reference" else 0, -h["score"])
+            c = h["cos"] - ((REF_HANDICAP + (REF_ADDRESSED if _ADDRESSED.search(q or "") else 0.0))
+                            if h["tier"] == "reference" else 0.0)
+            if h["source"] == "kit" and _VERSION_Q.search(q or "") and os.environ.get("CRISSA_KNOWLEDGE_KIT_FIRST", "1") != "0":
+                c += 0.05
+            return (0, -c)
+        hits.sort(key=key)
+        return hits[:n]
+
+    def query(self, q: str, n: int = 8, *, source: str | None = None, extra: list | None = None,
+              reference: dict | None = None) -> list[dict]:
         """BM25 and cosine, fused by reciprocal rank. `extra` = [(label, db_path, vectors_ok)]: other indexes of the
         same schema (krew's) ranked the same way, their hits labelled "<label>:<source>"; vectors are compared only
         where the other index says it used our model (vectors_ok)."""
         qv = self.embedder.embed_query(q) if self.embedder is not None else None
+        if reference and (reference.get("prefixes") or reference.get("labels")) and reference_on():
+            return self._query_tiered(q, n, source, extra or [], reference, qv)
         ranks, why = self._rank(self.con, q, qv, True)
         out = self._rows(self.con, ranks, why, "", source, n * 3)
         for label, path, vectors_ok in extra or []:

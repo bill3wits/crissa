@@ -410,7 +410,8 @@ def test_a_stuck_press_with_no_release_is_let_go_at_15_s():
     assert not L.release(10, 500, now=1016.0) and not L.frozen     # the late release does not freeze it again
 
 
-def test_a_wheel_or_a_drag_restarts_the_15_s():
+def test_a_wheel_or_a_drag_restarts_the_15_s(monkeypatch):
+    monkeypatch.setenv("HOUSE_WALL_QT_LOG_RETURN_S", "0")           # 15 Dec: his 5 s return is its own dial; 0 = this 15 s rule alone
     L, _ = _hold_with_lines()
     L.press(10, 500, now=1000.0)
     L.release(10, 500, now=1000.05)                                # frozen by a click

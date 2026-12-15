@@ -99,3 +99,12 @@ def test_the_small_flow_sits_in_the_title_row():
 def test_no_her_or_she_in_new_words():
     new = CFG["layout"]["_note"] + " ".join(g["title"] for g in CFG["layout"]["groups"])
     assert not re.search(r"\b(her|she)\b", new, re.I)
+
+
+def test_settings_on_top_switch_part_w_20261213():
+    """Part W: the gear's settings start on the first screen in the two-column look; CRISSA_PANEL_SETTINGS_ON_TOP=0 = before."""
+    assert v2.settings_on_top({}) is True
+    assert v2.settings_on_top({"CRISSA_PANEL_SETTINGS_ON_TOP": "0"}) is False
+    assert v2.view(CFG, [], env={})["layout"]["settings_on_top"] is True
+    assert v2.view(CFG, [], env={"CRISSA_PANEL_SETTINGS_ON_TOP": "0"})["layout"]["settings_on_top"] is False
+    assert 'body.v2two.v2set #v2dock{display:none!important}' in JS and "settings_on_top===false" in JS

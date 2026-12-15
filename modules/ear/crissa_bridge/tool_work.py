@@ -45,6 +45,27 @@ def on(env=None) -> bool:
     return str(env.get(SWITCH, "0")).strip().lower() in ("1", "true", "yes", "on")
 
 
+AT_SCREEN_ENV = "CRISSA_JOB_AT_SCREEN"
+DOC_TOOLS = ("list_documents", "read_document", "fill_template", "review_deliverable")     # a DOCUMENT job (a lone calculate is not one)
+
+
+def at_screen_on(env=None) -> bool:
+    """(14 Dec, his: 'lets ensure we have her go to screen for toolcall in next iteration'; default 1, 0 = as before) A
+    document job by the identified User takes her heads-down with the player's HOLD op and keeps her there until her
+    answer begins, with no working line (the line brought her up and fell behind the drawing). A cap lets her up."""
+    env = os.environ if env is None else env
+    return str(env.get(AT_SCREEN_ENV, "1")).strip().lower() not in ("0", "false", "no", "off")
+
+
+def at_screen_cap_s(env=None) -> float:
+    """CRISSA_JOB_AT_SCREEN_MAX_S (default 60): a job that hangs lets her up this long after the hold began, then the old rules."""
+    env = os.environ if env is None else env
+    try:
+        return max(5.0, float(env.get("CRISSA_JOB_AT_SCREEN_MAX_S", "60") or 60))
+    except (TypeError, ValueError):
+        return 60.0
+
+
 def up_at_air_on(env=None) -> bool:
     """W1 (default 1 inside the HOUSE_TOOL_WORK_DOWN path): UP when her answer is on the air, not at its first text."""
     env = os.environ if env is None else env
@@ -62,8 +83,12 @@ class Turn:
     """One spoken turn's tool rounds, as the player should see them."""
 
     def __init__(self, post, hearing=lambda: False, log=lambda ev: None, clock=time.time, sleep=time.sleep,
-                 spawn: bool = True, air=None, heard=None, blocked=None) -> None:
+                 spawn: bool = True, air=None, heard=None, blocked=None, is_user=lambda: True) -> None:
         self.post, self.hearing, self.log = post, hearing, log
+        self.is_user = is_user             # () -> the asker is the identified User (a guest never gets the job hold)
+        self.job = False                   # (CRISSA_JOB_AT_SCREEN) this turn is a document job: hold, no working line
+        self.held = False                  # the hold op was posted and not released
+        self.job_cap_s = at_screen_cap_s()
         # () -> True while her scripted warning holds (work_warning.py): no new DOWN then; his answer decides (redown)
         self.blocked = blocked
         self.heard = heard                 # (why) -> None: the ear heard him (the bridge ends a stall in flight; None = today)
@@ -105,6 +130,29 @@ class Turn:
             self.rounds += 1
             self.round_open, self.answered, self.air_from = True, False, None
         self._wake("tool" if first else "round")
+        return True
+
+    def note_names(self, names) -> bool:
+        """The tool names of a call or a round. A document tool makes the turn a document job (identified User only, the
+        switch on): from then on DOWN is the player's HOLD, and the bridge says no working line. True = a job turn."""
+        if not at_screen_on():
+            return False
+        hit = any(str(n or "").strip() in DOC_TOOLS for x in (names or ()) for n in str(x or "").split(","))
+        if not hit:
+            return self.job
+        try:
+            ok = bool(self.is_user())
+        except Exception:  # noqa: BLE001 - unknown is not the User
+            ok = False
+        if not ok:
+            return False
+        with self._lock:
+            new = not self.job
+            self.job = True
+            late = new and self.down and not self.held and not self.ended
+        if late:                                             # a plain DOWN went out first (a skill look-up): make it a hold now
+            self.held = True
+            self._post({"op": "hold", "by": "document job", "tool": self.tool_name, "round": self.rounds})
         return True
 
     def clause_kicked(self) -> None:
@@ -229,13 +277,26 @@ class Turn:
             self.down, self.up = True, False
             self.downs += 1
             n = self.rounds
-        self._post({"op": "down", "tool": self.tool_name, "by": "tool call", "round": n, "reason": why})
+        t_down = self.clock()
+        if self.job and not self.held:
+            self.held = True
+            r = self._post({"op": "hold", "by": "document job", "tool": self.tool_name, "round": n, "reason": why})
+            if isinstance(r, dict) and (r.get("why") == "no hold op" or r.get("hold_op") is False):
+                self.held = False                        # the player has no hold op here: today's plain DOWN
+                self._post({"op": "down", "tool": self.tool_name, "by": "tool call", "round": n, "reason": why})
+        elif not self.job:
+            self._post({"op": "down", "tool": self.tool_name, "by": "tool call", "round": n, "reason": why})
         while True:                                      # his voice, or her answer on the air, brings her up
             self.sleep(self.poll_s)
             with self._lock:
                 if not self.down or self.ended:
                     return                               # an UP was posted elsewhere (end, answer, lift, line off)
                 air_from = self.air_from
+            if self.job and self.held and self.clock() - t_down > self.job_cap_s:
+                self.log({"event": "job_at_screen_cap", "held_s": round(self.clock() - t_down, 1)})
+                self.job = False                         # a job that hangs: she is let up, the old rules from here
+                self._up("job cap")
+                return
             if self._hears():
                 self._up("he speaks")
                 self._heard("he speaks")
@@ -281,13 +342,15 @@ class Turn:
             if not self.down:
                 return False
             self.down, self.up = False, True
+        body = {"op": "release", "why": why} if self.held else {"op": "up", "why": why}
+        self.held = False                                # (a hold is lifted by a release: the player refuses a plain up while held)
         if self.spawn:          # never on the stream's thread: her answer's first words do not wait on the player
-            threading.Thread(target=self._post, args=({"op": "up", "why": why},), name="tool-work-up", daemon=True).start()
+            threading.Thread(target=self._post, args=(body,), name="tool-work-up", daemon=True).start()
         else:
-            self._post({"op": "up", "why": why})
+            self._post(body)
         return True
 
-    def _post(self, body: dict) -> None:
+    def _post(self, body: dict):
         try:
             r = self.post(body) or {}
         except Exception as e:  # noqa: BLE001 - a missing player is no fault of the turn
@@ -297,6 +360,7 @@ class Turn:
         if body.get("round"):
             ev["round"] = body.get("round")
         self.log(ev)
+        return r
 
 
 # ---- the bridge's hooks (no-ops with the switch off) ---------------------------------------------------------------------
@@ -319,12 +383,37 @@ def turn_start() -> Turn | None:
 
 def tool(name: str) -> None:
     if TURN is not None:
+        _nn = getattr(TURN, "note_names", None)
+        if _nn is not None:
+            _nn([name])
         TURN.tool(name)
+
+
+def note_names(names) -> bool:
+    """A round's tool names (display_call's calls): a document tool makes it a job turn. False with no turn."""
+    return bool(TURN is not None and TURN.note_names(names))
+
+
+def job_now() -> bool:
+    """This turn is a document job at the screen (hold, no working line)."""
+    return bool(TURN is not None and getattr(TURN, "job", False))
+
+
+JOB_LEAD_WAIT_S = 0.3
+
+
+def job_round() -> None:
+    """(part S3b, EAR_BRIDGE_JOB_HOLD) A document job's tool call: no wait for a lead-in that is not coming; down at once."""
+    if TURN is not None:
+        TURN.lead_wait_s = min(TURN.lead_wait_s, JOB_LEAD_WAIT_S)
 
 
 def round_start(n: int, names=()) -> None:
     """_display_round's loop, each round (n from 1): round 1 is the call that already streamed in (tool()); a later
     round of the same answer opens a new round (W3)."""
+    _nn = getattr(TURN, "note_names", None)
+    if _nn is not None:
+        _nn(names)
     if TURN is not None and int(n) > 1:
         TURN.tool(",".join(str(x) for x in (names or ()) if x) or "round %d" % int(n), new_round=True)
 

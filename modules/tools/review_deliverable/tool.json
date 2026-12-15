@@ -1,0 +1,33 @@
+{
+  "schema": "crissa-tool/v1",
+  "id": "review_deliverable",
+  "title": "Check a filled deliverable against its sources, stamp DRAFT or CHECKED",
+  "version": "1.0.29",
+  "provides": [
+    "review_deliverable"
+  ],
+  "kind": "tool",
+  "needs": {
+    "wall": [],
+    "hardware": [],
+    "services": [],
+    "env": []
+  },
+  "switch": {
+    "env": "CRISSA_REVIEW_LOOP",
+    "default": "on"
+  },
+  "test": "tests/ear/bridge/test_office_tool_permissions_20261214.py::test_review_deliverable_sub_refuses_a_remote_brain",
+  "licence": "Apache-2.0",
+  "permissions": {
+    "reads_local": true,
+    "writes_local": true,
+    "calls_out": false,
+    "calls_local_service": true,
+    "shows": true,
+    "spends": false,
+    "writes_confined": true,
+    "opens_document": true,
+    "office": "allowed"
+  }
+}

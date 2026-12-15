@@ -33,6 +33,8 @@ def _methods(mode, live):
     head.box = (1, 1, 2, 2)
     head.lib = types.SimpleNamespace(box=lambda k, i: head.box, lips_own=lambda k, i: False)
     head.head_alpha = lambda box, dt: 1.0
+    head._bow_refused = lambda: False                    # the bow guard (build 29) has its own file: test_flashhead_bow_guard_20261211
+    head._film_kept = lambda: False                      # (b29 A2) the guard held nothing on this stand-in
 
     def fade(base):
         head.faded += 1

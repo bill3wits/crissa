@@ -97,7 +97,8 @@ textarea{width:100%;box-sizing:border-box;background:#1b222a;border:1px solid #2
   </div>
   <div class="col">
    <div><h3>Engines</h3><div id="eng"></div></div>
-   <div id="updates" hidden><h3 title="Open-source programs this page can update.">Updates</h3><div id="uplist"></div></div>
+   <div id="updates" hidden><h3 title="Open-source programs this page can update.">Updates</h3>
+     <div id="upcheck" hidden><button class="btn" id="upcheckkey" title="Looks once at GitHub's public tag list for the newest ComfyUI and at the Hugging Face model page for the image engines. Nothing about this computer is sent beyond an ordinary web request. Nothing is looked up until you press.">Check for updates</button> <span id="upchecked" style="font-size:12px;opacity:.8"></span></div><div id="uplist"></div></div>
    <div id="fromher" hidden><h3>From the agent</h3><div id="inbox" title="Briefs the agent's creative tool filed. Use one to make the next version."></div>
     <div class="empty" id="inempty">None yet.</div></div>
   </div>
@@ -331,7 +332,14 @@ function markDot(id, title) {
 }
 function paintUpdates(v) {
   const rows = [...(v.updates || []), ...(v.engine_updates || [])];
-  $("updates").hidden = !rows.length;
+  const uc = v.updates_control || {};                  // THE LOOKUP WAITS FOR A PRESS: the page reads the saved answer; this key looks once
+  $("updates").hidden = !rows.length && !uc.shown;
+  $("upcheck").hidden = !uc.shown;
+  if (uc.shown) {
+    const k = $("upcheckkey");
+    k.onclick = () => act("check_updates");
+    $("upchecked").textContent = (uc.refused ? uc.refused + " " : "") + (uc.checked || "");
+  }
   const box = $("uplist"); box.textContent = "";
   const ri = v.runner_item || {};
   const nr = v.newest_runner || {};                     // the choice for the newest ComfyUI: its line and its Update key

@@ -50,6 +50,9 @@ def note(who: str, text: str, why: str, kind: str = "heard", now: float | None =
         return
     row = {"ts": round(float(now or time.time()), 3), "who": (who or "").strip().lower()[:40] or "?",
            "text": (text or "").strip()[:220], "why": (why or "").strip()[:80], "kind": kind}
+    from . import office_clean
+    if office_clean.active():                 # part Q2: logging of text is paused while Office holds a document open
+        row["text"] = office_clean.mark(row["text"])
     if lane:
         row["lane"] = str(lane)[:16]          # round 18: "room" = side talk, shown as room speech
     with _LOCK:

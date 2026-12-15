@@ -22,15 +22,15 @@ CASES = [
     ("We've read that one.", "We've red that one."),
     ("It was read aloud.", "It was red aloud."),
     ("I read, you listen.", "I reed, you listen."),
-    ("I read it yesterday.", "I reed it yesterday."),            # an adverb after it is out of reach (his rule)
+    ("I read it yesterday.", "I red it yesterday."),              # round 2 (12-14): a past-time word after it
     ("We are live on air now.", "We are lyve on air now."),
     ("Her face is drawn live as I speak.", "Her face is drawn lyve as I speak."),
     ("The live show starts at nine.", "The lyve show starts at nine."),
     ("Go live now.", "Go lyve now."),
     ("We're live.", "We're lyve."),
-    ("I live in Denver.", "I live in Denver."),
-    ("They live with friends.", "They live with friends."),
-    ("You live on the coast.", "You live on the coast."),
+    ("I live in Denver.", "I liv in Denver."),
+    ("They live with friends.", "They liv with friends."),
+    ("You live on the coast.", "You liv on the coast."),
 ]
 
 

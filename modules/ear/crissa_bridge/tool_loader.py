@@ -119,6 +119,15 @@ def _check(m, folder: str) -> str:
         return "switch must be {env, default on|off} (env may be empty: no switch)"
     if not str(m["test"]).strip():
         return "test is empty"
+    if "permissions" in m:                         # (12-14, the Office tool gate) a block that is there must be well formed
+        try:
+            sys.path.insert(0, str(PACK_ROOT / "modules" / "tools"))
+            import tool_gate
+            why = tool_gate.valid(m["permissions"])
+        except Exception:  # noqa: BLE001 - no gate module here: the block is not judged
+            why = ""
+        if why:
+            return why
     return ""
 
 
@@ -203,6 +212,12 @@ def statuses(env=None, facts=None) -> list:
     return [seen[k] for k in sorted(seen)]
 
 
+def office_filter(tools: list) -> list:
+    """(12-14) see tool_gate_call.office_filter; kept here so the loader's callers have one name."""
+    from . import tool_gate_call
+    return tool_gate_call.office_filter(tools)
+
+
 def offered(tools: list, env=None, facts=None) -> list:
     """`tools` (her schema list) without any tool a manifest speaks for that is not ok.
     With NO manifest found anywhere the loader changes nothing (b28: it used to return [] = no tools at all) and says
@@ -211,7 +226,7 @@ def offered(tools: list, env=None, facts=None) -> list:
     sts = statuses(env, facts)
     if not sts:
         print("tool loader: no manifests found; her tools are left as they were", file=sys.stderr)
-        return list(tools or [])
+        return office_filter(tools)
     held = set()
     for s in sts:
         if s["status"] != "ok":                    # greyed or refused: not offered (a refused one still names what it spoke for)
@@ -221,4 +236,4 @@ def offered(tools: list, env=None, facts=None) -> list:
         if ((t or {}).get("function") or {}).get("name") in held:
             continue
         keep.append(t)
-    return keep
+    return office_filter(keep)

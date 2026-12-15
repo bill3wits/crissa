@@ -18,5 +18,20 @@
     "default": "off"
   },
   "test": "tests/ear/bridge/test_update_item_20261210.py::test_a_guest_is_refused_and_nothing_runs",
-  "licence": "Apache-2.0"
+  "licence": "Apache-2.0",
+  "permissions": {
+    "reads_local": false,
+    "writes_local": true,
+    "calls_out": true,
+    "calls_local_service": true,
+    "shows": false,
+    "spends": false,
+    "office": "paused_with_document",
+    "office_args": {
+      "arg": "action",
+      "values": [
+        "update"
+      ]
+    }
+  }
 }

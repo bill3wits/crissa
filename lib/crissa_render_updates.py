@@ -55,6 +55,51 @@ def enabled(env=None) -> bool:
     return str(e.get("CRISSA_RENDER_UPDATES", "1")).strip().lower() not in ("0", "false", "no", "off")
 
 
+def on_press(env=None) -> bool:
+    """THE LOOKUP WAITS FOR A PRESS (build 29 part N; the owner's rule 12-12: nothing phones out by itself). On (the
+    default): building the page's view reads only the saved cache; one lookup is made when "Check for updates" is pressed.
+    CRISSA_RENDER_UPDATES_ON_PRESS=0 is the old behaviour (a stale cache is read again when the page is opened)."""
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_RENDER_UPDATES_ON_PRESS", "1")).strip().lower() not in ("0", "false", "no", "off")
+
+
+def refusal(h=None, env=None) -> str:
+    """A plain sentence when a real lookup is not allowed (offline mode, or kill-search), else ''. Makes no call."""
+    e = os.environ if env is None else env
+    if str(e.get("CRISSA_OFFLINE", "0")).strip().lower() in ("1", "true", "yes", "on"):
+        return "Offline mode is on (CRISSA_OFFLINE), so nothing is looked up."
+    try:
+        import crissa_egress  # noqa: PLC0415
+        if crissa_egress.killed(Path(h) if h else None, dict(e)):
+            return "Kill-search is on, so nothing is looked up outside your network."
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
+
+
+def checked_at(h=None) -> float:
+    """When the last lookup was made (a failed one counts), from the saved cache; 0.0 = never."""
+    best = 0.0
+    for v in _cache(h).values():
+        if isinstance(v, dict):
+            for k in ("at", "failed_at"):
+                try:
+                    best = max(best, float(v.get(k) or 0))
+                except (TypeError, ValueError):
+                    pass
+    return best
+
+
+def checked_words(h=None) -> str:
+    t = checked_at(h)
+    return time.strftime("Last checked %Y-%m-%d %H:%M.", time.localtime(t)) if t > 0 else "Not checked yet."
+
+
+def control(h=None, env=None) -> dict:
+    """What the page draws for the press: {"shown", "checked", "refused"}. Reads the saved cache only."""
+    return {"shown": enabled(env) and on_press(env), "checked": checked_words(h), "refused": refusal(h, env)}
+
+
 def units(path=None) -> list:
     try:
         d = json.loads(Path(path or CONFIG).read_text(encoding="utf-8"))
@@ -125,21 +170,24 @@ def _save(h, d: dict) -> None:
         pass
 
 
-def latest(unit: dict, h=None, fetch=None, now=None, env=None) -> str:
+def latest(unit: dict, h=None, fetch=None, now=None, env=None, press=False, may_look=False) -> str:
     """The unit's newest tag ('' = not read). A warm cache means no fetch. `fetch(url)` returns the parsed tags list;
-    None = the real read (only when the switch CRISSA_RENDER_UPDATES is on)."""
+    None = the real read, which is made only when the switch CRISSA_RENDER_UPDATES is on, offline mode and kill-search
+    are off, and (unless CRISSA_RENDER_UPDATES_ON_PRESS=0) `press` is True: a press ignores the cache and looks once.
+    `may_look` = this read is part of a person's press of Pull or Update (the newest-ComfyUI finder): it MAY look, by the
+    cache's own rules (a warm answer or a fresh failure is not read again)."""
     now = time.time() if now is None else float(now)
     uid = str(unit["id"])
     with _LOCK:
         c = _cache(h)
         hit = c.get(uid) if isinstance(c.get(uid), dict) else {}
-        if hit.get("tag") and now - float(hit.get("at") or 0) < CACHE_S and 0 <= now - float(hit.get("at") or 0):
+        if fetch is None and ((on_press(env) and not (press or may_look)) or not enabled(env) or refusal(h, env)):
+            return str(hit.get("tag") or "")          # the saved answer, however old; no call
+        if not press and hit.get("tag") and now - float(hit.get("at") or 0) < CACHE_S and 0 <= now - float(hit.get("at") or 0):
             return str(hit["tag"])
-        if hit.get("failed_at") and 0 <= now - float(hit["failed_at"]) < RETRY_S:
+        if not press and hit.get("failed_at") and 0 <= now - float(hit["failed_at"]) < RETRY_S:
             return ""
         if fetch is None:
-            if not enabled(env):
-                return ""
             fetch = http_fetch
         try:
             tag = newest_tag(fetch(TAGS_URL % _slug(unit["repo"])))
@@ -177,27 +225,27 @@ def row(unit: dict, have: str, tag: str) -> dict:
     return dict(out, words="Up to date")
 
 
-def rows(h=None, fetch=None, now=None, env=None, path=None) -> list:
+def rows(h=None, fetch=None, now=None, env=None, path=None, press=False) -> list:
     out = []
     for u in units(path):
-        out.append(row(u, installed(str(u["id"]), h), latest(u, h, fetch, now, env)))
+        out.append(row(u, installed(str(u["id"]), h), latest(u, h, fetch, now, env, press)))
     return out
 
 
-def latest_hf(unit: dict, h=None, fetch=None, now=None, env=None) -> str:
+def latest_hf(unit: dict, h=None, fetch=None, now=None, env=None, press=False) -> str:
     """Latest short commit SHA (8 hex chars) for a Hugging Face model repo, cached 6 hours (10 min retry on failure)."""
     now = time.time() if now is None else float(now)
     uid = "eng:" + str(unit["id"])
     with _LOCK:
         c = _cache(h)
         hit = c.get(uid) if isinstance(c.get(uid), dict) else {}
-        if hit.get("tag") and 0 <= now - float(hit.get("at") or 0) < CACHE_S:
+        if fetch is None and ((on_press(env) and not press) or not enabled(env) or refusal(h, env)):
+            return str(hit.get("tag") or "")          # the saved answer, however old; no call
+        if not press and hit.get("tag") and 0 <= now - float(hit.get("at") or 0) < CACHE_S:
             return str(hit["tag"])
-        if hit.get("failed_at") and 0 <= now - float(hit["failed_at"]) < RETRY_S:
+        if not press and hit.get("failed_at") and 0 <= now - float(hit["failed_at"]) < RETRY_S:
             return ""
         if fetch is None:
-            if not enabled(env):
-                return ""
             fetch = http_fetch
         try:
             got = fetch(HF_API_URL % str(unit["hf_repo"]).strip("/"))
@@ -236,19 +284,19 @@ def engine_row(unit: dict, have: str, latest_rev: str) -> dict:
     return dict(out, words="Up to date")
 
 
-def engine_rows(h=None, fetch=None, now=None, env=None, path=None) -> list:
+def engine_rows(h=None, fetch=None, now=None, env=None, path=None, press=False) -> list:
     out = []
     for u in engine_units(path):
-        out.append(engine_row(u, engine_installed(u, h, env), latest_hf(u, h, fetch, now, env)))
+        out.append(engine_row(u, engine_installed(u, h, env), latest_hf(u, h, fetch, now, env, press)))
     return out
 
 
-def update_refusal(unit_id: str, h=None, fetch=None, now=None, env=None) -> dict:
+def update_refusal(unit_id: str, h=None, fetch=None, now=None, env=None, press=True) -> dict:
     """The answer to a press of Update: nothing is downloaded, cloned or started. One sentence."""
     uid = str(unit_id or "")
     u = next((x for x in units() if x["id"] == uid), None)
     if u is not None:
-        tag = latest(u, h, fetch, now, env)
+        tag = latest(u, h, fetch, now, env, press=press)
         try:
             import crissa_render_runner  # noqa: PLC0415
             pin = str(crissa_render_runner.pin().get("version") or "")
@@ -261,7 +309,7 @@ def update_refusal(unit_id: str, h=None, fetch=None, now=None, env=None) -> dict
         return {"ok": False, "unit": u["id"], "latest": tag, "error": head + tail}
     eu = next((x for x in engine_units() if x["id"] == uid), None)
     if eu is not None:
-        rev = latest_hf(eu, h, fetch, now, env)
+        rev = latest_hf(eu, h, fetch, now, env, press=press)
         pin = str(eu.get("pinned") or "")
         title = str(eu.get("title") or eu["id"])
         head = ("The latest %s revision is %s" % (title, rev)) if rev else ("The latest %s revision was not read" % title)
@@ -269,3 +317,19 @@ def update_refusal(unit_id: str, h=None, fetch=None, now=None, env=None) -> dict
             "; Update does not download automatically."
         return {"ok": False, "unit": eu["id"], "latest": rev, "error": head + tail}
     return {"ok": False, "error": "No such program here."}
+
+
+def press_check(h=None, fetch=None, now=None, env=None, path=None) -> dict:
+    """THE PRESS OF "Check for updates": one lookup per program row (GitHub's public tag list; the Hugging Face model
+    page for an engine row), the saved cache refreshed. A refusal (the lookup switch off, offline mode, kill-search)
+    makes no call and says why in one sentence."""
+    if not enabled(env):
+        return {"ok": False, "error": "The version lookup is off here (CRISSA_RENDER_UPDATES)."}
+    why = refusal(h, env)
+    if why:
+        return {"ok": False, "error": why}
+    got = rows(h, fetch, now, env, path, press=True) + engine_rows(h, fetch, now, env, path, press=True)
+    seen = [r for r in got if r.get("latest")]
+    if not seen:
+        return {"ok": False, "error": "The lookup got no answer (no connection, or the site said wait). Nothing was changed."}
+    return {"ok": True, "note": "Checked just now. " + "; ".join("%s: latest %s" % (r["title"], r["latest"]) for r in seen) + "."}

@@ -22,7 +22,7 @@ def _functions(mode: str, occupancy: str = ""):
     want = {"_w2l_device", "_w2l_live"}
     nodes = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in want]
     assert {n.name for n in nodes} == want
-    ns = {"W2L_MODE": mode, "_W2L_LIVE": None, "_W2L_TRIED": 0.0, "W2L_RETRY_S": 60.0, "W2L_FPS": 24.0,
+    ns = {"W2L_MODE": mode, "_W2L_LIVE": None, "_W2L_TRIED": 0.0, "W2L_RETRY_S": 60.0, "W2L_FPS": 24.0, "POSE_SET": False,
           "POSE_DIR": Path("/nowhere/library"), "time": time, "_occupancy_mode": lambda: occupancy}
     exec(compile(ast.Module(body=nodes, type_ignores=[]), "house-conductor.py", "exec"), ns)  # noqa: S102
     return ns

@@ -224,6 +224,22 @@ def _say_held() -> bool:
         return False
 
 
+def _say_smooth() -> bool:
+    try:
+        import wall_qt_say
+        return bool(wall_qt_say.log_hold_on() and wall_qt_say.log_smooth_on())
+    except ImportError:
+        return False
+
+
+def _say_moving() -> bool:
+    try:
+        import wall_qt_say
+        return bool(wall_qt_say.log_hold_on() and wall_qt_say.LOG.moving())
+    except ImportError:
+        return False
+
+
 def _say_prefs(pref):
     """The text session's folds over his prefs while Go to text is on (never written to his prefs file)."""
     try:
@@ -253,7 +269,12 @@ def _say_log(kind: str, x, y, extra=None) -> bool:
         if kind == "drag":
             return L.drag(x, y)
         if kind == "release":
-            return L.release(x, y)
+            took = L.release(x, y)
+            if took and L.report:
+                import house_wall_ascii as _w
+                _w.log("qt glass: " + L.report)       # one line a drag: the owner's log can say what the drag did (14 Dec)
+                L.report = ""
+            return took
         if kind == "wheel":
             return L.wheel(x, y, bool(extra))
     except ImportError:
@@ -966,7 +987,7 @@ class Corner:
             named = wall.pick_hit(over, float(x), float(y))
             if (not named or named in wall.HIT_SURFACES) and _say_log("press", x, y):
                 self.wake(x, y)
-                wall.log("qt glass: the log %s" % ("held" if _say_held() else "let go"))
+                wall.log("qt glass: the log %s" % ("held" if _say_held() else "let go"))   # (a second press shows 'held' until its let-go)
                 return
             if not showing:
                 name = wall.pick_hit(tiles, float(x), float(y))
@@ -1755,8 +1776,8 @@ def _chrome(st, q: queue.Queue, W: int, H: int, chrome) -> None:
         chat = house.get("chat") if isinstance(house, dict) else None
         chat = _say_typed(chat)              # the say bar's typed lines and unspoken replies (lib/wall_qt_say)
         roll.feed(chat, t0)
-        due = (t0 - last_roll) >= (1.0 / 6.0)
         held = _say_held()
+        due = (t0 - last_roll) >= (1.0 / 40.0 if _say_smooth() else 1.0 / 6.0)   # smooth: the sleep's slices set the pace
         if (roll.lines or held) and due:
             im = _say_paint_roll(roll, gh, t0, pref)
             _offer(q, {"roll": im})
@@ -1770,6 +1791,28 @@ def _chrome(st, q: queue.Queue, W: int, H: int, chrome) -> None:
             _offer(q, {"roll": im})
             roll_shown = False
             last_roll = 0.0
+
+    def _sleep_painting(total, house, gh, pref):
+        """(HOUSE_WALL_QT_LOG_SMOOTH, 14 Dec) The chrome pass ends in a 0.2 s sleep, so the roll was drawn at most 5 times a
+        second whatever the film's rate: a dragged log stepped in chunks. On, the sleep is cut into slices that repaint the
+        roll alone: 15 a second while it is live, 30 while it is dragged or flung. Off or nothing to draw = the plain sleep."""
+        end = time.time() + total
+        while True:
+            left = end - time.time()
+            if left <= 0:
+                return
+            active = bool(roll.lines or roll_shown or _say_held())
+            if not (_say_smooth() and active and gh is not None):
+                time.sleep(left)
+                return
+            time.sleep(min(left, (1.0 / 30.0) if _say_moving() else (1.0 / 15.0)))
+            if time.time() < end:
+                try:
+                    _paint_roll(house, gh, pref, time.time())
+                except Exception as e:  # noqa: BLE001
+                    wall.log(("qt glass: log slice skipped (%s)" % type(e).__name__)[:120])
+                    time.sleep(max(0.0, end - time.time()))
+                    return
 
     while not st.stop.is_set():
         t0 = time.time()
@@ -1995,7 +2038,7 @@ def _chrome(st, q: queue.Queue, W: int, H: int, chrome) -> None:
             wall.log(("qt glass: chrome skipped (%s: %s)" % (type(e).__name__, e))[:160])
             time.sleep(0.5)
             continue
-        time.sleep(0.2)
+        _sleep_painting(0.2, house, gh, pref)
 
 
 def run(mode: str, fps: float, size: tuple[int, int] | None) -> int | None:
@@ -2165,9 +2208,14 @@ def run(mode: str, fps: float, size: tuple[int, int] | None) -> int | None:
             paint_cores.pin_thread("wall", log=wall.log)
         except Exception:  # noqa: BLE001
             pass
-        reader = threading.Thread(
-            target=wall.t_frames, args=(st, fps), daemon=True, name="qt-frames",
-        )
+        if split_frames_core_on():
+            reader = threading.Thread(
+                target=_frames_target, args=(wall.t_frames, st, fps, wall.log), daemon=True, name="qt-frames",
+            )
+        else:
+            reader = threading.Thread(
+                target=wall.t_frames, args=(st, fps), daemon=True, name="qt-frames",
+            )
         painter = threading.Thread(
             target=_render, args=(st, out_q, win.W, win.H, ui),
             daemon=True, name="qt-film",
@@ -2231,3 +2279,39 @@ def run(mode: str, fps: float, size: tuple[int, int] | None) -> int | None:
             st.stop.set()
         if painter is not None and painter.ident is not None:
             painter.join(timeout=3.0)
+
+
+def split_frames_core_on(env=None) -> bool:
+    """(b29 part B5) Run qt-frames off the Wall's single pinned paint core onto a sibling core (same L3 group on
+    multi-CCD Linux chips) so reader + Qt paint do not contend on one physical core. Dark (default off)."""
+    e = os.environ if env is None else env
+    return str(e.get("HOUSE_WALL_QT_SPLIT_FRAMES", "0")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _pin_frames_sibling_core(log=None, env=None) -> str:
+    """Move the calling qt-frames thread off the pinned wall core onto a sibling core on the same L3 group (or rest)."""
+    if not split_frames_core_on(env):
+        return ""
+    try:
+        import paint_cores  # noqa: PLC0415
+        cur = set(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else set()
+        target = paint_cores.cool_half_cpus(env=env)
+        if target:
+            cand = target - cur if len(target - cur) >= 1 else target
+        else:
+            rest = paint_cores.rest_cpus(env=env)
+            cand = (rest - cur) if (rest and len(rest - cur) >= 1) else rest
+        if not cand or not hasattr(os, "sched_setaffinity"):
+            return ""
+        os.sched_setaffinity(0, cand)
+        msg = "qt-frames: cpus %s" % " ".join(str(c) for c in sorted(cand))
+        if callable(log):
+            log("[paint-cores] " + msg)
+        return msg
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _frames_target(wall_fn, st, fps, log=None):
+    _pin_frames_sibling_core(log=log)
+    return wall_fn(st, fps)

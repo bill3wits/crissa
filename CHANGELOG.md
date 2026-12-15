@@ -9,7 +9,38 @@ release's own notes and its record test, before the release is cut: the docs che
 installing it will notice, in plain words, then what is known not to work; a number in it carries its date. Versions
 that were built but never published are named, not described one by one.
 
-## 1.0.28 (2026-12-11)
+## 1.0.29 (2026-12)
+
+- **Document work.** Crissa can list the documents in a folder, read them, and fill a template from them (a Word or spreadsheet file). A calculator tool does sums and finance maths without guessing: the answer comes from the calculator, not from the model. A job that runs several tools is now held while it works, so more talking does not throw it away, and the done line says whether the whole job finished. A spreadsheet whose totals were not recalculated after it was last changed is recalculated on a copy first, and the answer says so; a spreadsheet that reaches outside the computer (links, connections, macros) is never handed to the office program (`CRISSA_DOC_FRESH_TOTALS`, `CRISSA_DOC_RECALC_LIBREOFFICE`; plain formulas are recalculated by the kit itself and LibreOffice Calc is used for the rest; without LibreOffice the answer names the cells whose saved values may be out of date). Opening a filled Word file needs an office program with a word processor, such as LibreOffice Writer. All of it runs on this computer; a document is never sent anywhere by these tools. These tools are on in a fresh install; each has a switch to turn it off (`CRISSA_LOCAL_DOCS`, `CRISSA_TEMPLATE_TOOL`, `CRISSA_CALCULATE_TOOL`, `EAR_BRIDGE_JOB_HOLD`). The crissa-tools pack carries the matching tool descriptions and a skill for turning documents into a finished deliverable.
+- **Show your work.** A page on the display shows the steps of a job as they happen, with partner view and narration off to begin with (`CRISSA_WORK_ON_SCREEN`).
+- **A Privacy row.** The Control Panel has a Home / Office choice. In Office, while a local document is open, outside tools are paused, nothing is sent without a yes from the person, the logs keep the shape of what happened and not the text of the document, and closing the documents clears what Crissa holds. Closing takes the identified person's words or the panel with a face check. Office needs the brain on this computer. A third choice, Custom, is greyed and says to ask by email. The row's two values read out what the mode sets. (`CRISSA_PRIVACY_MODE`; Home changes nothing.)
+- **A Look up row, Smooth or Fast.** In Smooth the picture rises to look up by a short film when Crissa is called, and the first word waits for it; in Fast the voice starts at once. Smooth is the default. The menu row is named Look up.
+- **The drawn mouth stays off a bowed head.** A guard keeps the drawn mouth from being painted while the head is bowed over work, which was a known fault of 1.0.26, 1.0.27 and 1.0.28. `HOUSE_FLASHHEAD_BOW_GUARD=0` turns it off.
+- **Casual clips can be switched.** The Security section has a Casual clips On / Off row. A fresh install has it Off. (`CRISSA_CASUAL_SWITCH`.)
+- **The Control Panel's gear opens on its Settings** in the two-column look on the first screen (`CRISSA_PANEL_SETTINGS_ON_TOP`).
+- **The Render page looks for new versions only when you press.** A page view never looks; offline mode and the kill switch refuse the look. (`CRISSA_RENDER_UPDATES_ON_PRESS`.)
+- **What this card can run.** One table, "what this card can run", is written into the README from a data file; rows nobody has measured say so.
+- **Crissa can name the model behind the brain.** The prompt passes the brain's own model type, read from the engine, so a brain served under another label is described plainly. (`EAR_BRIDGE_SERVING_CLARITY`.)
+- **Crissa's own answers come first in the look-up** when a pack brings a large reference library (`CRISSA_KNOWLEDGE_REFERENCE_TIER`).
+- **A smoother glass.** The glass rests after 300 s into a spoken session, Crissa's short memory of recent exchanges lasts two hours or eight exchanges, the tile pre-bake no longer re-walks clips it already finished (`HOUSE_MOUTH_PREBAKE_PROBE`), and the glass builds the pictures of the library it wears while idle, so a new clip's first plays are not drawn fresh (`HOUSE_WALL_ASCII_PREFILL_WORN_LIBRARY`).
+- **One list of every switch.** `config/crissa-switches.json` names every switch, its default and where it is read; a test keeps it current.
+- **Two random test failures are fixed.** A rounding race in the face-first signal and a reaper race in the team tool were fixed, and their tests now ship.
+- **New, off by default. A cooler processor.** The drawn head's service can keep its work on the cooler half of the chip (`HOUSE_FLASHHEAD_COOL_HALF`), and the glass can split its picture work across sibling cores (`HOUSE_WALL_QT_SPLIT_FRAMES`). Measured on one computer only.
+- **New, off by default. The ready window.** An alert sequence of the head-up work films while Crissa waits for the next word (`HOUSE_ALERT_WINDOW`).
+- **New, off by default. The hug-knees casual pose.** Way up, a listening, reading or multitasking loop, way down, and a drawn head that speaks from the pose (`CRISSA_CASUAL_KNEES_LOOPS`, `CRISSA_FLASHHEAD_POSE_SET`). It does nothing without its five films.
+- **New, off by default. Enquiry drafts.** Crissa drafts a reply to an enquiry that arrives by email, with a requirements template; drafts only, nothing is sent (`CRISSA_ENQUIRY_DRAFTS`).
+- **New, off by default. A phone hand-off that counts.** A claimed QR hand-off counts as one use of the phone (`CRISSA_PHONE_HANDOFF_USE`).
+
+### Known not to work yet
+
+- **Office has not been tried live end to end.** The Privacy row's Office mode, its close and the clearing of what Crissa holds are proved with stand-in tests and on a copy, not on a person's real turn. A turn already running at the moment of a close, and an agent gateway that keeps its own conversation, are not covered.
+- **Fresh totals have limits.** The recalculation is proved on plain formulas; shared and array formulas are not proved, and the no-network wrapper around the office program has been run on one computer only. A filled Word file has been opened in LibreOffice Writer on one computer.
+- **The look-up row and the bow guard** have been felt and tested but a drawn-head fault on a quick wake has not been re-measured on the record test.
+- **Dark features** (the ready window, the hug-knees pose, enquiry drafts, the phone hand-off) have not been seen working by the person; they are off.
+- **A first-sentence flash** some people see after Crissa's first sentence is not explained; which of two faults it is has not been settled.
+
+
+## 1.0.28 (2026-12)
 
 - **Safe updates.** The Render page's Update builds the new version beside the old one, smoke-tests it, then switches. The new version is on trial: it counts as working after its first finished job, and goes back by itself if it does not come up or its first job fails. A Go back key stays.
 - **Clean House.** A Control Panel card lists older versions, unfinished downloads, older update files, old logs and models with their sizes, and removes only what the person ticks and confirms.
@@ -44,7 +75,7 @@ that were built but never published are named, not described one by one.
 - The agent's update tool ships switched off.
 - The new ear was measured on recorded clips and on synthetic voices only. A bare "Stop!" in a synthetic voice is heard less reliably than before; it has not been tried with a real voice on a real install, and her name's spellings have not been re-measured across the voices. Audio is cut at 30 seconds. It has not been run on macOS or on an Arm computer.
 
-## 1.0.27 (2026-12-09)
+## 1.0.27 (2026-12)
 
 - **Desktop Qt glass and browser Wall match by default.** The pinned Qt glass, the new Wall menu, and the browser Wall's
   matching menu and states are now on by default (`0` switches any piece back off). When PySide6 or `libxcb-cursor0` is
@@ -70,7 +101,7 @@ that were built but never published are named, not described one by one.
   reading (`EAR_BRIDGE_READ_VOICE_OVER`, `EAR_BRIDGE_READ_GLANCE_S`); hardened door request/reply framing (`CRISSA_DOOR`);
   slim Qt tile cache (`HOUSE_WALL_QT_TILE_SLIM`); tiles ghost cache (`HOUSE_FLASHHEAD_TILES_GHOST`).
 
-## 1.0.26 (2026-12-07)
+## 1.0.26 (2026-12-06)
 
 - **A pause instead of a stutter when the drawing falls behind.** When other work on the same graphics card slows the
   drawn face, Crissa takes one short silent pause at the end of a sentence (a sip of water, a swallow, a hair tuck, a
@@ -106,7 +137,7 @@ that were built but never published are named, not described one by one.
   coming back from work, Crissa finishes the look-up pose before speaking. One recorder serves the ear instead of one
   per frame, which removes a steady load from the desktop.
 - **Voice ID.** A voice-registration run that keeps no print now says so.
-- **Krew 1.0.26** ships with this release: it marries a fresh Crissa install (no engine tiles or stack members beside
+- **Krew 1.0.26** shipped alongside 1.0.26: it marries a fresh Crissa install (no engine tiles or stack members beside
   Crissa's brain; panel tiles kept), and its own version file now says 1.0.26.
 - **Known not to work yet.** Leaving Render returns Crissa to work at once, without letting the look-around loop reach
   its rest pose first. Keeping the camera lease under Secure is untried on a
@@ -146,14 +177,7 @@ that were built but never published are named, not described one by one.
     (`CRISSA_PANEL_PARKED_GREY=0`). The brain card, on a kit with no brain switcher, greys and disables its keys, says
     so in one line and says what the model server answers (`CRISSA_PANEL_BRAIN_NOPICKER=0`).
 
-## 1.0.25 (2026-12-04)
-
-- **The Wall is the Qt glass on a desktop with a card.** Where Setup chose the drawn face, the Wall is a Qt window that sits
-  as the desktop's background; her face window and the opened menu stay in front of everything. A laptop install keeps
-  the Tk Wall, and the Tk Wall draws by itself if the Qt glass cannot start (`install.sh --no-qt` leaves PySide6 out).
-- **The same controls on her opened face** wherever it is the centre: on the Wall, in Face only, and when she shows a page.
-- **A document she shows appears once,** in her own page window; the Wall no longer paints a second copy under it.
-- **Asked to read something, she fetches it** instead of reciting it from memory.
+## 1.0.25 (2026-12-05)
 
 - **She answers her name at once.** Say her name and she answers with a short "Hey" or "Hang on" (chosen at random)
   within about a second, before she has worked out who is speaking; a name said with a request gets the same short

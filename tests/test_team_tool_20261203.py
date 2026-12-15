@@ -215,6 +215,37 @@ def test_a_child_past_its_timeout_is_killed_and_its_slot_freed(world, monkeypatc
     assert team._running() == 0 and "timed out" in team.state()
 
 
+def test_settle_between_the_reapers_kill_and_its_write_still_says_timed_out(world, monkeypatch):
+    """b29 C3, forced order: the reaper has killed and reaped the runner but has not written yet (rc and timed_out unset, the pid
+    dead). settle() used to read that as an ordinary failure: why 'failed' instead of 'timed out'."""
+    monkeypatch.setenv("CRISSA_TEAM_TIMEOUT", "1s")
+    monkeypatch.setattr(team, "KILL_GRACE_S", 0.0)
+    d = team.JOBS / "20261211-080000-between"
+    d.mkdir(parents=True)
+    team._write(d, {"id": d.name, "title": "Between", "state": "running", "pid": 2 ** 22 + 7, "pid_start": 12345.0,
+                    "filed_at": time.time() - 30})
+    j = team.settle(d)
+    assert j["state"] == "failed" and j["why"] == "timed out" and team._read(d)["why"] == "timed out"
+
+
+def test_settle_waits_for_the_reaper_and_never_settles_a_job_twice(world):
+    """b29 C3, forced order: while the reaper holds the job (killing it), settle() waits; when the reaper has written the settled
+    job, settle() returns exactly that and writes nothing over it."""
+    d = team.JOBS / "20261211-080000-one-hand"
+    d.mkdir(parents=True)
+    team._write(d, {"id": d.name, "title": "One", "state": "running", "pid": None, "filed_at": time.time() - 99999})
+    got = []
+    with team._job_lock(d):                                              # the reaper is mid-kill
+        t = threading.Thread(target=lambda: got.append(team.settle(d)))
+        t.start()
+        time.sleep(0.4)
+        assert t.is_alive() and not got                                  # settle() waits its turn
+        team._write(d, {"id": d.name, "title": "One", "state": "failed", "why": "timed out", "timed_out": True, "rc": -9,
+                        "ended_at": 1.0, "line": "reaper's words"})
+    t.join(5)
+    assert got and got[0]["line"] == "reaper's words" and team._read(d)["line"] == "reaper's words"
+
+
 def test_a_job_left_running_past_its_time_after_a_restart_is_killed(world, monkeypatch):
     import subprocess
     monkeypatch.setenv("CRISSA_TEAM_TIMEOUT", "1s")

@@ -704,6 +704,11 @@ def entrance_first_on(env=None) -> bool:
     return str(env.get("HOUSE_WALL_ASCII_PREFILL_ENTRANCE_FIRST", "1")).strip().lower() not in ("0", "false", "off", "no")
 
 
+# THE WORN LIBRARY'S CLIPS ARE BUILT TOO, ABOUT THE POINT THE GLASS USES (build 29 part X): the rules live in
+# lib/wall_ascii_prefill_rules.py (outside this file's code print, so a change of them is not a new store).
+from wall_ascii_prefill_rules import glass_point, source_env, worn_library_on, worn_library_rows   # noqa: E402,F401
+
+
 def clip_order(pack_root, plays: dict, krew: bool = False, env=None) -> list:
     """Every clip to pre-fill, in order: her entrance film (Setup's walk-in), her boot loop (the listen hub), her work hub, every other loop by how often she
     has entered it here (plays), then every other clip the same way; Crissa's before Lila's. From the pack's own
@@ -718,6 +723,8 @@ def clip_order(pack_root, plays: dict, krew: bool = False, env=None) -> list:
         for k, v in got.items():
             if isinstance(v, dict) and k not in rows:
                 rows[k] = v
+    worn = {k: v for k, v in worn_library_rows(env).items() if k not in rows}      # part X: the worn library's own clips
+    rows.update(worn)
     try:
         boot = json.loads((root / "avatars" / "crissa" / "manifest.json").read_text(encoding="utf-8")).get("boot_loop")
     except (OSError, ValueError):
@@ -738,6 +745,8 @@ def clip_order(pack_root, plays: dict, krew: bool = False, env=None) -> list:
     rest_loops = sorted((k for k in loops if k not in first), key=by_use)
     others = sorted((k for k in rows if k not in loops), key=by_use)
     others = [k for k in others if k not in first]                     # the entrance is drawn once, first
+    if worn:     # a clip the pack's lists never had comes before the rest, the ones she has never played first
+        others = sorted((k for k in others if k in worn), key=lambda k: (int(plays.get(k, 0)) > 0, k)) + [k for k in others if k not in worn]
     return first + rest_loops + others + tail, {k for k in first if k in loops} | set(rest_loops)
 
 
@@ -801,7 +810,7 @@ def own_source(pack_root, log=print, env=None):
     try:
         p = subprocess.Popen([sys.executable, str(script), "--clip-frames", "0"], stdin=subprocess.PIPE,
                              stdout=subprocess.PIPE, stderr=sys.stderr, cwd=str(Path(pack_root)),
-                             env=dict(env, HOUSE_CONDUCTOR_CACHE_MB=str(SOURCE_CACHE_MB)))
+                             env=dict(source_env(env), HOUSE_CONDUCTOR_CACHE_MB=str(SOURCE_CACHE_MB)))
     except OSError as e:
         log("house-wall-ascii: ascii disk: the build's own frames could not start (%s); the player's" % e)
         return None, ""
@@ -863,6 +872,8 @@ def _draw_one(spec, g, vinv, player, key, i, first=None):
         return -1
     # the framing key names the frame; the clip's face point finishes it - wall_frame.frame_for's own tuple, without
     # asking this machine's switch again (the Wall already did: it is why this framing exists)
+    if glass_point() == "kiosk":
+        fp = None                               # the Qt glass draws every clip about the kiosk point (part X)
     frame = None if mz is None else ("whole", wall_frame.clamp_zoom(mz[1])) + tuple(wall_frame.face_of(fp))
     mouth = tuple(float(v) for v in box) if (spec.get("norm", True) and box) else None
     shift = tuple(spec["shift"]) if spec.get("shift") else None

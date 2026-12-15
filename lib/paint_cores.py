@@ -270,3 +270,100 @@ def state(env=None) -> dict:
         out["wall_on"] = "rest"
         out["wall_why"] = "one core is reserved below 8 physical cores, and it is the player's paint"
     return out
+
+
+def l3_cache_groups(root: Path | None = None) -> list[tuple[int, ...]]:
+    """Distinct online L3 cache groups (CCDs / dies) from Linux sysfs, ordered by their first CPU.
+    Empty on non-Linux or when sysfs exposes no index3 shared_cpu_list."""
+    root = _SYS if root is None else Path(root)
+    groups: set[tuple[int, ...]] = set()
+    try:
+        for d in sorted(root.glob("cpu[0-9]*")):
+            shared = d / "cache" / "index3" / "shared_cpu_list"
+            if not shared.exists():
+                continue
+            cpus = tuple(sorted(_parse_list(shared.read_text())))
+            if cpus:
+                groups.add(cpus)
+    except (OSError, ValueError):
+        return []
+    return sorted(groups)
+
+
+def _l3_group_rank(group: tuple[int, ...], root: Path) -> tuple[str, float] | None:
+    """Rank one L3 group by kernel preferred-core figure (`cpufreq/amd_pstate_prefcore_ranking`), else
+    `cpufreq/cpuinfo_max_freq`. Returns (metric_name, mean_value) or None when unreadable."""
+    for metric in ("amd_pstate_prefcore_ranking", "cpuinfo_max_freq"):
+        vals: list[float] = []
+        for cpu in group:
+            p = root / ("cpu%d" % cpu) / "cpufreq" / metric
+            if not p.exists():
+                continue
+            try:
+                vals.append(float(p.read_text().strip()))
+            except (OSError, ValueError):
+                continue
+        if vals:
+            return (metric, sum(vals) / len(vals))
+    return None
+
+
+def cool_half_cpus(env=None, root: Path | None = None, *, min_cores: int = 2) -> set[int] | None:
+    """(b29 part B1 / B-a) The lower-ranked L3 cache group on a multi-CCD Linux chip, ranked by
+    `cpufreq/amd_pstate_prefcore_ranking` (else `cpufreq/cpuinfo_max_freq`), minus any reserved paint cores.
+    Returns None on single-CCD, small, non-Linux, unranked, or tied-rank machines so nothing is pinned there."""
+    if root is None and sys.platform != "linux":
+        return None
+    sys_root = _SYS if root is None else Path(root)
+    groups = l3_cache_groups(root=sys_root)
+    if len(groups) < 2:
+        return None
+    cores = physical_cores(root=sys_root)
+    if not cores:
+        return None
+    ranked = [(g, _l3_group_rank(g, sys_root)) for g in groups]
+    if any(r is None for _, r in ranked):
+        return None
+    # Every group must be compared on the same metric; if tied, pin nothing.
+    metrics = {r[0] for _, r in ranked if r is not None}
+    if len(metrics) != 1:
+        return None
+    scores = [(r[1], g) for g, r in ranked if r is not None]
+    min_score = min(s for s, _ in scores)
+    max_score = max(s for s, _ in scores)
+    if max_score <= min_score:
+        return None
+    low_groups = [g for s, g in scores if s == min_score]
+    if len(low_groups) != 1:
+        return None
+    cool_group = set(low_groups[0])
+    # Exclude reserved paint cores so the drawn head / helpers never share the Wall's or player's reserved cores.
+    p = plan(env, cores=cores) if root is not None else plan(env)
+    reserved_cpus: set[int] = set()
+    if p and "rest" in p:
+        reserved_cpus |= set(p.get("player") or ())
+        reserved_cpus |= set(p.get("wall") or ())
+    elif len(cores) >= 8:
+        for c in cores[-2:]:
+            reserved_cpus.update(c)
+    avail_cores = [c for c in cores if set(c).issubset(cool_group) and not (set(c) & reserved_cpus)]
+    if len(avail_cores) < max(1, int(min_cores)):
+        return None
+    return set().union(*map(set, avail_cores))
+
+
+def pin_cool_half(role: str, log=print, env=None, root: Path | None = None) -> str:
+    """(b29 part B1) Pin the calling thread onto the machine's cool L3 group (minus reserved paint cores).
+    Returns '' and pins nothing on single-CCD, small, or non-Linux machines. Never raises."""
+    try:
+        cpus = cool_half_cpus(env=env, root=root)
+        if not cpus:
+            return ""
+        os.sched_setaffinity(0, cpus)
+        msg = "cpus %s (cool L3 group)" % _fmt(cpus)
+        if log is not None and _DONE.get("cool:" + role) != msg:
+            _DONE["cool:" + role] = msg
+            log("[paint-cores] %s: %s" % (role, msg))
+        return msg
+    except Exception:  # noqa: BLE001
+        return ""

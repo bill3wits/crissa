@@ -37,3 +37,5 @@ The pages in `docs/` and the README are kept current by a check that runs with e
 release whose configuration page misses a shipped switch, whose changelog has no entry for the version, whose docs
 index misses a page, or whose measured numbers are older than the release's own record test. The configuration page,
 the README's specs and brain tables and `docs/brain-ab.svg` are generated from data; edit the data, not the page.
+
+**What this card can run.** One table lists what each feature needs of the card: `config/crissa-card-memory.json` (the card memory that must be free, the most a feature holds while running where that is known, the files' size on disk kept apart, and what happens when the card is too small). A figure nobody has measured says "not measured" and is never estimated. The README's "What this card can run" table is written from that file: after changing the file, run `python3 scripts/card-memory-docs.py --write`; `--check` fails when the README is out of step. Tests hold the table equal to the mouth, voice, render and tested-pulls files.

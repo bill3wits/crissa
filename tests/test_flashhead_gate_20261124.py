@@ -55,6 +55,9 @@ class _Head:
     def head_alpha(self, box, dt):
         return self._alpha
 
+    def _bow_refused(self):                      # the bow guard (build 29) has its own file: test_flashhead_bow_guard_20261211
+        return False
+
 
 class _Slot:
     is_flashhead = True

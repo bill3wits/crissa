@@ -18,5 +18,16 @@
     "default": "on"
   },
   "test": "tests/ear/bridge/test_own_tools_20261029.py::test_add_document_from_text_and_a_home_file_only",
-  "licence": "Apache-2.0"
+  "licence": "Apache-2.0",
+  "permissions": {
+    "reads_local": true,
+    "writes_local": true,
+    "calls_out": true,
+    "calls_local_service": false,
+    "shows": false,
+    "spends": false,
+    "opens_document": true,
+    "opens_when": "path",
+    "office": "paused_with_document"
+  }
 }

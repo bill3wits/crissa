@@ -242,7 +242,7 @@ def load() -> dict:
 
 # (fold4, 12-06) the face-first settings share this file with the dials (ONE writer, ONE file: lib/face_first_gate.priority_path); _clip() knows
 # only the dials, so save() carries these keys through from what is on disk, or the next Display step would reset Priority to Speech
-PASSTHROUGH = ("priority", "pause_share_pct")
+PASSTHROUGH = ("priority", "pause_share_pct", "lift")
 
 
 def save(d: dict) -> dict:

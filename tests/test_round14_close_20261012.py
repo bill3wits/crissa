@@ -217,6 +217,8 @@ def test_the_menus_and_the_panel_carry_close_agent_and_all_os_off(pack, monkeypa
 
 # ── every Crissa page in her own instance ───────────────────────────────────────────────────────────────────────────
 def test_her_pages_are_this_installs_local_pages_and_the_store(pack, monkeypatch):
+    for k in ("CRISSA_PORT_OFFSET", "HOUSE_CONDUCTOR_PORT", "HOUSE_CONDUCTOR", "CRISSA_PORT_PLAYER", "CRISSA_PORT_PANEL"):
+        monkeypatch.delenv(k, raising=False)    # the runner's fence moves the ports; this test names the stock ones
     for url in (PLAYER + "/connect", PANEL, "http://localhost:8099/panel"):
         assert W.is_her_page(url), url
     # the Store opens in the person's own default browser (the User 2026-10-29); the switch brings back the 10-12 way

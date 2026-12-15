@@ -1,0 +1,373 @@
+{
+ "_about": "ONE table: what each feature needs of the card (build 29, part O, 2026-12-12). free_gb_needed = card memory that must be FREE for the feature to be offered (the gate). held_gb = the most the feature holds while running, or a measured peak. weights_gb = files on disk (never card memory). null = not measured; a figure is never estimated. The config files named in each row's source stay the readers' source; tests/test_card_memory_table_20261212.py holds this table equal to them. The docs table is written from this file by scripts/card-memory-docs.py. lib/crissa_card_memory.py reads it; no product code does yet.",
+ "render_headroom_gb": 4,
+ "render_runner_reserve_gb": 6,
+ "render_headroom_source": "config/crissa-render-engines.json:headroom_gib",
+ "render_runner_reserve_source": "config/crissa-render-runner.json:reserve_vram_gb",
+ "rows": [
+  {
+   "id": "face-drawn-full",
+   "group": "face",
+   "label": "Drawn head, full decoder",
+   "free_gb_needed": 12,
+   "held_gb": 11.0,
+   "weights_gb": null,
+   "measured": "10.9 GB on the RTX PRO 6000 (96 GB), 2026-11-24",
+   "too_small": "Setup passes it over and tries the light decoder, then the painted mouth. It also needs Setup's timed test to pass (a 1.12 s chunk in 0.95 s or less).",
+   "source": {
+    "free_gb_needed": "config/crissa-mouth-tiers.json:tiers.flashhead-full.needs.gpu_free_gb",
+    "held_gb": "config/crissa-mouth-tiers.json:tiers.flashhead-full.settings.vram_cap_gb",
+    "measured": "config/crissa-mouth-tiers.json:tiers.flashhead-full.settings.measured_20261124.card_gb"
+   },
+   "status": "gate"
+  },
+  {
+   "id": "face-drawn-light",
+   "group": "face",
+   "label": "Drawn head, light decoder",
+   "free_gb_needed": 15,
+   "held_gb": 14.0,
+   "weights_gb": null,
+   "measured": "not measured",
+   "too_small": "Setup uses the painted mouth.",
+   "source": {
+    "free_gb_needed": "config/crissa-mouth-tiers.json:tiers.flashhead.needs.gpu_free_gb",
+    "held_gb": "config/crissa-mouth-tiers.json:tiers.flashhead.settings.tiny_vram_cap_gb"
+   },
+   "status": "gate"
+  },
+  {
+   "id": "face-drawn-other-card",
+   "group": "face",
+   "label": "Drawn head on a card other than the 96 GB reference card",
+   "free_gb_needed": null,
+   "held_gb": null,
+   "weights_gb": null,
+   "measured": "not measured",
+   "too_small": "unknown",
+   "source": {},
+   "status": "not measured"
+  },
+  {
+   "id": "face-painted",
+   "group": "face",
+   "label": "Painted mouth (stored mouth pictures)",
+   "free_gb_needed": 0,
+   "held_gb": null,
+   "weights_gb": null,
+   "measured": "no card used",
+   "too_small": "This is the floor: it runs on any computer.",
+   "source": {
+    "free_gb_needed": "config/crissa-mouth-tiers.json:tiers.tiles.needs=={}"
+   },
+   "status": "no card"
+  },
+  {
+   "id": "voice-pocket",
+   "group": "voice",
+   "label": "Pocket voice",
+   "free_gb_needed": 0,
+   "held_gb": null,
+   "weights_gb": null,
+   "measured": "runs on the processor (4 GB of ordinary memory)",
+   "too_small": "Not applicable: it needs no card.",
+   "source": {
+    "free_gb_needed": "config/crissa-voice-tiers.json:tiers.pocket.needs has no gpu_free_gb"
+   },
+   "status": "no card"
+  },
+  {
+   "id": "voice-turbo",
+   "group": "voice",
+   "label": "Chatterbox-Turbo voice (with the painted mouth, on the card)",
+   "free_gb_needed": 6,
+   "held_gb": 4.5,
+   "weights_gb": null,
+   "measured": "3.7 GiB at peak on the reference card, 2026-10-06",
+   "too_small": "The voice falls back to Pocket, then Kokoro, then the Mac voice, then text.",
+   "source": {
+    "free_gb_needed": "config/crissa-voice-tiers.json:tiers.turbo.needs.gpu_free_gb",
+    "held_gb": "config/crissa-voice-tiers.json:tiers.turbo.settings.vram_cap_gb"
+   },
+   "status": "gate"
+  },
+  {
+   "id": "voice-multilingual",
+   "group": "voice",
+   "label": "Chatterbox Multilingual voice (not English)",
+   "free_gb_needed": 6,
+   "held_gb": 4.0,
+   "weights_gb": null,
+   "measured": "not measured",
+   "too_small": "The voice falls back to Turbo, Pocket, then the Mac voice.",
+   "source": {
+    "free_gb_needed": "config/crissa-voice-tiers.json:tiers.multilingual.needs.gpu_free_gb",
+    "held_gb": "config/crissa-voice-tiers.json:tiers.multilingual.settings.vram_cap_gb"
+   },
+   "status": "gate"
+  },
+  {
+   "id": "render-placeholder",
+   "group": "render",
+   "label": "Render: placeholder test pictures",
+   "free_gb_needed": 0,
+   "held_gb": null,
+   "weights_gb": null,
+   "measured": "no card used",
+   "too_small": "Always runs.",
+   "source": {
+    "free_gb_needed": "config/crissa-render-engines.json:engines[stub].vram_gib"
+   },
+   "status": "no card"
+  },
+  {
+   "id": "render-sdxl",
+   "group": "render",
+   "label": "Render: SDXL still picture",
+   "free_gb_needed": 14,
+   "held_gb": 10,
+   "weights_gb": 6.9,
+   "measured": "not measured (the engine file's figure of 10 plus 4 GB kept free; its source is not stated)",
+   "too_small": "The Render page greys the row with a one-line reason. It still fits if the drawn head steps down to painted tiles while it draws.",
+   "source": {
+    "free_gb_needed": "config/crissa-render-engines.json:engines[sdxl].vram_gib + headroom_gib",
+    "held_gb": "config/crissa-render-engines.json:engines[sdxl].vram_gib",
+    "weights_gb": "config/tested-pulls.json:pulls[sdxl].files (sum, GB)"
+   },
+   "status": "gate"
+  },
+  {
+   "id": "render-qwen-image",
+   "group": "render",
+   "label": "Render: Qwen image still picture",
+   "free_gb_needed": 34,
+   "held_gb": 30,
+   "weights_gb": 30.1,
+   "measured": "not measured (the engine file's figure of 30 plus 4 GB kept free; its source is not stated)",
+   "too_small": "The Render page greys the row with a one-line reason. It still fits if the drawn head steps down to painted tiles while it draws.",
+   "source": {
+    "free_gb_needed": "config/crissa-render-engines.json:engines[qwen-image-2512].vram_gib + headroom_gib",
+    "held_gb": "config/crissa-render-engines.json:engines[qwen-image-2512].vram_gib",
+    "weights_gb": "config/tested-pulls.json:pulls[qwen-image-2512].files (sum, GB)"
+   },
+   "status": "gate"
+  },
+  {
+   "id": "render-wan22-still",
+   "group": "render",
+   "label": "Render: Wan 2.2 still picture",
+   "free_gb_needed": 44,
+   "held_gb": 40,
+   "weights_gb": 21.3,
+   "measured": "not measured (the engine file's figure of 40 plus 4 GB kept free; its source is not stated)",
+   "too_small": "The Render page greys the row; it needs most of the card, and the agent's brain may have to leave the card.",
+   "source": {
+    "free_gb_needed": "config/crissa-render-engines.json:engines[wan22-t2i].vram_gib + headroom_gib",
+    "held_gb": "config/crissa-render-engines.json:engines[wan22-t2i].vram_gib",
+    "weights_gb": "config/tested-pulls.json:pulls[wan22-t2i].files (sum, GB)"
+   },
+   "status": "gate"
+  },
+  {
+   "id": "render-video",
+   "group": "render",
+   "label": "Render: video engines",
+   "free_gb_needed": null,
+   "held_gb": null,
+   "weights_gb": null,
+   "measured": "not measured",
+   "too_small": "unknown (the kit has no video engine row)",
+   "source": {},
+   "status": "not measured"
+  },
+  {
+   "id": "brain-qwen4",
+   "group": "brain",
+   "label": "Local brain: Qwen4 35B",
+   "free_gb_needed": null,
+   "held_gb": null,
+   "weights_gb": 46.9,
+   "measured": "not measured",
+   "too_small": "The Control Panel shows the card change only after the brain has run once on this computer; before that it shows \"card: unknown\".",
+   "source": {
+    "weights_gb": "config/tested-pulls.json:pulls[qwen4].files (sum, GB)"
+   },
+   "status": "depends",
+   "card_need_text": "at least the weights (46.9 GB); with room for context: not measured"
+  },
+  {
+   "id": "brain-qwen38-27b",
+   "group": "brain",
+   "label": "Local brain: Qwen3.8 27B dense",
+   "free_gb_needed": null,
+   "held_gb": null,
+   "weights_gb": 21.9,
+   "measured": "not measured",
+   "too_small": "The Control Panel shows the card change only after the brain has run once on this computer; before that it shows \"card: unknown\".",
+   "source": {
+    "weights_gb": "config/tested-pulls.json:pulls[qwen38-27b].files (sum, GB)"
+   },
+   "status": "depends",
+   "card_need_text": "at least the weights (21.9 GB); with room for context: not measured"
+  },
+  {
+   "id": "brain-inkling-mini",
+   "group": "brain",
+   "label": "Local brain: Inkling-2-Mini (on trial)",
+   "free_gb_needed": null,
+   "held_gb": null,
+   "weights_gb": 19,
+   "measured": "not measured",
+   "too_small": "unknown (it has no row in the tested list, so its Pull key stays grey)",
+   "source": {
+    "weights_gb": "config/crissa-brain-presets.json:presets.inkling.notes ('19 GB on disk')"
+   },
+   "status": "not measured"
+  },
+  {
+   "id": "brain-smallest-document-job",
+   "group": "brain",
+   "label": "The smallest local brain that completes the document job",
+   "free_gb_needed": null,
+   "held_gb": null,
+   "weights_gb": null,
+   "measured": "not measured",
+   "too_small": "unknown",
+   "source": {},
+   "status": "not measured"
+  },
+  {
+   "id": "office-mode-document-brain",
+   "group": "brain",
+   "label": "Office mode: a local brain for document work, face up",
+   "free_gb_needed": null,
+   "held_gb": null,
+   "weights_gb": null,
+   "measured": "not measured",
+   "too_small": "unknown",
+   "source": {},
+   "status": "not measured"
+  },
+  {
+   "id": "krew-second-brain",
+   "group": "krew",
+   "label": "Krew's own second brain (Crew)",
+   "free_gb_needed": null,
+   "held_gb": null,
+   "weights_gb": null,
+   "measured": "the rule is read from the code; no card run measured here",
+   "too_small": "Krew uses the brain already running and says so in one sentence.",
+   "source": {
+    "rule": "lib/crissa_pack_brain.py: SAFETY_GB 2.0"
+   },
+   "status": "depends",
+   "card_need_text": "the model's size + 2 GB kept free + the drawn head's share (12 GB until it is loaded) must all fit in what is free"
+  },
+  {
+   "id": "krew-model-list",
+   "group": "krew",
+   "label": "Krew's model list",
+   "free_gb_needed": null,
+   "held_gb": null,
+   "weights_gb": null,
+   "measured": "the rule is read from the code",
+   "too_small": "The row is dimmed with \"not enough card memory\".",
+   "source": {
+    "rule": "lib/crissa_panel_krew_models.py: MIN_GB_DEFAULT 5.0"
+   },
+   "status": "depends",
+   "card_need_text": "the model's weights must fit in what is free plus what the model now on port 8005 gives back; models under 5 GB are hidden by default"
+  },
+  {
+   "id": "other-ear",
+   "group": "other",
+   "label": "Speech-to-text (the ear a fresh install pulls)",
+   "free_gb_needed": 0,
+   "held_gb": null,
+   "weights_gb": null,
+   "measured": "runs on the processor",
+   "too_small": "Not applicable: it needs no card.",
+   "source": {
+    "free_gb_needed": "config/crissa-public-templates/crissa/CHANGELOG.md line 30: 'on the CPU, with no card memory' (the ear of 1.0.28 on; an older install keeps its older ear: not measured)"
+   },
+   "status": "no card"
+  },
+  {
+   "id": "other-knowledge-index",
+   "group": "other",
+   "label": "The knowledge index",
+   "free_gb_needed": null,
+   "held_gb": null,
+   "weights_gb": null,
+   "measured": "not measured",
+   "too_small": "unknown (full-text search plus small processor vectors; no card figure is stated)",
+   "source": {},
+   "status": "not measured"
+  }
+ ],
+ "known_differences": [
+  {
+   "what": "The drawn head's share of the card is written four ways: 13 GB (Render's face-on-tiles sum), 12 GB (Setup's gate and Krew's rule), 11.0 GB (the service's cap), 10.9 GB (one measured run).",
+   "places": [
+    {
+     "file": "lib/crissa_render_page.py",
+     "line": 172,
+     "contains": "\"13\"",
+     "value": 13
+    },
+    {
+     "file": "config/crissa-mouth-tiers.json",
+     "line": 13,
+     "contains": "\"gpu_free_gb\": 12",
+     "value": 12
+    },
+    {
+     "file": "config/flashhead-kit.json",
+     "line": 12,
+     "contains": "\"vram_cap_gb\": 11.0",
+     "value": 11.0
+    },
+    {
+     "file": "config/crissa-mouth-tiers.json",
+     "line": 38,
+     "contains": "\"card_gb\": 10.9",
+     "value": 10.9
+    }
+   ]
+  },
+  {
+   "what": "Krew's second-brain rule counts the full decoder's 12 GB (cap 11.0 + headroom 1.0) even when the light decoder (15 GB gate, cap 14.0) is the face in use.",
+   "places": [
+    {
+     "file": "lib/crissa_pack_brain.py",
+     "line": 155,
+     "contains": "float(cfg[\"vram_cap_gb\"]) + float(cfg[\"headroom_gb\"])",
+     "value": 12
+    },
+    {
+     "file": "config/flashhead-kit.json",
+     "line": 25,
+     "contains": "\"tiny_vram_cap_gb\": 14.0",
+     "value": 14.0
+    }
+   ]
+  },
+  {
+   "what": "config/tested-pulls.json calls need_gb card memory, but for the two brains it equals the weight files' size rounded up (47 for 46.9 GB, 22 for 21.9 GB). This table reads those two figures as weights.",
+   "places": [
+    {
+     "file": "config/tested-pulls.json",
+     "line": 104,
+     "contains": "\"need_gb\": 47",
+     "value": 47
+    },
+    {
+     "file": "config/tested-pulls.json",
+     "line": 155,
+     "contains": "\"need_gb\": 22",
+     "value": 22
+    }
+   ]
+  }
+ ]
+}

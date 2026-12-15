@@ -119,6 +119,7 @@ GW = {"model": "ops", "url": "http://127.0.0.1:8000/v1"}
 def test_serving_name_leaks_today_and_not_with_the_switch(monkeypatch):
     assert '"ops"' in eb.model_line(GW)
     monkeypatch.setenv(rf.SERVING_ENV, "1")
+    monkeypatch.setenv(rf.CLARITY_ENV, "0")          # build 29 part J: the clarity line is its own switch (tests/test_her_model_name_20261212.py)
     line = eb.model_line(GW)
     assert '"ops"' not in line and "serving label" in line
 

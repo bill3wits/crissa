@@ -394,6 +394,10 @@ def set_player_flourish(path, value) -> int:
 FF_PAUSE_MIN, FF_PAUSE_MAX, FF_PAUSE_STEP, FF_PAUSE_DEFAULT = 30, 100, 10, 40
 FF_TIP_SPEECH = "Tasks sent through the kit's gate wait while the agent speaks, then resume."
 FF_TIP_TASKS = "Tasks never wait. The agent may pause to stay drawn, then use the laptop look."
+# (build 29 part I-3) Lift: Smooth | Fast, one more key ("lift") in the same file; read live by the player and the voice, no restart
+FF_TIP_LIFT_SMOOTH = "Smooth: the head comes up first, then the voice starts (a short wait, 2 seconds at most)."
+FF_TIP_LIFT_FAST = "Fast: the voice starts at once; the head eases up while it speaks."
+FF_TIP_LIFT_FIXED = "\nFixed by this computer's setup; the row cannot change it."
 
 
 def ff_priority_path(env=None) -> Path:
@@ -425,7 +429,8 @@ def ff_read(path=None) -> dict:
         n = int(max(FF_PAUSE_MIN, min(FF_PAUSE_MAX, float(raw.get("pause_share_pct", FF_PAUSE_DEFAULT)))))
     except (TypeError, ValueError):
         n = FF_PAUSE_DEFAULT
-    return {"priority": pr, "pause_share_pct": FF_PAUSE_MIN + ((n - FF_PAUSE_MIN) // FF_PAUSE_STEP) * FF_PAUSE_STEP}
+    lift = "fast" if str(raw.get("lift", "smooth")).strip().lower() == "fast" else "smooth"
+    return {"priority": pr, "lift": lift, "pause_share_pct": FF_PAUSE_MIN + ((n - FF_PAUSE_MIN) // FF_PAUSE_STEP) * FF_PAUSE_STEP}
 
 
 def ff_write(key: str, value, path=None) -> dict:
@@ -438,6 +443,8 @@ def ff_write(key: str, value, path=None) -> dict:
         raw = {}
     if key == "priority":
         raw["priority"] = "tasks" if str(value).strip().lower() == "tasks" else "speech"
+    elif key == "lift":
+        raw["lift"] = "fast" if str(value).strip().lower() == "fast" else "smooth"
     elif key == "pause_share_pct":
         n = int(max(FF_PAUSE_MIN, min(FF_PAUSE_MAX, float(value))))
         raw["pause_share_pct"] = FF_PAUSE_MIN + ((n - FF_PAUSE_MIN) // FF_PAUSE_STEP) * FF_PAUSE_STEP
@@ -448,6 +455,17 @@ def ff_write(key: str, value, path=None) -> dict:
     tmp.write_text(json.dumps(raw), encoding="utf-8")
     tmp.replace(p)
     return ff_read(p)
+
+
+def ff_lift_fixed(env=None) -> str:
+    """"" when the Lift row decides; "on" / "off" when the kit operator's HOUSE_WORK_RETURN_RISE is set in the environment (the row then
+    shows that value and takes no click). The player's unit is where that switch usually lives: its menu view (lib/crissa_menu_v2,
+    view["lift_fixed"]) says so and is read first by rows_model; this reads this process's own environment as the fallback."""
+    e = os.environ if env is None else env
+    raw = str(e.get("HOUSE_WORK_RETURN_RISE") or "").strip().lower()
+    if raw:
+        return "on" if raw in ("1", "true", "yes", "on") else "off"
+    return ""
 
 
 def day_state(d) -> dict:
@@ -802,6 +820,16 @@ def rows_model(view, *, display=None, glass_state: str = "home", fullscreen: boo
                  "controls": [{"type": "val", "text": "Tasks" if ff["priority"] == "tasks" else "Speech"},
                               {"type": "switch", "id": "priority", "on": ff["priority"] != "tasks",
                                "act": ("prio", "speech" if ff["priority"] == "tasks" else "tasks")}]})
+    # 10d Lift: Smooth | Fast, the row under Priority (the same group, the same build: a value word and a switch, the detail in the hover)
+    _v2 = (view or {}).get("v2") if isinstance(view, dict) else None
+    lift_fixed = (str(_v2.get("lift_fixed") or "") if isinstance(_v2, dict) and "lift_fixed" in _v2 else ff_lift_fixed(env))
+    lift_now = "smooth" if lift_fixed == "on" else "fast" if lift_fixed == "off" else ff["lift"]
+    rows.append({"id": "lift", "kind": "row", "icon": "sliders", "label": "Look up",
+                 "tip": (FF_TIP_LIFT_FAST if lift_now == "fast" else FF_TIP_LIFT_SMOOTH)
+                        + (FF_TIP_LIFT_FIXED if lift_fixed else "\nClick: switch."),
+                 "controls": [{"type": "val", "text": "Fast" if lift_now == "fast" else "Smooth"},
+                              {"type": "switch", "id": "lift", "on": lift_now != "fast",
+                               "act": (None if lift_fixed else ("lift", "smooth" if lift_now == "fast" else "fast"))}]})
     if ff["priority"] == "tasks":
         rows.append({"id": "pause_share", "kind": "row", "icon": "sliders", "label": "Pause up to",
                      "tip": "How much of the time the agent may pause to stay drawn before a whole sentence goes to the laptop look. "
@@ -2271,6 +2299,15 @@ def _host_class():
             elif kind == "disp" and str(act[1]) == "disp:folders" and self._routes():
                 self._drop_open = ""
                 self._route_post("folders", {"action": "folders", "on": not bool(self._routes().get("folders"))}, "Folders")
+            elif kind == "lift":                           # Lift: one key in the same file; read live by the player and the voice
+                self._drop_open = ""
+                try:
+                    out = ff_write("lift", str(act[1]))
+                    self.log("qt glass: menu lift %s" % out["lift"])
+                except Exception as e:  # noqa: BLE001
+                    self._show_note("Look up", ["%s" % type(e).__name__])
+                    return
+                QTimer.singleShot(0, self._show_main)
             elif kind == "prio":                           # Priority: one key in the face-first file; the slider row appears or goes
                 self._drop_open = ""
                 try:

@@ -64,8 +64,9 @@ class _MP:
 
 def _stamp_ns(bd):
     return _load("_file_digest", "_lock_paint_digest", "_clip_cell_test", "_clip_rows_digest", "clip_bake_epoch", "_unmirror",
-                 "_clip_tiles_digest", "prebake_stamp", "prebake_stamp_path", "prebake_stamp_fresh", "prebake_stamp_write",
-                 extra={"mouth_patch": _MP, "bank_dir": lambda k: bd, "patch_dials_print": lambda: "dials-1"})
+                 "_clip_tiles_digest", "prebake_home_dials_print", "prebake_stamp", "prebake_stamp_path", "prebake_stamp_fresh", "prebake_stamp_write",
+                 extra={"mouth_patch": _MP, "bank_dir": lambda k: bd, "patch_dials_print": lambda: "dials-1",
+                        "FACE_DIALS": {"on": None, "prev": None}, "CLIP_DIALS": {"on": None, "prev": None}, "_HOME_PRINT": [None]})
 
 
 def _library(bd):
@@ -226,6 +227,8 @@ def _head(ghost, live, clock, choices):
                                  mouth=types.SimpleNamespace(pcm_rows=_rows(1000.0, 30), sr=24000))   # the line's sound on the sheet
     head.lib = types.SimpleNamespace(box=lambda k, i: (20, 12, 20, 20), lips_own=lambda k, i: False)
     head.head_alpha = lambda box, dt: 1.0
+    head._bow_refused = lambda: False                    # the bow guard (build 29) has its own file: test_flashhead_bow_guard_20261211
+    head._film_kept = lambda: False                      # (b29 A2) the guard held nothing on this stand-in
     head._fade_out = lambda base: base
     for name in names:
         setattr(head, name, types.MethodType(ns[name], head))

@@ -1,0 +1,276 @@
+{
+ "note": "The recorded real-brain run g5-real-brain-run-3-4096.json (12-12), 'remember' left out; {D} = the documents folder. Used by tests/test_work_on_screen_20261213.py and the foreman's look.",
+ "calls": [
+  {
+   "round": 1,
+   "name": "list_documents",
+   "args": {
+    "folder": "documents"
+   }
+  },
+  {
+   "round": 2,
+   "name": "read_document",
+   "args": {
+    "path": "{D}/01_offering_memo_pacific_palms_invented.pdf",
+    "list_only": true
+   }
+  },
+  {
+   "round": 2,
+   "name": "read_document",
+   "args": {
+    "path": "{D}/02_rent_roll_and_t12_pacific_palms_invented.xlsx",
+    "list_only": true
+   }
+  },
+  {
+   "round": 2,
+   "name": "read_document",
+   "args": {
+    "path": "{D}/03_loan_term_sheet_pacific_palms_invented.pdf",
+    "list_only": true
+   }
+  },
+  {
+   "round": 2,
+   "name": "read_document",
+   "args": {
+    "path": "{D}/04_scanned_roof_inspection_notice_invented.pdf",
+    "list_only": true
+   }
+  },
+  {
+   "round": 3,
+   "name": "read_document",
+   "args": {
+    "path": "{D}/01_offering_memo_pacific_palms_invented.pdf",
+    "page_start": 1,
+    "page_end": 5
+   }
+  },
+  {
+   "round": 3,
+   "name": "read_document",
+   "args": {
+    "path": "{D}/02_rent_roll_and_t12_pacific_palms_invented.xlsx",
+    "sheet": "Rent_Roll"
+   }
+  },
+  {
+   "round": 3,
+   "name": "read_document",
+   "args": {
+    "path": "{D}/02_rent_roll_and_t12_pacific_palms_invented.xlsx",
+    "sheet": "T12_Statement"
+   }
+  },
+  {
+   "round": 3,
+   "name": "read_document",
+   "args": {
+    "path": "{D}/03_loan_term_sheet_pacific_palms_invented.pdf"
+   }
+  },
+  {
+   "round": 3,
+   "name": "read_document",
+   "args": {
+    "path": "{D}/04_scanned_roof_inspection_notice_invented.pdf"
+   }
+  },
+  {
+   "round": 4,
+   "name": "read_document",
+   "args": {
+    "path": "{D}/01_offering_memo_pacific_palms_invented.pdf",
+    "page_start": 6,
+    "page_end": 10
+   }
+  },
+  {
+   "round": 4,
+   "name": "read_document",
+   "args": {
+    "path": "{D}/05_sales_comps_pacific_palms_invented.csv"
+   }
+  },
+  {
+   "round": 4,
+   "name": "fill_template",
+   "args": {
+    "template_path": "{D}/template_ic_memo_pacific_palms.docx",
+    "inspect_only": true
+   }
+  },
+  {
+   "round": 5,
+   "name": "calculate",
+   "args": {
+    "action": "cap_rate",
+    "noi": 552800,
+    "value": 9600000
+   }
+  },
+  {
+   "round": 5,
+   "name": "calculate",
+   "args": {
+    "action": "cap_rate",
+    "noi": 573000,
+    "value": 9600000
+   }
+  },
+  {
+   "round": 5,
+   "name": "calculate",
+   "args": {
+    "action": "mortgage",
+    "principal": 6240000,
+    "annual_rate_pct": 6.25,
+    "years": 30,
+    "after_months": 60
+   }
+  },
+  {
+   "round": 5,
+   "name": "calculate",
+   "args": {
+    "action": "expr",
+    "expression": "6240000 * 0.0075",
+    "label": "Origination fee"
+   }
+  },
+  {
+   "round": 5,
+   "name": "calculate",
+   "args": {
+    "action": "expr",
+    "expression": "6240000 / 9600000 * 100",
+    "label": "LTV",
+    "threshold": 65,
+    "threshold_kind": "max"
+   }
+  },
+  {
+   "round": 5,
+   "name": "calculate",
+   "args": {
+    "action": "expr",
+    "expression": "9600000 / 24",
+    "label": "Price per unit"
+   }
+  },
+  {
+   "round": 5,
+   "name": "calculate",
+   "args": {
+    "action": "expr",
+    "expression": "22 / 24 * 100",
+    "label": "Rent roll occupancy"
+   }
+  },
+  {
+   "round": 5,
+   "name": "calculate",
+   "args": {
+    "action": "expr",
+    "expression": "115200 + 28800 + 38400 + 31200 + 32832 + 21568",
+    "label": "T-12 OpEx sum"
+   }
+  },
+  {
+   "round": 5,
+   "name": "calculate",
+   "args": {
+    "action": "expr",
+    "expression": "820800 - 268000",
+    "label": "T-12 NOI check"
+   }
+  },
+  {
+   "round": 5,
+   "name": "calculate",
+   "args": {
+    "action": "expr",
+    "expression": "11 * 2750 * 12 + 11 * 3250 * 12",
+    "label": "Rent roll in-place annual rent"
+   }
+  },
+  {
+   "round": 6,
+   "name": "calculate",
+   "args": {
+    "action": "cap_rate",
+    "noi": 552800,
+    "value": 9600000,
+    "annual_debt_service": 461049.04,
+    "equity_invested": 3360000
+   }
+  },
+  {
+   "round": 6,
+   "name": "calculate",
+   "args": {
+    "action": "date_diff",
+    "start_date": "2026-12-12",
+    "end_date": "2027-02-15"
+   }
+  },
+  {
+   "round": 7,
+   "name": "calculate",
+   "args": {
+    "action": "expr",
+    "expression": "552800 / 461049.04",
+    "label": "DSCR",
+    "threshold": 1.2,
+    "threshold_kind": "min"
+   }
+  },
+  {
+   "round": 8,
+   "name": "display",
+   "args": {
+    "what": "document",
+    "title": "Pacific Palms Courtyard Apartments \u2014 Deal Package Review (Invented Rehearsal Data)",
+    "text": "SOURCES REVIEWED\n1. 01_offering_memo_pacific_palms_invented.pdf (10 pages) \u2014 broker OM\n2. 02_rent_roll_and_t12_pacific_palms_invented.xlsx \u2014 sheets Rent_Roll, T12_Statement\n3. 03_loan_term_sheet_pacific_palms_invented.pdf (1 page) \u2014 Harbor Bridge Commercial Bank\n4. 04_scanned_roof_inspection_notice_invented.pdf (1 page) \u2014 NO EXTRACTABLE TEXT (scanned image); contents unverifiable\n5. 05_sales_comps_pacific_palms_invented.csv \u2014 4 sales comps (matches OM p.7)\n\nKEY DEAL TERMS (verified)\n- Property: Pacific Palms Courtyard Apartments, 4820 Pacific Palms Way, Culver City, CA 90232 (fictional) \u2014 OM p.1, p.3\n- 24 units (12 x 1BR / 12 x 2BR), 21,600 RSF, built 1986 / renovated 2022 ($420,000) \u2014 OM p.1, p.3\n- Purchase price: $9,600,000 = $400,000/unit (calculate: 9,600,000 / 24) \u2014 OM p.1\n- Loan: $6,240,000, 65.0% LTV (calculate: 6,240,000/9,600,000 = 65.000% \u2014 MEETS the 65% max exactly), 6.25% fixed, 30-yr amortization, 5-yr balloon \u2014 Term sheet p.1\n- Equity: $3,360,000 (35%); origination fee 0.75% = $46,800 (calculate: 6,240,000 x 0.0075) \u2014 Term sheet p.1\n- Target closing 2027-02-15 = 65 days from term sheet date 2026-12-12 (calculate date_diff) \u2014 matches term sheet claim\n\nCOMPUTED METRICS (calculate)\n- Mortgage payment: $38,420.75/mo; annual debt service $461,049.04; balloon balance after 60 mo: $5,824,243.87\n- Going-in cap rate on T-12 actual NOI: 5.758% ($552,800 / $9.6M)\n- Broker stated cap rate: 5.969% ($573,000 / $9.6M) \u2014 OM p.2/p.5 rounds to 5.97%\n- DSCR (T-12 actual): 1.199x vs 1.20x minimum covenant \u2014 BELOW the 1.200 minimum by 0.001 (fails by a hair; lender sizing at risk)\n- Cash-on-cash (T-12, before closing costs): 2.731% ($91,750.96 annual cash flow on $3,360,000 equity)\n- T-12 internal checks pass: OpEx lines sum to $268,000; EGI $820,800 \u2212 OpEx $268,000 = NOI $552,800\n\nDISCREPANCIES (flagged)\n1. OCCUPANCY: OM p.2/p.5 claims 95.8% (23 of 24 occupied, only Unit 204 vacant). Rent_Roll sheet shows 22 of 24 occupied (91.67%) \u2014 Unit 204 AND Unit 306 both vacant (Rent_Roll rows for 204 and 306; TOTAL row \"91.67% Occupied\"). OM overstates occupancy by one unit.\n2. ANNUAL IN-PLACE RENT: OM p.2/p.5 states $831,000/yr ($69,250/mo). Rent_Roll in-place total is $66,000/mo = $792,000/yr (TOTAL_ANNUALIZED row, col F). T-12 collected income $792,000 matches the rent roll, not the OM. OM overstates by $39,000/yr.\n3. EGI: OM broker EGI $841,800 (p.2/p.5) vs T-12 actual EGI $820,800 (T12_Statement, Effective_Gross_Income_EGI row). Difference $21,000.\n4. NOI: OM broker NOI $573,000 (p.2/p.5) vs T-12 actual NOI $552,800 (T12_Statement, Net_Operating_Income_NOI row). Difference $20,200.\n5. OPEX: OM $268,800 (p.5) vs T-12 $268,000 (T12_Statement Total_Operating_Expenses row); management fee differs ($33,672 on broker EGI vs $32,832 on actual EGI).\n6. ROOF WARRANTY: OM p.9 states seller has NOT provided roof warranty documentation or expiration date. Scanned notice (file 04) has no extractable text \u2014 cannot confirm any roof info. Field marked Not stated.\n\nMISSING / NOT STATED\n- Roof warranty expiration date: Not stated (OM p.9 explicitly says not provided; scanned notice unreadable)\n\nTOP TAKEAWAYS\n1. The broker OM overstates occupancy (95.8% vs actual 91.67%), in-place rent ($831,000 vs $792,000), and NOI ($573,000 vs $552,800) \u2014 reconcile before removing contingencies, as OM p.9 itself advises.\n2. On actual T-12 NOI, DSCR is 1.199x \u2014 BELOW the lender's 1.20x minimum covenant by 0.001; loan sizing is at risk and cash-on-cash is only ~2.7%.\n3. The scanned roof inspection notice is unreadable and no roof warranty expiration is stated \u2014 a diligence gap given the 2011 TPO roof (OM p.9)."
+   }
+  },
+  {
+   "round": 9,
+   "name": "fill_template",
+   "args": {
+    "template_path": "{D}/template_ic_memo_pacific_palms.docx",
+    "output_name": "pacific_palms_ic_memo_ops.docx",
+    "values": {
+     "property_name": "Pacific Palms Courtyard Apartments",
+     "property_address": "4820 Pacific Palms Way, Culver City, CA 90232 (fictional address per OM p.1)",
+     "unit_count": "24 units (12 one-bedroom / 12 two-bedroom) \u2014 OM p.1, p.3",
+     "rentable_sqft": "21,600 RSF \u2014 OM p.1, p.3",
+     "year_built_renovated": "Built 1986; renovated 2022 ($420,000 exterior/courtyard program) \u2014 OM p.1, p.3",
+     "purchase_price": "$9,600,000 \u2014 OM p.1",
+     "price_per_unit": "$400,000 per unit (calculate: $9,600,000 / 24) \u2014 OM p.1",
+     "om_stated_annual_rent": "$831,000/yr ($69,250/mo) per OM p.2 and p.5",
+     "om_stated_occupancy": "95.8% (23 of 24 units; only Unit 204 vacant) per OM p.2 and p.5",
+     "rent_roll_actual_annual_rent": "$792,000/yr ($66,000/mo in-place) per Rent_Roll sheet TOTAL_ANNUALIZED row; matches T-12 collected income $792,000",
+     "rent_roll_actual_occupancy": "91.67% (22 of 24 occupied; Units 204 and 306 vacant) per Rent_Roll sheet TOTAL row",
+     "rent_discrepancy_summary": "OM overstates occupancy (95.8% vs rent roll 91.67% \u2014 Unit 306 also vacant) and in-place rent ($831,000 vs $792,000, a $39,000/yr overstatement). T-12 collected income matches the rent roll, not the OM. Broker EGI $841,800 vs T-12 actual EGI $820,800; broker NOI $573,000 vs T-12 actual NOI $552,800 ($20,200 gap).",
+     "t12_egi": "$820,800 \u2014 T12_Statement sheet, Effective_Gross_Income_EGI row",
+     "t12_operating_expenses": "$268,000 (32.65% of T-12 EGI) \u2014 T12_Statement sheet, Total_Operating_Expenses row; lines verified to sum exactly",
+     "t12_noi": "$552,800 \u2014 T12_Statement sheet, Net_Operating_Income_NOI row (verified: $820,800 \u2212 $268,000)",
+     "going_in_cap_rate_t12": "5.758% on $9,600,000 (calculate: $552,800 / $9,600,000); broker stated 5.97% on $573,000 NOI (OM p.2, p.5)",
+     "lender_name": "Harbor Bridge Commercial Bank (invented) \u2014 loan term sheet p.1",
+     "loan_amount": "$6,240,000 \u2014 loan term sheet p.1",
+     "ltv_pct": "65.0% (calculate: $6,240,000 / $9,600,000 = 65.000%, meets the 65% max exactly) \u2014 loan term sheet p.1",
+     "interest_rate_and_term": "6.25% fixed, 30-year amortization (360 payments), 5-year balloon maturity; monthly payment $38,420.75; balloon balance after 60 months $5,824,243.87 (calculate mortgage) \u2014 loan term sheet p.1",
+     "annual_debt_service": "$461,049.04 (calculate mortgage: $6,240,000 at 6.25%, 30-yr amortization)",
+     "dscr_t12": "1.199x on T-12 actual NOI $552,800 vs debt service $461,049.04 \u2014 BELOW the 1.20x minimum covenant by 0.001 (calculate with threshold); covenant fails by a hair",
+     "cash_on_cash_t12": "2.731% ($91,750.96 annual cash flow on $3,360,000 equity, excluding closing costs) \u2014 calculate cap_rate with DSCR inputs",
+     "key_risks_and_open_questions": "1) OM overstates occupancy, rent, and NOI vs rent roll/T-12 \u2014 reconcile before removing contingencies (OM p.9). 2) DSCR 1.199x fails the 1.20x lender covenant on actual T-12 NOI \u2014 loan sizing at risk. 3) 2011 TPO roof; no roof warranty documentation provided (OM p.9). 4) Scanned roof inspection notice has no extractable text \u2014 contents unverified. 5) Verify Culver City rent control / CA AB 1482 applicability (OM p.9). 6) Prop 13 reassessment at ~1.20% on $9.6M = $115,200/yr (OM p.9).",
+     "roof_warranty_expiration": "Not stated \u2014 OM p.9 states seller has NOT provided roof warranty documentation or expiration date; scanned notice (04_scanned_roof_inspection_notice_invented.pdf) contains no extractable text"
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,461 @@
+{
+  "_what": "HER FILE SKILL (build 29, 14 Dec). Edit here, never in code. THE LINE IS A PLACE: vault_folders (the User's: she cannot list, read or write anything inside, in any mode), share_folders (read and write, any mode; the first is where she writes by default), matter_folders_allowed (where a matter folder may sit; in Office the User names ONE matter folder for the job and her new files land only in a share folder or it). roots: ['*'] = everywhere the User's own account reaches under everywhere_bases (Home); an office narrows it to a list. A root, vault, share or matter place is added only by the User, in this file. The secrets table stays underneath as the net.",
+  "roots": [
+    "*"
+  ],
+  "everywhere_bases": [
+    "~",
+    "<DATA_DRIVE>"
+  ],
+  "vault_folders": [
+    "~/Vault"
+  ],
+  "share_folders": [
+    "<HOME>/share"
+  ],
+  "matter_folders_allowed": [
+    "*"
+  ],
+  "who_holds_the_yes": "the User, at the Control Panel with the face check",
+  "write_denied_prefixes": [
+    "/etc",
+    "/usr",
+    "/boot",
+    "/bin",
+    "/sbin",
+    "/lib",
+    "/lib32",
+    "/lib64",
+    "/sys",
+    "/proc",
+    "/dev",
+    "/run",
+    "/opt",
+    "/root",
+    "/srv",
+    "/snap"
+  ],
+  "write_denied_prefixes_unless_user_owned": [
+    "/var"
+  ],
+  "max_write_bytes": 204800,
+  "max_file_bytes_after_append": 1048576,
+  "write_extensions": [
+    ".md",
+    ".txt",
+    ".csv",
+    ".tsv",
+    ".json",
+    ".yaml",
+    ".html"
+  ],
+  "grant_minutes": 10,
+  "sniff_bytes": 4096,
+  "secrets": [
+    {
+      "id": "ssh",
+      "kind": "segment",
+      "pattern": ".ssh",
+      "example": "~/.ssh/config",
+      "why": "ssh keys"
+    },
+    {
+      "id": "gnupg",
+      "kind": "segment",
+      "pattern": ".gnupg",
+      "example": "~/.gnupg/pubring.kbx",
+      "why": "gpg keys"
+    },
+    {
+      "id": "gpg",
+      "kind": "segment",
+      "pattern": ".gpg",
+      "example": "~/.gpg/x",
+      "why": "gpg keys"
+    },
+    {
+      "id": "aws",
+      "kind": "segment",
+      "pattern": ".aws",
+      "example": "~/.aws/config",
+      "why": "cloud keys"
+    },
+    {
+      "id": "azure",
+      "kind": "segment",
+      "pattern": ".azure",
+      "example": "~/.azure/x",
+      "why": "cloud keys"
+    },
+    {
+      "id": "kube",
+      "kind": "segment",
+      "pattern": ".kube",
+      "example": "~/.kube/config",
+      "why": "cluster keys"
+    },
+    {
+      "id": "docker",
+      "kind": "segment",
+      "pattern": ".docker",
+      "example": "~/.docker/config.json",
+      "why": "registry tokens"
+    },
+    {
+      "id": "netrc",
+      "kind": "name",
+      "pattern": ".netrc",
+      "example": "~/.netrc",
+      "why": "stored logins"
+    },
+    {
+      "id": "npmrc",
+      "kind": "name",
+      "pattern": ".npmrc",
+      "example": "~/.npmrc",
+      "why": "package tokens"
+    },
+    {
+      "id": "pypirc",
+      "kind": "name",
+      "pattern": ".pypirc",
+      "example": "~/.pypirc",
+      "why": "package tokens"
+    },
+    {
+      "id": "git-credentials",
+      "kind": "name",
+      "pattern": ".git-credentials",
+      "example": "~/.git-credentials",
+      "why": "stored logins"
+    },
+    {
+      "id": "gh",
+      "kind": "subpath",
+      "pattern": ".config/gh",
+      "example": "~/.config/gh/hosts.yml",
+      "why": "GitHub tokens"
+    },
+    {
+      "id": "gcloud",
+      "kind": "subpath",
+      "pattern": ".config/gcloud",
+      "example": "~/.config/gcloud/credentials.db",
+      "why": "cloud keys"
+    },
+    {
+      "id": "env-dot",
+      "kind": "glob",
+      "pattern": ".env*",
+      "example": "~/proj/.env.local",
+      "why": "environment secrets"
+    },
+    {
+      "id": "env-ext",
+      "kind": "glob",
+      "pattern": "*.env",
+      "example": "~/proj/prod.env",
+      "why": "environment secrets"
+    },
+    {
+      "id": "pem",
+      "kind": "glob",
+      "pattern": "*.pem",
+      "example": "~/k/server.pem",
+      "why": "keys and certificates"
+    },
+    {
+      "id": "key",
+      "kind": "glob",
+      "pattern": "*.key",
+      "example": "~/k/server.key",
+      "why": "keys"
+    },
+    {
+      "id": "id-rsa",
+      "kind": "glob",
+      "pattern": "id_rsa*",
+      "example": "~/k/id_rsa",
+      "why": "ssh keys"
+    },
+    {
+      "id": "id-ed25519",
+      "kind": "glob",
+      "pattern": "id_ed25519*",
+      "example": "~/k/id_ed25519",
+      "why": "ssh keys"
+    },
+    {
+      "id": "id-ecdsa",
+      "kind": "glob",
+      "pattern": "id_ecdsa*",
+      "example": "~/k/id_ecdsa.pub",
+      "why": "ssh keys"
+    },
+    {
+      "id": "pkcs12",
+      "kind": "glob",
+      "pattern": "*.p12",
+      "example": "~/k/a.p12",
+      "why": "key bundles"
+    },
+    {
+      "id": "pfx",
+      "kind": "glob",
+      "pattern": "*.pfx",
+      "example": "~/k/a.pfx",
+      "why": "key bundles"
+    },
+    {
+      "id": "keystore",
+      "kind": "glob",
+      "pattern": "*.keystore",
+      "example": "~/k/a.keystore",
+      "why": "key stores"
+    },
+    {
+      "id": "jks",
+      "kind": "glob",
+      "pattern": "*.jks",
+      "example": "~/k/a.jks",
+      "why": "key stores"
+    },
+    {
+      "id": "token-name",
+      "kind": "glob",
+      "pattern": "*token*",
+      "example": "~/docs/my-token.txt",
+      "why": "tokens"
+    },
+    {
+      "id": "secret-name",
+      "kind": "glob",
+      "pattern": "*secret*",
+      "example": "~/docs/client-secret.json",
+      "why": "secrets"
+    },
+    {
+      "id": "password-name",
+      "kind": "glob",
+      "pattern": "*password*",
+      "example": "~/docs/passwords.csv",
+      "why": "passwords"
+    },
+    {
+      "id": "passwd-name",
+      "kind": "glob",
+      "pattern": "*passwd*",
+      "example": "~/docs/passwd.txt",
+      "why": "passwords"
+    },
+    {
+      "id": "credential-name",
+      "kind": "glob",
+      "pattern": "*credential*",
+      "example": "~/docs/credentials.json",
+      "why": "credentials"
+    },
+    {
+      "id": "apikey-name",
+      "kind": "glob",
+      "pattern": "*api_key*",
+      "example": "~/docs/api_key.txt",
+      "why": "api keys"
+    },
+    {
+      "id": "apikey-dash",
+      "kind": "glob",
+      "pattern": "*api-key*",
+      "example": "~/docs/api-key.txt",
+      "why": "api keys"
+    },
+    {
+      "id": "mozilla",
+      "kind": "segment",
+      "pattern": ".mozilla",
+      "example": "~/.mozilla/firefox/p/logins.json",
+      "why": "browser profile"
+    },
+    {
+      "id": "chrome",
+      "kind": "subpath",
+      "pattern": ".config/google-chrome",
+      "example": "~/.config/google-chrome/Default/Cookies",
+      "why": "browser profile"
+    },
+    {
+      "id": "chromium",
+      "kind": "subpath",
+      "pattern": ".config/chromium",
+      "example": "~/.config/chromium/Default/Cookies",
+      "why": "browser profile"
+    },
+    {
+      "id": "brave",
+      "kind": "subpath",
+      "pattern": ".config/BraveSoftware",
+      "example": "~/.config/BraveSoftware/Brave-Browser/Default/Cookies",
+      "why": "browser profile"
+    },
+    {
+      "id": "edge",
+      "kind": "subpath",
+      "pattern": ".config/microsoft-edge",
+      "example": "~/.config/microsoft-edge/Default/Cookies",
+      "why": "browser profile"
+    },
+    {
+      "id": "keyrings",
+      "kind": "subpath",
+      "pattern": ".local/share/keyrings",
+      "example": "~/.local/share/keyrings/login.keyring",
+      "why": "keyrings"
+    },
+    {
+      "id": "keyring-ext",
+      "kind": "glob",
+      "pattern": "*.keyring",
+      "example": "~/x/login.keyring",
+      "why": "keyrings"
+    },
+    {
+      "id": "wallet-dat",
+      "kind": "glob",
+      "pattern": "wallet*.dat",
+      "example": "~/x/wallet.dat",
+      "why": "wallet files"
+    },
+    {
+      "id": "wallet-ext",
+      "kind": "glob",
+      "pattern": "*.wallet",
+      "example": "~/x/a.wallet",
+      "why": "wallet files"
+    },
+    {
+      "id": "electrum",
+      "kind": "segment",
+      "pattern": ".electrum",
+      "example": "~/.electrum/wallets/w",
+      "why": "wallet files"
+    },
+    {
+      "id": "bitcoin",
+      "kind": "segment",
+      "pattern": ".bitcoin",
+      "example": "~/.bitcoin/wallet.dat",
+      "why": "wallet files"
+    },
+    {
+      "id": "kit-crissa-auth",
+      "kind": "subpath",
+      "pattern": ".crissa/auth",
+      "example": "~/.crissa/auth/token",
+      "why": "the kit's auth folder"
+    },
+    {
+      "id": "kit-crissa-auth",
+      "kind": "subpath",
+      "pattern": ".crissa/auth",
+      "example": "~/.crissa/auth/token",
+      "why": "the kit's auth folder"
+    },
+    {
+      "id": "kit-crissa-id",
+      "kind": "subpath",
+      "pattern": ".crissa/identity",
+      "example": "~/.crissa/identity/a",
+      "why": "the kit's identity folder"
+    },
+    {
+      "id": "kit-crissa-id",
+      "kind": "subpath",
+      "pattern": ".crissa/identity",
+      "example": "~/.crissa/identity/a",
+      "why": "the kit's identity folder"
+    },
+    {
+      "id": "kit-crissa-ear-id",
+      "kind": "subpath",
+      "pattern": ".crissa/ear/identity",
+      "example": "~/.crissa/ear/identity/people/a",
+      "why": "who the kit knows (faces, voices)"
+    },
+    {
+      "id": "kit-crissa-ear-id",
+      "kind": "subpath",
+      "pattern": ".crissa/ear/identity",
+      "example": "~/.crissa/ear/identity/people/a",
+      "why": "who the kit knows (faces, voices)"
+    },
+    {
+      "id": "kit-agent",
+      "kind": "name",
+      "pattern": "agent.json",
+      "example": "~/.crissa/agent.json",
+      "why": "the Connect endpoint"
+    },
+    {
+      "id": "home-hidden-folder",
+      "kind": "home_hidden",
+      "pattern": ".*",
+      "except": [".crissa", ".crissa"],
+      "example": "~/.some-agent-runtime/config.yaml",
+      "why": "a hidden folder directly under the home folder that is not the kit's own holds keys or settings (an agent runtime's home, .ssh, .aws, .gnupg, .config and the like)"
+    },
+    {
+      "id": "krew-home",
+      "kind": "glob_segment",
+      "pattern": ".krew*",
+      "example": "~/.krew/a",
+      "why": "agent homes hold keys"
+    }
+  ],
+  "sniff": [
+    {
+      "id": "private-key",
+      "regex": "-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY",
+      "why": "a private key"
+    },
+    {
+      "id": "pgp-private",
+      "regex": "-----BEGIN PGP PRIVATE KEY BLOCK",
+      "why": "a private key"
+    },
+    {
+      "id": "aws-key",
+      "regex": "\\bAKIA[0-9A-Z]{16}\\b",
+      "why": "an AWS access key"
+    },
+    {
+      "id": "github-token",
+      "regex": "\\bgh[pousr]_[A-Za-z0-9]{30,}\\b",
+      "why": "a GitHub token"
+    },
+    {
+      "id": "github-pat",
+      "regex": "\\bgithub_pat_[A-Za-z0-9_]{30,}",
+      "why": "a GitHub token"
+    },
+    {
+      "id": "sk-key",
+      "regex": "\\bsk-[A-Za-z0-9_-]{20,}",
+      "why": "an API key"
+    },
+    {
+      "id": "slack-token",
+      "regex": "\\bxox[abprs]-[A-Za-z0-9-]{10,}",
+      "why": "a Slack token"
+    },
+    {
+      "id": "jwt",
+      "regex": "\\beyJ[A-Za-z0-9_-]{10,}\\.eyJ[A-Za-z0-9_-]{10,}\\.",
+      "why": "a login token"
+    },
+    {
+      "id": "assigned-secret",
+      "regex": "(?i)\\b(?:api[_-]?key|secret|token|passw(?:or)?d)\\b\\s*[:=]\\s*[\"']?[A-Za-z0-9/+_.-]{12,}",
+      "why": "a password or token assigned a value"
+    }
+  ]
+}

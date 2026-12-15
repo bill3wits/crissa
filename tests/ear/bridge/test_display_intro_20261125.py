@@ -6,6 +6,7 @@ INTRO_FALLBACK_S. Dark: EAR_BRIDGE_DISPLAY_INTRO=1; the description is unchanged
 from __future__ import annotations
 
 import json
+import threading
 import time
 
 from crissa_bridge import display_call
@@ -234,14 +235,33 @@ def test_c_he_went_on_drops_the_turn_and_runs_nothing(tmp_path, monkeypatch):
     _agent(tmp_path, monkeypatch)
     _c(monkeypatch, "cancelled")
     ran = []
-    monkeypatch.setattr(B, "_stream_chat_text", _stream([]))
+    # 12-11: the side ask (B1) is HELD until the turn has been dropped. Before, it answered at once on its own thread and raced
+    # the drop: when it won, its line was (rightly) said BEFORE the drop and the test saw a display_intro event, at random
+    # (red on the public v1.0.28 tag run). What the bridge owes is that NOTHING lands AFTER the drop (the turn closes the
+    # intro); a late B1 and the title fallback (B2) are both released into that closed turn and must say nothing.
+    gate = threading.Event()
+    inner = _stream([])
+
+    def held(url, payload, **kw):
+        msgs = payload.get("messages") or []
+        if "tools" not in payload and msgs and msgs[-1].get("content") in (display_call.INTRO_ASK, display_call.TOOL_INTRO_ASK):
+            gate.wait(10)
+        return inner(url, payload, **kw)
+
+    monkeypatch.setattr(B, "_stream_chat_text", held)
     monkeypatch.setattr(display_call, "run", lambda calls, url, **k: ran.append(1) or [])
     deltas = []
-    out = B.crissa_reply("how do I make pancakes", person_id="u1", presence={"headcount": 1}, level="bau", user_voice=True,
-                       on_more=lambda buf, seen: deltas.append(buf))
+    try:
+        out = B.crissa_reply("how do I make pancakes", person_id="u1", presence={"headcount": 1}, level="bau", user_voice=True,
+                           on_more=lambda buf, seen: deltas.append(buf))
+    finally:
+        gate.set()                                                 # the late side ask answers now, into a dropped turn
     assert out == "" and ran == [] and [e["why"] for e in LOG if e.get("event") == "spec_tool"] == ["cancelled"]
     # 12-06: the dropped turn's title fallback thread (EAR_BRIDGE_DISPLAY_INTRO_FALLBACK_S, 0.5 s) must say nothing after the
     # drop: no intro event in the log and no words handed to the reader (it landed in the NEXT test's log, 15 of 30 runs)
+    end = time.time() + 5
+    while time.time() < end and any(t.name == "display-intro-b1" and t.is_alive() for t in threading.enumerate()):
+        time.sleep(0.02)                                           # the late side ask has finished
     time.sleep(display_call.INTRO_FALLBACK_S + 0.3)
     assert [e for e in LOG if e.get("event") == "display_intro"] == [] and deltas == []
 

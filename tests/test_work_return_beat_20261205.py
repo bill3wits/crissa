@@ -124,7 +124,7 @@ class World:
                    "wraps_before_fidget": wraps_before_fidget,
                    "CONV_HOLD_ON_LOAD": False, "load_holds_conversation": lambda: False,   # (fold4) the conversation hold on a load is a global of the render block now; this test runs it off
                    "action": lambda kind, what, who="": self.actions.append(what)}
-        for f in ("_work_beat_other_hold", "_work_beat_lift", "_work_beat_tail"):
+        for f in ("_work_beat_other_hold", "_work_rise", "_work_beat_lift", "_work_beat_tail"):
             src = _func(f)
             if src:
                 exec(src, self.ns)

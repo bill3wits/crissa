@@ -1,0 +1,31 @@
+{
+  "schema": "crissa-tool/v1",
+  "id": "calculate",
+  "title": "Run exact local math, cap rate, mortgage amortization, NPV, IRR and date math",
+  "version": "1.0.29",
+  "provides": [
+    "calculate"
+  ],
+  "kind": "tool",
+  "needs": {
+    "wall": [],
+    "hardware": [],
+    "services": [],
+    "env": []
+  },
+  "switch": {
+    "env": "CRISSA_CALCULATE_TOOL",
+    "default": "off"
+  },
+  "test": "tests/ear/bridge/test_calculate_20261212.py::test_a_guest_is_refused_and_nothing_runs",
+  "licence": "Apache-2.0",
+  "permissions": {
+    "reads_local": false,
+    "writes_local": false,
+    "calls_out": false,
+    "calls_local_service": false,
+    "shows": false,
+    "spends": false,
+    "office": "allowed"
+  }
+}

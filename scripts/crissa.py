@@ -2361,8 +2361,7 @@ def _stored_lines_idle(http, url: str) -> str:
 
 
 def _stored_lines_http(url: str, timeout: float = 2.0) -> dict:
-    import urllib.request
-    with urllib.request.urlopen(url, timeout=timeout) as r:
+    with crissa_egress.urlopen(url, timeout, "the drawing service") as r:
         return json.loads(r.read().decode("utf-8", "replace") or "{}")
 
 

@@ -22,5 +22,20 @@
     "default": "off"
   },
   "test": "tests/test_team_tool_20261203.py::test_no_team_server_named_no_tool_and_no_job",
-  "licence": "Apache-2.0"
+  "licence": "Apache-2.0",
+  "permissions": {
+    "reads_local": false,
+    "writes_local": true,
+    "calls_out": true,
+    "calls_local_service": true,
+    "shows": false,
+    "spends": false,
+    "office": "paused_with_document",
+    "office_args": {
+      "arg": "verb",
+      "values": [
+        "file"
+      ]
+    }
+  }
 }

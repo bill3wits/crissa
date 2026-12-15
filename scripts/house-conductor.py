@@ -193,6 +193,8 @@ for _k, _v in crissa_talk.speak_env().items():
         os.environ.setdefault(_k, _v)
 import mouth_mailbox  # noqa: E402   (the viseme sheet store; a bench serves its own)
 import typed_up  # noqa: E402   she comes up for a voiced typed reply, HOUSE_TYPED_UP (build 26, R2)
+import lift_notice  # noqa: E402   the lift starts at the notice; the ready window (build 29 part I-4)
+import alert_sequence  # noqa: E402   the ready window's alert sequence: stretches of a clip chained and faded (build 29 part R; dark, HOUSE_ALERT_WINDOW)
 import work_return_beat  # noqa: E402   up on Hey, one full listen pass, down by the anchor, HOUSE_WORK_RETURN_FLOOR (build 26, pp)
 import tool_work_down  # noqa: E402   heads down while she works a tool, HOUSE_TOOL_WORK_DOWN (2026-11-29; dark)
 
@@ -309,6 +311,7 @@ import maps_ahead  # noqa: E402
 import mouth_patch  # noqa: E402   finished mouth patches, kept and built ahead (2026-10-13, 2026-10-24)
 import paint_cores  # noqa: E402   her paint on cores of its own (2026-10-14)
 import crissa_face  # noqa: E402   face only (2026-10-16)
+import crissa_work_steps  # noqa: E402   work seen on screen (build 29 part P): the step buffer, dark behind CRISSA_WORK_ON_SCREEN
 import crissa_display  # noqa: E402   her display tool: a document or a page in the letter on the right (2026-10-16)
 import crissa_phone_room  # noqa: E402   her room empty while she is on the phone (round 36, 2026-10-20)
 import crissa_phone_card  # noqa: E402   the menu's Your phone as a QR card (round 36, 2026-10-20)
@@ -1167,6 +1170,8 @@ def display_tool(name: str, args: dict) -> str:
         return got
 
     out = crissa_display.run(args, apply_card=display_card, open_sheet=open_sheet, close_sheet=crissa_window.close_sheet)
+    if str((args or {}).get("what") or "").strip().lower() == "clear":
+        crissa_work_steps.clear()                    # build 29 part P: display clear (and so the session clear) empties the steps
     action("display", "%s -> %s" % (str((args or {}).get("what") or "?"), out[:120]), "her tool")
     return out
 
@@ -2209,16 +2214,478 @@ def _typed_up_ask(ph) -> dict:
             return {"held": False, "why": "a conversation is open: its own rules"}
         seq = ph.seq
         _TYPED_UP.ask()
+        (globals().get("_ready_end") or (lambda why: None))("typed ask")                 # (b29 I-4) a ready window ends: the ask is the real thing
         if not typed_up.camped(seq.graph, seq.here, ph.key):
-            return {"held": True, "up": "already up", "now": ph.key}
+            _ln = globals().get("lift_notice")
+            _fl = _lift_flourish(ph, "typed-up") if (_ln is not None and _ln.notice_on()) else None     # (b29 I-4) a flourish is headed off at the ask
+            return {"held": True, "up": "already up", "now": ph.key, **({"notice": _fl} if _fl else {})}
         lk = typed_up.listen_loop(seq.graph, seq.here, getattr(seq.graph, "core_now", None))
         if not lk:
             return {"held": True, "up": None, "why": "no listen loop on %s" % seq.here}
         rec = seq.insert(lk, time.time(), ttl=0, front=True, by="typed-up")
         action("typed-up", "up at the seam: %s (%s)" % (lk, "queued" if rec.get("taken") else rec.get("why")), "ask")
+        if rec.get("taken") and _work_rise(ph, lk, "typed-up"):
+            return {"held": True, "up": lk, "queued": True, "rise": True}      # (build 29) the filmed rise begins at the ask
         return {"held": True, "up": lk, "queued": bool(rec.get("taken"))}
     except Exception as exc:  # noqa: BLE001 - never in the ask's way
         return {"held": False, "why": "%s: %s" % (type(exc).__name__, str(exc)[:80])}
+
+
+def _work_rise(ph, lk: str, who: str, early: bool = False, plan=None) -> bool:
+    """(build 29, HOUSE_WORK_RETURN_RISE, lib/work_return_beat) THE FILMED RISE: instead of the 0.5 s fade from one frozen bowed frame,
+    jump to the frame of her own clip's rise whose head pose is nearest and let the film play on to the seam, where the queued listen loop
+    `lk` is taken (the seam is the anchor). True = the rise is under way (the caller arms no fade); False = today's fade, untouched.
+    early=True: begun by a signal before her voice (ask / announce / speak / wake): the listen loop is queued here once a plan exists."""
+    try:
+        if not work_return_beat.rise_on():
+            return False
+        if work_return_beat.rise_active(getattr(ph, "_rise_run", None), ph.key, time.time()):
+            return True                           # already rising (an earlier signal began it): no second jump, no fade
+        if getattr(ph, "_rise", None) or getattr(ph, "_cam", None):
+            return False
+        key = ph.key
+        row = ph.lib.rows.get(key) or {}
+        stem = Path(str(row.get("file") or key)).stem
+        arr = ph.lib.frames(key)
+        if arr is None or not len(arr):
+            return False
+        if plan is None:                          # (b29 I-4) a plan the caller made (a flourish's picture-checked jump) is taken as given
+            plan = work_return_beat.rise_plan(work_return_beat.load_track(POSE_DIR, stem), int(ph.i), CLIP_FPS, n_frames=len(arr))
+        if plan is None:
+            return False
+        if lk not in ph.seq.queued():
+            if not early:
+                return False                      # no look-up waits for the seam: nothing to rise to
+            if not ph.seq.insert(lk, time.time(), ttl=0, front=True, by=who).get("taken"):
+                return False
+        i0, j = int(ph.i), int(plan["j"])
+        if plan["jump"]:
+            ph._begin_rise(i0, j)
+        _WORK_BEAT.set_rising(time.time() + float(plan["seam_s"]) + 1.0)
+        ph._rise_run = {"key": key, "until": time.time() + float(plan["seam_s"]) + 1.0}      # the up bar and the other_hold read it
+        print("[work-beat] filmed rise: %s f%d -> f%d (gap %.1f), seam in %.2f s" % (key, i0, j, float(plan["gap"]), float(plan["seam_s"])),
+              flush=True)
+        action(who, "filmed rise: %s f%d -> f%d (gap %.1f), seam in %.2f s" % (key, i0, j, float(plan["gap"]), float(plan["seam_s"])), "air")
+        return True
+    except Exception:  # noqa: BLE001 - never in the way of today's fade
+        return False
+
+
+def _work_rise_early(ph, who: str) -> bool:
+    """(build 29, HOUSE_WORK_RETURN_RISE) the EARLIEST signal that she is about to speak (ask / announce / speak): if she is on a work
+    loop with a rise plan, begin the rise now, so she is up before her first word. Never raises; False = nothing started (today)."""
+    try:
+        if ph is None or IS_BENCH or not work_return_beat.rise_on():
+            return False
+        seq = ph.seq
+        if not typed_up.camped(seq.graph, seq.here, ph.key):
+            _ln = globals().get("lift_notice")
+            return bool(_ln is not None and _ln.notice_on() and _lift_flourish(ph, who).get("did"))     # (b29 I-4) a flourish is headed off at the notice
+        if _work_beat_other_hold(ph, False):
+            return False
+        lk = typed_up.listen_loop(seq.graph, seq.here, getattr(seq.graph, "core_now", None))
+        return bool(lk) and _work_rise(ph, lk, who, early=True)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+_THUMBS: dict = {}
+
+
+def _thumb_at(key: str, arr, k: int):
+    """(b29 I-4) frame k of clip `key` as the small grey picture the like-picture bars are measured on (cached; None = cannot)."""
+    ck = (key, len(arr), int(k))
+    if ck not in _THUMBS:
+        if len(_THUMBS) > 600:
+            _THUMBS.clear()
+        _THUMBS[ck] = lift_notice.thumb(arr[int(k) % len(arr)])
+    return _THUMBS[ck]
+
+
+def _lift_flourish(ph, who: str, target=None, allow_fade: bool = True) -> dict:
+    """(build 29 part I-4, lib/lift_notice) the earliest NOTICE that her voice is coming (wake, typed ask, speak, announce, the ready window)
+    while she is on a flourish or glance: head her off by the lift's own ways, at a frame where it is clean (a 0.5 s fade between LIKE
+    pictures, else the filmed rise's jump to a like frame of the clip's closing stretch, else she plays on to her seam: today). `target` =
+    the loop she goes to (default her listen loop). Returns {"did": None|"fade"|"rise", "why": ...}; never raises, never touches the floor."""
+    try:
+        if ph is None or IS_BENCH or not lift_notice.notice_on():
+            return {"did": None, "why": "off"}
+        seq, key = ph.seq, ph.key
+        if seq.graph.role(key) not in ("flourish", "glance"):
+            return {"did": None, "why": "not on a flourish"}
+        if _work_beat_other_hold(ph, False):
+            return {"did": None, "why": "another move owns her"}
+        lk = target or typed_up.listen_loop(seq.graph, seq.here, getattr(seq.graph, "core_now", None))
+        if not lk or lk == key:
+            return {"did": None, "why": "no loop to go to"}
+        arr, larr = ph.lib.frames(key), ph.lib.frames(lk)
+        if arr is None or not len(arr) or larr is None or not len(larr):
+            return {"did": None, "why": "clip not loaded"}
+        row = ph.lib.rows.get(key) or {}
+        head = work_return_beat.load_track(POSE_DIR, Path(str(row.get("file") or key)).stem)
+        if not head or len(head) != len(arr):
+            return {"did": None, "why": "no head track"}
+        i = int(ph.i)
+        plan = lift_notice.flourish_plan(head, lambda k: _thumb_at(key, arr, k), i, CLIP_FPS, _thumb_at(lk, larr, 0), allow_fade=allow_fade)
+        how = (plan or {}).get("how")
+        out = {"did": None, "why": ("no clean way up from f%d: she plays on to her seam" % i) if plan is None else "the seam is near (%.2f s)" % plan.get("seam_s", 0.0)}
+        if how == "fade":
+            if lk not in seq.queued():
+                seq.insert(lk, time.time(), ttl=0, front=True, by=who)
+            cued = seq.take_cue(time.time())
+            if cued and cued != key:
+                ph._arm_cam(cued, kind="fade")
+                out = {"did": "fade", "why": "a 0.5 s fade between like pictures (pix %.1f) at f%d" % (plan["pix"], i)}
+            else:
+                out = {"did": None, "why": "the fade could not be armed at f%d (cue %s): she plays on to her seam" % (i, cued)}
+        elif how == "rise":
+            if _work_rise(ph, lk, who, early=True, plan=plan):
+                out = {"did": "rise", "why": "filmed rise f%d -> f%d (pix %.1f, gap %.1f)" % (i, plan["j"], plan["pix"], plan["gap"])}
+            else:
+                out = {"did": None, "why": "the filmed rise was not taken at f%d: she plays on to her seam" % i}
+        action("lift-notice", "%s on %s: %s" % (who, key, out["why"]), "notice")
+        print("[lift-notice] %s on %s: %s" % (who, key, out["why"]), flush=True)
+        return out
+    except Exception as exc:  # noqa: BLE001 - never in a notice's way
+        return {"did": None, "why": "%s" % type(exc).__name__}
+
+
+_READY = lift_notice.ReadyGate()
+_ALERT_PLAN: dict = {"at": -1e9, "got": None, "why": ""}
+
+
+def _alert_plan(lib):
+    """(b29 part R) (Sequence, plan) of the worn library's `alert_sequence` (library.json; else the default skin's block when this library
+    is that skin's), or None when it is missing, wrong, or a clip it reads is not loaded. Cached; a miss is looked at again after 30 s."""
+    now = time.monotonic()
+    if _ALERT_PLAN["got"] is not None:
+        return _ALERT_PLAN["got"]
+    if now - _ALERT_PLAN["at"] < 30.0:
+        return None
+    _ALERT_PLAN["at"] = now
+    cfg, why = None, "no alert_sequence in library.json"
+    try:
+        lj = json.loads((POSE_DIR / "library.json").read_text(encoding="utf-8"))
+        cfg = lj.get("alert_sequence")
+        if cfg is None:
+            sk = (json.loads((ROOT / "config" / "crissa-default-skin.json").read_text(encoding="utf-8")).get("library") or {})
+            if sk.get("listen_loop") and sk.get("listen_loop") == lj.get("listen_loop"):
+                cfg = sk.get("alert_sequence")
+    except (OSError, ValueError, AttributeError):
+        pass
+    sq = alert_sequence.parse(cfg) if cfg is not None else None
+    if sq is not None:
+        def _n(c):
+            a = lib.frames(c)
+            return None if a is None else len(a)
+        if alert_sequence.fits(sq, _n):
+            _ALERT_PLAN["got"] = (sq, alert_sequence.build_plan(sq))
+            return _ALERT_PLAN["got"]
+        why = "a clip it reads is not loaded or too short"
+    elif cfg is not None:
+        why = "the entry does not read"
+    if why != _ALERT_PLAN["why"]:
+        _ALERT_PLAN["why"] = why
+        print("[alert] no sequence: %s" % why, flush=True)
+    return None
+
+
+def _ready_end(why: str) -> None:
+    """(b29 I-4) a wake, a turn or her voice came: the ready window ends, the normal road carries on from where she stands."""
+    try:
+        _READY.end()
+        seq = STATE.get("seq")
+        _ph = STATE.get("playhead")
+        _al = getattr(_ph, "_alert", None) if _ph is not None else None
+        if _al is not None and _al.get("land") is None:
+            _al["land"] = why                        # (b29 part R) the player's next pass hands her back from the alert stance
+        if seq is not None and getattr(seq, "ready_until", 0.0):
+            seq.ready_until, seq.ready_key = 0.0, None
+            action("ready", "ended: %s" % why, "notice")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _ready_notice_alert(ph, busy: bool) -> dict:
+    """(b29 part R) the ready notice with the alert sequence on. A notice from room speech: while she works (her multitasking loop, or
+    heads-down) the window opens for alert_sequence.hold_seconds() (10 s) and every further notice renews it; from heads-down she goes to
+    the multitasking loop by the filmed rise or the seam, as the window always did; the Playhead then plays the sequence (_alert_drive).
+    Already up (listening, speaking, a flourish that is not heads-down): nothing. Her own voice never opens or renews it.
+    None = the switch is off (or the library has no sequence): the caller takes today's road."""
+    if not alert_sequence.alert_on() or _alert_plan(ph.lib) is None:
+        return None
+    seq, key = ph.seq, ph.key
+    now = time.time()
+    hold = alert_sequence.hold_seconds()
+    if busy:
+        return {"ok": True, "open": False, "why": "her voice is on the air"}
+    tgt = seq.graph.resolve(WORK_GLANCE_KEY)
+    if not tgt or tgt not in seq.graph.clips or seq.graph.role(tgt) != "loop":
+        return {"ok": True, "open": False, "why": "no multitasking loop in this library"}
+    if seq.ready_active(now):                                     # a window is on: this notice renews the hold
+        seq.ready_until = now + hold
+        _READY.until = seq.ready_until
+        action("ready", "renewed: %.1f s more" % hold, "ear")
+        return {"ok": True, "open": True, "renewed": True, "seconds": hold, "target": tgt}
+    listen = set(seq.graph.core_set(seq.here, working=False) or [])
+    if _work_beat_other_hold(ph, False) or key in (USER_TALK_KEY, USER_TALK_ENTER) or key in listen:
+        return {"ok": True, "open": False, "why": "already up or another move owns her"}
+    camped = typed_up.camped(seq.graph, seq.here, key)
+    if key != tgt and not camped:
+        return {"ok": True, "open": False, "why": "not on a working loop"}
+    seq.ready_until, seq.ready_key = now + hold, tgt
+    _READY.until, _READY.last = seq.ready_until, now
+    how = "on her multitasking loop"
+    if key != tgt:
+        if key in work_return_beat.HOLD_CLIPS and _work_rise(ph, tgt, "ready", early=True):
+            how = "from heads-down: the filmed rise to her multitasking loop"
+        else:
+            seq.insert(tgt, now, ttl=0, front=True, by="ready")
+            how = "her multitasking loop is queued for the seam"
+    action("ready", "%.1f s (alert): %s" % (hold, how), "ear")
+    print("[ready] %.1f s (alert): %s (on %s)" % (hold, how, key), flush=True)
+    return {"ok": True, "open": True, "seconds": hold, "how": how, "target": tgt, "alert": True}
+
+
+def _ready_notice(ph) -> dict:
+    """(b29 I-4) POST /v1/ready, send-only from the ear: a line of room speech that is NOT addressed to her was heard. After a quiet gap she is
+    READY for lift_notice.ready_seconds(): no flourish starts, and from heads-down or a flourish she goes to her multitasking loop (the
+    library's tool_work role) by the filmed rise or at the seam. It opens no turn and says nothing; the window ends by itself, or by a wake,
+    a typed ask or her voice. Never raises."""
+    try:
+        if ph is None or IS_BENCH or not lift_notice.ready_on():
+            return {"ok": True, "open": False, "why": "off"}
+        seq, key = ph.seq, ph.key
+        busy = bool(say_pending() or ph.mouth.painting() or _TYPED_UP.active() or house_in_conversation())
+        _alert = globals().get("_ready_notice_alert")
+        _got = _alert(ph, busy) if _alert is not None else None   # (b29 part R) the alert sequence's window; None (the switch off) = the lines below, as before
+        if _got is not None:
+            return _got
+        got = _READY.notice(busy, lift_notice.ready_seconds())
+        if not got.get("open"):
+            return {"ok": True, **got}
+        tgt = seq.graph.resolve(WORK_GLANCE_KEY)              # her multitasking loop, by the library's own role (v2: v2-work-a)
+        if not tgt or tgt not in seq.graph.clips or seq.graph.role(tgt) != "loop":
+            _READY.end()
+            return {"ok": True, "open": False, "why": "no multitasking loop in this library"}
+        if _work_beat_other_hold(ph, False) or key in (USER_TALK_KEY, USER_TALK_ENTER):
+            _READY.end()
+            return {"ok": True, "open": False, "why": "another move owns her"}
+        seq.ready_until, seq.ready_key = float(got["until"]), tgt
+        how = "holds flourishes off (on her multitasking loop)"
+        listen = set(seq.graph.core_set(seq.here, working=False) or [])
+        if key == tgt:
+            pass
+        elif key in listen:
+            how = "holds flourishes off (already up on her listening loop)"
+            seq.ready_key = None
+        elif seq.graph.role(key) in ("flourish", "glance"):
+            r = _lift_flourish(ph, "ready", target=tgt, allow_fade=False)
+            how = "from a flourish: %s" % r["why"]
+            if tgt not in seq.queued() and not (getattr(ph, "_rise_run", None) and work_return_beat.rise_active(ph._rise_run, key, time.time())):
+                seq.insert(tgt, time.time(), ttl=0, front=True, by="ready")
+        elif typed_up.camped(seq.graph, seq.here, key):
+            if key in work_return_beat.HOLD_CLIPS and _work_rise(ph, tgt, "ready", early=True):
+                how = "from heads-down: the filmed rise to her multitasking loop"
+            else:
+                seq.insert(tgt, time.time(), ttl=0, front=True, by="ready")
+                how = "her multitasking loop is queued for the seam"
+        action("ready", "%.1f s: %s" % (lift_notice.ready_seconds(), how), "ear")
+        print("[ready] %.1f s: %s (on %s)" % (lift_notice.ready_seconds(), how, key), flush=True)
+        return {"ok": True, "open": True, "seconds": lift_notice.ready_seconds(), "how": how, "target": tgt}
+    except Exception as exc:  # noqa: BLE001 - never in the ear's way
+        return {"ok": True, "open": False, "why": "%s" % type(exc).__name__}
+
+
+def _lift_up_now(ph) -> bool:
+    """(build 29 part I-3) her head is up but the heads-down clip bows before her sound: take her to the listen loop now, by the lift's own way
+    (the queued look-up and the 0.5 s fade between like poses), so the line starts head up. False = nothing done."""
+    try:
+        seq = ph.seq
+        if IS_BENCH or not typed_up.camped(seq.graph, seq.here, ph.key) or _work_beat_other_hold(ph, False):
+            return False
+        if not typed_up.listen_loop(seq.graph, seq.here, getattr(seq.graph, "core_now", None)):
+            return False
+        _work_beat_lift(ph)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _knees_move_hold(ph, line, lead_s, fed=None):
+    """(b29, 12-14) a hug-knees move decided under her voice waits for the next piece drawn for the side it lands on: THIS piece, when it is. The first ask
+    arms the move (the next loop end plays the film; `fed` = the film key of the clock the piece was drawn from); her first word waits for that loop end + the film, the person speaking ends it at once.
+    None = not this piece / nothing pending."""
+    seq = getattr(ph, "seq", None)
+    pend = seq.knees_move_pending() if (seq is not None and hasattr(seq, "knees_move_pending")) else None
+    if not line:
+        return None
+    if not pend and not (fed and seq is not None and hasattr(seq, "knees_force_down")):
+        return None
+    # (12-14, his long reading) A PIECE DRAWN FOR THE DESK WHOSE START FINDS THE GLASS STILL IN THE POSE (the move slipped: he was speaking so it was not
+    # armed, or no move was ever decided): the paste gate refuses its pictures, so her voice would play over a closed mouth for the whole piece. The move is
+    # FORCED first: the way down plays, the voice is held for it as at any armed piece start, and the piece lands on the desk it was drawn for. The one case
+    # the move cannot play is a pose that is not there (the knees rule off or its clips gone): then the glass is not in the pose and there is nothing to force.
+    stranded = False
+    if fed and seq is not None and hasattr(seq, "knees_force_down"):
+        try:
+            _k0 = seq._knees()
+            stranded = bool(_k0 is not None and not (_k0.in_pose(fed) or fed == _k0.keys["up"]) and _k0.in_pose(ph.key))
+        except Exception:  # noqa: BLE001
+            stranded = False
+    if not pend and not stranded:
+        return None
+    # (12-14, found on his long reading) `conversation` is the OPEN SESSION, set for the whole of a talk with her: it refused every arm and the way down never
+    # played. With CRISSA_KNEES_IN_SESSION on only HIS VOICE (the player's last-heard stamp) holds the move; a Sequencer without the stamp keeps the old rule.
+    # A stranded piece is forced whatever he does: the way down is a silent film, and a piece over the wrong square is the fault he ruled out.
+    _hs = getattr(seq, "knees_he_speaking", None)
+    if not stranded and (_hs() if callable(_hs) else getattr(seq, "conversation", False)):
+        return None
+    if not fed:
+        return None                              # house-speak names the film the piece's drawing was started from (the clock key it read at the line's start)
+    if stranded and pend != "down":
+        seq.knees_force_down()
+        pend = "down"
+    k = seq._knees()
+    fed_pose = bool(k.in_pose(fed) or fed == k.keys["up"])
+    on_pose_now = bool(k.in_pose(ph.key) or ph.key == k.keys["up"])
+    if fed_pose != (pend == "up") or on_pose_now == (pend == "up"):
+        return None                              # a piece for the side we are on: no move for it
+    seq.knees_arm()
+    arr = ph.lib.frames(ph.key)
+    seam = max(0.0, ((len(arr) if arr is not None else 0) - int(ph.i)) / float(CLIP_FPS))
+    film = ph.lib.frames(k.keys["up" if pend == "up" else "down"])
+    import crissa_knees_loops as _zk
+    film_s = (len(film) / float(CLIP_FPS)) if film is not None else 0.0
+    if pend == "down" and _zk.way_down_mode() != "reverse":
+        film_s = _zk.melt_s() if _zk.way_down_mode() == "melt" else 0.0
+    if _zk.move_now_on():
+        seam = 0.0 if (pend == "down" and _zk.way_down_mode() == "cut") else (_zk.melt_s() if (pend == "down" and _zk.way_down_mode() == "melt") else _zk.entry_melt_s())
+        if pend == "down" and _zk.way_down_mode() != "reverse":
+            film_s = 0.0                                          # the melt / cut IS the move: no film
+        total = seam + film_s
+        return {"ok": True, "hold": total > 0.0, "why": "the move to the %s starts at once: %.1f s of melt + %.1f s of film" % (
+            "pose" if pend == "up" else "desk", seam, film_s), "wait_s": total, "cap_s": total + 0.5, "move": True}
+    total = seam + film_s
+    return {"ok": True, "hold": total > 0.0, "why": "the move to the %s waits for this piece: %.1f s to the loop end + %.1f s of film" % (
+        "pose" if pend == "up" else "desk", seam, film_s), "wait_s": total, "cap_s": total + 0.5, "move": True}
+
+
+def _lift_hold_state(ph, lead_s=None, line=None, later=False, fed=None) -> dict:
+    """(build 29 part I-3, the Lift row's Smooth) GET /v1/lift-hold[?lead=S]: should her first word wait for her head? `lead_s` = seconds from
+    now to her planned first sound (house-speak knows it); the answer is for where her head WILL BE then on the clip as it plays:
+      - a rise under way, or begun here when the head is below the bar now: hold=True only while the head, on the film from its frame now,
+        crosses the bar LATER than the lead (wait_s = the remainder; often 0 = no hold);
+      - the head up now but the clip bowing within the lead: she is taken to the listen loop now (_lift_up_now), no hold;
+      - the head up through the whole lead: no rise, no hold.
+    No lead (a road that does not know it) = the earlier rule: hold while the head is below the bar and a rise is under way, and a head about
+    to bow within HOLD_LOOKAHEAD_S counts as not up. Every answer but "not the heads-down clip" / "off" is one log line. Never raises."""
+    def _person_speaking(seq) -> bool:
+        """(12-14, his 15:28 run: 'missing mouth during speech') the knees film's hold ends 'at once' only when the person is really being HEARD. `conversation` is
+        the OPEN SESSION on his Wall, true for the whole talk, so it released the hold the moment the way down began and the next piece was spoken over the
+        film with no mouth. A Sequencer that knows the heard stamp answers (knees_he_speaking: heard within 2 s, an unknown stamp counts as heard); one that
+        does not keeps the old rule."""
+        try:
+            if os.environ.get("CRISSA_KNEES_HOLD_THROUGH_SESSION", "1").strip().lower() in ("0", "off", "false", "no"):
+                return bool(getattr(seq, "conversation", False))              # off = the old rule
+            f = getattr(seq, "knees_he_speaking", None)
+            return bool(f()) if callable(f) else bool(getattr(seq, "conversation", False))
+        except Exception:  # noqa: BLE001
+            return bool(getattr(seq, "conversation", False))
+
+    def _say(out: dict, frame=None) -> dict:
+        if out.get("why") not in ("not the heads-down clip", "off"):
+            try:
+                _t = time.time()
+                print("[lift-hold] hold=%s (%s) frame %s pitch %s bar %s lead %s wait %s | film %.2f s on this frame, last picture %.2f s ago, fade %s" % (
+                    out.get("hold"), out.get("why", "waiting for the head"), frame, out.get("pitch"), out.get("bar"), lead_s,
+                    out.get("wait_s"), _t - float(getattr(ph, "i_at", _t) or _t), _t - float(getattr(ph, "frame_t", _t) or _t),
+                    bool(getattr(ph, "_cam", None))), flush=True)
+            except Exception:  # noqa: BLE001
+                pass
+        return out
+    try:
+        if ph is None or IS_BENCH or not work_return_beat.hold_on():
+            return {"ok": True, "hold": False, "why": "off"}
+        key = ph.key
+        _mv = _knees_move_hold(ph, line, lead_s, fed)
+        if _mv is not None:
+            return _say(_mv, int(ph.i))
+        _cam = getattr(ph, "_cam", None) or {}
+        _until = max(float(getattr(ph, "_knees_film_until", 0.0) or 0.0), float(STATE.get("knees_film_until", 0.0) or 0.0))
+        if _until > time.time() and getattr(ph, "seq", None) is not None:
+            # (12-14) the short melt into the knees film, the hand-off to it, and the film: the first word waits for all of it; the person speaking ends it at once
+            if _person_speaking(ph.seq):
+                return {"ok": True, "hold": False, "why": "the person is speaking"}
+            _left = _until - time.time()
+            _w = max(0.0, _left)       # (12-14) the voice's lead never overlaps the film: the hold covers it to its last frame
+            return _say({"ok": True, "hold": _w > 0.0, "why": "the knees film is starting (%.1f s left)" % _left, "wait_s": _w, "cap_s": _left}, int(ph.i))
+        if _cam.get("knees_entry") and key and getattr(ph, "seq", None) is not None:
+            # (12-14) the short melt into the knees film is playing: the first word waits for the melt's rest and the film; the person speaking ends it at once
+            if _person_speaking(ph.seq):
+                return {"ok": True, "hold": False, "why": "the person is speaking"}
+            _film = ph.lib.frames(_cam["to"])
+            _left = max(0.0, float(_cam["t0"]) + float(_cam["dur"]) - time.time()) + ((len(_film) / float(CLIP_FPS)) if _film is not None else 0.0)
+            _w = max(0.0, _left)       # (12-14) the voice's lead never overlaps the film: the hold covers it to its last frame
+            return _say({"ok": True, "hold": _w > 0.0, "why": "the knees film is starting (%.1f s left)" % _left, "wait_s": _w, "cap_s": _left}, int(ph.i))
+        if later and not getattr(getattr(ph, "seq", None), "knees_film_hold", lambda _k: False)(key):
+            return {"ok": True, "hold": False, "why": "a later piece: only a pending knees move holds it"}
+        if getattr(getattr(ph, "seq", None), "knees_film_hold", lambda _k: False)(key):
+            # (b29, 12-14) the hug-knees way up / way down is playing: the first word waits for the film's end (its remaining time is the cap, this case only);
+            # the person speaking ends it at once
+            if _person_speaking(ph.seq):
+                return {"ok": True, "hold": False, "why": "the person is speaking"}
+            arr = ph.lib.frames(key)
+            left = max(0.0, ((len(arr) if arr is not None else 0) - int(ph.i)) / float(CLIP_FPS))
+            wait = max(0.0, left)       # (12-14) the voice's lead never overlaps the film: the hold covers it to its last frame
+            return _say({"ok": True, "hold": wait > 0.0, "why": "the knees film is playing (%.1f s left)" % left, "wait_s": wait, "cap_s": left}, int(ph.i))
+        if key not in work_return_beat.HOLD_CLIPS:
+            return {"ok": True, "hold": False, "why": "not the heads-down clip"}
+        bar = work_return_beat.rise_up_deg()
+        tl = ph.lib.tilt(key)
+        known = lead_s is not None
+        lead = max(0.0, min(10.0, float(lead_s))) if known else 0.0
+
+        def _pitch():
+            i = int(ph.i)
+            return i, (tl[i] if 0 <= i < len(tl) else None)
+
+        def _secs_to_bar(i):
+            for k in range(max(0, i), len(tl)):
+                v = tl[k]
+                if isinstance(v, (int, float)) and float(v) >= bar:
+                    return (k - i) / float(CLIP_FPS)
+            return None
+        i, pv = _pitch()
+        if not work_return_beat.rise_active(getattr(ph, "_rise_run", None), key, time.time()):
+            if work_return_beat.up_bar_refuses(pv, True):
+                if not _work_rise_early(ph, "lift-hold"):
+                    return _say({"ok": True, "hold": False, "why": "no rise to wait for", "pitch": pv, "bar": bar}, i)
+                i, pv = _pitch()                  # where the rise has put her (frame j), not where she stood
+            else:
+                n = int((lead if known else work_return_beat.HOLD_LOOKAHEAD_S) * CLIP_FPS) + 1
+                ahead = [v for v in tl[i:i + n] if isinstance(v, (int, float))]
+                if ahead and min(ahead) < bar:
+                    if known:                     # the clip bows before her sound: up now, so there is no bow to wait out
+                        done = _lift_up_now(ph)
+                        return _say({"ok": True, "hold": False, "why": ("head up now; the clip bows within the lead: taken to the listen loop"
+                                                                         if done else "head up now; the clip bows within the lead but cannot be lifted"),
+                                     "pitch": pv, "bar": bar}, i)
+                    return _say({"ok": True, "hold": True, "why": "head is about to bow (the rise begins when it has)", "pitch": pv, "bar": bar,
+                                 "max_s": work_return_beat.rise_max_s()}, i)
+                return _say({"ok": True, "hold": False, "why": "head is up through the lead" if known else "head is up", "pitch": pv, "bar": bar}, i)
+        if not work_return_beat.up_bar_refuses(pv, True):
+            return _say({"ok": True, "hold": False, "why": "head is up", "pitch": pv, "bar": bar}, i)
+        if known:
+            t_bar = _secs_to_bar(i)
+            wait = 0.0 if t_bar is None else max(0.0, t_bar - lead)
+            if wait <= 0.0:
+                return _say({"ok": True, "hold": False, "why": "the rise puts the head above the bar before her sound (%s s, lead %.2f s)" % (
+                    "?" if t_bar is None else "%.2f" % t_bar, lead), "pitch": pv, "bar": bar, "wait_s": 0.0}, i)
+            return _say({"ok": True, "hold": True, "pitch": pv, "bar": bar, "wait_s": round(wait, 3), "max_s": work_return_beat.rise_max_s()}, i)
+        return _say({"ok": True, "hold": True, "pitch": pv, "bar": bar, "max_s": work_return_beat.rise_max_s()}, i)
+    except Exception as exc:  # noqa: BLE001 - never in her voice's way
+        return {"ok": True, "hold": False, "why": "%s" % type(exc).__name__}
 
 
 def _typed_up_fade(ph) -> None:
@@ -2228,7 +2695,11 @@ def _typed_up_fade(ph) -> None:
         lk = typed_up.listen_loop(seq.graph, seq.here, getattr(seq.graph, "core_now", None))
         if not lk:
             return
+        if work_return_beat.rise_on() and work_return_beat.rise_active(getattr(ph, "_rise_run", None), ph.key, time.time()):
+            return                                # the rise began at an earlier signal and is still going: no fade on top of it
         rec = seq.insert(lk, time.time(), ttl=0, front=True, by="typed-up")
+        if rec.get("taken") and _work_rise(ph, lk, "typed-up"):
+            return                                # the filmed rise: the listen loop waits for the seam as queued
         cued = seq.take_cue(time.time()) if rec.get("taken") else None
         if cued == lk:
             ph._arm_cam(lk, kind="fade")
@@ -2243,8 +2714,10 @@ _WORK_BEAT = work_return_beat.Floor()
 def _work_beat_other_hold(ph, typed_held: bool) -> bool:
     """(pp) something else owns her move now: R2's typed hold, a tool round's working film or landing (or the Go-to-text
     hold), a camera fade under way. The floor's lift stands aside for it."""
-    if typed_held or getattr(ph, "_cam", None):
+    if typed_held or getattr(ph, "_cam", None) or getattr(ph, "_rise", None):
         return True
+    if getattr(ph, "_rise_run", None) and work_return_beat.rise_active(ph._rise_run, ph.key, time.time()):
+        return True                               # (build 29) the filmed rise is under way
     try:
         st = tool_work_down.STATE
         return bool(st.film is not None or st.land is not None or getattr(st, "held", False) or st.want)
@@ -2263,6 +2736,8 @@ def _work_beat_lift(ph) -> None:
             return
         if lk not in seq.queued():                # the wake's heads-up may already wait for the seam (VOCATIVE_AT_SEAM)
             seq.insert(lk, time.time(), ttl=0, front=True, by="work-beat")
+        if _work_rise(ph, lk, "work-beat"):
+            return                                # the filmed rise (HOUSE_WORK_RETURN_RISE): no fade, the seam takes the look-up
         cued = seq.take_cue(time.time())
         if cued and cued != ph.key and not typed_up.camped(seq.graph, seq.here, cued):
             ph._arm_cam(cued, kind="fade")
@@ -2779,7 +3254,24 @@ def load_holds_conversation(now: float | None = None, path: Path | None = None) 
 # once a second and both answers come from it; the paint reads two booleans. Same meaning, same <= 1 s staleness, the
 # same "unreadable = no conversation, not paused". Kill HOUSE_CONDUCTOR_HOUSE_POLL_BG=0 (the in-paint GETs as before).
 HOUSE_POLL_BG = os.environ.get("HOUSE_CONDUCTOR_HOUSE_POLL_BG", "1").strip().lower() not in ("0", "false", "no", "off")
-_HOUSE_BG = {"run": False, "conv": False, "paused": False, "t": 0.0}
+_HOUSE_BG = {"run": False, "conv": False, "paused": False, "t": 0.0, "heard_t": 0.0}
+
+
+def _knees_heard_poll(h, hear) -> bool:
+    """(12-14, CRISSA_KNEES_IN_SESSION) was he being heard at this poll: a turn of his is on its way (the bridge's dispatch flag) or the ear's voice activity says he
+    is speaking. Only while the hug-knees rule is on; one short GET of the ear's /health (the same one the work-return floor reads)."""
+    try:
+        if bool((hear or {}).get("dispatch_busy")):
+            return True
+        if work_return_beat.ear_hears_him(h):
+            return True
+        _u = work_return_beat.ear_url()
+        if _u and _u != CONV_URL:
+            with urllib.request.urlopen(_u, timeout=0.25) as r2:
+                return bool(work_return_beat.ear_hears_him(json.loads(r2.read() or b"{}")))
+    except Exception:  # noqa: BLE001 - unreadable = not heard now (the stamp then ages; the pose is dealt only on a stamp it has)
+        pass
+    return False
 
 
 def house_poll_start() -> None:
@@ -2796,6 +3288,8 @@ def house_poll_start() -> None:
                 hear = (h.get("hear") or {}) if HOUSE_URL else h
                 conv = ("paused" in hear) and not bool(hear.get("paused"))
                 paused = bool(hear.get("paused")) if HOUSE_URL else False
+                if conv and os.environ.get("CRISSA_CASUAL_KNEES_LOOPS", "0").strip().lower() in ("1", "true", "yes", "on") and _knees_heard_poll(h, hear):
+                    _HOUSE_BG["heard_t"] = time.time()
             except Exception:  # noqa: BLE001 - unreadable = no conversation, not paused (as the in-paint reads were)
                 pass
             _HOUSE_BG.update(conv=conv, paused=paused, t=time.time())
@@ -4487,6 +4981,14 @@ def play_refusal(ph, key) -> str:
         return "%s is not in this bench's library (the bench started before it was added): restart the bench" % key
     if ph.lib.frames(key) is None:
         return "%s: its film would not open on the bench" % key
+    try:
+        seq = STATE["seq"]
+        if seq.graph.casual(key) and not seq.casual_ok() and not BENCH_PLAYS_CASUAL:
+            # PART V: a casual clip refused for Secure or for the switch says so (it used to say "does not attach")
+            import crissa_casual_clips
+            return crissa_casual_clips.refusal(key, bool(seq.private))
+    except Exception:  # noqa: BLE001
+        pass
     return "%s does not attach to %s" % (key, STATE["seq"].here)
 
 
@@ -6280,12 +6782,21 @@ _PATCH_NOT_DIALS = ("BOOT_T", "MOUTH_XFADE_MS", "MOUTH_FAST_TRACK", "XFADE_FOLLO
                     "PREBAKE_WORKER_MIN_GB", "PREBAKE_REOPEN", "PREBAKE_REOPEN_S", "PREBAKE_RESPAWN", "PREBAKE_VARIANTS",
                     "PAINT_NEVER_WAITS", "PAINT_DEFER_RUN", "WARM_FRAMES", "WARM_YIELD",
                     # crissa-27 2026-11-19: the ROLE a played line's job is baked in is the front's own - which jobs paint, never which pixels
-                    "LINE_ROLE")
+                    "LINE_ROLE",
+                    # build 29 part H: a switch NEW in 29 that decides WHETHER a drawn picture replaces a film frame (the bow guard); no tile pixel
+                    # moves, and it was never in 28's key, so 29's default key is 28's
+                    "BOW_GUARD", "BOW_LIMIT_DEG")
 # 2026-12-03 (foreman 02 found it on .101): a diagnostic switch whose global joined every key re-keyed every store when it
 # was turned on, so the player asked for mouths the bake never wrote (HOUSE_CONDUCTOR_STALL_WATCH=1: every row a miss).
 # Such a name keeps its place in the key with its OFF value pinned: the key bytes of every existing store stay the same, and
 # the diagnostic never re-keys. tests/test_mouth_patch_key_names_20261203.py fails when any new global joins the key.
 _PATCH_KEY_PINNED = {"STALL_PASS_LOG": False}
+# build 29 part H: switches that were already in 28's key and decide WHEN or WHETHER, never which tile pixels (a clip fade, a flourish hold, the
+# done stamp, the quiet wait, the ghost). Taking them out would re-key every store once; they keep their place with the DEFAULT value pinned, so a
+# stock store's key bytes are 28's and switching one on or off never re-keys (tests/test_patch_key_switches_20261212.py).
+_PATCH_KEY_PINNED.update({"CLIP_FADE_FROM_DRAWN": False, "CLIP_FADE_FROM_DRAWN_ROLES": "stall,pause_short", "CLIP_FADE_HOLD_KEY": "v2-pause-hold",
+                          "CONV_HOLD_ON_LOAD": False, "PREBAKE_DRAWN_QUIET": False, "PREBAKE_DRAWN_QUIET_S": 300.0, "PREBAKE_STAMP": False,
+                          "PREBAKE_STAMP_DIR": "done-stamps", "TILES_GHOST": False})
 
 
 def _patch_dial_items(g=None) -> tuple:
@@ -6994,6 +7505,23 @@ W2L_MODE = os.environ.get("HOUSE_W2L", "off")
 # frame the choice would hand over unusable (a carried frame under the floor) or with no mouth box takes today's road whole. DARK
 # (0 = today, byte for byte); tiles / laptop mode never reaches it.
 TILES_GHOST = os.environ.get("HOUSE_FLASHHEAD_TILES_GHOST", "0").strip().lower() in ("1", "true", "yes", "on")
+# THE BOW GUARD ON THE DRAWN SQUARE (build 29, job 1; share RESULT-20261211-b28-row26-bowed-square-read.md): the drawn head's square
+# is a FORWARD-facing mouth, and nothing in its paint path looked at how far her head is bowed, so a quick wake out of the heads-down
+# loop (v2-work-down) pasted it on a bowed head for a few passes (1.0.26 to 1.0.28 alike). With the guard ON (default) a frame whose OWN
+# pitch is at or below HOUSE_FLASHHEAD_BOW_LIMIT_DEG is refused by Playhead._flashhead_paint (every path reaches it: through her pauses,
+# the film-or-head returns, the tile pair, the tiles ghost, her drawn tail) and her film shows. THE SCALE of that number is the
+# clip's <stem>.tilt.json reader (Library.tilt: pitch as fitted, never smoothed; the record test's BOWED_DEG = -15 reads the same
+# file), NOT the absolute camera scale of lib/pose_peg. A frame with no pitch on record is NOT refused (unknown is not bowed).
+# HOUSE_FLASHHEAD_BOW_GUARD=0 = the old behaviour, byte for byte.
+BOW_GUARD = os.environ.get("HOUSE_FLASHHEAD_BOW_GUARD", "1").strip().lower() not in ("0", "false", "no", "off")
+try:
+    BOW_LIMIT_DEG = float(os.environ.get("HOUSE_FLASHHEAD_BOW_LIMIT_DEG", "-15"))
+except ValueError:
+    BOW_LIMIT_DEG = -15.0
+# THE POSE SET (build 29, dark: CRISSA_FLASHHEAD_POSE_SET=1; lib/flashhead_live.py, scripts/flashhead-service.py): a library whose flashhead.json names a
+# pose set (the hug-knees films) pastes the drawn square at the SET's own square on those films, never on the set's two slides (her film shows,
+# through the bow guard's own refusal) and never the desk square on a pose film or the pose square on a desk film. Off = today, byte for byte.
+POSE_SET = os.environ.get("CRISSA_FLASHHEAD_POSE_SET", "0").strip().lower() in ("1", "true", "yes", "on")
 # THE RENDERER IS NOT THE PLAYER. She plays at 24; the model generates at 8 and
 # the two frames between re-use that jaw over the live face (lib/w2l.Live).
 # Measured 2026-08-30, full pipeline: GPU 10.6 ms, CPU 45 ms a frame. Against a
@@ -7220,6 +7748,13 @@ def _flashhead_field() -> dict:
     is exactly as before); never waits: `answering` is the slot's last word from its service, not a fresh call."""
     if W2L_MODE != "flashhead":
         return {}
+    try:
+        _ph = STATE.get("playhead")
+        if _ph is not None and getattr(_ph, "seq", None) is not None:
+            _ph.seq._knees_cur = _ph.key
+            _ph.seq.knees_entry_draw(time.time())             # (12-14) a piece is handed out (house-speak reads the loop clock once a line): the entry's own draw
+    except Exception:  # noqa: BLE001 - a hint
+        pass
     live = _w2l_live() if _w2l_device() == "flashhead" else None
     ready = getattr(live, "lead_ready", None)
     try:
@@ -7292,6 +7827,12 @@ def _flashhead_announce(body) -> tuple:
     if live is None or not hasattr(live, "announce"):
         return 409, {"ok": False, "error": "no drawn head here now"}
     b = body if isinstance(body, dict) else {}
+    if work_return_beat.on() and str(b.get("state") or "scheduled") != "cancelled":
+        _work_rise_early(STATE.get("playhead"), "announce")        # (build 29) her first sound is about to come: up before it
+    try:                                                      # (12-14 wake fault) the pose is never dealt under a line that is announced
+        getattr(STATE["seq"], "knees_line", lambda *_a, **_k: None)(time.time(), b.get("end"), str(b.get("state") or "scheduled") == "cancelled")
+    except Exception:  # noqa: BLE001
+        pass
     out = live.announce(b.get("line"), b.get("t0"), b.get("state") or "scheduled", end=b.get("end"))
     return (200 if out.get("ok") else 409), out
 
@@ -7320,6 +7861,52 @@ def _flashhead_slot_at_boot(delay_s: float = 2.0, spawn=None) -> bool:
     else:
         spawn(_make)
     return True
+
+
+def _knees_landing_clock(ph) -> dict | None:
+    """(b29, 12-14, CRISSA_KNEES_HOLD_VOICE_ON_WAY_UP) a line asked while the hug-knees MELT plays, or the reversed WAY DOWN, ends on the desk loop: its clock names
+    the desk loop at frame 0 at the exit's end, so the line starts from the desk still and paints there (it would otherwise take the pose still and be
+    refused on the desk film). None = not in an exit, or the switch is off."""
+    try:
+        if ph is None or ph.seq is None or not getattr(ph.seq, "knees_film_hold", None):
+            return None
+        desk = ph.seq.knees_desk()
+        arr = ph.lib.frames(desk) if desk else None
+        if arr is None:
+            return None
+        pend = ph.seq.knees_move_pending() if hasattr(ph.seq, "knees_move_pending") else None
+        if pend:
+            # (b29, 12-14) a move decided under her voice, done at a piece start: a line handed out now plays AFTER it, so it is drawn for the side it lands on
+            # (the pose still after a way up; the desk loop's frame 0 after a way down; `landing` = the feed puts the clock's time at the line's own start)
+            if pend == "down":
+                return {"key": desk, "frame": 0, "at": round(time.time(), 4), "fps": 24.0, "frames": len(arr), "landing": True}
+            _pk = ph.seq._knees().keys["multitask"]
+            _pa = ph.lib.frames(_pk)
+            return {"key": _pk, "frame": 0, "at": round(time.time(), 4), "fps": 24.0, "frames": len(_pa) if _pa is not None else 1, "landing": True} if _pa is not None else None
+        cam = getattr(ph, "_cam", None)
+        if cam and cam.get("knees_entry"):
+            # (12-14) the short melt into the knees film: a line handed out now plays after the melt and the film. Into the way up: it is drawn from the pose
+            # (the way-up film's clock); into the way down: from the desk loop's frame 0 when the film ends.
+            _kk = ph.seq._knees()
+            _m_end = float(cam["t0"]) + float(cam["dur"])
+            if cam["to"] == _kk.keys["up"]:
+                _ua = ph.lib.frames(cam["to"])
+                return {"key": cam["to"], "frame": 0, "at": round(_m_end, 4), "fps": 24.0, "frames": len(_ua) if _ua is not None else 1, "landing": True}
+            _da = ph.lib.frames(cam["to"])
+            return {"key": desk, "frame": 0, "at": round(_m_end + ((len(_da) if _da is not None else 0) / 24.0), 4), "fps": 24.0, "frames": len(arr)}
+        if cam and cam.get("knees_exit"):
+            import crissa_knees_loops as _zk
+            if not _zk.hold_voice_on():
+                return None
+            ends = float(cam["t0"]) + float(cam["dur"])
+        elif ph.seq.knees_film_hold(ph.key) and ph.key == ph.seq._knees().keys["down"]:
+            left = (len(ph.lib.frames(ph.key)) - int(ph.i)) / 24.0
+            ends = float(ph.i_at) + left
+        else:
+            return None
+        return {"key": desk, "frame": 0, "at": round(ends, 4), "fps": 24.0, "frames": len(arr)}
+    except Exception:  # noqa: BLE001 - the clock is a hint
+        return None
 
 
 def _flashhead_loop_clock() -> dict:
@@ -7359,6 +7946,9 @@ def _flashhead_loop_clock() -> dict:
             pass
     try:
         ph = STATE.get("playhead")
+        _kl = _knees_landing_clock(ph)                  # (b29, 12-14) a melt / the reversed way down in flight: the clock names the desk loop she lands on
+        if _kl:
+            return {"loop": _kl}
         arr = ph.lib.frames(ph.key) if ph is not None else None
         if arr is None:
             return {}
@@ -7392,6 +7982,13 @@ def _tool_work_warm(ph) -> None:
         g = ph.seq.graph
         for k in tool_work_down.films(g, g.start(ph.key)):
             ph.lib.frames(k)
+        try:                                   # (12-14) asked from the hug-knees pose the working films are the DESK hub's: she lands there first
+            _desk = g.rest_for(HOME) or g.rest_loop
+            if _desk and g.start(_desk) != g.start(ph.key):
+                for k in tool_work_down.films(g, g.start(_desk)):
+                    ph.lib.frames(k)
+        except Exception:  # noqa: BLE001
+            pass
         for k in (tool_work_down.role_clips(g, tool_work_down.ROLE_BACK_TO_WORK, g.start(ph.key)) +
                   tool_work_down.role_clips(g, tool_work_down.ROLE_LOOK_UP, g.start(ph.key))
                   if tool_work_down.roles_on() else []):
@@ -7609,6 +8206,13 @@ def _w2l_live():
             import flashhead_live
             live = flashhead_live.Live(device=want, fps=W2L_FPS, library=POSE_DIR)
             live.loop_clock_fn = lambda: _flashhead_loop_clock().get("loop")     # (C) every line carries the loop clock
+            if POSE_SET:
+                def _film_for_a_line():
+                    # (pose set) the film on the glass, read as a line opens; (b29, 12-14) a pending move: the film the line will play on after it
+                    _ph = STATE.get("playhead")
+                    _kc = _knees_landing_clock(_ph)
+                    return (_kc or {}).get("key") or getattr(_ph, "key", None)
+                live.film_fn = _film_for_a_line
             _rp = globals().get("crissa_render_page")
             if _rp is not None and _rp.face_hold_on():
                 # (CRISSA_RENDER_FACE_HOLD, 95 12-05) a Render page picture on the card: each NEW line is tiles, whole
@@ -9618,6 +10222,20 @@ _MAPS_PIC_REFUSED = [0]
 # carries ("pin-pic",) too, so a landing kept on disk from a pin measured on another picture is never served again.
 PIN_PICTURE_KEY = os.environ.get("HOUSE_MOUTH_PIN_PICTURE_KEY", "1").strip().lower() not in ("0", "false", "no", "off")
 _PIN_PIC_REFUSED = [0]
+# THE TURN / SKIN CACHE BELONGS TO THE PICTURE IT WAS BUILT ON (b29 cold first paint, 2026-12-13): _tri_key names a landing, a front skin match or a
+# fold skin match by (clip, frame, tile, dials) - the frame NUMBER - but the match is computed from `base`, the picture of the frame the render loop
+# stamped (_base_ki). A seek or hold that moves self.i between that stamp and the key (measured: 1 to 5 paints in every bench run that seeks
+# quickly) filed the OLD frame's skin match under the NEW frame's key, and a held frame then kept the wrong tone for good: the pale / washed or
+# orange-patched mouth on the first paint of a frame, never on a warm one. With the guard on, such a paint (and a cut's picture, which carries no
+# frame stamp) is built and painted but never kept. Kill HOUSE_MOUTH_TRI_PICTURE_GUARD=0 (today's behaviour).
+# THE END-OF-BUILD CHECK (same day, found by dumping the washed cells: their pin had read her chin at ANOTHER frame's place): the guards above look at
+# the stamp once, when the paint starts, but a build (the solve, the chin / nose pin) takes 7 to 40 ms and a seek can move i inside it; the maps
+# then mix two frames and were stored under the right picture's key (memory and the maps disk). Now cheeks_maps_cached / pin_shift_cached ask
+# `_picture_still_i` again AFTER the build and keep nothing when the picture is no longer frame i's. Kill HOUSE_MOUTH_MAPS_KEEP_GUARD=0.
+PASTE_FRAME_ONCE = os.environ.get("HOUSE_MOUTH_PASTE_FRAME_ONCE", "1").strip().lower() not in ("0", "false", "no", "off")
+MAPS_KEEP_GUARD = os.environ.get("HOUSE_MOUTH_MAPS_KEEP_GUARD", "1").strip().lower() not in ("0", "false", "no", "off")
+TRI_PICTURE_GUARD = os.environ.get("HOUSE_MOUTH_TRI_PICTURE_GUARD", "1").strip().lower() not in ("0", "false", "no", "off")
+_TRI_PIC_REFUSED = [0]
 
 class Playhead:
     """One clock, and it is ours. A wrap is `i == 0`; an end is `i == n-1`.
@@ -9703,6 +10321,10 @@ class Playhead:
         self._pending_play: str | None = None
         # ½ s analog-switch onto the webcam loop, or a fade back to the room.
         self._cam: dict | None = None
+        self._knees_film_until = 0.0              # (12-14) the end of the melt + film of a hug-knees move taken at once: the lift-hold holds the voice till then
+        self._alert: dict | None = None     # (build 29 part R) the ready window's alert sequence on air (lib/alert_sequence); None = none
+        self._rise_run: dict | None = None  # (build 29) {"key", "until"}: a filmed rise is under way on this clip (the up bar reads it)
+        self._rise: dict | None = None      # (build 29) the filmed rise's blend: the frozen frame over the first film frames after the jump
         self._ft_release = False
 
     # ---- movement -------------------------------------------------------
@@ -9725,7 +10347,7 @@ class Playhead:
         """
         casual = self.seq.graph.casual(key)
         if casual:
-            if not self.seq.private and not BENCH_PLAYS_CASUAL:
+            if not self.seq.casual_ok() and not BENCH_PLAYS_CASUAL:      # Secure AND the Control Panel's Casual clips switch (part V)
                 return False
         elif not force and not self.seq.graph.may_follow(key, self.seq.here):
             return False
@@ -9947,13 +10569,142 @@ class Playhead:
             "played": played,
         }
 
+    # ---- (build 29 part R) the ready window's alert sequence (lib/alert_sequence; dark behind HOUSE_ALERT_WINDOW) ---------------
+    def _alert_yield(self, now: float):
+        """A camera fade took the picture: the alert sequence ends here (a fade starts from the picture that was on the glass)."""
+        al = self._alert
+        if al is not None:
+            self._alert = None
+            try:
+                if al.get("pic") is not None and self._cam is not None and self._cam.get("src") is not None:
+                    self._cam["src"] = al["pic"].copy()
+            except Exception:  # noqa: BLE001
+                pass
+        return None
+
+    def _alert_end(self, why: str) -> None:
+        """Drop the sequence without landing (somebody else already moved her); a log line."""
+        if self._alert is not None:
+            self._alert = None
+            print("[alert] ended (%s)" % why, flush=True)
+
+    def _alert_drive(self, now: float):
+        """One pass of the ready window's alert sequence. Returns the picture to show when it is a blend or a frame of another clip,
+        else None (a plain frame of her own clip is shown by the normal paint: self.i is set to it). Never raises, never moves a clip."""
+        try:
+            return self._alert_drive_inner(now)
+        except Exception as exc:  # noqa: BLE001 - never in a paint's way
+            self._alert = None
+            print("[alert] stopped: %s" % type(exc).__name__, flush=True)
+            return None
+
+    def _alert_drive_inner(self, now: float):
+        if not alert_sequence.alert_on() or IS_BENCH:
+            self._alert = None
+            return None
+        seq = self.seq
+        al = self._alert
+        if al is None:
+            if not seq.ready_active(now) or self._cam or self._rise or self.mouth.painting():
+                return None
+            if self.key != getattr(seq, "ready_key", None) or work_return_beat.rise_active(getattr(self, "_rise_run", None), self.key, now):
+                return None
+            got = _alert_plan(self.lib)
+            if got is None or self.key != got[0].land_clip:
+                return None
+            sq, plan = got
+            d0 = alert_sequence.entry_index(plan, self.key, self.i)
+            if d0 is None:
+                return None                               # not inside a stretch yet: the film plays on to one
+            w = alert_sequence.Window(plan, CLIP_FPS)
+            w.until = float(seq.ready_until)
+            w.start(now, d0)
+            al = self._alert = {"w": w, "sq": sq, "key": self.key, "pic": None, "land": None}
+            action("ready", "alert sequence from f%d (%d frames a round)" % (self.i, len(plan)), "player")
+            print("[alert] start on %s f%d, plan entry %d of %d" % (self.key, self.i, d0, len(plan)), flush=True)
+        w, sq = al["w"], al["sq"]
+        if self.key != al["key"] or self._rise or getattr(self, "_pending_play", None):
+            self._alert_end("her clip changed")
+            return None
+        if self.mouth.painting():
+            al["land"] = al["land"] or "her voice"
+        if seq.ready_until > w.until:
+            w.until = float(seq.ready_until)              # a further notice renewed the hold
+        e = w.entry(now)
+        if al["land"] is None and w.due(now):
+            al["land"] = "hold ran out"
+        if al["land"] is not None:
+            if al["land"] == "hold ran out" and not (alert_sequence.landing_ok(e, sq.land_clip) and e.clip == self.key):
+                return self._alert_show(e, al)                # the hold ran out: she plays on to the next plain frame of her own film (2.1 s at most)
+            return self._alert_land(now, al, e)
+        return self._alert_show(e, al)
+
+    def _alert_pic(self, e):
+        """The picture of one plan entry (a plain frame, or a blend of two real frames); None when a clip is not loaded."""
+        a = self.lib.frames(e.clip)
+        if a is None or not len(a):
+            return None
+        fa = a[e.idx % len(a)]
+        if e.mix_clip is None:
+            return fa
+        b = self.lib.frames(e.mix_clip)
+        if b is None or not len(b):
+            return None
+        return cv2.addWeighted(np.asarray(fa), 1.0 - e.w, np.asarray(b[e.mix_idx % len(b)]), e.w, 0)
+
+    def _alert_show(self, e, al):
+        if e.mix_clip is None and e.clip == self.key:
+            self.i = int(e.idx)                           # her own clip's frame: the normal paint shows it
+            al["pic"] = None
+            return None
+        pic = self._alert_pic(e)
+        if e.clip == self.key:
+            self.i = int(e.idx)
+        if pic is None:
+            self._alert_end("a clip is not loaded")
+            return None
+        self._base_ki = None
+        al["pic"] = pic
+        return pic
+
+    def _alert_land(self, now: float, al, e):
+        """Hand her back to the working film: at once on a plain frame of her own clip (the film goes on from there); from another clip's
+        frame or a blend, to the plain frame of her clip that looks most like the glass, the 2-frame blend of the filmed rise over it."""
+        why = al["land"]
+        self._alert = None
+        w_plan = al["w"].plan
+        sq = al["sq"]
+        if alert_sequence.landing_ok(e, sq.land_clip) and e.clip == self.key:
+            self.i, self.i_at, self._clip_accum = int(e.idx), time.time(), 0.0
+            print("[alert] handed back (%s) at %s f%d" % (why, self.key, e.idx), flush=True)
+            action("ready", "alert sequence ends (%s): her film goes on from f%d" % (why, e.idx), "player")
+            return None
+        cur = self._alert_pic(e)
+        arr = self.lib.frames(self.key)
+        if cur is None or arr is None or not len(arr):
+            return None
+        tc = lift_notice.thumb(cur)
+
+        def _like(en):
+            t = _thumb_at(self.key, arr, en.idx)
+            return None if (t is None or tc is None) else lift_notice.pix(tc, t)
+        d = alert_sequence.best_landing(w_plan, sq.land_clip, e, _like)
+        if d is None:
+            return None
+        j = int(w_plan[d].idx)
+        self.i, self.i_at, self._clip_accum = j, time.time(), 0.0
+        self._rise = {"key": self.key, "j": j, "src": np.asarray(cur).copy(), "n": 2}
+        print("[alert] handed back (%s) from %s/%s to %s f%d (2-frame blend)" % (why, e.clip, e.idx, self.key, j), flush=True)
+        action("ready", "alert sequence ends (%s): blended onto f%d" % (why, j), "player")
+        return None
+
     def _home_rest(self) -> str:
         return self.seq.graph.rest_for(HOME) or "work"
 
     def _ft_hub(self) -> str | None:
         return self.seq.graph.start(USER_TALK_KEY)
 
-    def _arm_cam(self, to_key: str, *, kind: str) -> None:
+    def _arm_cam(self, to_key: str, *, kind: str, dur: float | None = None) -> None:
         """0.6 s connection (cut) or fade, then play ``to_key``. Connection
         first; the close-up loop starts after. Same JPEG feeds the wall and
         the FaceTime tile — the pip is not hidden."""
@@ -9961,7 +10712,7 @@ class Playhead:
         src = None if arr is None or not len(arr) else arr[int(self.i) % len(arr)].copy()
         dest_arr = self.lib.frames(to_key)
         dest = None if dest_arr is None or not len(dest_arr) else dest_arr[0].copy()
-        dur = USER_TALK_CUT_S if kind == "cut" else USER_TALK_FADE_S
+        dur = (float(dur) if dur else (USER_TALK_CUT_S if kind == "cut" else USER_TALK_FADE_S))
         from_drawn = False
         if kind == "fade":
             drawn = getattr(self, "_last_drawn_pic", None)
@@ -9975,6 +10726,25 @@ class Playhead:
         }
         if from_drawn:
             self._cam["from_drawn"] = True
+
+    def _begin_rise(self, i0: int, j: int) -> None:
+        """(build 29, HOUSE_WORK_RETURN_RISE) move the playhead to film frame j of the clip she is on; the frozen frame i0 is blended
+        over the first work_return_beat.rise_blend() film frames so the jump does not pop. The film then plays on by itself."""
+        arr = self.lib.frames(self.key)
+        src = arr[int(i0) % len(arr)].copy()
+        self.i, self.i_at, self._clip_accum = int(j), time.time(), 0.0
+        self._rise = {"key": self.key, "j": int(j), "src": src, "n": work_return_beat.rise_blend()}
+
+    def _rise_pic(self, raw: np.ndarray) -> np.ndarray:
+        """The film frame `raw` (frame self.i) with the frozen frame blended in while k = self.i - j < n; raw itself otherwise.
+        A pure function of (key, i): a repeated pass over the same frame paints the same picture."""
+        rz = self._rise
+        k = int(self.i) - int(rz["j"])
+        if self.key != rz["key"] or k < 0 or k >= int(rz["n"]):
+            self._rise = None
+            return raw
+        self._base_ki = None                  # a blended picture: no frame stamp for the caches
+        return fade_frame(rz["src"], raw, float(k + 1), float(rz["n"] + 1))
 
     def _cam_paint(self, now: float) -> np.ndarray | None:
         """Overlay frame, or None once the cut/fade has handed off."""
@@ -10066,6 +10836,66 @@ class Playhead:
             if cued:
                 self._arm_cam(cued, kind="fade")
 
+    def _knees_seam(self, now: float, mid: bool) -> bool:
+        """(b29) the hug-knees pose's seam: at a clip's end (mid=False), or (mid=True, CRISSA_KNEES_MOVE_NOW) the moment a line's lift-hold ask armed a pending
+        move: the film starts at once, entered by a SHORT MELT from wherever the loop is (the loops move little; the film's first picture is the loops' anchor).
+        True = the pose took this seam (the caller returns)."""
+        if mid:
+            _kn, _kown = getattr(self.seq, "knees_go_now", lambda _k, _n: (None, False))(self.key, now)
+        else:
+            _kn, _kown = getattr(self.seq, "knees_next", lambda _k, _n: (None, False))(self.key, now)
+        if not (_kown and _kn):
+            return False
+        if mid and _kn != self.key:
+            # the move is taken: the voice's hold must not slip while the film's frames load and the melt starts (placeholder, made exact below)
+            STATE["knees_film_until"] = self._knees_film_until = time.time() + 8.0
+        if _kn != self.key and not mid:
+            try:                         # (12-15) a loop change INSIDE the pose never happens under a line (his 07:17: the rest face over 41 s of speech)
+                import crissa_knees_loops as _zh
+                _lv0 = _w2l_live() if _w2l_device() == "flashhead" else None
+                _kk = getattr(getattr(self.seq, "_knees", lambda: None)(), "keys", None) or {}
+                if _lv0 is not None and hasattr(_lv0, "line_waiting") and _zh.hold_loop_on_air(self.key, _kn, _kk, _lv0.line_waiting(time.time())):
+                    print("[knees] %s %s stays (a line is on air; the change to %s waits)" % (time.strftime("%H:%M:%S"), self.key, _kn), flush=True)
+                    _kn = self.key
+            except Exception:  # noqa: BLE001 - never in her voice's way
+                pass
+        if _kn != self.key:              # (b29, 12-14) one clocked line per pose change (the player's log had none: a seam could not be placed in time)
+            try:
+                print("[knees] %s %s -> %s (%s%s)" % (time.strftime("%H:%M:%S"), self.key, _kn, getattr(getattr(self.seq, "_knees", lambda: None)(), "why", ""),
+                                                       ", at once" if mid else ""), flush=True)
+            except Exception:  # noqa: BLE001
+                pass
+        if _kn != self.key:
+            try:
+                import crissa_knees_loops as _zd
+                if _zd.drop_tail_on() and _w2l_device() == "flashhead":
+                    _lv = _w2l_live()
+                    if _lv is not None and hasattr(_lv, "drop_tail"):
+                        _lv.drop_tail(time.time(), "a knees move starts: the old line's tail is dropped")      # (12-14) the R2 frame
+            except Exception:  # noqa: BLE001 - never in her voice's way
+                pass
+        _kx = getattr(self.seq, "knees_exit", lambda _k: None)(_kn)       # (b29, 12-14) the exit is a named choice: reverse | melt | cut
+        if _kx is not None:
+            if _kx[0] == "cut":
+                if self.play(_kx[1], force=True, deliberate=True):
+                    return True
+            else:
+                self._arm_cam(_kx[1], kind="fade", dur=_kx[2])
+                if self._cam is not None:
+                    self._cam["knees_exit"] = _kx[3]              # the drawn head paints nothing on the exit (the slide's rule)
+                    return True
+        if mid and _kn != self.key:
+            # (12-14) the film starts at once: a short melt from the frame on the glass into the film's first picture (the way up / the way down film, a slide)
+            import crissa_knees_loops as _zk
+            self._arm_cam(_kn, kind="fade", dur=_zk.entry_melt_s())
+            if self._cam is not None:
+                self._cam["knees_exit"] = _kn                   # the film's name: the drawn head paints nothing on it (a slide)
+                self._cam["knees_entry"] = True
+                _fa = self.lib.frames(_kn)
+                STATE["knees_film_until"] = self._knees_film_until = time.time() + _zk.entry_melt_s() + ((len(_fa) / float(CLIP_FPS)) if _fa is not None else 0.0)   # the melt + the film: the voice waits, whatever the clip key says in between
+                return True
+        return bool(_kn == self.key or self.play(_kn))
+
     def _advance(self) -> None:
         arr = self.lib.frames(self.key)
         if arr is None:
@@ -10079,6 +10909,9 @@ class Playhead:
         # the same pacer pass read lag +2 f once and +14 f later, which is
         # startup jitter being reported as pipeline latency.
         self.i_at = time.time()
+        if (not IS_BENCH and self._cam is None and getattr(self.seq, "knees_armed", lambda: False)()
+                and self._knees_seam(self.i_at, True)):          # (12-14) an armed move starts now, not at the loop's end
+            return
         if self.i < n:
             return
         # the clip is over: a loop comes round, anything else hands back
@@ -10086,6 +10919,8 @@ class Playhead:
         self.i_at = time.time()
         now = time.time()
         role = self.seq.graph.role(self.key)
+        if not IS_BENCH and self._knees_seam(now, False):                # (b29, lib/crissa_knees_loops, dark) the hug-knees pose owns its own seams
+            return
         # A BENCH NEVER DEALS (the User 2026-09-15: "I want it to say the sentence
         # with the clip I have selected … those two things are not supposed to
         # switch the clip being played in the player are they?").
@@ -10313,7 +11148,7 @@ class Playhead:
             scale=MOUTH_SCALE, tile_hw=tile.shape[:2], dental=dental,
             pin=(MOUTH_NOSE_U, MOUTH_NOSE_V, MOUTH_FIT, MOUTH_PIN), kw=kw, kh=kh)
 
-    def _dest_for_paste(self, dst: dict | None) -> dict | None:
+    def _dest_for_paste(self, dst: dict | None, i: "int | None" = None) -> dict | None:
         """EMA the dest nose, then shift the pin in face UV.
 
         Hopping independent of her nose is dest-pin chatter (skill: 3–5
@@ -10322,7 +11157,7 @@ class Playhead:
         """
         if dst is None:
             return None
-        i = int(self.i)
+        i = int(self.i) if i is None else int(i)         # (b29 cold paint) the caller's own frame: the head record it read, not whatever self.i is by now
         nose = dst["nose"]
         got = self._nose_tracked(i, nose) if NOSE_EMA_TRACK else None
         if got is not None:
@@ -10390,6 +11225,11 @@ class Playhead:
         except Exception:  # noqa: BLE001 — never block a paste on a lookup
             return False
 
+    def _picture_still_i(self) -> bool:
+        """True while the picture this paint is built on is still the playhead's frame (the render loop's _base_ki stamp). Asked after a build."""
+        _bk = self.__dict__.get("_base_ki", "unset")
+        return _bk == "unset" or _bk is None or _bk == (self.key, int(self.i))
+
     def _pin_shift(self, M, tile, src, dst, base, rel=None):
         """pin_nose_pixel's answer (dx, dy, ncc) for this frame × tile ×
         landing, cached (poly_cache pin_shift_cached, 2026-09-14): the
@@ -10413,7 +11253,8 @@ class Playhead:
             if _bk is not None and _bk != (self.key, int(self.i)):
                 _PIN_PIC_REFUSED[0] += 1
                 return compute()
-            return pin_shift_cached(self.key, int(self.i), self._loop_ver(), rel, M, nudge, compute, pic=picture_sig(base))
+            return pin_shift_cached(self.key, int(self.i), self._loop_ver(), rel, M, nudge, compute, pic=picture_sig(base),
+                                    keep=(self._picture_still_i if MAPS_KEEP_GUARD else None))
         return pin_shift_cached(self.key, int(self.i), self._loop_ver(), rel, M, nudge, compute)
 
     def _pixel_pin(self, M, tile, src, dst, base, rel=None):
@@ -10863,7 +11704,8 @@ class Playhead:
             maps, extra = cheeks_maps_cached(
                 loop_id=self.key, frame_i=int(self.i), version=ver, rel=rel, dst=dst,
                 wh=paint_wh(), scale=sc_, pin_key=pin_key,
-                tile_hw=tile.shape[:2], build=build, tag=getattr(self, "_pl_class", None))
+                tile_hw=tile.shape[:2], build=build, tag=getattr(self, "_pl_class", None),
+                keep=(self._picture_still_i if MAPS_KEEP_GUARD else None))
         if maps is None:
             return None, dst
         if extra:
@@ -11312,7 +12154,67 @@ class Playhead:
         """A playlist-path return that keeps her filmed mouth today: the drawn head inside a line (_flashhead_through),
         else exactly today's fade to her film. Off (not FlashHead) = _fade_out(base), byte for byte."""
         _fh = self._flashhead_through(base, dt, where, usable) if W2L_MODE == "flashhead" else None
+        if _fh is None and self._film_kept():
+            return self._film_shown(base)           # (b29 A2) the bow guard held: her film, not a fading tile
         return _fh if _fh is not None else self._fade_out(base)
+
+    def _pose_slide(self) -> bool:
+        """(pose set) the film on the glass is one of the pose set's slides: the drawn square is not pasted. Never raises."""
+        try:
+            k = getattr(_w2l_live(), "_pose_kind", None)
+            k = k(self.key) if k is not None else None
+            return bool(k) and k[0] == "slide"
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _bow_refused(self) -> bool:
+        """THE BOW GUARD (build 29, HOUSE_FLASHHEAD_BOW_GUARD): True when this frame's own pitch (the clip's tilt.json, the reader's own
+        scale) is at or below BOW_LIMIT_DEG: the drawn square is a forward mouth and must not paint here. Sets self.skip and counts the
+        reason. No pitch on record = False (unknown is not bowed); the guard off = False."""
+        self._bow_hit = False
+        if globals().get("POSE_SET") and self._pose_slide():
+            self.skip = "flashhead: pose slide -> film"
+            W2L_WHY["pose slide"] = W2L_WHY.get("pose slide", 0) + 1
+            self._bow_hit = True
+            return True
+        _rz = getattr(self, "_rise_run", None)
+        if _rz is not None and work_return_beat.rise_active(_rz, self.key, time.time()):
+            try:                                  # (build 29, HOUSE_WORK_RETURN_RISE) THE UP BAR: not drawn while she is still coming up
+                _tl0 = self.lib.tilt(self.key)
+                _pv0 = _tl0[int(self.i)] if 0 <= int(self.i) < len(_tl0) else None
+            except Exception:  # noqa: BLE001
+                _pv0 = None
+            if work_return_beat.up_bar_refuses(_pv0, True):
+                self.skip = "flashhead: rising to the up bar (pitch %.1f) -> film" % float(_pv0)
+                W2L_WHY["rise up bar"] = W2L_WHY.get("rise up bar", 0) + 1
+                self._bow_hit = True
+                return True
+        if not BOW_GUARD:
+            return False
+        try:
+            _tl = self.lib.tilt(self.key)
+            _pi = int(self.i)
+            _pv = _tl[_pi] if 0 <= _pi < len(_tl) else None
+        except Exception:  # noqa: BLE001 - no reading is not a bow
+            return False
+        if isinstance(_pv, (int, float)) and float(_pv) <= BOW_LIMIT_DEG:
+            self.skip = "flashhead: bow guard (pitch %.1f) -> film" % float(_pv)
+            W2L_WHY["bow guard"] = W2L_WHY.get("bow guard", 0) + 1
+            self._bow_hit = True
+            return True
+        return False
+
+    def _film_kept(self) -> bool:
+        """(build 29 part A2, HOUSE_FLASHHEAD_BOW_GUARD) True when, on this pass, the bow guard (or the rise's up bar) refused the drawn
+        square on the frame on the glass: her FILM is what shows. The refusal used to fall through to the stored tile, which was pasted
+        (and counted 'painted') on the bowed frame all the same (found 12-12 on the real _composite). Guard off = False = today."""
+        return bool((BOW_GUARD or globals().get("POSE_SET")) and W2L_MODE == "flashhead" and getattr(self, "_bow_hit", False))
+
+    def _film_shown(self, base: np.ndarray) -> np.ndarray:
+        """her film as it is: no drawn square, no stored tile, no outgoing tile fading over it."""
+        self._xf_now = None
+        self._xf_from = None
+        return base
 
     def _flashhead_paint(self, base: np.ndarray, box, dt: float, fail: str | None = None):
         """THE DRAWN HEAD ON A FRAME THE TILES WOULD PAINT (2026-11-24, HOUSE_W2L=flashhead): called from the playlist path at the
@@ -11327,12 +12229,14 @@ class Playhead:
         live = _w2l_live()
         if live is None or not getattr(live, "is_flashhead", False):
             return None
+        if self._bow_refused():
+            return None                     # THE BOW GUARD (build 29): a bowed frame keeps her film; the slot is not asked, nothing held
         if fail is None and box is not None and not self.lib.lips_own(self.key, int(self.i)) \
                 and self.head_alpha(box, dt) <= 0.02:
             fail = "head moving (%.1f w/s)" % self.vel
         live.feed(self.mouth.pcm_rows, self.mouth.sr)
         # a frame that cannot take a fresh picture (`fail`) is held like a late one: the slot never swaps back and forth
-        out, why = live.paint(base, box, time.time(), fail=fail)
+        out, why = live.paint(base, box, time.time(), fail=fail, **({"film": (self._cam or {}).get("knees_exit") or self.key} if globals().get("POSE_SET") else {}))
         W2L_MS, W2L_MISSES = round(live.ms, 2), live.misses
         W2L_GENS, W2L_HOLDS = live.gens, live.holds
         if why:
@@ -12403,6 +13307,11 @@ class Playhead:
         follows the frame before it (a held frame and a played one differ), and with no frame there is no key."""
         if turn_ema_k() > 0.0 or getattr(self, "i", None) is None:
             return None
+        if TRI_PICTURE_GUARD:
+            _bk = self.__dict__.get("_base_ki", "unset")        # "unset" = no render loop (a bench of the method alone): keyed as before
+            if _bk != "unset" and _bk != (self.key, int(self.i)):
+                _TRI_PIC_REFUSED[0] += 1                        # the picture is not frame i's (a seek moved i mid-paint) or a cut's blend
+                return None
         row = self.lib.rows.get(self.key) or {}
         stem = Path(str(row.get("file") or self.key)).stem
         _at = self.__dict__.get("_as_tile_tag")         # the head landed as his tile (_MASK_LIVE_AS_TILE): its picture is not his tile's
@@ -14821,8 +15730,12 @@ class Playhead:
     def _paste_head(self, base: np.ndarray, box, tile, lip, rel: str
                     ) -> np.ndarray | None:
         """Frame-to-frame warp. Path from clip-open prechoice; maps per frame."""
-        raw = unpack_head(self.lib.head(self.key, self.i))
-        dst = self._dest_for_paste(raw)
+        # ONE FRAME NUMBER FOR THE HEAD RECORD AND ITS NOSE EMA (b29 cold first paint, 2026-12-13): self.i was read twice, once for the
+        # head record and once inside _dest_for_paste for the EMA'd nose; a seek between the reads put frame B's smoothed nose on frame A's
+        # head record (washed cells showed a nose 3 px off her own). Kill HOUSE_MOUTH_PASTE_FRAME_ONCE=0.
+        _i0 = int(self.i) if PASTE_FRAME_ONCE else None
+        raw = unpack_head(self.lib.head(self.key, _i0 if _i0 is not None else self.i))
+        dst = self._dest_for_paste(raw, i=_i0)
         src = unpack_head(self.lib.tile_head(rel))
         if dst is None or src is None:
             # SAY IT (the User 2026-09-12: "rest matches frame and is the only
@@ -15685,7 +16598,7 @@ class Playhead:
         try:
             pk = self._patch_key(base, box, tile, lip, rel)
             if _T: _T.append(time.perf_counter())                      # noqa: E701
-            got = mouth_patch.take(pk, base)
+            got = _PROBED if prebake_probe(pk, mouth_patch.disk) else mouth_patch.take(pk, base)    # b29 E: the build child asks the disk for the file, not its pixels
         except Exception:  # noqa: BLE001 - the patch store never breaks a paint
             pk, got = None, None
         if _T:
@@ -15716,6 +16629,11 @@ class Playhead:
             except OSError:
                 pass
         if _T: _T.append(time.perf_counter())                          # noqa: E701  (the index note)
+        if got is _PROBED:                 # b29 E: on disk already; the build child discards the picture, so nothing is composed
+            mouth_patch.stats["hit"] += 1
+            if _T:
+                _stage_row(self, _T, "probe")
+            return base
         if got is None and PAINT_NEVER_WAITS and self._may_defer():
             last = getattr(self, "_kept_last", None)
             if last is not None and last[0] == self.key and last[1].shape == base.shape:
@@ -15850,7 +16768,8 @@ class Playhead:
             return None
         # Same dest hole as the live stamp when the frame has a head. Haar
         # alpha below is the rollback, not a second kit.
-        dst_h = self._dest_for_paste(unpack_head(self.lib.head(self.key, self.i)))
+        _ih = int(self.i) if PASTE_FRAME_ONCE else None
+        dst_h = self._dest_for_paste(unpack_head(self.lib.head(self.key, _ih if _ih is not None else self.i)), i=_ih)
         if dst_h is not None:
             kw = float(HEAD_GEOM.get("kw") or 0.28)
             kh = float(HEAD_GEOM.get("kh") or 0.18)
@@ -15950,6 +16869,16 @@ class Playhead:
         elif SPEECH_TAIL_HOLD_S > 0 and time.time() - float(getattr(self, "_air_last", 0.0) or 0.0) < SPEECH_TAIL_HOLD_S:
             on_air = True
         self.seq.hold_flourishes = on_air
+        if on_air:
+            self.seq._air_last_at = time.time()
+        getattr(self.seq, "knees_observe", lambda _t: None)(time.time())
+        getattr(self.seq, "knees_voice", lambda _s: None)(float(_HOUSE_BG.get("heard_t") or 0.0) if _HOUSE_BG.get("t") else None)   # (12-14) the last-heard stamp: None until the poll has run
+        try:
+            self.seq._knees_cur = self.key                      # (12-14) the entry draw at a piece hand-out reads the clip on the glass
+            if getattr(self.seq, "_knees_obj", None) is not None and self.seq._knees_obj.move is not None:
+                getattr(self.seq, "knees_overdue", lambda _t, _a: False)(time.time(), bool(self.mouth.speaking()))
+        except Exception:  # noqa: BLE001 - a hint
+            pass   # (b29, dark) a long reading is told by her voice on the air
         # A conversation holds NEW flourishes (never cuts one); Paused comms let them start at once (2026-10-01).
         if CONV_HOLD:
             was = self.seq.conversation
@@ -16020,8 +16949,13 @@ class Playhead:
         idle_rest_pick = False
         if W2L_MODE == "flashhead":
             _flashhead_tick()                              # (E5) every frame, painted or not: a pending announced line opens at its t0
+        self._bow_hit = False                               # (b29 A2) set by _bow_refused on this pass, read by _film_kept
         if W2L_MODE == "flashhead" and not self.mouth.painting() and mouth_paints_on(role):
             _fht = self._flashhead_tail(base, dt)          # (fault nn) her drawn tail after her sound: None = today
+            if _fht is None and self._film_kept():
+                _dbg["branch"] = "flashhead: her drawn tail held by the bow guard (film)"
+                self._branch_dbg = _dbg
+                return self._film_shown(base)
             if _fht is not None:
                 _dbg["branch"] = "flashhead: her drawn tail"
                 self._branch_dbg = _dbg
@@ -16134,6 +17068,10 @@ class Playhead:
                         _dbg["branch"] = "speech: drawn head (tile choice in ghost)"
                         self._branch_dbg = _dbg
                         return _gh
+                    if self._film_kept():
+                        _dbg["branch"] = "speech: film (bow guard held the drawn head in ghost)"
+                        self._branch_dbg = _dbg
+                        return self._film_shown(base)                    # (b29 A2)
                 if (PROFILE_FRONT_FILMED and _frs and str(pl.get("pose") or "") == "profile"
                         and klass is not None):
                     # A PROFILE TAKE FACING FRONT KEEPS ITS FILMED MOUTH (the User 2026-09-29, bench
@@ -16556,6 +17494,10 @@ class Playhead:
                         _fh = self._flashhead_paint(base, box, dt)      # the drawn head where the tiles would paint (2026-11-24)
                         if _fh is not None:
                             return _fh
+                        if self._film_kept():
+                            _dbg["branch"] = "speech: film (bow guard held the drawn head; no tile on a bowed frame)"
+                            self._branch_dbg = _dbg
+                            return self._film_shown(base)                # (b29 A2) the guard's refusal is final: not the stored tile
                     here = _roll_of(str(pl.get("file", "")).replace(".mp4", ""), self.i)
                     there = _tile_roll(rel)
                     d = (here - there) if (here is not None and there is not None) else 0.0
@@ -16605,6 +17547,8 @@ class Playhead:
                     _fh = self._flashhead_through(base, dt, "no tile for this frame")   # in a line: the drawn head (2026-11-24)
                     if _fh is not None:
                         return _fh
+                    if self._film_kept():
+                        return self._film_shown(base)                    # (b29 A2)
         # NEURAL MOUTH FIRST, WHEN IT IS ON. Wav2Lip conditions on this frame
         # and this audio, so it needs no strip, no per-hub bank, no Haar box
         # beyond the sidecar, and no velocity fade — every constraint the paste
@@ -16644,6 +17588,9 @@ class Playhead:
                 # Same guard the strip has always had. Without it a mouth held
                 # across a head move lands on the jaw's old position while the
                 # filmed jaw is elsewhere, and both read at once.
+                if W2L_MODE == "flashhead" and self._bow_refused():
+                    getattr(live, "note_skip", lambda _r: None)(self.skip)
+                    return base                                                  # THE BOW GUARD (build 29): her film shows
                 _wbox = self.lib.box(self.key, self.i)
                 if _wbox is not None and self.head_alpha(_wbox, dt) <= 0.02:
                     self.skip = "head moving (%.1f w/s)" % self.vel
@@ -16651,7 +17598,7 @@ class Playhead:
                     return base
                 live.feed(self.mouth.pcm_rows, self.mouth.sr)
                 out, why = live.paint(base, self.lib.box(self.key, self.i),
-                                      time.time())
+                                      time.time(), **({"film": self.key} if globals().get("POSE_SET") and getattr(live, "is_flashhead", False) else {}))
                 W2L_MS, W2L_MISSES = round(live.ms, 2), live.misses
                 W2L_GENS, W2L_HOLDS = live.gens, live.holds
                 if not why:
@@ -16796,14 +17743,20 @@ class Playhead:
                 why = ", ".join("%s: %d" % kv for kv in sorted(t["why"].items(), key=lambda kv: -kv[1])[:4])
                 print("[conductor] mouth on %s while she spoke: %d passes, painted %d, unpainted %d%s"
                       % (t["key"], t["n"], t["p"], t["n"] - t["p"],
-                         (" (%s; frames %d-%d)" % (why, t["lo"], t["hi"])) if t["n"] > t["p"] else ""), flush=True)
+                         (" (%s; frames %d-%d)" % (why, t["lo"], t["hi"])) if t["n"] > t["p"] else "")
+                      + ((" [painted frames %d-%d]" % (t["plo"], t["phi"])) if t["p"] and "plo" in t else "")
+                      + ((" [film kept by the bow guard: %d passes, frames %d-%d]" % (t["r"], t["rlo"], t["rhi"])) if t.get("r") else ""), flush=True)
                 t = {}
             if on:
                 if t.get("key") != key:
                     t = {"key": key, "n": 0, "p": 0, "why": {}, "lo": 10 ** 9, "hi": -1}
                 t["n"] += 1
+                if getattr(self, "_bow_hit", False) and self.painted == p0:
+                    t["r"] = t.get("r", 0) + 1          # (b29 A2) a pass the bow guard / up bar held: her film showed
+                    t["rlo"], t["rhi"] = min(t.get("rlo", 10 ** 9), int(self.i)), max(t.get("rhi", -1), int(self.i))
                 if self.painted > p0:
                     t["p"] += 1
+                    t["plo"], t["phi"] = min(t.get("plo", 10 ** 9), int(self.i)), max(t.get("phi", -1), int(self.i))
                 else:
                     r = str(self.skip or "no paint")[:48]
                     t["why"][r] = t["why"].get(r, 0) + 1
@@ -16858,6 +17811,8 @@ class Playhead:
             if self._revoke_casual:
                 self._revoke_casual = False
                 self.revoke_casual()
+            elif self.seq.private and not self.seq.casual_ok() and not BENCH_PLAYS_CASUAL and self.seq.graph.casual(self.key):
+                self.revoke_casual()                # PART V: the Control Panel's Casual clips went Off while one is on air: cut it, no wind-down
             held = agent_still(now)                 # Close Agent: no play taken, no frame advance (round 16)
             pending = None if held else self._pending_play
             if pending:
@@ -16875,7 +17830,7 @@ class Playhead:
                 self._clip_accum = 0.0
             if not held:
                 self._poll_ft_release()
-                if TOOL_WORK_DOWN:
+                if TOOL_WORK_DOWN and not getattr(self.seq, "knees_in_pose", lambda _k: False)(self.key):    # (12-14) not from the hug-knees pose: the move to the desk first
                     try:
                         tool_work_down.STATE.tick(self, busy=bool(say_pending()), anchors=_tool_work_anchors(),
                                                   ready=lambda k: k in getattr(self.lib, "_frames", {}))
@@ -16892,6 +17847,10 @@ class Playhead:
                     except Exception as _e:  # noqa: BLE001 - never stops a paint
                         print("[spoken] tick: %s" % _e, flush=True)
             overlay = self._cam_paint(now) if self._cam else None
+            if self._alert is not None or alert_sequence.alert_on():
+                _al_pic = self._alert_drive(now) if overlay is None else self._alert_yield(now)   # (b29 part R) dark: off = a pass costs one env read
+                if _al_pic is not None:
+                    overlay = _al_pic
             arr = self.lib.frames(self.key)
             reuse = False
             if overlay is not None:
@@ -16901,13 +17860,16 @@ class Playhead:
                 # when there is nothing to paste — never a rest tile for air.
                 role = self.seq.graph.role(self.key) if self.key else ""
                 if (self.mouth.painting()
-                        and mouth_paints_on(role)):
+                        and mouth_paints_on(role)
+                        and not (self._cam or {}).get("knees_exit")):      # (b29, 12-14) nothing is painted on the pose's melt
                     frame = self._composite_safe(overlay, dt)
                 else:
                     frame = overlay
             elif arr is not None:
                 raw = arr[self.i % len(arr)]
                 self._base_ki = (self.key, int(self.i))       # which frame `raw` IS (_cheeks_maps refuses the cache if a seek moves i mid-paint)
+                if self._rise is not None:
+                    raw = self._rise_pic(raw)                 # (build 29) the filmed rise's first frames: the frozen frame blended in
                 if MOUTH_BOX_HEADER:
                     try:
                         mouth_box = self.lib.box(self.key, self.i)
@@ -17664,6 +18626,19 @@ class Handler(BaseHTTPRequestHandler):
             if f is None:
                 return self._json(404, {"ok": False, "error": "no such film"})
             return self._sheet_send(f, "video/mp4")
+        if head == "/work" and crissa_work_steps.enabled() and crissa_display.on():
+            # WORK SEEN ON SCREEN (build 29 part P): the sheet that replays the recorded tool steps at a calm pace
+            return self._page("crissa-work.html", "text/html; charset=utf-8")
+        if head == "/v1/work-steps":
+            if not connect_origin_ok(self.headers):
+                return self._json(403, {"ok": False, "error": "only this machine's pages may do that"})
+            if not crissa_work_steps.enabled():
+                return self._json(404, {"ok": False, "on": False, "error": "work on screen is off here"})
+            try:
+                _after = int(urllib.parse.parse_qs(self.path.partition("?")[2]).get("after", ["0"])[0] or 0)
+            except ValueError:
+                _after = 0
+            return self._json(200, crissa_work_steps.BUF.view(_after))
         if head == "/letter" and crissa_display.on():
             # THE LETTER (2026-10-16, lib/crissa_display): the document her display tool shows, 8.5 x 11 on the right
             return self._page("crissa-letter.html", "text/html; charset=utf-8")
@@ -17770,6 +18745,15 @@ class Handler(BaseHTTPRequestHandler):
         if head == "/v1/painted":
             from urllib.parse import parse_qs as _pq_p, urlparse as _pu_p
             return self._json(200, painted_get(str((_pq_p(_pu_p(self.path).query).get("key") or [""])[0])))
+        if head == "/v1/lift-hold":
+            _lq = self.path.split("?", 1)[1] if "?" in self.path else ""
+            try:
+                _lead = float(dict(x.split("=", 1) for x in _lq.split("&") if "=" in x).get("lead"))
+            except (TypeError, ValueError):
+                _lead = None
+            _lqd = dict(x.split("=", 1) for x in _lq.split("&") if "=" in x)
+            return self._json(200, _lift_hold_state(ph, _lead, urllib.parse.unquote(_lqd.get("line", "")) or None, _lqd.get("later") == "1",
+                                                urllib.parse.unquote(_lqd.get("fed", "")) or None))
         if head == "/v1/state":
             seq: Sequencer = STATE["seq"]
             lib: Library = STATE["lib"]
@@ -17871,6 +18855,7 @@ class Handler(BaseHTTPRequestHandler):
                 "mouth_cache": mouth_cache_stats(),
                 "maps_ahead": (_MAPS_AHEAD["stage"].state() if _MAPS_AHEAD.get("stage") is not None else None),
                 "maps_picture_refused": int(_MAPS_PIC_REFUSED[0]),     # paints whose picture was not frame i's: measured, never kept
+                "tri_picture_refused": int(_TRI_PIC_REFUSED[0]),       # (b29 cold paint) skin / turn landings built on a picture that was not frame i's: painted, never kept
                 "pin_picture_refused": int(_PIN_PIC_REFUSED[0]),       # pixel pins measured on a picture that was not frame i's: never kept
                 "mouth_patch": dict(mouth_patch.state(), dials=patch_dials_print()),
                 "paint_cores": paint_cores.state(),
@@ -17970,7 +18955,7 @@ class Handler(BaseHTTPRequestHandler):
             orphans: list[str] = []
             unracked: list[str] = []
             keys = list(kit_keys(seq.graph))
-            if seq.private:
+            if seq.casual_ok():
                 keys += casual_kit_keys(seq.graph)
             # FILM THAT EXISTS BUT IS NOT LIVE IS STILL IN THE LIBRARY.
             # kit_keys() answers "what may she be cued into" -- element and
@@ -17995,7 +18980,7 @@ class Handler(BaseHTTPRequestHandler):
             for k in sorted(seq.graph.clips):
                 if k in seen:
                     continue
-                if seq.graph.casual(k) and not seq.private:
+                if seq.graph.casual(k) and not seq.casual_ok():
                     continue
                 f = str((seq.graph.row(k) or {}).get("file") or k)
                 if f in seen_files:
@@ -18595,6 +19580,10 @@ class Handler(BaseHTTPRequestHandler):
 
             no_hold = bool(wav and body.get("timed") and TIMED_NO_HOLD)
 
+            _ready_end("her voice")
+            if work_return_beat.on():
+                _work_rise_early(ph, "speak")      # (build 29) the voice takes 1.4 s and more to make: up before the first word
+
             def _go():
                 if not wav:
                     return LANE.say(text, who, queue=queued)
@@ -18640,10 +19629,34 @@ class Handler(BaseHTTPRequestHandler):
                 action("screen", "cleared" if not out["screen"]["up"] else "card up (%s)" % ", ".join(
                     k for k in crissa_screen.FIELDS if k in out["screen"]), str(body.get("by") or "helper"))
                 out["layout"] = layout_now(str(body.get("by") or "helper"))  # her render follows the card
+                if not crissa_layout.page_up(out["screen"]):
+                    crissa_work_steps.clear()           # build 29 part P: the card is down, the replay's steps go with it
                 if not crissa_layout.page_up(out["screen"]) and crissa_display.on():
                     import crissa_window                # the card is down (round 36: or has no page left): the sheet closes
                     threading.Thread(target=crissa_window.close_sheet, daemon=True, name="letter-close").start()
             return self._json(code, out)
+        if head == "/v1/work-step":
+            # WORK SEEN ON SCREEN (build 29 part P): the bridge posts one step per finished local tool; this machine only
+            if not connect_origin_ok(self.headers):
+                return self._json(403, {"ok": False, "error": "only this machine's pages may do that"})
+            if not crissa_work_steps.enabled():
+                return self._json(404, {"ok": False, "on": False, "error": "work on screen is off here"})
+            if body.get("new_job"):
+                crissa_work_steps.BUF.new_job()
+            try:
+                STATE["seq"].knees_note_tool()                   # (b29, dark) a finished local tool = a tool call: the hug-knees pose ends
+            except Exception:  # noqa: BLE001
+                pass
+            seq = crissa_work_steps.BUF.add(body.get("step"))
+            if seq is None:
+                return self._json(200, {"ok": False, "error": "the step buffer is full or the step was not a step"})
+            _step = body.get("step") or {}
+            if not crissa_work_steps.BUF.opened:
+                crissa_work_steps.BUF.opened = True      # the first step opens the sheet
+                threading.Thread(target=display_tool, name="work-sheet-open", daemon=True, args=(
+                    crissa_display.NAME, {"what": "page", "url": "http://127.0.0.1:%d/work" % PORT,
+                                          "title": "Work on screen"})).start()
+            return self._json(200, {"ok": True, "seq": seq})
         if head == "/v1/display-tool":
             # HER DISPLAY TOOL ON A SPOKEN TURN (round 26, .101 10-16: "no display although she says she did"): the ear
             # bridge offers the tool and runs each call here, where the card and the letter window live
@@ -18989,11 +20002,21 @@ class Handler(BaseHTTPRequestHandler):
             op = str(body.get("op") or "status")
             tw = tool_work_down.STATE
             if op == "down":
+                try:
+                    ph.seq.knees_note_tool()                 # (b29, dark) the first tool call ends the hug-knees pose at its next loop end
+                except Exception:  # noqa: BLE001
+                    pass
                 out = tw.ask_down(str(body.get("by") or ""), str(body.get("tool") or ""))
                 threading.Thread(target=_tool_work_warm, args=(ph,), name="tool-work-warm", daemon=True).start()
             elif op == "up":
                 out = tw.ask_up(ph, str(body.get("why") or "asked"), _tool_work_anchors())
             elif op == "hold":                  # (build 26, HOUSE_TOOL_WORK_HOLD) Go to text: down until released
+                try:
+                    ph.seq.knees_note_tool()             # (12-14) a document job's hold is a tool call too: the hug-knees pose ends, at once when idle
+                    ph.seq._knees_cur = ph.key
+                    ph.seq.knees_leave_now()
+                except Exception:  # noqa: BLE001
+                    pass
                 out = tw.ask_hold(str(body.get("by") or "hold"))
                 threading.Thread(target=_tool_work_warm, args=(ph,), name="tool-work-warm", daemon=True).start()
             elif op == "release":
@@ -19075,6 +20098,9 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 out = st.status()
             return self._json(200, out)
+        if head == "/v1/ready":
+            # (b29 I-4) send-only from the ear: room speech not addressed to her (see _ready_notice); opens nothing
+            return self._json(200, _ready_notice(ph))
         if head == "/v1/greet-cancel":
             # round 28: the ear heard him go on speaking after the wake; the held close-up greet is not said
             STATE["greet_cancel_ts"] = time.time()
@@ -19083,6 +20109,7 @@ class Handler(BaseHTTPRequestHandler):
             # Hey Crissa from work. Cue FaceTime close-up (insert does not
             # cut), then abort-hub. Sit-up vocative-up is parked.
             seq: Sequencer = STATE["seq"]
+            _ready_end("wake")
             if TOOL_WORK_DOWN:
                 _tool_work_up("wake")      # (2026-11-29) down at her work: a wake brings her up to the plate now
             if STALL_PLAY:
@@ -19119,6 +20146,12 @@ class Handler(BaseHTTPRequestHandler):
                                             other_hold=_work_beat_other_hold(ph, _TYPED_UP.active())):
                         _work_beat_lift(ph)
                         rec["heads_up"] = "up now (pp)"
+                if rec.get("heads_up") != "up now (pp)" and lift_notice.notice_on() and not IS_BENCH:
+                    _fl = _lift_flourish(ph, "wake")                  # (b29 I-4) on a flourish: headed off at the wake, not at its seam
+                    if _fl.get("did"):
+                        rec["heads_up"] = "up now (notice: %s)" % _fl["did"]
+                    else:
+                        rec["notice"] = _fl.get("why")
             out = dict(rec)
             out["abort"] = abort
             out["now"] = ph.key
@@ -21191,7 +22224,7 @@ def mouth_patch_setup(ph) -> None:
                 ctypes.CDLL("libc.so.6", use_errno=True).prctl(1, signal.SIGKILL)   # stopped and would sit on a TERM
             except OSError:
                 pass
-        k_ = prefill_worker_count() if (PREBAKE_ALL and not BAKE_SPREAD) else 0
+        k_ = prefill_worker_count() if (PREBAKE_ALL and not BAKE_SPREAD and not prebake_walk_skipped()) else 0
         _PATCH_PREFILL["spawn"] = lambda w_: _prefill_spawn(w_, 1 if BAKE_SPREAD else k_ + 1, _child_setup)
         _PATCH_PREFILL["proc"] = _PATCH_PREFILL["spawn"](0)
         _PATCH_PREFILL["workers"] = {w_: _PATCH_PREFILL["spawn"](w_) for w_ in range(1, k_ + 1)}
@@ -21199,7 +22232,7 @@ def mouth_patch_setup(ph) -> None:
             _PATCH_PREFILL["proc"].pid, k_, [p_.pid for p_ in _PATCH_PREFILL["workers"].values()], PREBAKE_WORKERS, mem_available_gb()), flush=True)
         if PREBAKE_RESPAWN:
             threading.Thread(target=_prefill_watch, daemon=True, name="build-watch").start()
-        if BAKE_SPREAD and PREBAKE_ALL:
+        if BAKE_SPREAD and PREBAKE_ALL and not prebake_walk_skipped():
             threading.Thread(target=_spread_loop, daemon=True, name="build-spread").start()
     except Exception as e:  # noqa: BLE001 - the build never costs the player its boot
         print("[conductor] mouth patch build: %s" % e, flush=True)
@@ -21551,12 +22584,29 @@ def _clip_tiles_digest(key: str, lib) -> str:
     return h.hexdigest()[:16]
 
 
+_HOME_PRINT: list = [None]
+
+
+def prebake_home_dials_print() -> str:
+    """The dials print of the HOME dials, for a done stamp (build 29 part H). The stamp is read BEFORE the walk enters a clip and written AFTER it,
+    and the walk puts a guest face's dials (FACE_DIALS) or a clip's own set (CLIP_DIALS) on the globals in between, so a stamp made under
+    patch_dials_print() never matched the next start's for a clip of another face (lila-reg-listen) or the clip walked right after one
+    (v2-listen-door): both re-walked at every start. Those sets are in the clip's epoch by content (the face bank's mouth-dials.json, the clip's
+    own rows), so the stamp reads the home dials: the print as last seen with no face or clip set on."""
+    if FACE_DIALS.get("on") is not None or CLIP_DIALS.get("on") is not None:
+        if _HOME_PRINT[0]:
+            return _HOME_PRINT[0]
+        return str(patch_dials_print())
+    _HOME_PRINT[0] = str(patch_dials_print())
+    return _HOME_PRINT[0]
+
+
 def prebake_stamp(key: str, lib, epoch, jobs) -> str:
     """A clip's done stamp ('' = none can be made: the clip is never skipped)."""
     if not epoch:
         return ""
     try:
-        parts = [str(epoch), _clip_tiles_digest(key, lib), str(patch_dials_print()), int(jobs or 0)]
+        parts = [str(epoch), _clip_tiles_digest(key, lib), prebake_home_dials_print(), int(jobs or 0)]
     except Exception:  # noqa: BLE001
         return ""
     return hashlib.sha1(json.dumps(parts, default=str).encode()).hexdigest()[:20]
@@ -21613,6 +22663,43 @@ def drawn_quiet_wait(disk_dir, since: float, now: float | None = None, on: bool 
         pass
     left = q - (now - ref)
     return ("drawn head: waiting for %.0f s of quiet (%.0f s left)" % (q, left)) if left > 0 else ""
+
+
+# THE PRE-BAKE CHILD STOPS RE-WALKING (b29 part E, 2026-12-11; measured on the owner's Wall: "done: 0 written, 137788 on disk already", 155,946
+# jobs and over a core for about 14 processor-minutes at every player start, on a Wall that never shows tiles). Two switches, both named with an
+# underscore so no plain global joins the patch key (an uppercase one would orphan every store):
+#  (a) HOUSE_MOUTH_PREBAKE_PROBE=0 kills: in the build child a job whose finished patch is already on disk is answered by one stat of its file
+#      (DiskTier.has), not by a read, a decode and a copy of the frame (mouth_patch.take). A missing file paints and writes as before. The index
+#      still notes the key. The one thing the take also checked, the film frame's digest under the patch, is not read: the key already carries the
+#      film frame's version (_loop_ver, or its content under PATCH_CONTENT_KEY).
+#  (b) HOUSE_TILES_NEVER=1 (the setting; default 0, a stock kit keeps its tiles as the last fallback and pre-bakes) with the drawn head
+#      (HOUSE_W2L=flashhead): the whole-library walk is not made and no sweep worker is started; the child itself stays (a played line still bakes).
+#      HOUSE_MOUTH_PREBAKE_NEVER_SKIPS_WALK=0 kills it (the walk as before).
+_PREBAKE_PROBE = os.environ.get("HOUSE_MOUTH_PREBAKE_PROBE", "1").strip().lower() not in ("0", "false", "off", "no")
+_TILES_NEVER = os.environ.get("HOUSE_TILES_NEVER", "0").strip().lower() in ("1", "true", "yes", "on")
+_PREBAKE_NEVER_SKIPS_WALK = os.environ.get("HOUSE_MOUTH_PREBAKE_NEVER_SKIPS_WALK", "1").strip().lower() not in ("0", "false", "off", "no")
+_PROBED = object()
+
+
+def prebake_probe(key, disk, on=None, child=None, verify=None) -> bool:
+    """True = this job's finished patch is on disk already (one stat): the build child skips the take. Never in the player's own paint,
+    never with HOUSE_MOUTH_PATCH_VERIFY (that paints every hit), never when the store or the key is missing."""
+    if not (_PREBAKE_PROBE if on is None else on) or disk is None or key is None:
+        return False
+    if not (bool(os.environ.get("HOUSE_MOUTH_PATCH_CHILD")) if child is None else child):
+        return False
+    if _MOUTH_PATCH_VERIFY if verify is None else verify:
+        return False
+    try:
+        return bool(disk.has(key))
+    except Exception:  # noqa: BLE001 - a probe never costs a paint
+        return False
+
+
+def prebake_walk_skipped(never=None, honoured=None, mode=None) -> bool:
+    """True = the build does not walk the library: tiles are never shown and the drawn head is the mouth."""
+    return bool((_TILES_NEVER if never is None else never) and (_PREBAKE_NEVER_SKIPS_WALK if honoured is None else honoured)
+                and (W2L_MODE if mode is None else mode) == "flashhead")
 
 
 def _touch_last_air() -> None:
@@ -21824,6 +22911,9 @@ def mouth_patch_prefill_main() -> None:
         except Exception as e:  # noqa: BLE001 - sizing never stops the build
             print("%s sizing skipped (%s)" % (tag, e), flush=True)
             size_room = None
+    if prebake_walk_skipped():                # b29 E: tiles are never shown (HOUSE_TILES_NEVER=1) and the drawn head is the mouth: no walk
+        print("%s tiles are never shown with the drawn head (HOUSE_TILES_NEVER=1): the library is not walked; a played line still bakes" % tag, flush=True)
+        loops, totals = [], {}
     total = sum(totals.values())
     st = {"total": total, "jobs_done": 0, "painted": 0, "had": 0, "loops": loops, "loops_done": [], "done": False,
           "stopped": "", "since": time.time(), "code": mouth_patch.code_print(), "pid": os.getpid()}

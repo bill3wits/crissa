@@ -119,6 +119,11 @@ class _AnnSlot(H._Slot):
 
 def _ns(mode, slot, monkeypatch):
     ns = H._field_ns(mode, slot=slot, monkeypatch=monkeypatch)
+    # build 29 (the filmed rise): the route asks work_return_beat.on() before it lifts the head early; this lift does not carry that
+    # module, so the test names it with the rise OFF (the route's own answer is what these cases pin)
+    import types as _types
+    ns["work_return_beat"] = _types.SimpleNamespace(on=lambda: False)
+    ns["_work_rise_early"] = lambda *a, **k: None
     return H._lift({"_flashhead_announce", "_flashhead_field", "_w2l_device", "_w2l_live", "_flashhead_loop_clock"}, ns)
 
 

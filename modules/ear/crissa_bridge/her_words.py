@@ -135,10 +135,30 @@ def _save(now: float | None = None) -> None:
         p = path()
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps({"v": 1, "rows": keep}), encoding="utf-8")
+        from . import office_clean               # part Q2: no words of hers on disk while Office holds a document open
+        _out = [dict(r, text=office_clean.mark(r.get("text"))) for r in keep] if office_clean.active() else keep
+        tmp.write_text(json.dumps({"v": 1, "rows": _out}), encoding="utf-8")
         os.replace(tmp, p)
     except OSError:
         pass
+
+
+def scrub(since: float) -> int:
+    """(part Q2) An Office close: the text of every row since `since` is cleared, in memory and in the file."""
+    n = 0
+    with _LOCK:
+        for r in _ROWS:
+            if float(r.get("at") or r.get("ts") or 0) >= since and r.get("text"):
+                r["text"], n = "[cleared]", n + 1
+        try:
+            p = path()
+            if p.is_file():
+                tmp = p.with_suffix(".json.tmp")
+                tmp.write_text(json.dumps({"v": 1, "rows": list(_ROWS)}), encoding="utf-8")
+                os.replace(tmp, p)
+        except OSError:
+            pass
+    return n
 
 
 def begin(now: float | None = None) -> str | None:

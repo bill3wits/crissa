@@ -97,7 +97,7 @@ def row_from_tag(proven: dict, tag: str, listed=None):
     return dict(proven, version=tag, tag=tag, commit="", untested=True, unlocked=True)
 
 
-def row_for(h=None, env=None, fetch=None, now=None, failed=None, listed=None) -> dict:
+def row_for(h=None, env=None, fetch=None, now=None, failed=None, listed=None, may_look=False) -> dict:
     """{"ok", "tag", "row"} for the newest release tag newer than the kit's tested pin, or {"ok": False, "why": one plain
     sentence}. The tag is read through the update finder (lib/crissa_render_updates.latest: its 6 hour cache, its 10 minute
     retry), for the repository the tested pin names. `failed` = {version: {"why", "at"}}, the record of versions that failed
@@ -108,7 +108,7 @@ def row_for(h=None, env=None, fetch=None, now=None, failed=None, listed=None) ->
         proven = rr.pin()
         listed = rr.pins() if listed is None else listed
         unit = dict(next((u for u in ru.units() if u["id"] == "comfyui"), {"id": "comfyui"}), repo=proven["repo"])
-        tag = ru.latest(unit, h, fetch, now, dict(os.environ, **(env or {})))
+        tag = ru.latest(unit, h, fetch, now, dict(os.environ, **(env or {})), may_look=may_look)   # (b29 part N) a view reads the saved answer; only a person's Pull / Update may look
         if not tag:
             return {"ok": False, "cause": "The newest ComfyUI release could not be read",
                     "why": "The newest ComfyUI release could not be read, so nothing was changed."}
@@ -128,16 +128,16 @@ def row_for(h=None, env=None, fetch=None, now=None, failed=None, listed=None) ->
         return {"ok": False, "why": "The newest ComfyUI release could not be looked up: %s" % e}
 
 
-def offered(h=None, env=None, failed=None, fetch=None, now=None) -> dict:
+def offered(h=None, env=None, failed=None, fetch=None, now=None, may_look=False) -> dict:
     """row_for() when the choice is on, else {"ok": False, "off": True}. The one place the choice is read."""
     if not chosen(h, env):
         return {"ok": False, "off": True, "why": "", "cause": ""}
-    return row_for(h, env, fetch, now, failed)
+    return row_for(h, env, fetch, now, failed, may_look=may_look)
 
 
-def offered_rows(h=None, env=None, failed=None, fetch=None, now=None) -> list:
+def offered_rows(h=None, env=None, failed=None, fetch=None, now=None, may_look=False) -> list:
     """The one extra build row the choice adds ([] when it is off, nothing newer, unread or tried and failed)."""
-    got = offered(h, env, failed, fetch, now)
+    got = offered(h, env, failed, fetch, now, may_look)
     return [got["row"]] if got.get("ok") else []
 
 
@@ -175,7 +175,7 @@ def view_part(h=None, env=None, item=None) -> dict:
         return {"on": chosen(h, env)}
 
 
-def runner_item(h=None, env=None, world=None):
+def runner_item(h=None, env=None, world=None, may_look=False):
     """The Render runner as an item (lib/crissa_item_update.py). With the choice on, the newest release is one more row; with
     it off the rows are the kit's tested list and nothing else. The page and her tool both build it here."""
     import crissa_item_update as iu  # noqa: PLC0415
@@ -184,7 +184,7 @@ def runner_item(h=None, env=None, world=None):
     held: list = []
 
     def newest_rows():
-        return offered_rows(hh, e, iu.failed_on_trial(held[0]))
+        return offered_rows(hh, e, iu.failed_on_trial(held[0]), may_look=may_look)
     item = iu.render_runner(hh, world=world or iu.World(env=e), extra_rows=newest_rows if chosen(hh, e) else None)
     held.append(item)
     return item
@@ -195,7 +195,7 @@ def _short(why: str, n: int = 160) -> str:
     return w if len(w) <= n else w[:n - 1].rstrip() + "..."
 
 
-def pull_newest(item, h, env=None) -> dict:
+def pull_newest(item, h, env=None, may_look=True) -> dict:
     """The Pull key, no runner installed, the choice on (R4 b). Builds the newest release beside, runs the five smoke checks,
     makes it current (on trial). If it was not offered, did not build or did not pass, builds the TESTED pin instead and says
     so in one plain sentence. The sentence is also kept in the item's record (last_update), which the Updates row shows.
@@ -209,7 +209,7 @@ def pull_newest(item, h, env=None) -> dict:
     try:
         row = next((r for r in item.rows() if r.get("untested")), None)
         if row is None:
-            cause = offered(h, env, iu.failed_on_trial(item)).get("cause") or "The newest ComfyUI release is not offered"
+            cause = offered(h, env, iu.failed_on_trial(item), may_look=may_look).get("cause") or "The newest ComfyUI release is not offered"
             sentence = "%s, so the tested version %s was installed." % (cause, tested["version"])
         else:
             tag = row["version"]

@@ -281,6 +281,15 @@ def clause_kicked() -> None:
         t.note_clause()
 
 
+def quiet() -> None:
+    """(CRISSA_JOB_AT_SCREEN) this turn is a document job done at the screen: no working line, not now and not later (a
+    waiter already running finds the line taken and says nothing)."""
+    t = TURN
+    if t is not None:
+        with t._lock:
+            t.fired = True
+
+
 def tool(name: str = "") -> None:
     """A tool call started streaming in (the bridge's first-call hook)."""
     t = TURN

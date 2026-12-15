@@ -34,6 +34,7 @@ import base64
 import json
 import math
 import os
+import re
 import sys
 import threading
 import time
@@ -44,6 +45,9 @@ from types import SimpleNamespace
 
 import cv2
 import numpy as np
+
+import pose_outline as _po
+
 
 def _default_url() -> str:
     """the drawing service's address from the one port table (lib/crissa_ports "flashhead"), so an install that moves its ports moves this too"""
@@ -214,6 +218,48 @@ def ear_hears_him(health) -> bool:
     return bool(isinstance(e, dict) and (e.get("in_utterance") or e.get("user_speaking") is True))
 
 
+def pose_seam_on(env=None) -> bool:
+    """(12-15, his: 'rest mask over lips at first then revert to correct'; the foreman's film of a reading from the pose) POSE FILMS ONLY. The film's face in the
+    pose has the eyes down and a closed mouth, so the paste's cross-fade (DISSOLVE_S) shows a double face at a piece's start and the film's face between two
+    pieces. With this on: a pose loop's first picture is CUT IN at full strength, may go up POSE_PREROLL_S before the line's t0, and a line's end is held while
+    the next piece is announced (POSE_SEAM_HOLD_S). The desk keeps every dissolve. CRISSA_FLASHHEAD_POSE_SEAM, default 1; 0 = today."""
+    return str((os.environ if env is None else env).get("CRISSA_FLASHHEAD_POSE_SEAM", "1")).strip().lower() not in ("0", "off", "false", "no", "")
+
+
+def _seam_dial(name: str, default: float, env=None) -> float:
+    try:
+        return max(0.0, min(10.0, float((os.environ if env is None else env).get(name, default))))
+    except (TypeError, ValueError):
+        return float(default)
+
+
+def pose_preroll_s(env=None) -> float:
+    return _seam_dial("CRISSA_FLASHHEAD_POSE_PREROLL_S", 0.25, env)
+
+
+def pose_seam_hold_s(env=None) -> float:
+    return _seam_dial("CRISSA_FLASHHEAD_POSE_SEAM_HOLD_S", 3.0, env)
+
+
+def pose_hold_s(env=None) -> float:
+    """(12-14, the closed mouth in the pose) HOUSE_FLASHHEAD_POSE_HOLD_MS (default 800; 0 = off): on a POSE film a late picture is held this long before the
+    line is let go (the desk's cap is HOLD_CAP_S, 0.32 s: the pose has no tiles to fall to, a let-go there is a closed mouth under her voice)."""
+    e = os.environ if env is None else env
+    try:
+        return max(0.0, float(e.get("HOUSE_FLASHHEAD_POSE_HOLD_MS", "800") or 0)) / 1000.0
+    except (TypeError, ValueError):
+        return 0.8
+
+
+def early_publish_n() -> int:
+    """(12-14) HOUSE_FLASHHEAD_EARLY_PUBLISH (default 28 = one chunk of pictures; 0 = off, as before): the pictures of a fetch that comes with many (a piece drawn
+    ahead) are published to the painter after this many are decoded, not after all of them. No effect on a fetch with fewer."""
+    try:
+        return max(0, int(float(os.environ.get("HOUSE_FLASHHEAD_EARLY_PUBLISH", "28") or 0)))
+    except (TypeError, ValueError):
+        return 28
+
+
 def dead_line_on() -> bool:
     """(builder S for foreman ff, 2026-11-29, R2 of share DESIGN-20261129-wait-bridge-for-build-23.md) HOUSE_FLASHHEAD_DEAD_LINE=1:
     when the slot lets a line go (a hold past HOLD_CAP_S, or the service refused its sound) it tells the service, POST
@@ -230,6 +276,15 @@ def left_let_go_on() -> bool:
     late with 4 chunks in hand and fell to tiles at 16 s. With this switch a 'left' line is let go at the service as a
     let-go line is (R2, POST /line/let_go): nothing more is drawn for it and the card draws the NEXT piece. Dark: today = 0."""
     return dead_line_on() and os.environ.get("HOUSE_FLASHHEAD_LEFT_LET_GO", "0") == "1"
+
+
+def short_keep_on() -> bool:
+    """(12-14, his callout case: a 6-letter 'On it.' while the brain was on the card) HOUSE_FLASHHEAD_SHORT_LINE_KEEP=1: A LINE WHOSE SOUND FITS THE PICTURES
+    ALREADY DRAWN neither waits for nor is let go for its quiet tail. The pictures after the sound's end (the mouth closing) are the slow ones: with the brain
+    on the card one chunk takes 1.9 s for 1.12 s of film and the tail chunk cannot come in time, the line was let go at 1.44 s and the rest of it was painted
+    by the tile route. With this switch the last drawn picture stays to the line's end, then the film's own frame shows, and the service is told to draw no
+    more of it (the card goes to the next piece). Dark: today = 0."""
+    return os.environ.get("HOUSE_FLASHHEAD_SHORT_LINE_KEEP", "0") == "1"
 
 
 # HER STORED LINES (builder S for foreman ff, 2026-11-29; share DESIGN-20261129-stored-lines.md). HOUSE_SPEAK_STORED_NOTICE=1
@@ -294,6 +349,7 @@ def paste_cache_on() -> bool:
 
 _MASKS: dict = {}          # paste_cache_on: (w, h, edge, solid) -> read-only mask
 _MASKS_CAP = 64
+_OUTLINES: dict = {}        # (12-15) pose outline masks, read-only
 
 
 def k_log_on() -> bool:
@@ -328,7 +384,100 @@ def read_box_file(library) -> dict | None:
         d = json.loads((Path(library) / BOX_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    return _box_record(d)
+    rec = _box_record(d)
+    if rec is not None and pose_set_on():
+        ps = _pose_sets(d)
+        if ps:
+            rec["pose_sets"] = ps
+    return rec
+
+
+# THE POSE SET (build 29, dark: CRISSA_FLASHHEAD_POSE_SET=1; the service reads the same block, scripts/flashhead-service.py pose_sets_of).
+# flashhead.json may name films filmed in another pose that have their OWN head square and fitted still:
+#   "pose_sets": {"knees": {"films": [loops], "no_paste": [slides], "head_box": [x, y, w, h], "frame_wh": [W, H], "still": "x.png"}}
+# Off (the default): nothing below is read or counted and every path is today's.
+def pose_set_on() -> bool:
+    return os.environ.get("CRISSA_FLASHHEAD_POSE_SET", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _fkey(x) -> str:
+    x = str(x or "").strip()
+    return x[len("clip-"):] if x.startswith("clip-") else x
+
+
+def _pose_sets(d) -> dict:
+    out: dict = {}
+    raw = d.get("pose_sets") if isinstance(d, dict) else None
+    for name, r in (raw.items() if isinstance(raw, dict) else []):
+        if not isinstance(r, dict):
+            continue
+        rec = _box_record({"head_box": r.get("head_box"), "frame_wh": r.get("frame_wh")})
+        films = {_fkey(f) for f in r.get("films") or [] if str(f).strip()}
+        if rec is None or not films:
+            continue
+        anchor = "pose" + re.sub(r"[^a-z0-9]", "", str(name).lower())
+        if anchor == "pose":
+            continue
+        out[str(name)] = {"anchor": anchor, "films": films, "no_paste": {_fkey(f) for f in r.get("no_paste") or [] if str(f).strip()},
+                          "rec": rec, "window": _pose_window_of(r), "way_up": _fkey(r.get("way_up")) if r.get("way_up") else ""}
+    return out
+
+
+# THE PASTE WINDOW OF A POSE SET (build 29, 12-14, his live words: "trim the circle overlapping knees"; switch CRISSA_FLASHHEAD_POSE_WINDOW, default 1, read
+# only when the pose set is on). The drawn square reaches down over the knees and forearms; the set may say where the paste ENDS, per film, as DATA:
+#   "paste_bottom": {"clip-v2-knees-loop-read": 422, ...}   the frame row (in the set's frame size) under which nothing of the drawn head is pasted
+#   "paste_feather": 10                                      the soft edge of that bottom line, px (it ends AT paste_bottom; never wider than the default edge)
+# Absent = today's paste (a library made before this still works). The top is the square's own: a square that touches the frame's top is solid there.
+def pose_window_on() -> bool:
+    return os.environ.get("CRISSA_FLASHHEAD_POSE_WINDOW", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def pose_outline_on() -> bool:
+    """(12-15, his: 'the shape too wide around her crown') the pose block's paste_outline: the paste hugs her head + hair + bun. Off = the square's paste."""
+    return os.environ.get("CRISSA_FLASHHEAD_POSE_OUTLINE", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def _pose_window_of(r) -> dict:
+    out: dict = {}
+    pb = r.get("paste_bottom") if isinstance(r, dict) else None
+    for f, v in (pb.items() if isinstance(pb, dict) else []):
+        try:
+            if float(v) > 0:
+                out[_fkey(f)] = int(round(float(v)))
+        except (TypeError, ValueError):
+            continue
+    try:
+        fe = int(round(float((r or {}).get("paste_feather") or 0)))
+    except (TypeError, ValueError):
+        fe = 0
+    top: dict = {}                                    # (12-14) paste_top {film: row}: rows above it are her film (the bun stays hers), soft over paste_top_feather px
+    pt = r.get("paste_top") if isinstance(r, dict) else None
+    for f, v in (pt.items() if isinstance(pt, dict) else []):
+        try:
+            if float(v) > 0:
+                top[_fkey(f)] = int(round(float(v)))
+        except (TypeError, ValueError):
+            continue
+    try:
+        tf = int(round(float((r or {}).get("paste_top_feather") or 20)))
+    except (TypeError, ValueError):
+        tf = 20
+    outl: dict = {}                                   # (12-15) paste_outline {film: [[y, x0, x1], ...]}: the paste is her head's own outline
+    po = r.get("paste_outline") if isinstance(r, dict) else None
+    for f, v in (po.items() if isinstance(po, dict) else []):
+        rows = _po.clean_outline(v)
+        if rows:
+            outl[_fkey(f)] = rows
+    try:
+        of = int(round(float((r or {}).get("paste_outline_feather") or _po.FEATHER)))
+    except (TypeError, ValueError):
+        of = _po.FEATHER
+    if not out and not top and not outl:
+        return {}
+    res = {"bottom": out, "feather": max(0, fe), "top": top, "top_feather": max(1, tf)}
+    if outl:
+        res["outline"], res["outline_feather"] = outl, max(1, of)      # a block without the data has no such keys: today, byte for byte
+    return res
 
 
 def _box_record(d) -> dict | None:
@@ -391,9 +540,10 @@ def feather_mask(w: int, h: int, edge: int, solid: tuple[bool, bool, bool, bool]
 
 
 def paste_head(frame: np.ndarray, pic: np.ndarray, box: tuple[int, int, int, int],
-               feather: float | None = None, strength: float = 1.0) -> np.ndarray:
+               feather: float | None = None, strength: float = 1.0, window: tuple | None = None) -> np.ndarray:
     """A drawn head picture (any size, BGR) into `box` of a copy of `frame`, with a soft edge; `strength` < 1 blends it
-    only partly over the frame (the dissolve)."""
+    only partly over the frame (the dissolve). `window` = (end row in the frame, soft edge px) of a pose set: nothing is pasted from that
+    row down, and the weights fall to 0 over the edge above it (the knees and arms under the head stay her film)."""
     x, y, w, h = box
     H, W = frame.shape[:2]
     if pic.shape[0] != h or pic.shape[1] != w:
@@ -412,6 +562,29 @@ def paste_head(frame: np.ndarray, pic: np.ndarray, box: tuple[int, int, int, int
             _MASKS[mk] = m
     else:
         m = feather_mask(w, h, edge, solid=solid)[..., None]
+    if window is not None:
+        rr = np.arange(h, dtype=np.float32)
+        if window[0] is not None:
+            end = int(window[0]) - y
+            fe = max(1, min(int(window[1]) or edge, edge))
+            if end < h:
+                m = m * np.clip((float(end) - rr) / float(fe), 0.0, 1.0).astype(np.float32)[:, None, None]
+        if len(window) > 2 and window[2]:                 # (12-14) a top row: nothing above it is pasted (the bun and the crown stay the film's)
+            t0 = int(window[2]) - y
+            te = max(1, int(window[3]) if len(window) > 3 and window[3] else 20)
+            if t0 > 0:
+                m = m * np.clip((rr - float(t0)) / float(te), 0.0, 1.0).astype(np.float32)[:, None, None]
+        if len(window) > 4 and window[4]:                 # (12-15) the head's own outline: the wall beside her crown is outside the paste
+            ol, ofe, osc = window[4]
+            ok = (id(ol), len(ol), ol[0], ol[-1], int(w), int(h), int(x), int(y), int(ofe), round(float(osc), 4))
+            om = _OUTLINES.get(ok)
+            if om is None:
+                if len(_OUTLINES) >= _MASKS_CAP:
+                    _OUTLINES.clear()
+                om = _po.outline_mask(ol, (x, y, w, h), ofe, osc)[..., None]
+                om.flags.writeable = False
+                _OUTLINES[ok] = om
+            m = m * om
     if strength < 1.0:
         m = m * max(0.0, float(strength))
     out = frame.copy()
@@ -466,6 +639,8 @@ class Live:
         self.gens = 0                 # frames painted from a drawn picture
         self.holds = 0                # frames that repeated the last painted picture (see HOLD_CAP_S)
         self.held_why: dict = {}
+        self.short_kept = 0           # (12-14) frames of a short line's tail held on its last drawn picture (HOUSE_FLASHHEAD_SHORT_LINE_KEEP)
+        self._short_told = None
         self.let_go = 0               # lines handed to today's paint after a hold ran past its cap
         self.let_go_why: dict = {}
         self.lines_drawn = 0          # lines the drawn head took over
@@ -486,6 +661,11 @@ class Live:
         self._tx = transport if transport is not None else HttpTransport(self.url)
         self._lib_box = read_box_file(library)
         self._svc_box: dict | None = None
+        # (pose set, dark) the film on the glass, a callable set by the player; the counters and each line's square kind. All idle when off.
+        self.film_fn = None
+        self.pose = {"slide_refused": 0, "cross_refused_desk_on_pose": 0, "cross_refused_pose_on_desk": 0, "pose_lines": 0}
+        self._kinds: dict = {}
+        self._carry, self._carry_at = None, 0.0
         self._lock = threading.Lock()
         # the line in flight
         self._line: str | None = None
@@ -637,6 +817,8 @@ class Live:
         self._svc_line_end, self._first_paint = 0.0, None
         self._after = -1
         self._pics = {}
+        if self._last_pic is not None:
+            self._carry, self._carry_at = self._last_pic, self._clock()     # (12-15) the pose's join: covers the new line's fetch gap
         self._ln, self._last_pic, self._hold_since = "waiting", None, None
         self.first_missing_k = None
         self._k_log, self._last_k = [], None
@@ -786,6 +968,14 @@ class Live:
             e = max(e, self._svc_line_end)
         return e
 
+    def _short_fits(self) -> bool:
+        """(12-14) the pictures drawn so far reach the line's own sound end: the rest of the line is its quiet tail."""
+        with self._lock:
+            if self._line is None or not self._pics:
+                return False
+            se = self._sound_end()
+            return se > self._t0 and (max(self._pics) + 1) / float(self._pic_fps) >= (se - self._t0) - 0.5 / float(self._pic_fps)
+
     def _in_tail(self, now: float) -> bool:
         """Lock held. (HOUSE_FLASHHEAD_TAIL_SHOWN) `now` is past the line's sound and before its last tail picture, the
         service said where that is (loop anchors on), and the line was not cut. Off: never."""
@@ -813,6 +1003,30 @@ class Live:
         except Exception:  # noqa: BLE001 - a log line never breaks the slot
             pass
 
+    def line_waiting(self, now: float) -> bool:
+        """(12-15) a line is on the air or announced: open and still sounding, open and announced with its end not yet known (end == t0), or another announced
+        line pending. The knees seam reads it: no loop change under a line, and no close of a live announced line."""
+        with self._lock:
+            if self._ann_pending is not None:
+                return True
+            if self._line is None:
+                return False
+            if self._ann is not None and self._ann == self._line and self._end <= self._t0:
+                return True
+            return float(now) < self._line_end()
+
+    def drop_tail(self, now: float, why: str = "the old line's tail is dropped") -> bool:
+        """(12-14, CRISSA_KNEES_DROP_TAIL) the hug-knees move starts: a line whose SOUND is over is closed now, so its last tail picture is not offered on
+        the new film (the pose gate refused that frame, one per move). A line still sounding is left alone. True = a line was closed."""
+        with self._lock:
+            if self._line is None or float(now) < self._sound_end():
+                return False
+            if self._ann is not None and self._ann == self._line and self._end <= self._t0:
+                return False                    # (12-15) announced, its end not yet known: it is ON THE AIR, not a tail
+            self._close_why = why
+            self._close_line()
+            return True
+
     def _close_line(self) -> None:
         """Lock held. The line is over: forget its sound and pictures; tell the service on the next round."""
         if self._line is not None:
@@ -827,6 +1041,8 @@ class Live:
         self._pending = []
         self._pics = {}
         self._after = -1
+        if self._last_pic is not None:
+            self._carry, self._carry_at = self._last_pic, self._clock()     # (12-15) the pose's join: covers the new line's fetch gap
         self._ln, self._last_pic, self._hold_since = "waiting", None, None
         self.first_missing_k = None
         self._k_log, self._last_k = [], None
@@ -928,13 +1144,112 @@ class Live:
         except Exception:  # noqa: BLE001
             pass
 
-    def _box(self, frame) -> tuple:
+    def _box(self, frame, film=None) -> tuple:
         rec = self._lib_box or self._svc_box
+        if film is not None:
+            _k = self._pose_kind(film)
+            if _k is not None and _k[0] == "loop":
+                rec = _k[2]["rec"]                       # (pose set) a film of the pose is pasted at the pose's own square
         return box_for_frame(rec, (frame.shape[1], frame.shape[0]))
 
-    def _look(self, frame, mouth, now: float, fail: str | None):
+    def _pose_win(self, film, frame=None):
+        """(pose window) (end row, edge px) for a loop film of a pose set that names one; None = today's paste."""
+        try:
+            if film is None or not pose_window_on():
+                return None
+            k = self._pose_kind(film)
+            if k is None or k[0] != "loop":
+                return None
+            w = k[2].get("window") or {}
+            b = (w.get("bottom") or {}).get(_fkey(film))
+            tp = (w.get("top") or {}).get(_fkey(film))
+            ol = (w.get("outline") or {}).get(_fkey(film)) if pose_outline_on() else None
+            if not b and not tp and not ol:
+                return None
+            fh = (k[2].get("rec") or {}).get("frame_wh")
+            sc = (float(frame.shape[0]) / float(fh[1])) if (frame is not None and fh and fh[1]) else 1.0     # a frame of another size: the row scales
+            bot = (int(round(b * sc)) if b else None, int(round(int(w.get("feather") or 0) * sc)))
+            if not tp and not ol:
+                return bot
+            win = (bot[0], bot[1], int(round(tp * sc)) if tp else None, int(round(int(w.get("top_feather") or 20) * sc)))
+            if ol:
+                win = win + ((ol, int(w.get("outline_feather") or _po.FEATHER), sc),)       # (12-15) the head's own outline
+            return win
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _kind_from_service(self, line, ans) -> None:
+        """(b29, 12-14, the owner's ghost over the knees on the desk) what a line was REALLY drawn from: the service answers a feed with the anchor it
+        started the line from (a pose set's still, a desk loop frame, or none = the base). The paste gate keys on that, never on the glass at feed time: a
+        picture is pasted only on a film of the side it was drawn for, so a line handed out in the pose and played on the desk is refused, whatever the
+        glass said when it was fed. No pose set, no answer, or no anchor named = the kind the feed named."""
+        try:
+            sets = self._pose_sets_here()
+            if not sets or not isinstance(ans, dict) or "anchor" not in ans:
+                return
+            a = str(ans.get("anchor") or "")
+            lab = next((n for n, st in sets.items() if st.get("anchor") == a), "")
+            if self._kinds.get(line) != lab:
+                self.pose["kind_from_service"] = self.pose.get("kind_from_service", 0) + 1
+            self._kinds[line] = lab
+        except Exception:  # noqa: BLE001 - the gate falls back to the kind the feed named
+            pass
+
+    def _pose_sets_here(self) -> dict:
+        return (self._lib_box or {}).get("pose_sets") or {}
+
+    def _pose_kind(self, film):
+        """None = a desk film (or the pose set is off). ("loop" | "slide", set name, the set) for a film the pose set names."""
+        for name, st in self._pose_sets_here().items():
+            f = _fkey(film)
+            if f in st["no_paste"]:
+                return "slide", name, st
+            if f in st["films"]:
+                return "loop", name, st
+        return None
+
+    def _same_pose_square(self, a: str, b: str) -> bool:
+        sets = self._pose_sets_here()
+        ra, rb = (sets.get(a) or {}).get("rec"), (sets.get(b) or {}).get("rec")
+        return bool(ra) and ra == rb
+
+    def _pose_loop_film(self, film) -> bool:
+        k = self._pose_kind(film)
+        return k is not None and k[0] == "loop"
+
+    def _pose_gate(self, line, film) -> str:
+        """(pose set) '' = paste may go on; else the plain reason this frame shows her film. A slide of the pose set is never pasted; a line's
+        square is of ONE kind (the one it was opened over): the desk square never goes on a pose film, the pose square never on a desk film."""
+        k = self._pose_kind(film)
+        if k is not None and k[0] == "slide":
+            self.pose["slide_refused"] += 1
+            return "pose slide: her film shows"
+        label = k[1] if k is not None else ""
+        if line not in self._kinds and label:
+            self.pose["pose_lines"] += 1                 # the first paint named the line's kind before the feed did
+        mine = self._kinds.setdefault(line, label)
+        if len(self._kinds) > 32:
+            for old in list(self._kinds)[:16]:
+                self._kinds.pop(old, None)
+        if mine == label:
+            return ""
+        if mine and label and pose_seam_on() and self._same_pose_square(mine, label):
+            # (12-15, run 2: a reading's first piece keyed over the WAY UP took the 'knees' set and the glass landed on a 'kneesread' loop: 39 s refused)
+            # two sets of ONE sitting pose share the square (same head box and frame): a picture drawn for either is pasted on any loop of either
+            self.pose["cross_same_square"] = self.pose.get("cross_same_square", 0) + 1
+            return ""
+        self.pose["last_refused"] = {"line": str(line)[-24:], "film": str(film), "line_kind": mine or "desk", "t": round(time.time(), 3)}   # (12-14) which frame, which road
+        if label:
+            self.pose["cross_refused_desk_on_pose"] += 1
+            if mine:
+                return "pose cross: the '%s' pose square is not pasted on a '%s' film" % (mine, label)
+            return "pose cross: the desk square is not pasted on a pose film"
+        self.pose["cross_refused_pose_on_desk"] += 1
+        return "pose cross: the pose square is not pasted on a desk film"
+
+    def _look(self, frame, mouth, now: float, fail: str | None, film=None):
         """(head box or None, picture or None, why). Reads only; the line's policy is paint()'s."""
-        box, why = self._box(frame)
+        box, why = self._box(frame, film)
         if box is None:
             return None, None, why
         if fail:
@@ -948,10 +1263,14 @@ class Live:
             inside = True                              # no readable mouth box: the head box alone decides
         if not inside:
             return box, None, "her head has left the head box (mouth at %d,%d)" % (mx, my)
+        posed = film is not None and pose_seam_on() and self._pose_loop_film(film)
         with self._lock:
             t0, fps, up, down_why = self._t0, self._pic_fps, self._up, self._down_why
             k = int(math.floor((float(now) - t0) * fps + 1e-6))
             if k < 0:
+                if posed and (t0 - float(now)) <= pose_preroll_s() and 0 in self._pics:
+                    self._k_seen = 0                   # (12-15) the pose: the drawn face is in place BY the first sound
+                    return box, self._pics[0], ""
                 return box, None, "before the line's first picture (%.2f s early)" % (t0 - float(now))
             pic = self._pics.get(k)
             have = max(self._pics) if self._pics else -1
@@ -1009,7 +1328,7 @@ class Live:
         b = why.split("(")[0].strip()
         d[b] = d.get(b, 0) + 1
 
-    def paint(self, frame: np.ndarray, mouth, now: float, fail: str | None = None):
+    def paint(self, frame: np.ndarray, mouth, now: float, fail: str | None = None, film: str | None = None):
         """The drawn picture for wall-time `now` in the head-area box: (out, ""), or (frame, plain reason) = today's paint.
         `fail` = the painter's own reason this frame cannot take a fresh picture (her head moving, the face lost): it is held
         like a missing picture. The line's policy (HOLD_CAP_S, TAKEOVER_S above): never back and forth."""
@@ -1029,16 +1348,50 @@ class Live:
                 return frame, ("this line was let go: today's paint to its end" if state == "let_go"
                                else "this line is left to the tiles")
             self._k_seen = None
-            box, pic, why = self._look(frame, mouth, now, fail)
+            if film is not None and self._pose_sets_here():
+                _pw = self._pose_gate(line, film)
+                if _pw:
+                    return frame, _pw              # (pose set) her film shows; the line is not let go or left by this
+            box, pic, why = self._look(frame, mouth, now, fail, film)
+            _seam = film is not None and pose_seam_on() and self._pose_loop_film(film)
             if pic is None and float(now) >= end:
+                if (_seam and box is not None and self._last_pic is not None and self._ann_pending is not None
+                        and float(now) - end <= pose_seam_hold_s()):
+                    # (12-15) the join in the pose: the next piece is announced, so the last picture stays (never the film's eyes-down face between two
+                    # pieces); the next piece's first picture replaces it directly at its t0. Capped, so a next line that never comes cannot freeze her.
+                    out = paste_head(frame, self._last_pic, box, window=self._pose_win(film, frame))
+                    self.pasted_box = tuple(box)
+                    self.holds += 1
+                    self.ms = (time.perf_counter() - t) * 1000.0
+                    return out, ""
+                _cy0, _ca0 = getattr(self, "_carry", None), float(getattr(self, "_carry_at", 0.0) or 0.0)
+                if _seam and box is not None and _cy0 is not None and self._ln == "waiting" and -0.05 <= float(now) - _ca0 <= pose_hold_s():
+                    out = paste_head(frame, _cy0, box, window=self._pose_win(film, frame))      # (12-15) the new piece's pictures are not fetched yet: the old one's last stays
+                    self.pasted_box = tuple(box)
+                    self.holds += 1
+                    self.ms = (time.perf_counter() - t) * 1000.0
+                    return out, ""
                 return frame, "after the line's last sound"      # the line is over: today's paint, nothing to count
+            if (pic is None and box is not None and self._last_pic is not None and state == "drawn" and self._cut_at is None
+                    and short_keep_on() and self._short_fits()):
+                # (12-14) a short line's tail: the sound is fully drawn; hold the last picture to the line's end, never a let-go, never a miss
+                if self._short_told != line:
+                    self._short_told = line
+                    if dead_line_on():
+                        with self._lock:
+                            self._let_go_tx.append(line)       # the card goes to the next piece, not to this line's quiet tail
+                out = paste_head(frame, self._last_pic, box, window=self._pose_win(film, frame))
+                self.pasted_box = tuple(box)
+                self.short_kept += 1
+                self.ms = (time.perf_counter() - t) * 1000.0
+                return out, ""
             if self._cut_at is not None and float(now) >= self._cut_at:
                 _sd = stop_dissolve_s()
                 if (_sd > 0.0 and box is not None and self._last_pic is not None
                         and float(now) - self._cut_at < _sd):
                     # (A4) the sound stopped at the cut; the square fades out over the loop frame under it, linearly, never back up
                     _st = 1.0 - (float(now) - self._cut_at) / _sd
-                    out = paste_head(frame, self._last_pic, box, strength=_st)
+                    out = paste_head(frame, self._last_pic, box, strength=_st, window=self._pose_win(film, frame))
                     self.pasted_box = tuple(box)
                     self.ms = (time.perf_counter() - t) * 1000.0
                     return out, ""
@@ -1073,6 +1426,16 @@ class Live:
                     self.frames_after += 1
                     return frame, "started too late, line left to the tiles (%s)" % (why or "no picture in time")
                 else:
+                    _cy = getattr(self, "_carry", None)
+                    _ca = float(getattr(self, "_carry_at", 0.0) or 0.0)
+                    if _seam and box is not None and _cy is not None and -0.05 <= float(now) - _ca <= pose_hold_s():
+                        # (12-15) a new piece in the pose opened at its t0 and its pictures are not fetched yet: the old piece's last picture stays (the join
+                        # shows no film face); the new piece's first picture replaces it directly
+                        out = paste_head(frame, _cy, box, window=self._pose_win(film, frame))
+                        self.pasted_box = tuple(box)
+                        self.holds += 1
+                        self.ms = (time.perf_counter() - t) * 1000.0
+                        return out, ""
                     return self._miss(frame, why)      # nothing painted yet on this line: nothing to hold
             if pic is not None and box is not None:
                 strength = 1.0
@@ -1081,12 +1444,14 @@ class Live:
                     # before its last tail picture
                     if self._first_paint is None:
                         self._first_paint = float(now)
-                    strength = min(1.0, (float(now) - self._first_paint + 1.0 / 48.0) / DISSOLVE_S)
-                    if self._svc_line_end:
+                    if not _seam:                           # (12-15) the pose cuts in: no cross-fade between the film's face and the drawn one
+                        strength = min(1.0, (float(now) - self._first_paint + 1.0 / 48.0) / DISSOLVE_S)
+                    if self._svc_line_end and not _seam:     # (12-15) the pose never fades out: a cut (a cancelled next piece showed a double face)
                         strength = min(strength, max(0.0, (self._svc_line_end - float(now)) / DISSOLVE_S))
-                out = paste_head(frame, pic, box, strength=strength)
+                out = paste_head(frame, pic, box, strength=strength, window=self._pose_win(film, frame))
                 self.pasted_box = tuple(box)
                 self._last_pic, self._hold_since = pic, None
+                self._carry = None
                 self.ms = (time.perf_counter() - t) * 1000.0
                 self.gens += 1
                 if k_log_on():
@@ -1096,8 +1461,15 @@ class Live:
             # the drawn head painted this line before: hold its last picture, up to the cap, then let go once
             if self._hold_since is None:
                 self._hold_since = float(now)
-            if box is not None and self._last_pic is not None and float(now) - self._hold_since <= HOLD_CAP_S:
-                out = paste_head(frame, self._last_pic, box)
+            _cap = HOLD_CAP_S
+            if film is not None and pose_hold_s() > 0.0:
+                _pk = self._pose_kind(film)
+                if _pk is not None and _pk[0] == "loop":
+                    _cap = max(HOLD_CAP_S, pose_hold_s())           # (12-14) a pose loop: no tiles to fall to, the last picture is held longer
+                    if pose_seam_on() and self._ann_pending is not None:
+                        _cap = max(_cap, pose_seam_hold_s())        # (12-15) the next piece is announced: held until it opens
+            if box is not None and self._last_pic is not None and float(now) - self._hold_since <= _cap:
+                out = paste_head(frame, self._last_pic, box, window=self._pose_win(film, frame))
                 self.pasted_box = tuple(box)
                 self.holds += 1
                 if k_log_on():
@@ -1169,6 +1541,18 @@ class Live:
                     self._tx.post("/line/end", {"line": old})
             if rows and line is not None:
                 body = {"line": line, "t0": t0, "sr": sr, "rows": rows}
+                if self.film_fn is not None and self._pose_sets_here():
+                    try:                            # (pose set) a line opened over a pose film starts from the pose's own still
+                        _k = self._pose_kind(self.film_fn())
+                        _lab = _k[1] if (_k is not None and (_k[0] == "loop" or (_k[2].get("way_up") and _fkey(self.film_fn()) == _k[2]["way_up"]))) else ""    # (12-14) the way-up film lands on the pose
+                        if line not in self._kinds:
+                            self._kinds[line] = _lab
+                            if _lab:
+                                self.pose["pose_lines"] += 1
+                        if self._kinds.get(line):
+                            body["anchor"] = self._pose_sets_here()[self._kinds[line]]["anchor"]
+                    except Exception:  # noqa: BLE001 - a hint: the line starts as before
+                        pass
                 if loop_on() and self.loop_clock_fn is not None and line not in self._clock_sent:
                     # (C, his live 1.0.18 11-26: only house-speak's prepared lines carried the loop clock, so the rest of
                     # a reply and every plain line started and ended the old way) every line the slot opens carries it
@@ -1177,13 +1561,16 @@ class Live:
                     except Exception:  # noqa: BLE001 - a hint; without it the line starts as before
                         c = None
                     if isinstance(c, dict):
+                        if c.get("landing"):
+                            c = dict(c, at=float(t0))      # (b29, 12-14) drawn for the side a pending move lands on: the clock's frame is the line's own start
                         body["loop_clock"] = c
                     self._clock_sent.add(line)
                 if line == self._refused_line or (line is not None and line == self._card_held_line):
                     rows = []                           # refused by the service (switch on), or held for a picture: never sent
                 else:
                     try:
-                        self._tx.post("/line/feed", body)
+                        _ans = self._tx.post("/line/feed", body)
+                        self._kind_from_service(line, _ans)
                     except urllib.error.HTTPError as e:
                         if not (refused_not_down_on() and getattr(e, "code", 0) == 400):
                             raise
@@ -1192,6 +1579,7 @@ class Live:
             if (line is not None and line != self._refused_line and not is_stored(line)
                     and line != self._card_held_line):
                 got = self._tx.get("/pictures?line=%s&after=%d" % (line, after))
+                self._kind_from_service(line, got)         # (12-14) the service names the anchor it REALLY drew this line from, whoever fed it (a piece prepared by house-speak is never fed by this slot)
                 self._take(line, got)
             self._up, self._down_why, self._heard_at = True, "", now
         except Exception as e:  # noqa: BLE001
@@ -1272,6 +1660,7 @@ class Live:
         except (TypeError, ValueError):
             fps = 25.0
         new = {}
+        early = early_publish_n()
         for p in got.get("pictures") or []:
             try:
                 k = int(p["k"])
@@ -1281,6 +1670,13 @@ class Live:
                 continue
             if img is not None:
                 new[k] = img
+            if early and len(new) == early and len(got.get("pictures") or []) > early:
+                # (12-14, his long reading: a piece drawn ahead came whole, 196 to 252 pictures, and none could be painted until the last was decoded: the
+                # mouth missed the first 0.3 s of every long piece) the first chunk's pictures are usable at once; the rest follow in the same call
+                with self._lock:
+                    if self._line == line:
+                        self._pics.update(new)
+                        self._fetched = True
         with self._lock:
             if self._line != line:
                 return
@@ -1334,9 +1730,10 @@ class Live:
                     "k_highest": max(self._pics) if self._pics else None, "first_missing_k": self.first_missing_k,
                     "missed": self.misses, "miss_reasons": dict(self.why),
                     "held": self.holds, "held_reasons": dict(self.held_why),
-                    "let_go": self.let_go, "let_go_reasons": dict(self.let_go_why),
+                    "let_go": self.let_go, "let_go_reasons": dict(self.let_go_why), "short_kept": self.short_kept,
                     "lines_drawn": self.lines_drawn, "lines_left_to_tiles": self.lines_left,
                     "left_reasons": dict(self.left_why), "frames_on_todays_paint": self.frames_after,
+                    **({"pose_set": dict(self.pose)} if self._pose_sets_here() else {}),
                     "head_box_from": "library" if self._lib_box else ("service" if self._svc_box else "none"),
                     **({"k_painted": k_log_summary(self._k_log)} if k_log_on() else {}),
                     **({"announced": self._ann, "announce_pending": list(self._ann_pending) if self._ann_pending else None}

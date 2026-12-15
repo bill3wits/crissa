@@ -346,4 +346,11 @@ class Carry:
             return dict(self._last) if self._last else None
 
 
+def _forget(self) -> None:
+    """(part Q2) An Office close: the last tool turn's note, with the text it carried, is gone."""
+    with self._lock:
+        self._last = None
+
+
+Carry.forget = _forget
 CARRY = Carry()

@@ -8,7 +8,8 @@
  "fps": 24,
  "hubs": {
   "down": "hub-bezel.png",
-  "away": "hub-away.png"
+  "away": "hub-away.png",
+  "knees": "hub-knees.png"
  },
  "pools": {
   "v2-listen": [
@@ -87,7 +88,19 @@
    "v2-pause-fist",
    "v2-pause-hold",
    "v2-pause-sip-quick",
-   "v2-pause-swallow"
+   "v2-pause-swallow",
+   "v2-walk-in-2",
+   "v2-walk-out-2",
+   "v2-walk-out-5-ref",
+   "v2-walk-out-9",
+   "v2-walk-out-8-casual",
+   "v2-walk-in-8-casual",
+   "v2-walk-out-10-casual",
+   "v2-knees-way-up",
+   "v2-knees-way-down",
+   "v2-knees-loop-listen",
+   "v2-knees-loop-read",
+   "v2-knees-loop-multitask"
   ]
  },
  "child_paths": {},
@@ -880,6 +893,274 @@
    "mouth_sidecar": "clip-v2-pause-swallow.mouth.json",
    "minted": "slide-intake-20261205-1613",
    "note": "pause-swallow-cut-50-120.mp4: as is 1280×720, own ends 0.999/0.999 vs the plates, dissolve 8/8 frames + the hub still (pose-slide-intake). · Bought from Imagine 2026-12-05 (grok-imagine-video-1.5, 10 s 720p, the plate pinned at 2.0 / 5.0 s), order class pause-hello-swallow, the silent middle only (no Hello, no thank you); cut losslessly at frames 50-120 of the take's 0-240 (24 fps; 50 not 48: frame 48 is still settling from the Hello look, face diff 3.08 vs 2.88 at 50)"
+  },
+  "v2-walk-in-2": {
+   "file": "clip-v2-walk-in-2.mp4",
+   "role": "slide",
+   "label": "Walk in and sit (2)",
+   "start": "away",
+   "end": "down",
+   "scheduled": false,
+   "element": true,
+   "idle": false,
+   "preload": "auto",
+   "rack": "crissa-desk-v2",
+   "category": "formal",
+   "mouth": [
+    353,
+    212,
+    42,
+    14
+   ],
+   "mouth_sidecar": "clip-v2-walk-in-2.mouth.json",
+   "minted": "slide-intake-20261213-0601",
+   "note": "walk-in.mp4: as is 1280×720, own ends 1.000/0.999 vs the plates, dissolve 8/8 frames + the hub still (pose-slide-intake)."
+  },
+  "v2-walk-out-2": {
+   "file": "clip-v2-walk-out-2.mp4",
+   "role": "slide",
+   "label": "Stand and walk out (2)",
+   "start": "down",
+   "end": "away",
+   "scheduled": false,
+   "element": true,
+   "idle": false,
+   "preload": "auto",
+   "rack": "crissa-desk-v2",
+   "category": "formal",
+   "mouth": [
+    350,
+    202,
+    42,
+    15
+   ],
+   "mouth_sidecar": "clip-v2-walk-out-2.mouth.json",
+   "minted": "slide-intake-20261213-0602",
+   "note": "walk-out.mp4: as is 1280×720, own ends 0.999/1.000 vs the plates, dissolve 8/8 frames + the hub still (pose-slide-intake)."
+  },
+  "v2-walk-out-5-ref": {
+   "file": "clip-v2-walk-out-5-ref.mp4",
+   "role": "slide",
+   "label": "Stand and walk out (stock)",
+   "start": "down",
+   "end": "away",
+   "scheduled": false,
+   "element": true,
+   "idle": false,
+   "preload": "auto",
+   "rack": "crissa-desk-v2",
+   "category": "formal",
+   "mouth": [
+    350,
+    202,
+    42,
+    15
+   ],
+   "mouth_sidecar": "clip-v2-walk-out-5-ref.mouth.json",
+   "minted": "slide-intake-20261213-0602",
+   "note": "walk-out5-ref.mp4: as is 1280×720, own ends 0.999/0.999 vs the plates, dissolve 8/8 frames + the hub still (pose-slide-intake)."
+  },
+  "v2-walk-out-9": {
+   "file": "clip-v2-walk-out-9.mp4",
+   "role": "slide",
+   "label": "Stand and walk out (9)",
+   "start": "down",
+   "end": "away",
+   "scheduled": false,
+   "element": true,
+   "idle": false,
+   "preload": "auto",
+   "rack": "crissa-desk-v2",
+   "category": "formal",
+   "mouth": [
+    350,
+    202,
+    42,
+    15
+   ],
+   "mouth_sidecar": "clip-v2-walk-out-9.mouth.json",
+   "minted": "slide-intake-20261213-0603",
+   "note": "walk-out9.mp4: as is 1280×720, own ends 0.999/1.000 vs the plates, dissolve 8/8 frames + the hub still (pose-slide-intake)."
+  },
+  "v2-walk-out-8-casual": {
+   "file": "clip-v2-walk-out-8-casual.mp4",
+   "role": "slide",
+   "label": "Stand and walk out (casual 2, shorts)",
+   "start": "down",
+   "end": "away",
+   "scheduled": false,
+   "element": true,
+   "idle": false,
+   "preload": "auto",
+   "rack": "crissa-desk-v2",
+   "category": "casual",
+   "mouth": [
+    350,
+    202,
+    42,
+    15
+   ],
+   "mouth_sidecar": "clip-v2-walk-out-8-casual.mouth.json",
+   "minted": "slide-intake-20261213-0604",
+   "note": "walk-out8.mp4: as is 1280×720, own ends 0.999/1.000 vs the plates, dissolve 8/8 frames + the hub still (pose-slide-intake)."
+  },
+  "v2-walk-in-8-casual": {
+   "file": "clip-v2-walk-in-8-casual.mp4",
+   "role": "slide",
+   "label": "Walk in and sit (casual 2, shorts)",
+   "start": "away",
+   "end": "down",
+   "scheduled": false,
+   "element": true,
+   "idle": false,
+   "preload": "auto",
+   "rack": "working",
+   "category": "casual",
+   "mouth": [
+    351,
+    212,
+    44,
+    14
+   ],
+   "mouth_sidecar": "clip-v2-walk-in-8-casual.mouth.json",
+   "minted": "slide-intake-20261213-0745",
+   "note": "walk-in-shorts-t1.mp4: as is 1280×720, own ends 1.000/0.999 vs the plates, dissolve 8/8 frames + the hub still (pose-slide-intake)."
+  },
+  "v2-walk-out-10-casual": {
+   "file": "clip-v2-walk-out-10-casual.mp4",
+   "role": "slide",
+   "label": "Stand and walk out (casual 3, shorts, down the stairs)",
+   "start": "down",
+   "end": "away",
+   "scheduled": false,
+   "element": true,
+   "idle": false,
+   "preload": "auto",
+   "rack": "crissa-desk-v2",
+   "category": "casual",
+   "mouth": [
+    350,
+    202,
+    42,
+    15
+   ],
+   "mouth_sidecar": "clip-v2-walk-out-10-casual.mouth.json",
+   "minted": "slide-intake-20261213-1015",
+   "note": "walk-out-shorts-stairs-t1.mp4: as is 1280×720, own ends 0.999/1.000 vs the plates, dissolve 8/8 frames + the hub still (pose-slide-intake)."
+  },
+  "v2-knees-way-up": {
+   "file": "clip-v2-knees-way-up.mp4",
+   "role": "slide",
+   "label": "Knees up (way up)",
+   "start": "down",
+   "end": "knees",
+   "scheduled": false,
+   "element": true,
+   "idle": false,
+   "preload": "auto",
+   "rack": "crissa-desk-v2",
+   "category": "casual",
+   "speech": false,
+   "_speech_why": "a slide of the hug-knees pose: the way up and the way down move her whole body, so the filmed mouth shows and no tile is pasted; the loops carry the speech",
+   "mouth": [
+    350,
+    202,
+    42,
+    15
+   ],
+   "mouth_sidecar": "clip-v2-knees-way-up.mouth.json",
+   "minted": "slide-intake-20261213-1639",
+   "note": "v2-knees-way-up.mp4: as is 1280×720, own ends 0.999/0.999 vs the plates, dissolve 8/8 frames + the hub still (pose-slide-intake). · from the hug-knees casual set (Imagine order); plays only when it is 'just us' (Secure) and Casual clips are On; the conductor rule lib/crissa_knees_loops.py (CRISSA_CASUAL_KNEES_LOOPS) deals it"
+  },
+  "v2-knees-way-down": {
+   "file": "clip-v2-knees-way-down.mp4",
+   "role": "slide",
+   "label": "Knees down (way down)",
+   "start": "knees",
+   "end": "down",
+   "scheduled": false,
+   "element": true,
+   "idle": false,
+   "preload": "auto",
+   "rack": "crissa-desk-v2",
+   "category": "casual",
+   "speech": false,
+   "_speech_why": "a slide of the hug-knees pose: the way down moves the whole body, so the filmed mouth shows and no tile is pasted; the loops carry the speech",
+   "mouth": [
+    359,
+    187,
+    33,
+    12
+   ],
+   "mouth_sidecar": "clip-v2-knees-way-down.mouth.json",
+   "minted": "slide-intake-20261214-1001",
+   "note": "v2-knees-way-down.mp4: as is 1280×720, own ends 1.000/0.999 vs the plates, dissolve 8/8 frames + the hub still (pose-slide-intake). · a Grok Imagine take (xAI API) from the knees pose still to the v2 bezel anchor; audio dropped by the intake; plays only when it is 'just us' (Secure) and Casual clips are On"
+  },
+  "v2-knees-loop-listen": {
+   "file": "clip-v2-knees-loop-listen.mp4",
+   "role": "loop",
+   "label": "Knees loop (listening)",
+   "start": "knees",
+   "end": "knees",
+   "scheduled": false,
+   "element": true,
+   "idle": false,
+   "preload": "auto",
+   "rack": "crissa-desk-v2",
+   "category": "casual",
+   "mouth": [
+    359,
+    187,
+    33,
+    12
+   ],
+   "mouth_sidecar": "clip-v2-knees-loop-listen.mouth.json",
+   "minted": "slide-intake-20261213-1640",
+   "note": "v2-knees-loop-listen.mp4: as is 1280×720, own ends 1.000/1.000 vs the plates, dissolve 8/8 frames + the hub still (pose-slide-intake). · from the hug-knees casual set (Imagine order); plays only when it is 'just us' (Secure) and Casual clips are On; the conductor rule lib/crissa_knees_loops.py (CRISSA_CASUAL_KNEES_LOOPS) deals it"
+  },
+  "v2-knees-loop-read": {
+   "file": "clip-v2-knees-loop-read.mp4",
+   "role": "loop",
+   "label": "Knees loop (reading)",
+   "start": "knees",
+   "end": "knees",
+   "scheduled": false,
+   "element": true,
+   "idle": false,
+   "preload": "auto",
+   "rack": "crissa-desk-v2",
+   "category": "casual",
+   "mouth": [
+    359,
+    187,
+    33,
+    12
+   ],
+   "mouth_sidecar": "clip-v2-knees-loop-read.mouth.json",
+   "minted": "slide-intake-20261213-1658",
+   "note": "v2-knees-loop-read.mp4: as is 1280×720, own ends 1.000/0.999 vs the plates, dissolve 8/8 frames + the hub still (pose-slide-intake). · from the hug-knees casual set (Imagine order); plays only when it is 'just us' (Secure) and Casual clips are On; the conductor rule lib/crissa_knees_loops.py (CRISSA_CASUAL_KNEES_LOOPS) deals it"
+  },
+  "v2-knees-loop-multitask": {
+   "file": "clip-v2-knees-loop-multitask.mp4",
+   "role": "loop",
+   "label": "Knees loop (multitask)",
+   "start": "knees",
+   "end": "knees",
+   "scheduled": false,
+   "element": true,
+   "idle": false,
+   "preload": "auto",
+   "rack": "crissa-desk-v2",
+   "category": "casual",
+   "mouth": [
+    359,
+    187,
+    33,
+    12
+   ],
+   "mouth_sidecar": "clip-v2-knees-loop-multitask.mouth.json",
+   "minted": "slide-intake-20261213-1711",
+   "note": "v2-knees-loop-multitask.mp4: as is 1280×720, own ends 1.000/0.999 vs the plates, dissolve 8/8 frames + the hub still (pose-slide-intake). · from the hug-knees casual set (Imagine order); plays only when it is 'just us' (Secure) and Casual clips are On; the conductor rule lib/crissa_knees_loops.py (CRISSA_CASUAL_KNEES_LOOPS) deals it"
   }
  },
  "racks": [

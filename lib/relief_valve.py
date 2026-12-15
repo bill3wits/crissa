@@ -317,6 +317,31 @@ def decide(points, bank_s: float, rho: float, *, known: bool, para_s: float | No
                     % (h, d["act"], buys, ratio, need, buys_min_s(env), mx, d.get("why")))
 
 
+def decide_first_piece(points, bank_s: float, rho: float, *, known: bool, para_s: float | None = None, cap_bank_s: float = 10.0,
+                       piece_s: float = 0.0, env=None) -> dict:
+    """(12-14, HOUSE_RELIEF_VALVE_FIRST_PIECE) the pause for a reply's FIRST piece on a measured load, on EVERY road (the trigger's breath road included): ONE
+    pause sized to the need (_decide's placement alone: how long her face must fill the wait for the bank to carry the piece), capped as a later piece's
+    is, by MAX_S and by the share dial (at most SHARE seconds of pause per second of this piece's speech; no dial = MAX_S alone), and then rounded UP to
+    the clip actually played by the breath-clips road (BREATH_ROUND_UP), as a trigger breath is. NO worth gate, NO give-up gate and NO reading-cycle
+    arithmetic (a breath per 12 s of speech: a one-piece line has no cycle): 'the tiles paint the piece whole' is never the first answer; tiles only
+    if the line still runs out after the pause. A pause under loop_max_s is her loop; nothing to buy = none. Returned as a breath ("trigger-need":
+    the chain's picked clips, round-up) so house-speak's one road plays it."""
+    mx = max_s(env)
+    sh = share_dial(env)
+    cap_h = min(mx, sh * float(piece_s)) if (sh > 0.0 and piece_s) else mx
+    d = _decide(points, bank_s, rho, known=known, para_s=para_s, floor=floor_s(env), cap_bank_s=cap_bank_s, max_hold_s=cap_h, piece_s=None, env=env)
+    d.update(first_piece=True, how="predicted", cap_hold_s=round(cap_h, 3))       # 'predicted': the 180 s spacing rule is for reacted pauses
+    if d.get("act") in ("hold", "clip"):
+        h = float(d.get("hold_s") or 0.0)
+        if h < 0.05:
+            return dict(d, act="none", why="the pause would buy nothing (%s)" % d.get("why"))
+        if h < loop_max_s(env):
+            return dict(d, act="loop", was=d["act"], rule="loop", why="%s; a %.2f s pause (under %.1f s): her loop, no clip" % (d.get("why"), h, loop_max_s(env)))
+        return dict(d, act="hold", was=d["act"], rule="trigger-need", trigger_need=True,
+                    why="first piece on a loaded card: one pause of %.1f s (cap %.1f s) then the line; %s" % (h, cap_h, d.get("why")))
+    return d
+
+
 def _decide_load(points, bank_s: float, rho: float, *, floor: float, cap_bank_s: float, max_hold_s: float,
                  piece_s: float | None, para_s: float | None, env=None) -> dict:
     """(b26 PERIODS UNDER LOAD, 12-06; his eye: "she has had periods to pause though ... use periods to catch up") the one

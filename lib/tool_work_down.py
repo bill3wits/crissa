@@ -107,6 +107,8 @@ def down_seam_s() -> float:
     return _dial("HOUSE_TOOL_WORK_DOWN_SEAM_S", 11.0, 0.0, 60.0)
 
 
+JOB_HOLD_BY = "document job"       # (CRISSA_JOB_AT_SCREEN) the bridge's hold for a document job: it releases it itself
+JOB_HOLD_MAX_S = 90.0              # ... and if the bridge never does (it died), the player lets her up after this long
 ROLES_SWITCH = "HOUSE_TOOL_WORK_ROLES"
 ROLE_LOOK_UP = "look_up"           # played for the UP from heads-down when the library names it
 ROLE_BACK_TO_WORK = "back_to_work"  # played for the DOWN when the library names it
@@ -469,12 +471,20 @@ def plate_for(graph, hub, anchors=(), left: str | None = None) -> str | None:
         return None
 
 
+def _note_line(what: str, why: str) -> None:
+    """(14 Dec, his live run: the log showed only what the bridge ASKED, never where she went) one clocked line for each
+    move she makes herself: down, up, landed, stood aside, refused. HOUSE_TOOL_WORK_LOG=0 = silent, as before."""
+    if str(os.environ.get("HOUSE_TOOL_WORK_LOG", "1")).strip().lower() in ("0", "off", "false", "no"):
+        return
+    print("[tool-work] %s %s: %s" % (time.strftime("%H:%M:%S"), what, why), flush=True)
+
+
 class ToolWork:
     """The one state. HTTP threads ask (down / up); the render thread ticks; the loop clock reads. One lock."""
 
     def __init__(self, clock=time.time, rng=None, note=None) -> None:
         self.clock, self.rng = clock, (rng or random.Random())
-        self.note = note or (lambda what, why: None)
+        self.note = note or _note_line
         self.lock = threading.RLock()
         self.want = False          # a DOWN is asked and not yet answered
         self.since = 0.0
@@ -503,6 +513,7 @@ class ToolWork:
             self.want, self.since, self.by = True, self.clock(), str(by or tool or "tool")[:60]
             self.off_air_at, self._rewant = None, False
             self.last = "asked down (%s)" % self.by
+            self.note("tool-work", self.last)
             return self.status()
 
     def ask_hold(self, by: str = "") -> dict:
@@ -514,11 +525,13 @@ class ToolWork:
             if self.film is not None and self.land is None:
                 self.since = self.clock()
                 self.last = "held (%s)" % self.hold_by
+                self.note("tool-work", self.last)
                 return self.status()
             if self.land is None:
                 self.want, self.since, self.by = True, self.clock(), self.hold_by
                 self.off_air_at = None
                 self.last = "asked down and held (%s)" % self.hold_by
+                self.note("tool-work", self.last)
             return self.status()
 
     def ask_release(self, ph, why: str, anchors=()) -> dict:
@@ -537,6 +550,7 @@ class ToolWork:
             if self.film is None:
                 if self.land is None:
                     self.last = "up asked, she was not down (%s)" % why
+                    self.note("tool-work", self.last)
                 return self.status()
             if self.land is None:
                 self._up(ph, why, anchors)
@@ -588,6 +602,9 @@ class ToolWork:
                     return
                 if now - self.since > max_s() and not self.held:
                     self._up(ph, "no answer in %.0f s" % max_s(), anchors)
+                elif self.held and self.hold_by == JOB_HOLD_BY and now - self.since > JOB_HOLD_MAX_S:
+                    self.held = False                           # a document job's hold the bridge never released (it died)
+                    self._up(ph, "job hold: no release in %.0f s" % JOB_HOLD_MAX_S, anchors)
                 return
             if self.seam is not None and self._seam_pass(ph, now, busy, ready):
                 return
@@ -604,6 +621,11 @@ class ToolWork:
             if now - self.since > max_s() and not self.held:
                 self.want = False
                 self.last = "let go: never off the air in %.0f s" % max_s()
+                return
+            if self.held and self.hold_by == JOB_HOLD_BY and now - self.since > JOB_HOLD_MAX_S:
+                self.want, self.held = False, False
+                self.last = "let go: a document job's hold, never off the air in %.0f s" % JOB_HOLD_MAX_S
+                self.note("tool-work", self.last)
                 return
             if self._on_air(ph, busy) or getattr(ph, "_cam", None):
                 self.off_air_at = None
@@ -969,6 +991,9 @@ class Stall:
             if ch is not None and not (isinstance(ch.get("valve"), dict) and relief_valve_on()):
                 ch = {k: v for k, v in ch.items() if k != "valve"}
             self.planned = None
+            _pw = self._pose_ask(ph, need, now, busy, tool, ch)
+            if _pw is not None:
+                return _pw
             why = self._refuse(ph, need, now, anchors, busy, tool, chain=ch)
             if why:
                 return self._no(why)
@@ -1016,6 +1041,52 @@ class Stall:
                     out["valve"] = {"planned": bool(self.planned), "reps": reps, "clip_s": round(n / FPS, 3)}
                     out.pop("whole", None)                  # (b26 relief valve) the hold is left at the exact time
             return out
+
+    def _in_pose(self, ph) -> bool:
+        """(12-14, CRISSA_KNEES_POSE_STALL, default on) the glass is on a loop of the hug-knees pose (the pose rule's own switch decides whether there is one)."""
+        try:
+            if os.environ.get("CRISSA_KNEES_POSE_STALL", "1").strip().lower() in ("0", "false", "no", "off", ""):
+                return False
+            f = getattr(getattr(ph, "seq", None), "knees_pose_loop", None)
+            return bool(callable(f) and f(ph.key))
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _pose_ask(self, ph, need: float, now: float, busy: bool, tool, ch):
+        """(12-14, his ruling: 'there is no catch up time waster there ... it should pause the broadcast', 'it must plan the end of sentence to catch up') in
+        the POSE there is no pause clip: the pose's own loop is the time waster. The answer is the loop on the glass as `played`, lands_at = now + need (capped at
+        the relief valve's max), and NOTHING changes on the glass: she sits in the loop, mouth at rest, silent, and house-speak's existing hold keeps the next
+        sound back until the pictures are in hand. The decision of WHEN (a sentence end) stays the valve's. None = not in the pose: the desk road."""
+        if not self._in_pose(ph):
+            return None
+        if need < stall_min_s():
+            return self._no("a %.2f s wait is under %.1f s: a plain pause on her loop" % (need, stall_min_s()))
+        if tool is not None and (tool.want or tool.film is not None or tool.land is not None):
+            return self._no("she is heads down at her work")
+        if getattr(ph, "_cam", None):
+            return self._no("a move is running on the glass")
+        if self._on_air(ph, busy):
+            return self._no("she is on the air")
+        try:
+            cap = float(os.environ.get("HOUSE_RELIEF_VALVE_MAX_S", "16") or 16.0)
+        except (TypeError, ValueError):
+            cap = 16.0
+        line = str(getattr(self, "line", "") or "")
+        if line != getattr(self, "_pose_line", None):
+            self._pose_line, self._pose_used = line, 0.0              # the ceiling is PER PIECE: a second ask for the same piece adds to what the first took
+        room = cap - float(getattr(self, "_pose_used", 0.0))
+        if room <= 0.05:
+            return self._no("the pose hold has used its %.0f s ceiling for this piece" % cap)
+        held, capped = (need, False) if need <= room else (room, True)
+        self._pose_used = float(getattr(self, "_pose_used", 0.0)) + held
+        self.last = "pose stall: her loop %s for %.2f s%s" % (ph.key, held, " (capped)" if capped else "")
+        self.note("stall", self.last)
+        out = {"ok": True, "played": ph.key, "key": ph.key, "lands_at": round(now + held, 4), "pose_loop": True, "first_choice": False, "capped": capped}
+        if ch is not None:
+            out["chain"] = True
+            if isinstance(ch.get("valve"), dict):
+                out["valve"] = {"planned": False, "reps": 1, "clip_s": 0.0}
+        return out
 
     def _breath_plan(self, ph, ready, v):
         """(b26 BREATH CLIPS, HOUSE_RELIEF_VALVE_BREATH_CLIPS; his words 06:30 'those 4 or 5 i picked') the breath's fill: whole action
@@ -1391,6 +1462,8 @@ class Stall:
                 return no("no player")
             if self._on_air(ph, busy):
                 return no("she is on the air")
+            if self._in_pose(ph):
+                return no("she is in the pose: her loop runs on, no land onto the desk plate")      # (12-14) a land would fade her out of the pose
             if tool is not None and (tool.film is not None or tool.want or tool.land is not None):
                 return no("she is heads down at her work")
             g = ph.seq.graph

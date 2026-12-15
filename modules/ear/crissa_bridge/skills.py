@@ -47,25 +47,26 @@ FILE_MAX = 16 * 1024
 NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9]|-(?!-)){0,62}[a-z0-9]$|^[a-z0-9]$")
 WEB_TOOLS = ("web_read", "web_search", "web_read_deep", "add_document")
 _LOCK = threading.Lock()
-_TURN = {"web": False}
+_TURN = {"web": False, "hit": "", "said": ""}
 
 TOOL = {"type": "function", "function": {
     "name": "skill",
     "description": ("Your skills: written steps for something he asks for often, using only the tools you already have. "
                     "action=save writes one when he asks you to remember how to do something as a skill (name, "
                     "description that starts 'Use when', steps, and the tools the steps use). action=list names them. "
-                    "action=show puts one on the sheet. action=delete removes one he asks you to remove. A skill is "
+                    "action=read with its name gives you that skill's steps to follow (nothing is shown); action=show puts one on the sheet, only when "
+                    "he asks to see it. action=delete removes one he asks you to remove. A skill is "
                     "never code and never run; only save or delete when he asks."),
     "parameters": {"type": "object", "properties": {
-        "action": {"type": "string", "enum": ["save", "list", "show", "delete"]},
-        "name": {"type": "string", "description": "lower case words joined by single hyphens, e.g. morning-news"},
+        "action": {"type": "string", "enum": ["save", "list", "read", "show", "delete"]},
+        "name": {"type": "string", "description": "the skill's name, lower case words joined by single hyphens, e.g. doc-to-deliverable. ALWAYS give it with read, show and delete: {\"action\": \"read\", \"name\": \"doc-to-deliverable\"}"},
         "description": {"type": "string", "description": "save: when to use it, 20-300 characters, starting 'Use when'"},
         "when": {"type": "string", "description": "save: when to use it, a few lines"},
         "steps": {"type": "string", "description": "save: the numbered steps, each naming the tool it uses"},
         "done": {"type": "string", "description": "save: what done looks like"},
         "tools": {"type": "string", "description": "save: the tool names the steps use, separated by spaces"},
     }, "required": ["action"]}}}
-GLOSS = "skill (your written skills: save one he asks for, list them, show one on the sheet, delete one)"
+GLOSS = "skill (your written skills: save one he asks for, list them, read one to follow it, show one on the sheet only when he asks to see it, delete one)"
 
 LINE_HEAD = (" Your skills (written steps you follow with the tools you already have; a skill is never code and grants "
              "nothing): ")
@@ -202,10 +203,12 @@ def turn_start() -> None:
 
 def turn_text(user_text: str, tool_names) -> tuple:
     """(text for her system message, the matched skill's name or ''). Empty when no skill can be used this turn."""
+    _TURN.update(hit="", said=str(user_text or ""))       # 14 Dec: a read / show with no name falls back on these
     sk = usable(load(), tool_names)
     if not sk:
         return "", ""
     hit = match(user_text, sk)
+    _TURN["hit"] = hit["name"] if hit else ""
     return listed_line(sk) + (note(hit) if hit else ""), (hit["name"] if hit else "")
 
 
@@ -229,7 +232,7 @@ def read_a_skill(ran: list) -> bool:
                 a = json.loads(c.get("args") or "{}") if isinstance(c.get("args"), str) else (c.get("args") or {})
             except ValueError:
                 a = {}
-            if str((a or {}).get("action") or "") == "show":
+            if str((a or {}).get("action") or "") in ("show", "read"):
                 return True
         if n not in ("recall", "read_source"):
             continue
@@ -304,9 +307,21 @@ def compose(name: str, description: str, when: str, steps: str, done: str, tools
         name, description, time.strftime("%Y-%m-%d"), " ".join(tools), when.strip(), steps.strip(), done.strip())
 
 
+def _permit_write() -> str | None:
+    try:
+        from . import tool_gate_call
+        return tool_gate_call.leaf_refusal("saving a skill", "writes_local")
+    except Exception:  # noqa: BLE001
+        return ("NOT DONE: the Office check could not be loaded, so a skill is not saved."
+                if str(os.environ.get("CRISSA_PRIVACY_MODE") or "").strip().lower() in ("1", "on", "true", "yes") else None)
+
+
 def save(name: str, description: str, when: str = "", steps: str = "", done: str = "", tools: str = "",
          known=None) -> tuple:
     """(line for her brain, the text written or None)."""
+    _no = _permit_write()
+    if _no:
+        return _no, None
     name = str(name or "").strip()
     description = " ".join(str(description or "").split())
     if ROOT.is_symlink():
@@ -350,6 +365,35 @@ def list_all() -> str:
         "%s (%s)" % (s["name"], s["description"][:120]) for s in sk[:MAX_SKILLS])
 
 
+def nameless_on(env=None) -> bool:
+    """(CRISSA_SKILL_NAMELESS, default 1; 0 = a read or show with no name is 'no skill named', as before)."""
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_SKILL_NAMELESS", "1")).strip().lower() not in ("0", "false", "no", "off", "")
+
+
+def resolve_name(args: dict) -> tuple[str, str]:
+    """(name, ''), or ('', the list sentence). A read / show with no name (14 Dec live run 2: the brain dropped it twice and the
+    turn ended): the skill this turn's words matched; else the one skill whose description fits his words clearly best; else the
+    list with names and one DO sentence."""
+    a = args if isinstance(args, dict) else {}
+    name = str(a.get("name") or "").strip()
+    if name or not nameless_on():
+        return name, ""
+    sk = load()
+    if _TURN.get("hit") and any(s["name"] == _TURN["hit"] for s in sk):
+        return _TURN["hit"], ""
+    said = _TURN.get("said") or ""
+    hit = match(said, sk)
+    if hit:
+        return hit["name"], ""
+    ranked = sorted(((len(_words(s["description"]) & _words(said)), s["name"]) for s in sk), reverse=True)
+    if ranked and ranked[0][0] >= 1 and (len(ranked) == 1 or ranked[0][0] > ranked[1][0]):
+        return ranked[0][1], ""
+    act = str(a.get("action") or "read")
+    return "", ("NOT DONE: no name given. Call skill again with action=%s and name set to ONE of these: %s"
+                % (act, "; ".join("%s (%s)" % (s["name"], s["description"][:100]) for s in sk[:MAX_SKILLS])))
+
+
 def get(name: str) -> dict | None:
     return next((s for s in load() if s["name"] == str(name or "").strip()), None)
 
@@ -380,6 +424,17 @@ def run(name: str, args: dict, show=None) -> str:
             return line
         if act == "list":
             return list_all()
+        if act in ("read", "show"):
+            nm, lst = resolve_name(a)
+            if lst:
+                return lst
+            a = dict(a, name=nm)
+        if act == "read":
+            s = get(str(a.get("name") or ""))
+            if s is None:
+                return "NOT DONE: no skill named %s" % str(a.get("name") or "")[:64]
+            return ("Skill %s (%s). Nothing was shown on the sheet. Follow these steps with your tools; never read them aloud:\n%s"
+                    % (s["name"], s["description"][:160], s["body"]))
         if act == "show":
             s = get(str(a.get("name") or ""))
             if s is None:
@@ -391,6 +446,6 @@ def run(name: str, args: dict, show=None) -> str:
                     % (s["name"], s["description"][:160]))
         if act == "delete":
             return delete(str(a.get("name") or ""))
-        return "NOT DONE: action is save, list, show or delete"
+        return "NOT DONE: action is save, list, read, show or delete"
     except Exception as e:  # noqa: BLE001
         return "NOT DONE: %s" % type(e).__name__

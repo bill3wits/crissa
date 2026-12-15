@@ -1,0 +1,32 @@
+{
+  "schema": "crissa-tool/v1",
+  "id": "doc-to-deliverable",
+  "title": "Skill: review local PDF/Excel/Word documents, check math locally, and fill a template",
+  "version": "1.0.29",
+  "provides": [
+    "doc-to-deliverable"
+  ],
+  "kind": "skill",
+  "needs": {
+    "wall": [],
+    "hardware": [],
+    "services": [],
+    "env": []
+  },
+  "switch": {
+    "env": "CRISSA_LOCAL_DOCS",
+    "default": "off"
+  },
+  "test": "tests/ear/bridge/test_doc_to_deliverable_skill_20261212.py::test_doc_to_deliverable_skill_format_manifest_and_rules",
+  "licence": "Apache-2.0",
+  "permissions": {
+    "reads_local": false,
+    "writes_local": false,
+    "calls_out": false,
+    "calls_local_service": false,
+    "shows": false,
+    "spends": false,
+    "delegates": true,
+    "office": "allowed"
+  }
+}

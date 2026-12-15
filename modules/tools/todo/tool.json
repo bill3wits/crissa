@@ -18,5 +18,21 @@
     "default": "off"
   },
   "test": "tests/test_todo_tool_20261203.py::test_add_list_done_round_trip_in_a_plain_file",
-  "licence": "Apache-2.0"
+  "licence": "Apache-2.0",
+  "permissions": {
+    "reads_local": false,
+    "writes_local": true,
+    "calls_out": false,
+    "calls_local_service": false,
+    "shows": false,
+    "spends": false,
+    "office": "needs_yes",
+    "office_args": {
+      "arg": "verb",
+      "values": [
+        "add",
+        "done"
+      ]
+    }
+  }
 }

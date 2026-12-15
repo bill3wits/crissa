@@ -1,0 +1,33 @@
+{
+  "schema": "crissa-tool/v1",
+  "id": "fill_template",
+  "title": "Fill a local template (.md, .txt, .docx, .xlsx) into one output folder",
+  "version": "1.0.29",
+  "provides": [
+    "fill_template"
+  ],
+  "kind": "tool",
+  "needs": {
+    "wall": [],
+    "hardware": [],
+    "services": [],
+    "env": []
+  },
+  "switch": {
+    "env": "CRISSA_TEMPLATE_TOOL",
+    "default": "off"
+  },
+  "test": "tests/ear/bridge/test_template_fill_20261211.py::test_a_guest_is_refused_and_nothing_is_written",
+  "licence": "Apache-2.0",
+  "permissions": {
+    "reads_local": true,
+    "writes_local": true,
+    "calls_out": false,
+    "calls_local_service": false,
+    "shows": false,
+    "spends": false,
+    "writes_confined": true,
+    "opens_document": true,
+    "office": "allowed"
+  }
+}

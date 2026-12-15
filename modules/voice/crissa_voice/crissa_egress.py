@@ -28,6 +28,7 @@ crissa_home (config/crissa-packages.json `vendor`), because each is its own inst
 from __future__ import annotations
 
 import ipaddress
+import json
 import os
 import sys
 import urllib.parse
@@ -39,6 +40,7 @@ import crissa_net  # noqa: E402
 
 SEARCH_DEFAULTS = {"kill": False, "relay_url": "", "relay_extract_url": "", "timeout_s": 10}
 ENV_KILL = "CRISSA_SEARCH_KILL"
+ENV_PRIVACY = "CRISSA_PRIVACY_MODE"     # build 29 part Q: DARK, default 0; only then is the privacy lock asked
 _ON = ("1", "on", "true", "yes")
 _OFF = ("0", "off", "false", "no")
 
@@ -57,8 +59,19 @@ def search(home: Path | None = None) -> dict:
     return out
 
 
+def _privacy_locked(home, env) -> bool:
+    """Office mode with a local document open (lib/crissa_privacy_mode). A pack that does not carry that module: no lock."""
+    try:
+        import crissa_privacy_mode
+        return crissa_privacy_mode.locked_fast(home, env)
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def killed(home: Path | None = None, env: dict | None = None) -> bool:
     e = os.environ if env is None else env
+    if str(e.get(ENV_PRIVACY) or "").strip().lower() in _ON and _privacy_locked(home, e):
+        return True     # Office with a local document open (lib/crissa_privacy_mode); checked first, CRISSA_SEARCH_KILL=0 does not defeat it
     v = str(e.get(ENV_KILL) or "").strip().lower()
     if v in _ON:
         return True
@@ -80,6 +93,41 @@ def _refusal(url: str, what: str) -> str:
     return "kill-search is on: %s would reach %s, outside your network" % (what or "this call", h)
 
 
+def _hostport(url: str) -> str:
+    try:
+        u = urllib.parse.urlsplit(str(url))
+        h = (u.hostname or "").lower()
+        return ("%s:%d" % (h, u.port)) if h and u.port else h
+    except ValueError:
+        return ""
+
+
+def outside_relays(home: Path | None = None, env: dict | None = None) -> set:
+    """Hosts on the LAN that are relays to the internet (config/crissa-outside-relays.json, <home>/crissa-outside-relays.json, and the
+    hosts of the URLs its `env_urls` name). Never raises."""
+    e = os.environ if env is None else env
+    out: set = set()
+    srcs = [Path(__file__).resolve().parent.parent / "config" / "crissa-outside-relays.json"]
+    try:
+        import crissa_home
+        srcs.append(Path(home or crissa_home.HOME) / "crissa-outside-relays.json")
+    except Exception:  # noqa: BLE001
+        pass
+    for f in srcs:
+        try:
+            d = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for h in d.get("hosts") or []:
+            out.add(str(h).strip().lower())
+        for k in d.get("env_urls") or []:
+            hp = _hostport(e.get(str(k)) or "")
+            if hp:
+                out.add(hp)             # host:port when the URL has a port: a relay on 127.0.0.1:8099 is not the player on :8223
+    out.discard("")
+    return out
+
+
 def allowed(url: str, home: Path | None = None) -> bool:
     """Would kill-search let this URL out? (True for any URL while the switch is off.)"""
     if not killed(home):
@@ -87,6 +135,10 @@ def allowed(url: str, home: Path | None = None) -> bool:
     scheme = urllib.parse.urlsplit(str(url)).scheme.lower()
     if scheme in ("file", "data"):
         return True
+    if _privacy_locked(home, os.environ):
+        _r = outside_relays(home)
+        if host_of(url) in _r or _hostport(url) in _r:
+            return False        # Office with a document open: a LAN relay that reaches the internet counts as outside
     return crissa_net.is_lan(host_of(url), home=home, resolve=False)
 
 

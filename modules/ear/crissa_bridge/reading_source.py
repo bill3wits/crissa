@@ -371,6 +371,13 @@ def web_urls(n: Named) -> list[tuple[str, str]]:
 def step_web(n: Named, deadline: float, search: bool = True) -> dict | None:
     """The fixed libraries in order; then, only when `search`, the top search hit from any host."""
     ot = _ot()
+    try:
+        from . import tool_gate_call
+        if tool_gate_call.leaf_refusal("the web step of reading a text", "calls_out"):
+            return None            # (12-14) Office with a document open: the web is not reached (gap 3)
+    except Exception:  # noqa: BLE001
+        if str(os.environ.get("CRISSA_PRIVACY_MODE") or "").strip().lower() in ("1", "on", "true", "yes"):
+            return None
     title = display_title(n)
     for kind, url in web_urls(n):
         if time.time() >= deadline:

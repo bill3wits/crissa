@@ -267,9 +267,16 @@ def test_the_clock_names_the_plate_frame_0_at_the_landing_and_reading_it_ends_no
 
 
 def _lift(names: set, ns: dict, src: str = COND) -> dict:
+    # (12-14) the player's loop clock gained a knees case in cf0f0107a: `_flashhead_loop_clock` calls `_knees_landing_clock` (a melt / the reversed way down
+    # names the desk loop). This harness lifts functions by name, so the helper was missing from the namespace, the call raised NameError and the clock's
+    # own try/except answered {} (the red from cf0f0107a on). The helper is lifted with it now (current source only); with no knees rule on the fake
+    # sequencer it answers None and the clock is the old one, byte for byte (test_the_desk_loop_clock_is_unchanged_without_the_pose).
+    want = set(names)
+    if "_flashhead_loop_clock" in want and src is COND:
+        want = want | {"_knees_landing_clock"}
     tree = ast.parse(src)
-    nodes = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names]
-    assert {n.name for n in nodes} == names
+    nodes = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in want]
+    assert {n.name for n in nodes} == want
     exec(compile(ast.Module(body=nodes, type_ignores=[]), "house-conductor.py", "exec"), ns)  # noqa: S102
     return ns
 
@@ -497,12 +504,34 @@ def test_the_end_helper_is_lifted_and_answers_off():
     assert ns["_stall_end"]("wake") is None
 
 
+def _END(path):
+    """(12-14) The guard protects what THIS stall job added, so its span ends at the job's last commit (84e3e8fee), as test_stall_plan's does (STALL_LAST);
+    a diff to the whole tree counted every later build-29 edit of a player line (39 lines replaced by 25 unrelated commits: part H, V, the pose set, the cold first
+    paint ...) and was red from the first of them. What it must still say is that nothing the job added was dropped: test_the_stall_jobs_added_lines_are_still_there
+    below, which reads the tree as it is. A checkout without the commit skips."""
+    return ["84e3e8fee"] if subprocess.run(["git", "-C", str(ROOT), "rev-parse", "-q", "--verify", "84e3e8fee"], capture_output=True).returncode == 0 else ["HEAD"]
+
+
 @pytest.mark.parametrize("path", ["scripts/house-conductor.py", "lib/conductor.py"])
 def test_off_the_player_diff_only_adds_lines(path):
-    r = subprocess.run(["git", "-C", str(ROOT), "diff", "--numstat", BASE, "--", path], capture_output=True, text=True)
+    r = subprocess.run(["git", "-C", str(ROOT), "diff", "--numstat", BASE] + _END(path) + ["--", path], capture_output=True, text=True)
     if r.returncode != 0:
         pytest.skip("the base commit is not in this checkout")
     if not r.stdout.strip():
         pytest.fail("no change against the base in %s" % path)
     added, removed, _ = r.stdout.split("\t", 2)
     assert int(removed) == 0 and int(added) > 0, r.stdout
+
+
+@pytest.mark.parametrize("path", ["scripts/house-conductor.py", "lib/conductor.py"])
+def test_the_stall_jobs_added_lines_are_still_there(path):
+    """(12-14, the law: a later change may not drop an earlier fix) every substantive line this job added to the player (BASE to its last commit) is still in
+    the file today, as a stripped line; a line may only be reworded on purpose, with its own test, and named here."""
+    end = _END(path)[0]
+    r = subprocess.run(["git", "-C", str(ROOT), "diff", BASE, end, "--", path], capture_output=True, text=True)
+    if r.returncode != 0 or end == "HEAD":
+        pytest.skip("the base or the job's last commit is not in this checkout")
+    added = [l[1:].strip() for l in r.stdout.split("\n") if l.startswith("+") and not l.startswith("+++") and len(l.strip()) > 8]
+    here = {x.strip() for x in (ROOT / path).read_text(encoding="utf-8").split("\n")}
+    missing = [a for a in added if a not in here]
+    assert not missing, missing[:5]

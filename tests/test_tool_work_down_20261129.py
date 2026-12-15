@@ -365,9 +365,16 @@ def test_the_switch_reads_off_unless_set():
 
 
 def _lift(names: set, ns: dict, src: str = COND) -> dict:
+    # (12-14) the player's loop clock gained a knees case in cf0f0107a: `_flashhead_loop_clock` calls `_knees_landing_clock` (a melt / the reversed way down
+    # names the desk loop). This harness lifts functions by name, so the helper was missing from the namespace, the call raised NameError and the clock's
+    # own try/except answered {} (the red from cf0f0107a on). The helper is lifted with it now (current source only); with no knees rule on the fake
+    # sequencer it answers None and the clock is the old one, byte for byte (test_the_desk_loop_clock_is_unchanged_without_the_pose).
+    want = set(names)
+    if "_flashhead_loop_clock" in want and src is COND:
+        want = want | {"_knees_landing_clock"}
     tree = ast.parse(src)
-    nodes = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names]
-    assert {n.name for n in nodes} == names
+    nodes = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in want]
+    assert {n.name for n in nodes} == want
     exec(compile(ast.Module(body=nodes, type_ignores=[]), "house-conductor.py", "exec"), ns)  # noqa: S102
     return ns
 
@@ -426,7 +433,11 @@ def test_off_every_hook_in_the_player_is_behind_the_switch():
     assert "TOOL_WORK_DOWN = tool_work_down.on()" in COND
     assert COND.count("tool_work_down.STATE.") == 4            # tick, holds, the route's state, the clock
     assert '                threading.Thread(target=_tool_work_warm, args=(ph,), name="tool-work-warm", daemon=True).start()' in COND
-    assert "                if TOOL_WORK_DOWN:\n                    try:\n                        tool_work_down.STATE.tick(" in COND
+    # (12-14) c906a2528 gated the tick on "not from the hug-knees pose" (the move to the desk first). The desk path is the old one: with no knees rule on the
+    # sequencer the default lambda answers False, so the condition is TOOL_WORK_DOWN alone, byte for byte in effect.
+    import re
+    assert re.search(r'                if TOOL_WORK_DOWN( and not getattr\(self\.seq, "knees_in_pose", lambda _k: False\)\(self\.key\))?:[^\n]*\n'
+                     r'                    try:\n                        tool_work_down\.STATE\.tick\(', COND)
     assert "            if TOOL_WORK_DOWN and tool_work_down.STATE.holds(self):\n                return" in COND
     assert ('        if head == "/v1/tool-work":\n' in COND and
             '            if not TOOL_WORK_DOWN:\n                return self._json(404, {"ok": False, "error": "not found"})' in COND)
@@ -436,14 +447,29 @@ def test_off_every_hook_in_the_player_is_behind_the_switch():
     assert "    if not TOOL_WORK_DOWN:\n        return None\n    ph = STATE.get(\"playhead\")" in COND     # _tool_work_up
 
 
+_JOB_END = "7f90be45a"          # (12-14) the job's own player commit: the guard reads the job's span, not every later build-29 edit of a player line
+
+
 def test_off_the_player_diff_only_adds_lines():
-    """Nothing of today's player was rewritten: against the build's base every change is an added line."""
-    r = subprocess.run(["git", "-C", str(ROOT), "diff", "--numstat", "1c37f193a", "--", "scripts/house-conductor.py"],
+    """Nothing of today's player was rewritten by this job: against the build's base every change up to the job's commit is an added line."""
+    r = subprocess.run(["git", "-C", str(ROOT), "diff", "--numstat", "1c37f193a", _JOB_END, "--", "scripts/house-conductor.py"],
                        capture_output=True, text=True)
     if r.returncode != 0 or not r.stdout.strip():
         pytest.skip("the base commit is not in this checkout")
     added, removed, _ = r.stdout.split("\t", 2)
     assert int(removed) == 0 and int(added) > 50, r.stdout
+
+
+def test_the_jobs_added_lines_are_still_there():
+    """(the law: a later change may not drop an earlier fix) every substantive line the job added is still in the player today (stripped)."""
+    r = subprocess.run(["git", "-C", str(ROOT), "diff", "1c37f193a", _JOB_END, "--", "scripts/house-conductor.py"], capture_output=True, text=True)
+    if r.returncode != 0 or not r.stdout.strip():
+        pytest.skip("the base commit is not in this checkout")
+    added = [l[1:].strip() for l in r.stdout.split("\n") if l.startswith("+") and not l.startswith("+++") and len(l.strip()) > 8]
+    here = {x.strip() for x in (ROOT / "scripts" / "house-conductor.py").read_text(encoding="utf-8").split("\n")}
+    reworded = {'if op in ("down", "up"):'}        # b986e1291 (build 26, the hold op) widened the tuple to ("down", "up", "hold", "release"), with its own tests
+    missing = [a for a in added if a not in here and a not in reworded]
+    assert not missing, missing[:5]
 
 
 def test_the_route_and_the_wake_up_are_lifted_and_answer_off():

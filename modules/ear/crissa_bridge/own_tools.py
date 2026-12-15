@@ -187,7 +187,7 @@ TOOL_GLOSS = {
     "web_read_deep": "web_read_deep (read a page a plain read could not)",
     "team": "team (hand a longer job to your helper bots in the background; ask how it stands; get its result)",
     "todo": "todo (your own to-do list: add an item, list them, mark one done, see what is due)",
-    "skill": "skill (your written skills: save one he asks for, list them, show one on the sheet, delete one)",
+    "skill": "skill (your written skills: save one he asks for, list them, read one to follow it, show one on the sheet only when he asks to see it, delete one)",
 }
 EXPERT_LINE = (" You are the expert on yourself, on krew and its agent framework, on your camera, on this install and on "
                "the User's indexed files: for ANY question about those, call recall FIRST and answer from what it "
@@ -688,6 +688,9 @@ def _slug(t: str) -> str:
 
 
 def add_document(*, title: str, path: str = "", url: str = "", text: str = "") -> str:
+    _no = _permit("add_document", "calls_out" if str(url or "").strip() else "writes_local")
+    if _no:
+        return _no
     t = " ".join((title or "").split())[:80] or "Document"
     if path:
         p = Path(os.path.expanduser(path)).resolve()
@@ -790,7 +793,22 @@ class _NoRedirectToPrivate(urllib.request.HTTPRedirectHandler):
 _GB_SEEN: set = set()                           # Gutenberg numbers a search page showed this turn
 
 
+
+def _permit(tool: str, effect: str = "calls_out") -> str | None:
+    """(12-14, the Office tool gate, gaps 2-5) the leaf's own check, inside part Q's lock and NOT behind the report-only switch: None =
+    go on, else the NOT DONE line (Office with a document open, or an Office state that cannot be read). Off the privacy switch: None."""
+    try:
+        from . import tool_gate_call
+        return tool_gate_call.leaf_refusal(tool, effect)
+    except Exception:  # noqa: BLE001 - fail closed only where Office could be on
+        if str(os.environ.get("CRISSA_PRIVACY_MODE") or "").strip().lower() in ("1", "on", "true", "yes"):
+            return "NOT DONE: the Office check could not be loaded, so %s is not run." % tool
+        return None
+
 def _fetch(url: str) -> str:
+    _no = _permit("web_read")
+    if _no:
+        return _no
     u = (url or "").strip()
     pr = urllib.parse.urlparse(u)
     if pr.scheme not in ("http", "https") or not pr.hostname:
@@ -962,6 +980,9 @@ def _one_line(s: str, n: int = SEARCH_LINE) -> str:
 def web_search(query: str, n=None, opener=None) -> str:
     """The configured SearXNG's JSON answer as a short numbered list for a spoken agent. A NOT DONE line when the
     service is down; never raised."""
+    _no = _permit("web_search")
+    if _no:
+        return _no
     base = search_url()
     q = " ".join((query or "").split())[:200]
     if not base:
@@ -1043,6 +1064,9 @@ def _md_text(md: str) -> str:
 
 def web_read_deep(url: str, find: str = "", opener=None) -> str:
     """One page through the configured self-hosted Firecrawl (scrape, no crawl): the public-address rule first."""
+    _no = _permit("web_read_deep")
+    if _no:
+        return _no
     base = deep_url()
     u = (url or "").strip()
     pr = urllib.parse.urlparse(u)

@@ -23,6 +23,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 sys.path.insert(0, str(ROOT / "tests"))
 
 import typed_up  # noqa: E402
+import work_return_beat  # noqa: E402
 from conductor import Graph, Sequencer  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("twd_harness", ROOT / "tests" / "test_tool_work_down_20261129.py")
@@ -67,6 +68,8 @@ class World:
                    "_TYPED_UP": self.up, "house_in_conversation": lambda: conversation_open,
                    "action": lambda kind, what, who="": self.actions.append(what)}
         exec(_func("_typed_up_ask"), self.ns)
+        self.ns["work_return_beat"] = work_return_beat       # (build 29) the lift's filmed rise: off by default = today's fade
+        exec(_func("_work_rise"), self.ns)
         exec(_func("_typed_up_fade"), self.ns)
         exec(_func("_typed_up_drop"), self.ns)
         self.render = compile(_render_lines(), "<player R2 lines>", "exec")

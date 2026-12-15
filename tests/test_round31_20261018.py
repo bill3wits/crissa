@@ -46,17 +46,19 @@ def test_5_the_neck_cut_on_every_pack_face_and_every_new_face():
     desk_want = dict(want, front_cut={"from": 20, "jaw": True})
     for k, v in want.items():
         assert desk[k] == desk_want[k] and lila_kit[k] == v
-        assert k not in lila_house and k not in desk_house           # the house's faces keep their own files
+        assert k not in lila_house                                   # Lila's house face keeps its own file
+        assert desk_house[k] == desk_want[k]    # fb379957d (10-25): the house's crissa face wears the kit's jaw + chin cut too
     assert {k: v for k, v in lila_kit.items() if k not in want} == lila_house
-    assert {k: v for k, v in desk.items() if k not in want} == dict(desk_house, **{"from": 20})
+    assert {k: v for k, v in desk.items() if k not in want} == dict({k: v for k, v in desk_house.items() if k not in want},
+                                                                    **{"from": 20})
     pk = json.loads(T("config/crissa-packages.json"))["edition_overlay"]
     assert pk["display/lila-poses/mouth-turn.json"] == "crissa/overlay/display/lila-poses/mouth-turn.json"
     assert pk["display/crissa-poses/mouth-turn.json"] == "crissa/overlay/display/crissa-poses/mouth-turn.json"
     import sys
     sys.path.insert(0, str(ROOT / "lib"))
     import pack_turns
-    for k, v in want.items():
-        assert pack_turns.turn_rules({"45": "profile-45"})[k] == v
+    for k in want:       # round 32 (10-19): new faces get the jaw-line cut and the hand-over at 20 deg too
+        assert pack_turns.turn_rules({"45": "profile-45"})[k] == desk_want[k]
 
 
 def test_6_to_9_the_small_ones():

@@ -205,7 +205,7 @@ def test_the_updates_section_in_a_tiny_dom(tmp_path):
     js = r"""
 class El { constructor(t){this.tag=t;this.children=[];this.className="";this.id="";this.title="";this.textContent="";this.hidden=false;}
   append(...k){this.children.push(...k);} appendChild(k){this.children.push(k);} }
-const els = {updates: new El("div"), uplist: new El("div")};
+const els = {updates: new El("div"), uplist: new El("div"), upcheck: new El("div"), upcheckkey: new El("button"), upchecked: new El("span")};   // b29 part N: the Check for updates key
 const document = {createElement: (t) => new El(t)};
 const $ = (id) => els[id];
 const R = {view: null, upNote: {}};

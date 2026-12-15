@@ -20,5 +20,14 @@
     "default": "on"
   },
   "test": "tests/test_crissa_wall_verbs.py::test_each_verb_is_one_call_to_the_players_public_route",
-  "licence": "Apache-2.0"
+  "licence": "Apache-2.0",
+  "permissions": {
+    "reads_local": false,
+    "writes_local": false,
+    "calls_out": false,
+    "calls_local_service": true,
+    "shows": false,
+    "spends": false,
+    "office": "allowed"
+  }
 }

@@ -18,5 +18,14 @@
     "default": "off"
   },
   "test": "tests/test_render_page_20261205.py::test_off_by_default_no_key_no_tool",
-  "licence": "Apache-2.0"
+  "licence": "Apache-2.0",
+  "permissions": {
+    "reads_local": false,
+    "writes_local": false,
+    "calls_out": true,
+    "calls_local_service": true,
+    "shows": true,
+    "spends": false,
+    "office": "paused_with_document"
+  }
 }

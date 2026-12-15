@@ -1,0 +1,57 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [4 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>
+endobj
+5 0 obj
+<< /Length 1372 >>
+stream
+BT
+/F1 10 Tf
+50 750 Td
+14 TL
+(INVENTED REHEARSAL LOAN TERM SHEET ? SYNTHETIC TEST FILE) Tj
+T* (========================================================) Tj
+T* (Lender: Harbor Bridge Commercial Bank \(Invented\)) Tj
+T* (Date: December 12, 2026) Tj
+T* (Property: Pacific Palms Courtyard Apartments, 4820 Pacific Palms Way, Culver City, CA 90232) Tj
+T* (Borrower: Buyer Single-Purpose Entity \(TBD\)) Tj
+T* () Tj
+T* (Proposed Senior Acquisition Loan Terms:) Tj
+T* (- Purchase Price Basis:      $9,600,000) Tj
+T* (- Loan Amount:               $6,240,000  \(65.0% Loan-to-Value / LTV\)) Tj
+T* (- Required Buyer Equity:     $3,360,000  \(35.0%, excluding closing costs\)) Tj
+T* (- Interest Rate:             6.25% fixed) Tj
+T* (- Amortization Schedule:     30 years \(360 monthly payments\)) Tj
+T* (- Loan Term / Maturity:      5 years \(60-month balloon maturity\)) Tj
+T* (- Origination Fee:           0.75% of loan amount \($46,800\)) Tj
+T* (- Prepayment Penalty:        3-2-1 step-down \(open at par last 90 days\)) Tj
+T* (- Minimum DSCR Covenant:     1.20x trailing-12-month actual NOI) Tj
+T* (- Recourse:                  Non-recourse with standard bad-boy carve-outs) Tj
+T* (- Target Closing Date:       February 15, 2027 \(65 days from term sheet date\)) Tj
+T* () Tj
+T* (Note: Loan sizing is subject to lender verification of actual trailing-12 NOI and rent roll.) Tj
+ET
+endstream
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000185 00000 n 
+0000000311 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+1734
+%%EOF

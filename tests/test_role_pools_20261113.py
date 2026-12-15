@@ -9,11 +9,23 @@ import random
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "lib"))
 
 import avatar  # noqa: E402
 import conductor as C  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _casual_stored_on(tmp_path, monkeypatch):
+    """V2 (2026-12-13): the kit ships with casual clips Off; these tests are about the Secure draw, so the User's On is stored."""
+    import crissa_casual_clips as CC
+    monkeypatch.setenv("CRISSA_HOME", str(tmp_path))
+    monkeypatch.delenv("CRISSA_CASUAL_SWITCH", raising=False)
+    CC._CACHE.clear()
+    assert CC.set_casual(True, "test", tmp_path)[0]
 
 FORMAL_OUT = ["v2-walk-out-5-ref", "v2-walk-out", "v2-walk-out-2", "v2-walk-out-9"]
 CASUAL_OUT = ["v2-walk-out-casual", "v2-walk-out-8-casual"]
@@ -135,4 +147,7 @@ def test_the_kill_switch_takes_the_first_clip_this_library_has(monkeypatch):
 
 def test_the_default_skin_lists_the_stock_walk_first():
     skin = json.loads((ROOT / "config" / "crissa-default-skin.json").read_text())["library"]["roles"]
-    assert skin["walk_out"][0] == "v2-walk-out-5-ref" and "v2-walk-out-8-casual" in skin["walk_out_casual"]
+    assert skin["walk_out"][0] == "v2-walk-out-5-ref"
+    # 2026-12-13: the casual pools follow his Library (the walk-in he passed, the retake of the walk-out whose door edges he faulted)
+    assert "v2-walk-out-10-casual" in skin["walk_out_casual"] and "v2-walk-out-8-casual" not in skin["walk_out_casual"]
+    assert "v2-walk-in-8-casual" in skin["walk_in_casual"]

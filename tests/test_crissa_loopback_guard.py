@@ -144,6 +144,15 @@ def all_hits() -> list[dict]:
 # ---- what may stay ------------------------------------------------------------------------------------------------
 # (file, port, a piece of the line) -> why it is not an address this install should take from the table
 ALLOW = {
+    ("lib/face_first_gate.py", 8100, 'return "http://127.0.0.1:8100/v1/state"'):
+        "the gate's fallback when lib/crissa_ports does not import (the two tries just above it); the route is "
+        "crissa_ports.url('player'), and 8100 is its DEFAULTS entry (64333c05e, b27)",
+    ("scripts/crissa-face-size.py", 8100, 'return "http://127.0.0.1:8100"'):
+        "the tool's fallback when lib/crissa_ports does not import (the try just above it); the route is "
+        "crissa_ports.url('player'), and 8100 is its DEFAULTS entry (07a321803, build 26)",
+    ("lib/crissa_pack_brain.py", 8005, '"krew": {"unit": "krew-engine@%s.service" % "crew", "endpoint": "http://127.0.0.1:8005/v1", "model_env": "CREW_MODEL",'):
+        "the installed Krew pack's own brain address, in the table of what its manifest does not yet say (a manifest's "
+        "endpoint wins); it is Krew's engine port, not one of the kit's, so lib/crissa_ports has no row for it (106a387e4, b28)",
     ("scripts/phone-app-server.py", 8190, 'return "http://127.0.0.1:8190/v1/phone-mic"'):
         "the phone server's fallback when lib/crissa_ports does not import; the route is crissa_ports.port('stt') one "
         "line above, and 8190 is its DEFAULTS entry (round 35, the phone mic b3e2f1c55)",

@@ -178,10 +178,34 @@ def test_plan_on_the_plate_is_as_merged_plus_the_lead():
 
 
 # ---- the player files ---------------------------------------------------------------------------------------------------
+
+
+def _END(path):
+    """(12-14) The guard protects what THIS stall job added, so its span ends at the job's last commit (993e75e67), as test_stall_plan's does (STALL_LAST);
+    a diff to the whole tree counted every later build-29 edit of a player line (39 lines replaced by 25 unrelated commits: part H, V, the pose set, the cold first
+    paint ...) and was red from the first of them. What it must still say is that nothing the job added was dropped: test_the_stall_jobs_added_lines_are_still_there
+    below, which reads the tree as it is. A checkout without the commit skips."""
+    return ["993e75e67"] if subprocess.run(["git", "-C", str(ROOT), "rev-parse", "-q", "--verify", "993e75e67"], capture_output=True).returncode == 0 else ["HEAD"]
+
+
 @pytest.mark.parametrize("path", ["scripts/house-conductor.py", "lib/conductor.py"])
 def test_the_player_files_only_add_lines(path):
-    r = subprocess.run(["git", "-C", str(ROOT), "diff", "--numstat", BASE, "--", path], capture_output=True, text=True)
+    r = subprocess.run(["git", "-C", str(ROOT), "diff", "--numstat", BASE] + _END(path) + ["--", path], capture_output=True, text=True)
     if r.returncode != 0:
         pytest.skip("the base commit is not in this checkout")
     if r.stdout.strip():
         assert int(r.stdout.split("\t", 2)[1]) == 0, r.stdout
+
+
+@pytest.mark.parametrize("path", ["scripts/house-conductor.py", "lib/conductor.py"])
+def test_the_stall_jobs_added_lines_are_still_there(path):
+    """(12-14, the law: a later change may not drop an earlier fix) every substantive line this job added to the player (BASE to its last commit) is still in
+    the file today, as a stripped line; a line may only be reworded on purpose, with its own test, and named here."""
+    end = _END(path)[0]
+    r = subprocess.run(["git", "-C", str(ROOT), "diff", BASE, end, "--", path], capture_output=True, text=True)
+    if r.returncode != 0 or end == "HEAD":
+        pytest.skip("the base or the job's last commit is not in this checkout")
+    added = [l[1:].strip() for l in r.stdout.split("\n") if l.startswith("+") and not l.startswith("+++") and len(l.strip()) > 8]
+    here = {x.strip() for x in (ROOT / path).read_text(encoding="utf-8").split("\n")}
+    missing = [a for a in added if a not in here]
+    assert not missing, missing[:5]

@@ -543,6 +543,18 @@ def _voice_on() -> bool:
     return str(d.get("voice") or "").lower() == "on"
 
 
+def _heard_over_rows() -> list[dict]:
+    """12-15 (CRISSA_HELD_LOG_LINE, the bridge's own switch): rows the bridge kept of words said over her line that opened no
+    turn. An old bridge, none, or Office with a document open answers nothing."""
+    if os.environ.get("CRISSA_HELD_LOG_LINE", "1").strip().lower() in ("0", "off", "false", "no"):
+        return []
+    try:
+        got = fetch(crissa_ports.url("bridge") + "/v1/heard_over", timeout=0.6) or {}
+        return [r for r in (got.get("rows") or []) if isinstance(r, dict) and r.get("text")]
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def recent_chat(n: int = 24) -> list[dict]:
     """Spoken words for the surface wisp (the User, a guest, Crissa, …).
 
@@ -678,6 +690,7 @@ def recent_chat(n: int = 24) -> list[dict]:
     if mouth:
         lines.append(mouth)
 
+    lines.extend(_heard_over_rows())      # 12-15: his words over her that took no turn, as quiet note rows
     lines.sort(key=lambda r: r.get("ts") or 0)
     # Global who|text dedup (keep earliest ts) — adjacent-only left clones when
     # ring + disk + ear_last interleaved the same utterance.

@@ -1,0 +1,229 @@
+{
+ "template": "template_underwriting_summary.xlsx",
+ "output": "underwriting_summary_pacific_palms_filled-3-DRAFT.xlsx",
+ "status": "DRAFT",
+ "made_at": 1797278019.8200989,
+ "reviews": 1,
+ "fields": [
+  {
+   "name": "annual_debt_service",
+   "value": "$461,049 (monthly payment $38,421 on $6,240,000 at 6.25% / 30-yr amortization)"
+  },
+  {
+   "name": "cash_on_cash_t12",
+   "value": "2.73% ($91,751 annual cash flow on $3,360,000 equity)"
+  },
+  {
+   "name": "dscr_t12",
+   "value": "1.199x on actual T-12 NOI - BELOW the 1.20x minimum covenant by 0.001; loan sizing subject to lender verification"
+  },
+  {
+   "name": "going_in_cap_rate_t12",
+   "value": "5.76% on $9,600,000 purchase price using actual T-12 NOI (broker stated 5.97% on overstated NOI)"
+  },
+  {
+   "name": "interest_rate_and_term",
+   "value": "6.25% fixed, 30-year amortization, 5-year balloon term; 0.75% origination fee ($46,800); 3-2-1 prepayment step-down"
+  },
+  {
+   "name": "key_risks_and_open_questions",
+   "value": "1) DSCR of 1.199x misses the 1.20x covenant on actual T-12 NOI - loan may be sized down or equity increased. 2) Broker OM overstates occupancy and rent vs rent roll ($39,000/yr). 3) No roof warranty documentation; 2011 TPO roof is aging. 4) Prop 13 reassessment at ~1.20% of $9.6M = $115,200/yr. 5) Verify Culver City local rent control and CA AB 1482 caps. 6) Value-add: 10 classic units, $18,000/unit renovation, +$275/mo rent premium upside ($33,000/yr gross)."
+  },
+  {
+   "name": "lender_name",
+   "value": "Harbor Bridge Commercial Bank (invented)"
+  },
+  {
+   "name": "loan_amount",
+   "value": "$6,240,000"
+  },
+  {
+   "name": "ltv_pct",
+   "value": "65.0% LTV; required equity $3,360,000 (35.0%)"
+  },
+  {
+   "name": "om_stated_annual_rent",
+   "value": "$831,000 annualized in-place base rent (broker OM, p.2 and p.5)"
+  },
+  {
+   "name": "om_stated_occupancy",
+   "value": "95.8% (23 of 24 units; OM claims only Unit 204 vacant)"
+  },
+  {
+   "name": "price_per_unit",
+   "value": "$400,000"
+  },
+  {
+   "name": "property_address",
+   "value": "4820 Pacific Palms Way, Culver City, CA 90232 (fictional address - synthetic test package)"
+  },
+  {
+   "name": "property_name",
+   "value": "Pacific Palms Courtyard Apartments"
+  },
+  {
+   "name": "purchase_price",
+   "value": "$9,600,000"
+  },
+  {
+   "name": "rent_discrepancy_summary",
+   "value": "OM overstates: claims 95.8% occupancy and $831,000 in-place rent, but rent roll shows 2 vacant units (204 and 306), 91.67% occupancy, and $792,000 annualized rent - a $39,000/yr overstatement. OM EGI $841,800 vs actual T-12 EGI $820,800; OM NOI $573,000 vs actual T-12 NOI $552,800 ($20,200/yr overstated)."
+  },
+  {
+   "name": "rent_roll_actual_annual_rent",
+   "value": "$792,000 annualized in-place rent ($66,000/mo) per Rent_Roll sheet"
+  },
+  {
+   "name": "rent_roll_actual_occupancy",
+   "value": "91.67% (22 of 24 occupied; Units 204 and 306 vacant)"
+  },
+  {
+   "name": "rentable_sqft",
+   "value": "21,600 SF"
+  },
+  {
+   "name": "roof_warranty_expiration",
+   "value": "Not stated - TPO roof installed 2011; scanned roof inspection notice contains no extractable text and no warranty expiration date is provided in the package"
+  },
+  {
+   "name": "t12_egi",
+   "value": "$820,800 (actual T-12 EGI per T12_Statement)"
+  },
+  {
+   "name": "t12_noi",
+   "value": "$552,800 (actual T-12 NOI)"
+  },
+  {
+   "name": "t12_operating_expenses",
+   "value": "$268,000 (32.65% of actual T-12 EGI)"
+  },
+  {
+   "name": "unit_count",
+   "value": "24 (12 one-bed / 12 two-bed)"
+  },
+  {
+   "name": "year_built_renovated",
+   "value": "Built 1986; renovated 2022 ($420,000 exterior/courtyard program)"
+  }
+ ],
+ "reads": [
+  {
+   "kind": "read",
+   "ts": 1797278013.829968,
+   "path": "{D}/01_offering_memo_pacific_palms_invented.pdf",
+   "sheet": "",
+   "page_start": null,
+   "page_end": null
+  },
+  {
+   "kind": "read",
+   "ts": 1797278013.8524072,
+   "path": "{D}/02_rent_roll_and_t12_pacific_palms_invented.xlsx",
+   "sheet": "",
+   "page_start": null,
+   "page_end": null
+  },
+  {
+   "kind": "read",
+   "ts": 1797278014.83564,
+   "path": "{D}/03_loan_term_sheet_pacific_palms_invented.pdf",
+   "sheet": "",
+   "page_start": null,
+   "page_end": null
+  },
+  {
+   "kind": "read",
+   "ts": 1797278014.847194,
+   "path": "{D}/04_scanned_roof_inspection_notice_invented.pdf",
+   "sheet": "",
+   "page_start": null,
+   "page_end": null
+  },
+  {
+   "kind": "read",
+   "ts": 1797278014.848806,
+   "path": "{D}/05_sales_comps_pacific_palms_invented.csv",
+   "sheet": "",
+   "page_start": null,
+   "page_end": null
+  }
+ ],
+ "calcs": [
+  {
+   "kind": "calc",
+   "ts": 1797278015.7787116,
+   "args": {
+    "action": "cap_rate",
+    "noi": 552800,
+    "value": 9600000,
+    "annual_debt_service": 454540.8,
+    "equity_invested": 3360000
+   },
+   "result": "Cap Rate: 5.7583% | NOI: $552,800.00 | Value: $9,600,000.00 | Annual Debt Service: $454,540.80 | DSCR: 1.216x | Annual Cash Flow: $98,259.20 | Cash-on-Cash: 2.924% (on $3,360,000.00 equity)"
+  },
+  {
+   "kind": "calc",
+   "ts": 1797278015.780396,
+   "args": {
+    "action": "mortgage",
+    "principal": 6240000,
+    "annual_rate_pct": 6.25,
+    "years": 30
+   },
+   "result": "Monthly Payment: $38,420.75 | Annual Debt Service: $461,049.04 | Total Paid (360 mo): $13,831,471.19 | Total Interest: $7,591,471.19"
+  },
+  {
+   "kind": "calc",
+   "ts": 1797278016.1838505,
+   "args": {
+    "action": "cap_rate",
+    "noi": 552800,
+    "value": 9600000,
+    "annual_debt_service": 461049.04,
+    "equity_invested": 3360000
+   },
+   "result": "Cap Rate: 5.7583% | NOI: $552,800.00 | Value: $9,600,000.00 | Annual Debt Service: $461,049.04 | DSCR: 1.199x | Annual Cash Flow: $91,750.96 | Cash-on-Cash: 2.731% (on $3,360,000.00 equity)"
+  },
+  {
+   "kind": "calc",
+   "ts": 1797278016.516646,
+   "args": {
+    "action": "expr",
+    "expression": "552800/461049.04",
+    "label": "DSCR",
+    "threshold": 1.2
+   },
+   "result": "Result: 1.199005 (exact: 1.19900477398) | DSCR 1.199 is BELOW the 1.200 minimum by 0.001"
+  }
+ ],
+ "last_fixes": [
+  "calculation 1 (cap_rate) uses 454540.8: read the document that gives it, or take the figure from one you read",
+  "key_risks_and_open_questions has $39,000 inside its text: If it was worked out from other figures, run calculate on it with the source figures, then call review_deliverable again; if it is in a document, read that document first.",
+  "rent_discrepancy_summary has $39,000, $20,200 inside its text: If it was worked out from other figures, run calculate on it with the source figures, then call review_deliverable again; if it is in a document, read that document first."
+ ],
+ "last_flags": [
+  "NOT TRACED: calculation 1 (cap_rate) uses 454540.8, which is in no source it read",
+  "NOT TRACED: key_risks_and_open_questions has $39,000 inside its text",
+  "NOT TRACED: rent_discrepancy_summary has $39,000, $20,200 inside its text"
+ ],
+ "later_calcs": [
+  {
+   "kind": "calc",
+   "ts": 1797278020.8200989,
+   "args": {
+    "action": "expr",
+    "expression": "831000-792000"
+   },
+   "result": "Result: 39,000 (exact: 39000)"
+  },
+  {
+   "kind": "calc",
+   "ts": 1797278020.9200988,
+   "args": {
+    "action": "expr",
+    "expression": "573000-552800"
+   },
+   "result": "Result: 20,200 (exact: 20200)"
+  }
+ ]
+}

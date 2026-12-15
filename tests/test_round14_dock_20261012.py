@@ -201,6 +201,7 @@ def test_off_on_the_house_and_under_pytest(monkeypatch):
 def test_the_control_panel_offers_open_the_wall_in_this_window(monkeypatch):
     monkeypatch.setenv("CRISSA_PORT_OFFSET", "80")
     monkeypatch.delenv("CRISSA_PORT_PLAYER", raising=False)
+    monkeypatch.delenv("HOUSE_CONDUCTOR_PORT", raising=False)    # the legacy name wins over the offset (the runner's fence sets it)
     panel = _load("crissa_panel_r14", ROOT / "scripts" / "crissa-panel-server.py")
     assert panel.wall_page() == "http://127.0.0.1:8180/wall"
     assert panel.wall_view()["page"] == "http://127.0.0.1:8180/wall"

@@ -116,6 +116,13 @@ def plan(args: dict, env=None) -> dict:
     return {"what": what, "url": u, "card": {"clear": "all", "by": NAME, "title": title or u[:80], "url": u}}
 
 
+def shown_line(p: dict) -> str:
+    """The line the brain reads after a card went up: one source for run() and the work-on-screen sheet's result."""
+    title = (p.get("card") or {}).get("title") or ""
+    kind = {"document": "document, %d lines" % p.get("lines", 0), "page": "web page", "lookup": "web search"}[p["what"]]
+    return "shown: %s (%s) in the sheet on the right of the screen" % (title, kind)
+
+
 def run(args: dict, *, apply_card, open_sheet, close_sheet, env=None) -> str:
     """One call, done: the card (apply_card(body) -> (status, reply)), then the sheet window (open_sheet(url) -> dict,
     close_sheet() on a clear). Returns the line she reads back: "shown: ...", "cleared", or "NOT DONE: ..."."""
@@ -133,5 +140,4 @@ def run(args: dict, *, apply_card, open_sheet, close_sheet, env=None) -> str:
     if not win.get("ok"):
         return ("NOT DONE: the card is up beside you but the sheet window did not open (%s)"
                 % str(win.get("message") or win.get("why") or win.get("error") or "no window")[:120])
-    kind = {"document": "document, %d lines" % p.get("lines", 0), "page": "web page", "lookup": "web search"}[p["what"]]
-    return "shown: %s (%s) in the sheet on the right of the screen" % (title, kind)
+    return shown_line(p)

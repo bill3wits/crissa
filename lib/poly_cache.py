@@ -728,8 +728,15 @@ def cheeks_solve_cached(loop_id, frame_i: int, version, dst: dict | None,
     return sol
 
 
+def _keep_ok(keep) -> bool:
+    try:
+        return bool(keep())
+    except Exception:  # noqa: BLE001 - a broken check keeps as before
+        return True
+
+
 def cheeks_maps_cached(*, loop_id, frame_i: int, version, rel, dst: dict | None,
-                       wh, scale: float, pin_key, tile_hw, build, tag=None):
+                       wh, scale: float, pin_key, tile_hw, build, tag=None, keep=None):
     """Tier 2 for warp=cheeks: the PINNED maps for (frame × tile), stored
     cropped to their ROI (~0.2 MB, not 2.4). `build()` → (maps, extra) does
     the whole thing on a miss (solve → tile → pixel pin); `extra` is any small
@@ -738,7 +745,11 @@ def cheeks_maps_cached(*, loop_id, frame_i: int, version, rel, dst: dict | None,
 
     Lookup order (2026-10-13): memory → the compressed memory tier (_CHEEKS_Z) → disk → build. `tag` (the sheet's
     class) lets the ahead stage (lib/maps_ahead.py) learn which key this frame used for that class, so on the next
-    pass it brings the entry into memory before the paint asks."""
+    pass it brings the entry into memory before the paint asks.
+
+    `keep` (b29 cold first paint, 2026-12-13): an optional callable asked AFTER a build, before anything is stored. False = the paint's picture
+    stopped being the playhead's frame during the build (a seek moved i while the pin and the solve ran, so the maps mix two frames): the maps
+    are painted this once and never kept, in memory or on disk. None = always kept (as before)."""
     if not cheeks_cache_on() or cheeks_maps_limit() <= 0:
         return build()
     thw = (int(tile_hw[0]), int(tile_hw[1])) if tile_hw is not None else (0, 0)
@@ -788,6 +799,10 @@ def cheeks_maps_cached(*, loop_id, frame_i: int, version, rel, dst: dict | None,
                 z_put(key, packed)
             return uncrop_maps(roi, wh), extra
     maps, extra = build()
+    if keep is not None and not _keep_ok(keep):
+        with _LOCK:
+            _STATS["cheeks_unkept"] = _STATS.get("cheeks_unkept", 0) + 1
+        return maps, extra
     roi = crop_maps(maps) if maps is not None else None
     with _LOCK:
         _STATS["cheeks_miss"] += 1
@@ -947,7 +962,7 @@ def diamond_maps_cached(*, loop_id, frame_i: int, version, rel, dst: dict | None
     return maps
 
 
-def pin_shift_cached(loop_id, frame_i: int, version, rel, M, nudge, compute, pic: str = ""):
+def pin_shift_cached(loop_id, frame_i: int, version, rel, M, nudge, compute, pic: str = "", keep=None):
     """The pixel pin's answer for (frame × tile × landing): (dx, dy, ncc).
     The landing M (2×3, to 0.01 px) is in the key, so a different take-width
     fit or EMA'd nose is a different question. `compute()` → (dx, dy, ncc).
@@ -969,6 +984,10 @@ def pin_shift_cached(loop_id, frame_i: int, version, rel, M, nudge, compute, pic
             _STATS["pin_hit"] += 1
             return hit
     got = compute()
+    if keep is not None and not _keep_ok(keep):
+        with _LOCK:
+            _STATS["pin_unkept"] = _STATS.get("pin_unkept", 0) + 1
+        return got                                  # b29 cold first paint: the picture moved during the match; painted once, never kept
     with _LOCK:
         _STATS["pin_miss"] += 1
         _lru_put(_PIN, key, tuple(got), pin_cache_limit())

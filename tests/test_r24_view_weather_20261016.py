@@ -89,6 +89,7 @@ def test_headback_wiring():
     assert 'MOUTH_HEADBACK_FADE = os.environ.get("HOUSE_MOUTH_HEADBACK_FADE", "1")' in src
     assert src.count('_hb = float(getattr(self, "_headback_k", 1.0))') == 2
     assert "cover_alpha=(jaw_on or _late or _hb < 1.0)" in src
-    assert "cover_alpha=(jaw_on or _mask is not None or _hb < 1.0)" in src
+    # 165454527 and 02c9ed446 (10-18) each added a term (face mask past a yaw, chin cut), both off by default
+    assert "cover_alpha=(jaw_on or _mask is not None or _hb < 1.0" in src
     assert '_dbg["branch"] = "speech: filmed (head back)"' in src
     assert "abs(float(_yh)) < TURN_FRONT_MAX" in src

@@ -33,9 +33,17 @@ def two_columns(env=None) -> bool:
     return str(e.get("CRISSA_PANEL_TWO_COLUMNS", "1")).strip().lower() not in _FALSE
 
 
+def settings_on_top(env=None) -> bool:
+    """Build 29 part W: in the two-column look the Settings tab starts directly under the tab row at full width (the box column is
+    hidden while Settings is the tab). CRISSA_PANEL_SETTINGS_ON_TOP=0 = before (the settings sit under the always-open box)."""
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_PANEL_SETTINGS_ON_TOP", "1")).strip().lower() not in _FALSE
+
+
 def layout(cfg: dict, env=None) -> dict:
     lay = cfg.get("layout") or {}
     return {"two_columns": two_columns(env) and bool(lay.get("groups")), "labels": bool(lay.get("labels")),
+            "settings_on_top": settings_on_top(env),
             "groups": [{k: g.get(k) for k in ("id", "title", "col", "boxes")} for g in lay.get("groups") or []],
             "home": dict(lay.get("home") or {})}
 

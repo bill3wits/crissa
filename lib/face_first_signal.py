@@ -11,8 +11,14 @@ from __future__ import annotations
 
 import builtins
 import json
+import math
 import os
 import time
+
+
+def _ms_floor(x: float) -> float:
+    # FLOOR to 1 ms, never round up: a rounded-up t is later than the reader's own clock and read() calls a negative age stale
+    return math.floor(float(x) * 1000.0) / 1000.0
 
 
 def path_from_env() -> str:
@@ -22,7 +28,7 @@ def path_from_env() -> str:
 def publish(path: str, *, on_air: bool, in_pause: bool, bank_s=None, floor_s=None, now: float | None = None) -> bool:
     if not path:
         return False
-    rec = {"t": round(time.time() if now is None else float(now), 3), "on_air": bool(on_air), "in_pause": bool(in_pause)}
+    rec = {"t": _ms_floor(time.time() if now is None else float(now)), "on_air": bool(on_air), "in_pause": bool(in_pause)}
     if bank_s is not None:
         rec["bank_s"] = round(float(bank_s), 3)
     if floor_s is not None:
@@ -71,7 +77,7 @@ def turn_path(sig_path: str | None = None) -> str:
 def publish_turn(path: str, *, open: bool, reply_done: bool = False, now: float | None = None) -> bool:
     if not path:
         return False
-    rec = {"t": round(time.time() if now is None else float(now), 3), "open": bool(open), "reply_done": bool(reply_done)}
+    rec = {"t": _ms_floor(time.time() if now is None else float(now)), "open": bool(open), "reply_done": bool(reply_done)}
     tmp = "%s.%d.tmp" % (path, os.getpid())
     try:
         with builtins.open(tmp, "w") as f:

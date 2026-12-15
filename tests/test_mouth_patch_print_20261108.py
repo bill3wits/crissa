@@ -16,7 +16,10 @@ import mouth_patch  # noqa: E402
 # CRISSA_AGENT_RECORD on AND a pick written. The painter child never sets that switch (a pack's player is Crissa).
 # crissa_home writes the Control Panel's dated security record (cut 11, cp-fixes-20261112) through crissa_audit, imported
 # lazily inside _audit() only, which is called only from the face gate and set_security_mode: never from painting.
-LAZY_EDGES = {("crissa_agent_record", "crissa_avatar"), ("crissa_home", "crissa_audit")}
+# crissa_egress asks the Privacy row (build 29 part Q, 12-13) through crissa_privacy_mode, imported lazily inside
+# _privacy_locked() only, which killed() calls only after a first test that CRISSA_PRIVACY_MODE is on (dark, default 0; the
+# painter child never sets it).
+LAZY_EDGES = {("crissa_agent_record", "crissa_avatar"), ("crissa_home", "crissa_audit"), ("crissa_egress", "crissa_privacy_mode")}
 
 
 def _closure(seeds):
@@ -267,3 +270,18 @@ def test_a_builder_edit_leaves_the_print_and_a_lookup_edit_moves_it(monkeypatch,
     for m, fn in (("mouth_viseme", "paint_chain"), ("mouth_playlist", "turn_lookup")):
         txt = _lib_edit(m, "def %s(" % fn, "def %s(  " % fn)
         assert _print_with(monkeypatch, tmp_path / ("p" + m), "PAINT_EPOCH = 1\n", {m: txt}) != base, fn
+
+
+def test_the_privacy_edge_is_lazy_and_behind_the_switch():
+    """crissa_privacy_mode is imported in crissa_egress only inside _privacy_locked(), and _privacy_locked() is called only by
+    killed(), only when the CRISSA_PRIVACY_MODE test before it is true (a switch that defaults to off)."""
+    src = ast.parse((ROOT / "lib" / "crissa_egress.py").read_text(encoding="utf-8"))
+    funcs = {n.name: n for n in ast.walk(src) if isinstance(n, ast.FunctionDef)}
+    sites = [n for n in ast.walk(src) if isinstance(n, ast.Import) and any(a.name == "crissa_privacy_mode" for a in n.names)]
+    assert len(sites) == 1 and any(n is sites[0] for n in ast.walk(funcs["_privacy_locked"]))
+    callers = sorted({fn.name for fn in funcs.values() for c in ast.walk(fn) if isinstance(c, ast.Call)
+                      and getattr(c.func, "id", "") == "_privacy_locked" and fn.name != "_privacy_locked"})
+    assert callers == ["killed"]
+    ifs = [n for n in ast.walk(funcs["killed"]) if isinstance(n, ast.If) and "_privacy_locked" in ast.dump(n.test)]
+    assert len(ifs) == 1 and "ENV_PRIVACY" in ast.dump(ifs[0].test) and isinstance(ifs[0].body[0], ast.Return)
+    assert 'ENV_PRIVACY = "CRISSA_PRIVACY_MODE"' in (ROOT / "lib" / "crissa_egress.py").read_text(encoding="utf-8")

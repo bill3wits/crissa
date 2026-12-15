@@ -18,5 +18,21 @@
     "default": "on"
   },
   "test": "tests/test_her_skills_20261203.py::test_save_writes_one_file_and_logs_it",
-  "licence": "Apache-2.0"
+  "licence": "Apache-2.0",
+  "permissions": {
+    "reads_local": false,
+    "writes_local": true,
+    "calls_out": false,
+    "calls_local_service": false,
+    "shows": true,
+    "spends": false,
+    "office": "needs_yes",
+    "office_args": {
+      "arg": "action",
+      "values": [
+        "save",
+        "delete"
+      ]
+    }
+  }
 }

@@ -117,6 +117,19 @@ body.gone .key{pointer-events:none;opacity:.45}
 .readout .k,#secKeys .k{font-family:var(--silkface); font-weight:500; font-size:.74rem; letter-spacing:.17em; text-transform:uppercase; color:var(--silk-2)}
 .readout .v,#secKeys .v{font-size:.86rem; color:var(--ink); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0}
 .readout .v.wrap,#secKeys .v.wrap{white-space:normal}
+/* the Privacy row (build 29 part Q): the same grid as the Security row; hidden must still hide it */
+#privacyRow,#privCustom{display:grid; grid-template-columns:.55rem 6.6rem minmax(0,1fr); align-items:baseline; gap:.55rem; padding:.15rem 0}
+#privacyRow .k,#privCustom .k,#privOut summary{font-family:var(--silkface); font-weight:500; font-size:.74rem; letter-spacing:.17em; text-transform:uppercase; color:var(--silk-2)}
+#privacyRow .v,#privCustom .v{font-size:.86rem; color:var(--ink); min-width:0; white-space:normal}
+#privacyRow[hidden],#privCustom[hidden],#privOut[hidden]{display:none}
+/* the two values the mode sets are READ-OUTS, plain text, never button-shaped (his 12-13: they looked like switches and did nothing) */
+#bPrivCustom.soon{opacity:.6; cursor:copy}
+#privCustom .readout{display:inline-block; margin-right:1.1rem; color:var(--silk-2); cursor:help}
+#casualRow{display:grid; grid-template-columns:.55rem 6.6rem minmax(0,1fr); align-items:baseline; gap:.55rem; padding:.15rem 0}
+#casualRow .k{font-family:var(--silkface); font-weight:500; font-size:.74rem; letter-spacing:.17em; text-transform:uppercase; color:var(--silk-2)}
+#casualRow[hidden]{display:none}
+#privOut{padding:.15rem 0 .15rem 1.1rem; max-width:26rem}
+#privOutList{font-size:.74rem; color:var(--silk-2); margin-top:.3rem; max-height:9rem; overflow:auto}
 .readout button.v,#secKeys button.v{background:none; border:1px solid transparent; border-radius:3px; color:var(--ink); cursor:pointer;
   font:inherit; font-size:.86rem; padding:.05rem .4rem; text-align:left; justify-self:start}
 .readout button.v:hover{border-color:#3A4048}
@@ -565,6 +578,23 @@ body.drill #bDrawerClose{display:inline-flex}
       <!-- SECURITY, ONE ROW (round 26): the Secure button (click: on/off; a second click within a moment: hold with the
            password), the one key that cycles the Security setting, its note -->
       <div class="keys" id="secKeys"><i class="pip" id="dVisit"></i><span class="k">security</span><span class="v wrap"><span id="bSecurity" hidden></span> <button type="button" class="v" id="bSecure" title="Click turns Secure on or off. A second click within a moment asks for a password and holds it.">Secure</button> <span id="vSecure" class="tip-line">—</span></span></div>
+      <!-- PRIVACY, ONE ROW (build 29, part Q, CRISSA_PRIVACY_MODE; display/crissa-panel-privacy.js shows it): Home | Office | Custom (greyed).
+           Hidden until the server says the row is on. Few words on the keys, the detail in the hovers. -->
+      <div class="keys" id="privacyRow" hidden><i class="pip" id="dPriv"></i><span class="k">privacy</span><span class="v wrap">
+        <button type="button" class="key small" id="bPrivHome" aria-pressed="false" title="Home: full agency, hands free. Local documents do not pause outside tools, and Crissa decides when to look something up.">Home</button>
+        <button type="button" class="key small" id="bPrivOffice" aria-pressed="false" title="Office: built for client and firm files. Needs a local brain on this computer. While any local document is open, outside tools pause and traffic stays on your network.">Office</button>
+        <button type="button" class="key small soon" id="bPrivCustom" title="Custom (coming later): bespoke settings for a firm's own requirements, setting Secure documents and Who says yes separately. Request by email: crissa@crissa.ai. Click to copy the address.">Custom</button>
+        <span id="vPriv" class="tip-line"></span></span></div>
+      <div class="keys" id="privCustom" hidden><i></i><span class="k">set now</span><span class="v wrap">
+        <span class="readout" id="bPrivSecureDocs" title="Secure documents, as the mode sets it (Home: Off. Office: On). On means opening any local document, shown on screen or not, pauses outside tools and keeps traffic on your network until the document closes. To change it, pick Home or Office above. To set it separately: Custom, by email crissa@crissa.ai">Secure documents</span>
+        <span class="readout" id="bPrivWhoYes" title="Who says yes, as the mode sets it (Home: Crissa. Office: the User). It decides whether Crissa may approve outside lookups and uploads, or the User must say yes before anything goes out. To change it, pick Home or Office above. To set it separately: Custom, by email crissa@crissa.ai">Who says yes</span></span></div>
+      <details id="privOut" hidden><summary class="k" title="What went out: every outside lookup or upload, with the time, the words and where it went. Newest first.">What went out</summary>
+        <div id="privOutList" class="jnote" title="What went out: every outside lookup or upload, newest first.">nothing yet</div></details>
+      <!-- CASUAL CLIPS (build 29, part V, CRISSA_CASUAL_SWITCH; display/crissa-panel-casual.js shows it): On | Off. Few words, the detail in the hover. -->
+      <div class="keys" id="casualRow" hidden><i class="pip" id="dCasual"></i><span class="k">casual clips</span><span class="v wrap">
+        <button type="button" class="key small" id="bCasualOn" aria-pressed="false" title="Relaxed clips (hair down, feet up, casual clothes). On: they play, only in Secure. Off: they never play.">On</button>
+        <button type="button" class="key small" id="bCasualOff" aria-pressed="false" title="Relaxed clips (hair down, feet up, casual clothes). On: they play, only in Secure. Off: they never play.">Off</button>
+        <span id="vCasual" class="tip-line"></span></span></div>
       <div class="readout"><i class="pip" id="dInc"></i><span class="k">incidents</span><span class="v" id="vInc">—</span></div>
       <div class="acts">
         <button class="key small" data-log="security" aria-describedby="tipSecLog">Security log<span class="tip" id="tipSecLog" data-lead="Every key pressed on this panel, every face check and every refused page, dated, newest first; on a camera that turns, the camera's own face and auth lines too.">Dated records, newest first.</span></button>

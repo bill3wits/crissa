@@ -120,7 +120,7 @@ def _field_ns(mode, occupancy="", slot=None, monkeypatch=None):
     fh = types.ModuleType("flashhead_live")
     fh.Live = lambda **kw: slot
     monkeypatch.setitem(sys.modules, "flashhead_live", fh)
-    ns = {"W2L_MODE": mode, "_W2L_LIVE": None, "_W2L_TRIED": 0.0, "W2L_RETRY_S": 60.0, "W2L_FPS": 24.0,
+    ns = {"W2L_MODE": mode, "_W2L_LIVE": None, "_W2L_TRIED": 0.0, "W2L_RETRY_S": 60.0, "W2L_FPS": 24.0, "POSE_SET": False,
           "POSE_DIR": Path("/nowhere"), "time": time, "_occupancy_mode": lambda: occupancy,
           "os": __import__("os"), "STATE": {}}                     # (11-25) the loop clock: off unless its switch is on
     return _lift({"_flashhead_field", "_w2l_device", "_w2l_live", "_flashhead_loop_clock"}, ns)

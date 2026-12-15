@@ -534,6 +534,47 @@ def library_box(library: str) -> dict | None:
             sets[film_key(film)] = rec["prefix"]
     if sets:
         out["anchor_sets"] = sets
+    if pose_set_on():
+        ps = pose_sets_of(d, library)
+        if ps:
+            out["pose_sets"] = ps
+    return out
+
+
+# THE POSE SET (build 29, dark: CRISSA_FLASHHEAD_POSE_SET=1; share RESULT-20261213-b29-drawn-head-in-the-pose.md). A library may name, in
+# flashhead.json, a set of films filmed in another pose (the hug-knees casual pose) that has its OWN head square and its OWN fitted still:
+#   "pose_sets": {"knees": {"films": [loops], "no_paste": [slides], "head_box": [x, y, w, h], "frame_wh": [W, H], "still": "x.png"}}
+# The still joins the anchors as the anchor "pose<name>" (cut at the SET's box, encoded once at start like every anchor) and a line that
+# starts while one of the set's films is on the glass starts from it. Off (the default) = nothing here is read: flashhead.json's block is ignored.
+def pose_set_on(env: dict | None = None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_FLASHHEAD_POSE_SET", "0")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def pose_anchor_name(name: str) -> str:
+    return "pose" + re.sub(r"[^a-z0-9]", "", str(name).lower())
+
+
+def pose_sets_of(d: dict, library) -> dict:
+    """{set name: {"anchor", "films" (film keys), "head_box", "frame_wh", "still" (path)}} from a flashhead.json record; bad sets are left out."""
+    out: dict = {}
+    raw = d.get("pose_sets") if isinstance(d, dict) else None
+    for name, rec in (raw.items() if isinstance(raw, dict) else []):
+        try:
+            box = [int(round(float(v))) for v in rec["head_box"][:4]]
+            still = str(rec["still"])
+            films = [film_key(f) for f in rec.get("films") or [] if str(f).strip()]
+        except (KeyError, TypeError, ValueError, IndexError, AttributeError):
+            continue
+        if len(box) != 4 or box[2] < 8 or box[3] < 8 or not films or not still or pose_anchor_name(name) == "pose":
+            continue
+        fwh = rec.get("frame_wh")
+        out[str(name)] = {"anchor": pose_anchor_name(name), "films": films, "head_box": box,
+                          "frame_wh": [int(fwh[0]), int(fwh[1])] if isinstance(fwh, list) and len(fwh) == 2 else None,
+                          "still": str(Path(library) / still)}
+        wu = film_key(rec.get("way_up")) if isinstance(rec.get("way_up"), str) else ""     # (12-14) the film whose end the pose loop follows: a line fed over it starts from the pose still
+        if wu:
+            out[str(name)]["way_up"] = wu
     return out
 
 
@@ -915,6 +956,12 @@ class Hub:
         self.loop_key_match = bool(cfg.get("loop_key_match", True))                    # (cause D)
         self.anchor_loop = str((box or {}).get("anchor_loop") or "") if isinstance(box, dict) else ""
         self.anchor_sets = dict((box or {}).get("anchor_sets") or {}) if isinstance(box, dict) else {}
+        # (pose set, dark) film key -> the anchor a line over that film starts from; {} = off = today
+        self.pose_by_film = {f: r["anchor"] for r in ((box or {}).get("pose_sets") or {}).values() for f in r["films"]} \
+            if isinstance(box, dict) and pose_set_on() else {}
+        for _r in (((box or {}).get("pose_sets") or {}).values() if isinstance(box, dict) and pose_set_on() else []):
+            if _r.get("way_up") and _r["way_up"] not in self.pose_by_film:
+                self.pose_by_film[_r["way_up"]] = _r["anchor"]
         self.queued_ahead = bool(cfg.get("queued_ahead"))                              # (e4 11-28)
         self.first_piece_hold = bool(cfg.get("first_piece_hold")) and self.queued_ahead   # (e4 11-29) the first piece's hold
         self.first_piece_hold_cap_s = float(cfg.get("first_piece_hold_cap_s", DEFAULTS["first_piece_hold_cap_s"]) or 0.0)
@@ -1301,7 +1348,7 @@ class Hub:
             except Exception:  # noqa: BLE001
                 end_at = None
             self.done_line = {"line": old.line, "t0": old.t0, "pictures": list(self.pictures), "until": round(old.wall_end(), 4),
-                              "end_at": end_at, "at": self.clock()}
+                              "end_at": end_at, "at": self.clock(), "anchor": str(getattr(old, "anchor", "") or "")}
         self.sound, self.pictures = nx, list(self.next_pictures)
         self.next_ci, self.tails = self.next_ci_n, 0
         self.reset_due = self.next_ci_n == 0 or self.next_state is None
@@ -1406,6 +1453,13 @@ class Hub:
         if not isinstance(clock, dict):
             return
         s = self.sound
+        _pose = self.pose_by_film.get(film_key(clock.get("key"))) if self.pose_by_film else None
+        if _pose and _pose in self.anchors:
+            # (pose set) a line over one of the pose's films starts from the pose's own still at the pose's square: no loop frames of
+            # the desk set apply (they are another film's), so no end cue is set either
+            s.anchor, s.anchor_pfx = _pose, ""
+            say("pose_start", line=s.line, glass=clock.get("key"), anchor=_pose)
+            return
         sets = dict(self.anchor_sets) or ({film_key(self.anchor_loop): ""} if self.anchor_loop else {})
         pfx = sets.get(film_key(clock.get("key")))
         if pfx is None:
@@ -2956,6 +3010,8 @@ class Hub:
                        "pictures": [p for p in dl["pictures"] if p["k"] > after]}
                 if dl.get("end_at") is not None:
                     out["line_end_at"] = dl["end_at"]
+                if self.pose_by_film:
+                    out["anchor"] = dl.get("anchor", "")
                 return out
             if self.sound is None or self.sound.line != line:
                 return {"line": line, "fps": self.fps, "t0": None, "pictures": [],
@@ -2966,6 +3022,8 @@ class Hub:
             out = {"line": line, "fps": self.fps, "t0": self.sound.t0,
                    "sound_until": round(self.sound.wall_end(), 4),      # (b) a joined rest included: the slot's line end
                    "pictures": [p for p in self.pictures if p["k"] > after]}
+            if self.pose_by_film:
+                out["anchor"] = str(getattr(self.sound, "anchor", "") or "")      # (12-14) the still it was REALLY drawn from: the slot's paste gate keys on it (pose set on only)
             s = self.sound
             if self.loop_on and not s.unscheduled and s.final(self.idle_s):
                 # (B2) when its last tail picture is shown: the slot paints the drawn head to there and dissolves out
@@ -2987,12 +3045,89 @@ class Hub:
                     "idle_s": (round(self.clock() - float(self.draw_at), 2) if getattr(self, "draw_at", None) else None)}
 
 
+_JPEG_POOL = None
+_JPEG_POOL_N = 1
+
+
+def cool_half_on(env: dict | None = None) -> bool:
+    """(b29 part B1) Pin the drawn-head process onto the machine's cool L3 cache group. Dark (default off)."""
+    e = os.environ if env is None else env
+    return str(e.get("HOUSE_FLASHHEAD_COOL_HALF", "0")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def blocking_sync_on(env: dict | None = None) -> bool:
+    """(b29 part B2/B4) Ask the CUDA driver for blocking sync instead of busy-spin before CUDA init. Dark (default off)."""
+    e = os.environ if env is None else env
+    return str(e.get("HOUSE_FLASHHEAD_BLOCKING_SYNC", "0")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def jpeg_workers_n(env: dict | None = None) -> int:
+    """(b29 part B3) Worker count for per-chunk JPEG encoding (cv2 releases the GIL). Default 1 (serial, unchanged)."""
+    e = os.environ if env is None else env
+    try:
+        return max(1, min(8, int(str(e.get("HOUSE_FLASHHEAD_JPEG_WORKERS", "1")).strip() or "1")))
+    except ValueError:
+        return 1
+
+
+def enable_cuda_blocking_sync(env: dict | None = None) -> dict:
+    """(b29 part B2/B4) Set CU_CTX_SCHED_BLOCKING_SYNC (4) via the CUDA driver API (libcuda.so.1) BEFORE CUDA init
+    so every runtime in the process shares blocking sync; falls back to libcudart if libcuda is unavailable."""
+    if not blocking_sync_on(env):
+        return {"enabled": False}
+    import ctypes  # noqa: PLC0415
+    try:
+        cu = ctypes.CDLL("libcuda.so.1")
+        if int(cu.cuInit(ctypes.c_uint(0))) == 0:
+            fn = getattr(cu, "cuDevicePrimaryCtxSetFlags_v2", None) or getattr(cu, "cuDevicePrimaryCtxSetFlags", None)
+            if fn is not None:
+                rc = int(fn(ctypes.c_int(0), ctypes.c_uint(4)))
+                if rc == 0:
+                    return {"enabled": True, "lib": "libcuda.so.1", "api": fn.__name__, "rc": 0}
+    except OSError:
+        pass
+    for libname in ("libcudart.so", "libcudart.so.13", "libcudart.so.12"):
+        try:
+            rt = ctypes.CDLL(libname)
+            rc = int(rt.cudaSetDeviceFlags(ctypes.c_uint(4)))
+            return {"enabled": rc == 0, "lib": libname, "api": "cudaSetDeviceFlags", "rc": rc}
+        except OSError:
+            continue
+    return {"enabled": False, "why": "no CUDA driver/runtime library found"}
+
+
+def apply_cool_half_pin(env: dict | None = None) -> str:
+    """(b29 part B1) Pin this process to the machine's cool L3 group when HOUSE_FLASHHEAD_COOL_HALF=1; no-op elsewhere."""
+    if not cool_half_on(env):
+        return ""
+    try:
+        lib = str(Path(__file__).resolve().parents[1] / "lib")
+        if lib not in sys.path:
+            sys.path.insert(0, lib)
+        import paint_cores  # noqa: PLC0415
+        return paint_cores.pin_cool_half("flashhead", log=None, env=env)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def encode_jpeg(rgb: np.ndarray, quality: int) -> bytes:
     import cv2  # noqa: PLC0415
     ok, buf = cv2.imencode(".jpg", np.ascontiguousarray(rgb[:, :, ::-1]), [int(cv2.IMWRITE_JPEG_QUALITY), int(quality)])
     if not ok:
         raise RuntimeError("a picture could not be written as JPEG")
     return buf.tobytes()
+
+
+def encode_jpegs(pics: list, quality: int) -> list[bytes]:
+    global _JPEG_POOL, _JPEG_POOL_N
+    n = jpeg_workers_n()
+    if n <= 1 or len(pics) <= 1:
+        return [encode_jpeg(p, quality) for p in pics]
+    if _JPEG_POOL is None or _JPEG_POOL_N != n:
+        from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
+        _JPEG_POOL = ThreadPoolExecutor(max_workers=n, thread_name_prefix="fh-jpeg")
+        _JPEG_POOL_N = n
+    return list(_JPEG_POOL.map(lambda p: encode_jpeg(p, quality), pics))
 
 
 def draw_warm(hub: Hub, drawer, job: dict) -> bool:
@@ -3079,7 +3214,7 @@ def work_once(hub: Hub, drawer, quality: int) -> bool:
             state = snap()
         finally:
             back(cur)
-        hub.store_next(job["line"], job["ci"], [encode_jpeg(p, quality) for p in pics], dt, job.get("sound"), state,
+        hub.store_next(job["line"], job["ci"], encode_jpegs(pics, quality), dt, job.get("sound"), state,
                        dec=dec)
         return True
     if job.get("restore") is not None:
@@ -3114,7 +3249,7 @@ def work_once(hub: Hub, drawer, quality: int) -> bool:
             free()
         say("draw_failed", line=job["line"], ci=job["ci"], why=why, error="%s: %s" % (type(e).__name__, str(e)[:200]))
         return True
-    jpgs = [encode_jpeg(p, quality) for p in pics]
+    jpgs = encode_jpegs(pics, quality)
     hub.store(job["line"], job["ci"], jpgs, time.perf_counter() - t, sound=job.get("sound"),
               dec=getattr(drawer, "decoder", None))
     peak = getattr(drawer, "card_peak", None)
@@ -3662,14 +3797,18 @@ def prepare_anchors(cfg: dict, box: dict) -> tuple[str, list]:
     """(the path FlashHead loads, [anchor names]). No anchors named = today: the one still's path and []. With anchors,
     a folder of the box cuts: base.png (the library's still) and <name>.png for each; FlashHead encodes them all once at
     start and a line picks one by name, with no encode per line."""
-    if not box.get("anchors"):
+    if not box.get("anchors") and not box.get("pose_sets"):
         return prepare_still(cfg, box), []
     import re  # noqa: PLC0415
     import cv2  # noqa: PLC0415
     work_dir = Path(str(cfg.get("work_dir") or "") or (Path.home() / ".cache" / "flashhead-service"))
     folder = work_dir / "anchors"
     folder.mkdir(parents=True, exist_ok=True)
-    pairs = [("base", box["still"])] + sorted(box["anchors"].items())
+    pairs = [("base", box["still"])] + sorted((box.get("anchors") or {}).items())
+    pose_box = {}                                  # (pose set) the anchor's own square; every other anchor is cut at the library's
+    for rec in (box.get("pose_sets") or {}).values():
+        pairs.append((rec["anchor"], rec["still"]))
+        pose_box[rec["anchor"]] = (rec["head_box"], rec.get("frame_wh") or box.get("frame_wh"))
     for name, _path in pairs:
         if not re.match(ANCHOR_RE, name):
             raise RuntimeError("an anchor's name must be plain lower-case letters and digits: %r" % name)
@@ -3678,6 +3817,8 @@ def prepare_anchors(cfg: dict, box: dict) -> tuple[str, list]:
     if cold_cache_latents_on():
         try:
             meta = _anchors_meta(cfg, box, pairs)
+            if pose_box:
+                meta["pose_boxes"] = {k: [list(v[0]), list(v[1] or [])] for k, v in sorted(pose_box.items())}
             if meta_p.is_file() and json.loads(meta_p.read_text(encoding="utf-8")) == meta:
                 existing = sorted(p.name for p in folder.glob("*.png"))
                 if existing == sorted(n + ".png" for n in want_names):
@@ -3691,15 +3832,19 @@ def prepare_anchors(cfg: dict, box: dict) -> tuple[str, list]:
         img = cv2.imread(path)
         if img is None:
             raise RuntimeError("the anchor %s cannot be read: %s" % (name, path))
-        if box.get("frame_wh") and [img.shape[1], img.shape[0]] != list(box["frame_wh"]):
+        _hb, _wh = pose_box.get(name, (box["head_box"], box.get("frame_wh")))
+        if _wh and [img.shape[1], img.shape[0]] != list(_wh):
             raise RuntimeError("the anchor %s is %dx%d but flashhead.json gives its box on a %dx%d picture"
-                               % (name, img.shape[1], img.shape[0], box["frame_wh"][0], box["frame_wh"][1]))
-        cv2.imwrite(str(folder / (name + ".png")), cut_still(img, box["head_box"], int(cfg["size"])))
+                               % (name, img.shape[1], img.shape[0], _wh[0], _wh[1]))
+        cv2.imwrite(str(folder / (name + ".png")), cut_still(img, _hb, int(cfg["size"])))
         names.append(name)
     if cold_cache_latents_on():
         try:
             tmp = meta_p.with_suffix(".tmp")
-            tmp.write_text(json.dumps(_anchors_meta(cfg, box, pairs), sort_keys=True), encoding="utf-8")
+            _m = _anchors_meta(cfg, box, pairs)
+            if pose_box:
+                _m["pose_boxes"] = {k: [list(v[0]), list(v[1] or [])] for k, v in sorted(pose_box.items())}
+            tmp.write_text(json.dumps(_m, sort_keys=True), encoding="utf-8")
             os.replace(tmp, meta_p)
         except OSError:
             pass
@@ -4012,6 +4157,12 @@ def main(argv=None) -> int:
         print(json.dumps(out), flush=True)
         return 1                                    # nothing loaded: the model is never read for nothing
     prepare_compile_cache(cfg)
+    cool_msg = apply_cool_half_pin()
+    if cool_msg:
+        say("cool_half_pin", cpus=cool_msg)
+    bs = enable_cuda_blocking_sync()
+    if bs.get("enabled"):
+        say("cuda_blocking_sync", **bs)
     import torch  # noqa: PLC0415  (FlashHead's own environment only)
     if not torch.cuda.is_available():
         say("refused", why="not starting: no NVIDIA card is visible to this process")

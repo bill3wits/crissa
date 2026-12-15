@@ -34,7 +34,7 @@ def test_the_icons_are_the_glass_icons():
 def test_the_rows_are_the_glass_rows_in_its_order():
     order = json.loads(_js_const("V2_ORDER"))
     mock = ["view", "look", "model", "sep1", "mic", "security", "ids", "where", "sep2", "flourish", "brightness",
-            "resolution", "face", "priority", "pause_share", "day", "folders", "lip", "sep3", "agent", "stop"]
+            "resolution", "face", "priority", "lift", "pause_share", "day", "folders", "lip", "sep3", "agent", "stop"]
     assert [r for r in order if r != "more"] == mock                  # the glass's mock order (its tests' MOCK_ORDER)
     assert order.index("more") == order.index("sep3") - 1             # More sits where the glass puts it
     pushed = re.findall(r'rows\.push\(\{id: "([a-z0-9_]+)"', ZW)

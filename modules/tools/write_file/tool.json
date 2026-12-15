@@ -1,0 +1,32 @@
+{
+  "schema": "crissa-tool/v1",
+  "id": "write_file",
+  "title": "Write a NEW text file, never overwriting (next free number)",
+  "version": "1.0.29",
+  "provides": [
+    "write_file"
+  ],
+  "kind": "tool",
+  "needs": {
+    "wall": [],
+    "hardware": [],
+    "services": [],
+    "env": []
+  },
+  "switch": {
+    "env": "CRISSA_FILE_SKILL",
+    "default": "off"
+  },
+  "test": "tests/ear/bridge/test_file_skill_20261214.py::test_a_guest_is_refused_and_nothing_is_written",
+  "licence": "Apache-2.0",
+  "permissions": {
+    "reads_local": false,
+    "writes_local": true,
+    "calls_out": false,
+    "calls_local_service": false,
+    "shows": false,
+    "spends": false,
+    "writes_confined": true,
+    "office": "allowed"
+  }
+}

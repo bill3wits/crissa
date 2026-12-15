@@ -3,7 +3,8 @@
   GET  /health                       {"ok": true, "lane": "knowledge", "built": bool}
   GET  /v1/status                    the Control Panel's view (refresh.status): level, headline, sources, index
   GET  /v1/sources                   every source: label, period, last run, note
-  GET  /v1/query?q=...&n=5[&source=] ranked passages (index.Index.query), krew's index read beside ours
+  GET  /v1/query?q=...&n=5[&source=] ranked passages (index.Index.query), krew's index read beside ours; a pack's reference
+                                     library is its own tier (source=reference asks it alone; CRISSA_KNOWLEDGE_REFERENCE_TIER=0 = off)
   GET  /v1/read?ref=...[&part=N]     one passage whole, or a document's outline
   GET  /v1/scan                      the files approval (scan.approval)
   POST /v1/scan                      {"approved": bool, "folders": [...], "every_days": N}: Setup's Your files
@@ -72,7 +73,7 @@ class Service:
     def query(self, q: str, n: int = 5, source: str | None = None) -> list[dict]:
         idx = ix.Index(self.home / "knowledge" / "index.db", self.embedder(wait=QUERY_WAIT_S))
         try:
-            return idx.query(q, n, source=source or None, extra=self.extra())
+            return idx.query(q, n, source=source or None, extra=self.extra(), reference=sources.reference_marks(self.home))
         finally:
             idx.close()
 

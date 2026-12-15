@@ -18,5 +18,15 @@
     "default": "on"
   },
   "test": "tests/ear/bridge/test_update_item_20261210.py::test_the_skill_carries_the_foremans_rules",
-  "licence": "Apache-2.0"
+  "licence": "Apache-2.0",
+  "permissions": {
+    "reads_local": false,
+    "writes_local": false,
+    "calls_out": false,
+    "calls_local_service": false,
+    "shows": false,
+    "spends": false,
+    "delegates": true,
+    "office": "allowed"
+  }
 }

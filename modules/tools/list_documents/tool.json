@@ -1,0 +1,31 @@
+{
+  "schema": "crissa-tool/v1",
+  "id": "list_documents",
+  "title": "List readable files in the allowlisted documents and outputs folders",
+  "version": "1.0.29",
+  "provides": [
+    "list_documents"
+  ],
+  "kind": "tool",
+  "needs": {
+    "wall": [],
+    "hardware": [],
+    "services": [],
+    "env": []
+  },
+  "switch": {
+    "env": "CRISSA_LOCAL_DOCS",
+    "default": "off"
+  },
+  "test": "tests/ear/bridge/test_list_documents_20261212.py::test_a_guest_is_refused_and_nothing_is_listed",
+  "licence": "Apache-2.0",
+  "permissions": {
+    "reads_local": true,
+    "writes_local": false,
+    "calls_out": false,
+    "calls_local_service": false,
+    "shows": false,
+    "spends": false,
+    "office": "allowed"
+  }
+}

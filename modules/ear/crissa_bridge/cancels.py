@@ -53,6 +53,24 @@ def log_path() -> Path:
     return HOME / "logs" / "cancels.jsonl"
 
 
+def scrub_current() -> None:
+    """(part Q2) An Office close: the current cancel record's words are cleared."""
+    with _LOCK:
+        _REQ.update(text="", title="")
+    try:
+        p = path()
+        if p.is_file():
+            d = json.loads(p.read_text(encoding="utf-8") or "{}")
+            for k in ("request", "title", "said", "last_sentence", "next_sentence", "summary"):
+                if d.get(k):
+                    d[k] = "[cleared]"
+            tmp = p.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(d) + "\n", encoding="utf-8")
+            os.replace(tmp, p)
+    except (OSError, ValueError):
+        pass
+
+
 def note_request(text: str, now: float | None = None) -> None:
     """The ask she is about to answer (the dispatch calls this before her reply is spoken)."""
     with _LOCK:
@@ -130,13 +148,16 @@ def record(why: str, rows: list[dict], now: float | None = None) -> dict[str, An
     try:
         p = path()
         p.parent.mkdir(parents=True, exist_ok=True)
+        from . import office_clean               # part Q2: the record's words are not written while Office holds a document open
+        _w = dict(rec, **{k: office_clean.mark(rec.get(k)) for k in ("request", "title", "said", "last_sentence",
+                                                                       "next_sentence", "summary")}) if office_clean.active() else rec
         tmp = p.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(rec) + "\n", encoding="utf-8")
+        tmp.write_text(json.dumps(_w) + "\n", encoding="utf-8")
         os.replace(tmp, p)
         lp = log_path()
         lp.parent.mkdir(parents=True, exist_ok=True)
         with lp.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(rec) + "\n")
+            f.write(json.dumps(_w) + "\n")
     except OSError:
         pass
     with _LOCK:

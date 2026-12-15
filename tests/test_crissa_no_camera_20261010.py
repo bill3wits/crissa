@@ -184,6 +184,10 @@ def test_the_oracle_switch_names(monkeypatch):
 def test_with_a_camera_the_oracle_opens_its_index_as_before(monkeypatch):
     monkeypatch.delenv("CRISSA_NO_CAMERA", raising=False)
     monkeypatch.delenv("CRISSA_ORACLE_CAMERA", raising=False)
+    # the control is a start with no grabber (e43fe0131, round 11: with a grabber's address the oracle reads its snapshot
+    # and never opens the device; the runner's fence sets RAIL_CAMERA_URL)
+    monkeypatch.delenv("RAIL_CAMERA_URL", raising=False)
+    monkeypatch.delenv("CRISSA_ORACLE_CAMERA_URL", raising=False)
     camera, _service, opened = _oracle(monkeypatch)
     cam = camera.Camera(clock=lambda: 0.0)
     assert cam.off is False

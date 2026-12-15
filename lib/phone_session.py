@@ -19,6 +19,8 @@ when no end beacon arrives; a page left open and idle still ends at the idle win
 iPhone app today) is not capped. Both are folded into active_until, so the Wall still reads one number:
     "use_until": epoch    the uses' own end (last use + her line + the idle window)
     "beat_until": epoch   the latest beat + BEAT_S
+PART T (2026-12-13): with CRISSA_PHONE_HANDOFF_USE=1 (default off) a claimed QR hand-off is itself one use (why "handoff"), so
+the room empties at the scan; the idle window and the beat cap then apply as for any use, and a leave ends it.
 Dial CRISSA_PHONE_BEAT_S (25). Kill CRISSA_PHONE_BEAT=0 (beats write nothing and cap nothing: the old rule).
 """
 from __future__ import annotations
@@ -145,7 +147,8 @@ def end(path: Path, now: float | None = None) -> dict:
         d = read(path)
         if not active(d, now):
             return d
-        d.update({"active_until": round(now, 3), "ended": round(now, 3), "why": "end"})
+        ms = int(now * 1000) / 1000.0     # floor, never round: a rounded-up end sat a fraction of a millisecond AFTER the next read of the clock (12-13 sweep)
+        d.update({"active_until": ms, "ended": ms, "why": "end"})
         _save(path, d)
     return d
 

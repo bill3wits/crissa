@@ -1,0 +1,5 @@
+{
+  "_about": "LAN hosts that are RELAYS to the internet (the owner's 12-14 gap 9: 'a LAN relay that reaches the internet counts as outside'). While Office holds a local document open, lib/crissa_egress refuses these hosts although they are on the LAN. `hosts` = names / addresses; `env_urls` = environment variables whose URL host is a relay (today: the search relay and the page-read relay). An install adds its own in <state home>/crissa-outside-relays.json (keys there are added to these).",
+  "hosts": [],
+  "env_urls": ["CRISSA_SEARCH_URL", "CRISSA_FIRECRAWL_URL", "CRISSA_SEARCH_RELAY_URL"]
+}

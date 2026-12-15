@@ -405,6 +405,23 @@ def friends(home: Path | None = None) -> list[dict]:
     return out
 
 
+def reference_marks(home: Path | None = None) -> dict:
+    """Build 29 part K. A manifest may name some of its folders a REFERENCE LIBRARY (third-party documentation about a tool,
+    not about her): {"reference": ["tool-docs"]} beside "folders" (names of folders), and "reference_index": true when its
+    own index_db is such a library. -> {"prefixes": [the title start of every page of those folders], "labels": [index
+    labels]}; old manifests have neither key and give nothing."""
+    prefixes, labels = [], []
+    for m in friends(home):
+        names = m.get("reference")
+        if isinstance(names, list):
+            for name in names:
+                if str(name) in (m.get("folders") or {}):
+                    prefixes.append("%s %s: " % (m["id"], name))
+        if m.get("reference_index") is True and m.get("index_db"):
+            labels.append(str(m["id"]))
+    return {"prefixes": prefixes, "labels": labels}
+
+
 def krew_indexes(home: Path | None = None, env=None, lock_repo: str = "") -> list[tuple[str, str, bool]]:
     """[(label, db path, vectors_ok)]: every friend's index_db that exists, and krew's default place
     ($KREW_HOME/docs-index/index.db) when no manifest names one. vectors_ok when that index's meta says it was built with

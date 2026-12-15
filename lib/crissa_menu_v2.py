@@ -59,7 +59,7 @@ def _pause_pct(v, strict: bool = False) -> int:
     return PAUSE_MIN + ((n - PAUSE_MIN) // PAUSE_STEP) * PAUSE_STEP
 
 
-ACTIONS = ("flourish", "day", "folders", "face_size", "priority", "pause_share")
+ACTIONS = ("flourish", "day", "folders", "face_size", "priority", "lift", "pause_share")
 FACE_SIZES = (384, 448, 512)
 STATE_NAME = "menu-v2.json"            # <state home>: the remembered security level
 HELPER = ROOT / "scripts" / "crissa-face-size.py"
@@ -307,6 +307,12 @@ def security_default_mode() -> str:
         return ""
 
 
+def _lift_fixed() -> str:
+    """"" / "on" / "off": HOUSE_WORK_RETURN_RISE in the player's own environment (the kit operator's override) fixes the Lift row."""
+    raw = str(os.environ.get("HOUSE_WORK_RETURN_RISE") or "").strip().lower()
+    return "" if not raw else ("on" if raw in ("1", "true", "yes", "on") else "off")
+
+
 def view(home=None) -> dict:
     """The block the glass and the pages read; {} when the switch is off."""
     if not on():
@@ -328,6 +334,9 @@ def view(home=None) -> dict:
             "face": {"now": face, "sizes": list(FACE_SIZES), "tiles": True, "busy": face_busy(home),
                      "why": "" if face is not None else "There is no drawn face on this computer."},
             "priority": "tasks" if str(raw.get("priority", "speech")).strip().lower() == "tasks" else "speech",
+            # (build 29 part I-3) Lift: Smooth | Fast; lift_fixed says an environment switch of the player's unit decides ("" = the row does)
+            "lift": "fast" if str(raw.get("lift", "smooth")).strip().lower() == "fast" else "smooth",
+            "lift_fixed": _lift_fixed(),
             # the ceiling slider exists ONLY in the Tasks position (his word 12-06: "If work is priority then offer slider")
             **({"pause_share": _pause_pct(raw.get("pause_share_pct")),
                 "pause_share_range": {"min": PAUSE_MIN, "max": PAUSE_MAX, "step": PAUSE_STEP}}
@@ -364,6 +373,11 @@ def act(action: str, body: dict | None = None, home=None) -> dict:
             if v not in ("speech", "tasks"):
                 return {"ok": False, "error": "Priority is Speech or Tasks."}
             return {"ok": True, "set": _write_keys(path, {"priority": v})}
+        if action == "lift":
+            v = str(body.get("value") or "").strip().lower()
+            if v not in ("smooth", "fast"):
+                return {"ok": False, "error": "Look up is Smooth or Fast."}
+            return {"ok": True, "set": _write_keys(path, {"lift": v})}
         if action == "pause_share":
             try:
                 v = _pause_pct(body.get("value"), strict=True)

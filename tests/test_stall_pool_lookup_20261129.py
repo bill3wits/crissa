@@ -22,7 +22,9 @@ from conductor import Graph  # noqa: E402
 
 FIX = ROOT / "tests" / "fixtures" / "stall-lookup-20261129"
 COND = (ROOT / "scripts" / "house-conductor.py").read_text(encoding="utf-8")
-STALLS = ["v2-stall-keys", "v2-stall-glance", "v2-stall-smile"]
+# 8 since 92c4547b1 (fold4 blocker D, 2026-12-06: the six pause films joined the three stall films' pool, so the wait has more to play)
+STALLS = ["v2-stall-keys", "v2-stall-glance", "v2-stall-smile", "v2-stall-sip", "v2-pause-hair", "v2-pause-fist", "v2-pause-sip-quick", "v2-pause-swallow"]
+CUT23 = STALLS[:3]          # the build-23 cut folder's inventory (the fixture) holds only these three of the eight named
 
 
 @pytest.fixture(autouse=True)
@@ -55,7 +57,7 @@ def cut23(tmp_path) -> Path:
 def test_the_cuts_library_holds_the_three_stalls_on_her_hub(cut23):
     g = _player_graph(cut23)
     assert g.roles.get("stall") == STALLS
-    assert T.role_clips(g, "stall", "down") == STALLS
+    assert T.role_clips(g, "stall", "down") == CUT23
     assert g.start(g.listen_loop) == "down"
 
 
@@ -76,7 +78,7 @@ def test_the_report_says_why_the_pool_is_empty(cut23, tmp_path):
     assert T.stall_pool_report(g, "down") == "stall pool: 0 clips: the library names no 'stall' role"
     g = _player_graph(cut23)
     for k in STALLS:                               # the role named, the films missing from the inventory
-        g.clips.pop(k)
+        g.clips.pop(k, None)
     assert "none of them in this library's inventory" in T.stall_pool_report(g, "down")
     g = _player_graph(cut23)
     assert "starts on down" in T.stall_pool_report(g, "back")        # the films are on another hub than the one asked
@@ -89,11 +91,17 @@ def test_the_player_prints_the_pool_at_its_start_under_the_switch():
     assert 'print("[conductor] stall pool: unreadable (%s)" % e, flush=True)' in after
 
 
-def test_the_player_diff_only_adds_lines():
-    import subprocess
-    r = subprocess.run(["git", "-C", str(ROOT), "diff", "--numstat", "aa53ea5e3", "--", "scripts/house-conductor.py"],
-                       capture_output=True, text=True)
-    if r.returncode != 0:
-        pytest.skip("the base commit is not in this checkout")
-    if r.stdout.strip():
-        assert int(r.stdout.split("\t", 2)[1]) == 0, r.stdout
+def test_the_stall_pool_lookup_lines_are_still_in_the_player():
+    """What this test protected (builder B1, e48eb34c1): the player's start-log lookup lines stay in the player. It used to demand
+    ZERO deleted lines in the whole player since a November commit (git numstat against aa53ea5e3), which went red as soon as any
+    later build rewrote any other line (red since before build 28). Re-pinned 12-13 to the lines themselves."""
+    lines = [
+        "    if STALL_PLAY:\n",
+        '            _sh = graph.start(graph.listen_loop or "") or graph.start(seq.now or "") or "down"\n',
+        '            print("[conductor] %s" % tool_work_down.stall_pool_report(graph, _sh, str(POSE_DIR)), flush=True)\n',
+        "        except Exception as e:  # noqa: BLE001 - a report, never costs the boot\n",
+        '            print("[conductor] stall pool: unreadable (%s)" % e, flush=True)\n',
+    ]
+    for ln in lines:
+        assert ln in COND, ln
+    assert COND.count("tool_work_down.stall_pool_report(") == 1      # one lookup, not copied around

@@ -18,6 +18,7 @@ var css=document.createElement("style"); css.textContent=
 ".v2i{stroke:#b8c6d4;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}"+
 "#v2top{display:flex;gap:1rem;align-items:center}#v2top .master-lamp{flex:0 1 26rem;padding:.4rem .8rem}#v2top .master-word{font-size:1.5rem}#v2top .master-asks,#v2top .master-sub{font-size:.78rem}"+
 "#v2settings{display:flex;flex-direction:column;gap:1.05rem}#v2settings[hidden]{display:none}"+
+"body.v2two.v2set #v2dock{display:none!important}"+
 "#v2main{display:flex;gap:0;align-items:flex-start;font-size:calc(var(--v2px,14)*1px)}#v2left{flex:1 1 auto;min-width:0}#v2dock{flex:0 0 auto;position:sticky;top:.6rem;display:none;align-self:flex-start;padding-left:10px;position:sticky}#v2grip{position:absolute;left:0;top:0;bottom:0;width:8px;cursor:col-resize;border-radius:4px}#v2grip:hover{background:#33506b}"+
 "#v2root{font:1em system-ui,sans-serif;color:#e8ecf0;margin:.2rem 0 .8rem}#v2tabs{display:flex;gap:.35rem;align-items:center;flex-wrap:wrap;margin-bottom:.6rem}"+
 ".v2tab{display:flex;align-items:center;gap:.45rem;background:#1b222a;color:#9fb0c0;border:1px solid #2c3640;border-radius:8px;padding:.35rem .8rem;cursor:pointer;font:inherit}.v2tab[aria-selected=true]{background:#33506b;color:#fff;border-color:#33506b}.v2tab[aria-selected=true] .v2i{stroke:#fff}"+
@@ -125,6 +126,7 @@ function render(){
   var mm=flow({mini:true,lit:litStation(),onclick:function(id){ var inf=stInfo()[id]; openBox((inf&&inf.item.unit)?inf.item.unit:"st:"+id,"diagram"); }}); if(two()) miniHome(mm); else bar.appendChild(mm); root.appendChild(bar);
   if(legendOpen){ var ln=el("div","v2note",LEGEND); ln.setAttribute("data-legend-note","1"); root.appendChild(ln); }
   var S=$("v2settings"); if(S) S.hidden=tab!=="settings";
+  document.body.classList.toggle("v2set",tab==="settings"&&two()&&!(V.layout&&V.layout.settings_on_top===false)); applyDock();   /* part W: Settings on the first screen (two-column look) */
   if(tab==="settings") return;
   var T=V.tabs.filter(function(t){return t.id===tab;})[0]; if(!T){tab="core";return render();}
   var note=el("div","v2note",T.state==="ok"?T.sentence:(T.state==="hidden"?"hidden (Show Krew is off)":"not loaded")); note.setAttribute("data-state",T.state); root.appendChild(note);

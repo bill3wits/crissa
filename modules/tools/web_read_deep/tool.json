@@ -24,5 +24,14 @@
     "default": "on"
   },
   "test": "tests/ear/bridge/test_her_tools_services_20261127.py::test_deep_read_cleans_firecrawl_markdown",
-  "licence": "Apache-2.0"
+  "licence": "Apache-2.0",
+  "permissions": {
+    "reads_local": false,
+    "writes_local": false,
+    "calls_out": true,
+    "calls_local_service": true,
+    "shows": false,
+    "spends": false,
+    "office": "paused_with_document"
+  }
 }

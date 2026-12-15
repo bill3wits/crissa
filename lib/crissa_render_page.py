@@ -80,7 +80,7 @@ import crissa_render_updates
 
 ROOT = Path(__file__).resolve().parent.parent
 ENGINES_FILE = ROOT / "config" / "crissa-render-engines.json"
-ACTIONS = ("make", "again", "change", "keep", "pick", "engine", "brief", "arm", "file", "use", "pull", "runner", "update", "go_back", "clear_lock", "dismiss_rollback", "newest_runner")
+ACTIONS = ("make", "again", "change", "keep", "pick", "engine", "brief", "arm", "file", "use", "pull", "runner", "update", "check_updates", "go_back", "clear_lock", "dismiss_rollback", "newest_runner")
 STATES = ("open", "full", "left")
 BEAT_S = 2.0
 STALE_S = 6.0
@@ -695,11 +695,18 @@ def _trial_after_job(h, ok: bool, err: str, stopped: bool = False) -> None:
         pass
 
 
+_PRESS = "_RENDER_PERSON_PRESS"      # (b29 part N) an internal mark in the env of a PERSON's press of Pull or Update: only then may the newest-release finder look
+
+
+def _pressed(env=None) -> dict:
+    return dict(os.environ if env is None else env, **{_PRESS: "1"})
+
+
 def _runner_item(h=None, env=None):
     """The Render runner as an item that keeps its versions beside each other (lib/crissa_item_update.py). With the choice
     'Use the newest ComfyUI (not tested by the kit)' on, the newest release is one more row (lib/crissa_render_newest.py);
     with it off the rows are the kit's tested list, exactly as before."""
-    return crissa_render_newest.runner_item(h or home(), env)
+    return crissa_render_newest.runner_item(h or home(), env, may_look=bool((env or {}).get(_PRESS)))
 
 
 def _align_world(h=None, env=None, item=None):
@@ -730,6 +737,7 @@ def _update_runner(uid: str, h=None, env=None) -> dict | None:
     no runner of the kit's yet, nothing behind): the caller gives update_refusal's words."""
     if uid != "comfyui" or not crissa_render_runner.on(env):
         return None
+    may_look = bool((env or {}).get(_PRESS))     # (b29 part N) a person's press of Update may look for the newest release
     item = _runner_item(h, env)
     st = item.state()
     if not st["current"] or not item.complete(st["current"]):
@@ -741,7 +749,7 @@ def _update_runner(uid: str, h=None, env=None) -> dict | None:
     plan = crissa_item_update.plan_alignment(aw, quick=True)
     if not plan["behind"] and not s["target"]:
         if crissa_render_newest.chosen(h, env):          # the choice is on and nothing is offered: say why, in the finder's words
-            why = crissa_render_newest.offered(h, env, crissa_item_update.failed_on_trial(item)).get("why")
+            why = crissa_render_newest.offered(h, env, crissa_item_update.failed_on_trial(item), may_look=may_look).get("why")
             if why:
                 return {"ok": False, "error": why}
         return None
@@ -797,10 +805,11 @@ def _runner_pull(body: dict, h=None, env=None) -> dict:
                 "_job": lambda: crissa_render_newest.pull_tested(item, hh, job_env)}
     if crissa_render_newest.chosen(h, job_env):
         # the choice is on: the newest release first, the tested version if it does not pass (R4 b)
-        item = _runner_item(h, env)
+        person = str(body.get("by") or "") != "crissa"      # (b29 part N) only a person's Pull may look for the newest release
+        item = _runner_item(h, _pressed(env) if person else env)
         return {"ok": True, "pulling": True, "note": "Pulling the newest ComfyUI (not tested by the kit); the tested version "
                                                    "is installed instead if it does not pass the kit's checks.",
-                "_job": lambda: crissa_render_newest.pull_newest(item, hh, job_env)}
+                "_job": lambda: crissa_render_newest.pull_newest(item, hh, job_env, person)}
     return {"ok": True, "pulling": True, "note": "Pulling the runner.",
             "_job": lambda: crissa_render_runner.pull(hh, env=job_env)}
 
@@ -824,10 +833,16 @@ def _act(action: str, body: dict | None = None, h=None, env=None, free=None) -> 
     if action == "update":
         # the Updates section's key: on the kit's own runner the governed path (build 28: build beside, test, switch on a
         # pass); everything else keeps build 27's one sentence, which fetches, clones and starts nothing
-        got = _update_runner(str(body.get("id") or body.get("unit") or ""), h, env)
+        got = _update_runner(str(body.get("id") or body.get("unit") or ""), h, _pressed(env) if by != "crissa" else env)
         if got is not None:
             return got
-        return crissa_render_updates.update_refusal(str(body.get("id") or body.get("unit") or ""), h, env=env)
+        # (part N read-back) only a PERSON's press of Update may look outside; the agent's reads the saved answer
+        return crissa_render_updates.update_refusal(str(body.get("id") or body.get("unit") or ""), h, env=env, press=(by != "crissa"))
+    if action == "check_updates":
+        # THE LOOKUP WAITS FOR A PRESS (part N): the one place the page looks outside for versions; a person's press only
+        if by == "crissa":
+            return {"ok": False, "error": "The version lookup is made by a press of Check for updates on the page."}
+        return crissa_render_updates.press_check(h, env=env)
     if action == "go_back":
         return _go_back(h, env)
     if action == "newest_runner":
@@ -1009,6 +1024,7 @@ def view(h=None, env=None, free="read", updates=None, engine_updates=None) -> di
             "error": d.get("error") or "", "inbox": inbox(d, h, env), "creative": creative_on(env),
             "updates": crissa_render_updates.rows(h, env=env) if updates is None else updates,
             "engine_updates": crissa_render_updates.engine_rows(h, env=env) if engine_updates is None else engine_updates,
+            "updates_control": crissa_render_updates.control(h, env),
             "newest_runner": _newest_view(h, env),
             "runner_item": dict(crissa_item_update.status(_runner_item(h)), align=_align_view(h, env))}
 

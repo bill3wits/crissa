@@ -1063,6 +1063,15 @@ def raise_until_active(env: dict | None = None, run=None, send=None, plat: str |
     return done
 
 
+def _keep_focus_on() -> bool:
+    """(12-15, CRISSA_KEEP_FOCUS, lib/focus_keep.py) her window is raised but the focus goes back to his: no raise-until-active retry."""
+    try:
+        import focus_keep
+        return focus_keep.on()
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _raise_after_launch(home: Path | None = None) -> None:
     got = raise_until_active()
     _note(home, "raise after launch: %s" % ", ".join(got))
@@ -1098,7 +1107,7 @@ def _bring(port_: int, page: dict, url: str, front: bool, after_launch: bool = F
         raised = pager_raise()                 # round 17: over the window that has the keyboard (see pager_raise)
         if raised.startswith("activated"):
             how.append("activated")
-        if after_launch and not _off(os.environ.get(RETRY_SWITCH, "1")) and not _in_test():
+        if after_launch and not _off(os.environ.get(RETRY_SWITCH, "1")) and not _in_test() and not _keep_focus_on():
             # round 19: again once GNOME has shown the new window (see RETRY_AT_S); the launcher keeps running
             threading.Thread(target=_raise_after_launch, name="agent-window-raise", daemon=True).start()
             how.append("raise again until active")
@@ -2247,3 +2256,19 @@ def close_sheet(env: dict | None = None) -> bool:
     ws = _browser_ws(p_)
     res = cdp(ws, [("Target.closeTarget", {"targetId": tid})], 2.0) if ws else []
     return bool(res) and not res[0].get("error")
+
+
+def _wrap_keep_focus() -> None:
+    """(12-15) every road that fronts her window gives the focus back to the window that had it (lib/focus_keep.py)."""
+    try:
+        import focus_keep
+    except Exception:  # noqa: BLE001
+        return
+    g = globals()
+    for n in ("show", "show_sheet", "show_face", "show_panel", "open_page", "open_phone"):
+        if n in g and not getattr(g[n], "_keeps_focus", False):
+            g[n] = focus_keep.keep(g[n])
+            g[n]._keeps_focus = True
+
+
+_wrap_keep_focus()

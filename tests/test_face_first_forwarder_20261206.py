@@ -68,6 +68,15 @@ def test_gate_reads_the_fresh_record_else_the_fallback(tmp_path):
     assert s == {"on_air": True, "in_pause": False}              # stale: never read as a pause
 
 
+def test_a_record_read_inside_the_same_millisecond_is_fresh(tmp_path):
+    # fixed times, no real clock: 1000.0006 used to be written as 1000.001 and read at 1000.0006 as a negative age = no signal
+    p = str(tmp_path / "sig.json")
+    SIG.publish(p, on_air=True, in_pause=True, now=1000.0006)
+    assert SIG.read(p, now=1000.0006) is not None
+    SIG.publish_turn(p + ".turn", open=True, now=1000.0006)
+    assert SIG.read_turn(p + ".turn", now=1000.0006) is not None
+
+
 def test_default_state_fn_follows_the_signal_switch(monkeypatch, tmp_path):
     monkeypatch.delenv("HOUSE_FACE_FIRST_SIGNAL", raising=False)
     assert G.default_state_fn() is G.state_from_http

@@ -1,0 +1,32 @@
+{
+  "schema": "crissa-tool/v1",
+  "id": "read_document",
+  "title": "Read local PDF, Excel (.xlsx), Word (.docx), CSV or text files, in the documents folder and (read only) the outputs folder",
+  "version": "1.0.29",
+  "provides": [
+    "read_document"
+  ],
+  "kind": "tool",
+  "needs": {
+    "wall": [],
+    "hardware": [],
+    "services": [],
+    "env": []
+  },
+  "switch": {
+    "env": "CRISSA_LOCAL_DOCS",
+    "default": "off"
+  },
+  "test": "tests/ear/bridge/test_local_docs_20261211.py::test_a_guest_is_refused_and_nothing_is_read",
+  "licence": "Apache-2.0",
+  "permissions": {
+    "reads_local": true,
+    "writes_local": false,
+    "calls_out": false,
+    "calls_local_service": false,
+    "shows": false,
+    "spends": false,
+    "opens_document": true,
+    "office": "allowed"
+  }
+}

@@ -77,7 +77,7 @@ def test_a_every_need_met_the_two_lists_are_identical(clean):
         mp.setenv(k, v)
     off, on = _both(mp)
     assert _names(off) == ["display", "recall", "read_source", "remember", "add_document", "web_read", "web_search",
-                           "web_read_deep", "team", "todo", "skill", "render", "update_item"]
+                           "web_read_deep", "team", "todo", "skill", "render", "update_item", "board"]
     assert _names(on) == _names(off)
     assert json.dumps(on, sort_keys=False) == json.dumps(off, sort_keys=False)       # every schema, in order
     assert all(s["status"] == "ok" for s in L.statuses() if s["id"] not in ("light-board",)), \

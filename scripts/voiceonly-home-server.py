@@ -2243,6 +2243,30 @@ def _x11_activate(wid: str) -> None:
         pass
 
 
+def _keep_focus_on() -> bool:
+    """12-15: her fronted Brave window gives his typing focus back (CRISSA_KEEP_FOCUS, default on; the voice-only desk keeps
+    its own rule: there she is meant to take the screen)."""
+    return (os.environ.get("CRISSA_KEEP_FOCUS", "1").strip().lower() not in ("0", "off", "false", "no")
+            and not VOICE_ONLY_FLAG.is_file())
+
+
+def _focus_before() -> str:
+    return _x11_active_window() if _keep_focus_on() else ""
+
+
+def _focus_give_back(prev: str, *, active=None, activate=None, sleep=time.sleep) -> str:
+    """After her window was activated: when the active window is no longer `prev` (his), activate `prev` again. A window he
+    clicked meanwhile is his: only the window right after the raise is undone (one look, 0.3 s). Returns what it did."""
+    if not prev:
+        return "focus: not kept"
+    sleep(0.3)
+    now = (active or _x11_active_window)()
+    if not now or now == prev:
+        return "focus: his"
+    (activate or _x11_activate)(prev)
+    return "focus: given back"
+
+
 def _raise_crissa_window(*, steal_focus: bool = False) -> None:
     """Map the wall. Hybrid must not yank the User's keyboard into Brave."""
     env = {**os.environ, "DISPLAY": os.environ.get("DISPLAY") or ":0"}
@@ -2574,6 +2598,7 @@ def raise_panel_window() -> dict:
         opened = bool(target)
     if not target:
         return {"ok": False, "glass": "untouched", "error": "no panel tab"}
+    _prev = _focus_before()
     shown = _kiosk_show_window(target)
     try:
         ws = websocket.create_connection(
@@ -2587,6 +2612,7 @@ def raise_panel_window() -> dict:
             ws.close()
     except Exception as e:
         shown = f"{shown}; bringToFront {type(e).__name__}"
+    shown = f"{shown}; {_focus_give_back(_prev)}"
     return {
         "ok": True,
         "glass": "untouched",
@@ -2827,6 +2853,7 @@ def _kiosk_cdp_navigate(tab: dict, dest: str) -> bool:
 def _kiosk_cdp_raise(tab: dict) -> None:
     import websocket
 
+    _prev = _focus_before()
     ws = None
     try:
         ws = websocket.create_connection(
@@ -2854,6 +2881,7 @@ def _kiosk_cdp_raise(tab: dict) -> None:
                 ws.close()
             except Exception:
                 pass
+        _focus_give_back(_prev)
 
 
 def _x_raise_crissa_window() -> str:
@@ -2916,6 +2944,7 @@ def _kiosk_show_window(tab: dict) -> str:
     import websocket
 
     how = []
+    prev = _focus_before()       # 12-15 (CRISSA_KEEP_FOCUS): the window that has his typing, read BEFORE hers is activated
     try:
         ver = json.loads(urllib.request.urlopen(CDP_URL + "/json/version", timeout=5).read())
         ws = websocket.create_connection(ver["webSocketDebuggerUrl"], timeout=6, suppress_origin=True)
@@ -2935,6 +2964,7 @@ def _kiosk_show_window(tab: dict) -> str:
     except Exception as e:  # noqa: BLE001
         how.append(f"cdp window: {type(e).__name__}")
     how.append(_x_raise_crissa_window())
+    how.append(_focus_give_back(prev))
     return "; ".join(how)
 
 

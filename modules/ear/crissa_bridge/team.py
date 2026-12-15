@@ -200,8 +200,35 @@ def _kill_group(pid, start) -> None:
             return
 
 
+def _job_lock(d: Path):
+    """An exclusive flock on <job>/settle.lock (b29, item C3): the reaper thread and settle() both settle a timed-out job; ONE
+    at a time, and the second reads what the first wrote. A separate open file per caller, so it holds between threads of
+    one process and between two bridges alike; the kernel frees it when its holder dies."""
+    import contextlib
+
+    @contextlib.contextmanager
+    def held():
+        with open(d / "settle.lock", "a+") as f:
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+    return held()
+
+
 def settle(d: Path) -> dict:
     """A running job whose runner has ended is settled from its files: completed / refused / failed, result.txt."""
+    if _read(d).get("state") != "running":
+        return _read(d)                     # settled: no lock, no wait (the common read of state / next_line)
+    try:
+        with _job_lock(d):
+            return _settle_locked(d)
+    except OSError:
+        return _settle_locked(d)            # a folder that cannot hold a lock file: as before
+
+
+def _settle_locked(d: Path) -> dict:
     job = _read(d)
     if job.get("state") != "running":
         return job
@@ -219,6 +246,10 @@ def settle(d: Path) -> dict:
     except (OSError, ValueError):
         out = {}
     rc = job.get("rc")
+    if late and rc is None and not job.get("timed_out") and str((out or {}).get("state") or "") != "completed":
+        # b29 C3: past its time and the runner never reported (the reaper is between its kill and its write, or a bridge
+        # restart left it): it timed out, whether or not it is still alive at this instant
+        job["timed_out"] = True
     text = str(((out.get("reply") or {}) if isinstance(out, dict) else {}).get("text") or "").strip()
     st = str((out or {}).get("state") or "")
     # 12-03 (finding 6): the reason is a FIXED word (failed / timed out / stopped); the child's log and its run.json
@@ -345,20 +376,31 @@ def _reap(p, d: Path) -> None:
         rc = p.wait(timeout=timeout_s() + KILL_GRACE_S)
     except subprocess.TimeoutExpired:
         timed_out = True
-        _kill_group(p.pid, _read(d).get("pid_start") or _start_time(p.pid))
-        try:
-            rc = p.wait(timeout=5)
-        except Exception:  # noqa: BLE001
-            rc = None
+        rc = None
     except Exception:  # noqa: BLE001
         rc = None
-    job = _read(d)
-    job["rc"] = rc
-    if timed_out:
-        job["timed_out"] = True
-    job["pid"] = None
-    _write(d, job)
-    settle(d)
+    try:
+        with _job_lock(d):
+            # b29 C3: kill, reap, write and settle under the job's lock: settle() from another thread (or bridge) waits for
+            # this, then reads a job already settled; it can no longer settle first and have its words overwritten here,
+            # nor report failed while the killed child is still unreaped
+            if timed_out:
+                _kill_group(p.pid, _read(d).get("pid_start") or _start_time(p.pid))
+                try:
+                    rc = p.wait(timeout=5)
+                except Exception:  # noqa: BLE001
+                    rc = None
+            job = _read(d)
+            if job.get("state") != "running":
+                return                      # settled meanwhile: never written over
+            job["rc"] = rc
+            if timed_out:
+                job["timed_out"] = True
+            job["pid"] = None
+            _write(d, job)
+            _settle_locked(d)
+    except OSError:
+        pass
 
 
 def _pick(jid: str):

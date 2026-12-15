@@ -489,39 +489,159 @@ def _homo_case(src: str, out: str) -> str:
     return out[:1].upper() + out[1:] if src[:1].isupper() else out
 
 
-def _homo_pick(rule: dict, before: str, after: list) -> str | None:
-    """The respelling for one occurrence (None = as written)."""
+_HOMO_BREAK = re.compile(r"[.,;:!?()\u2014\u2013\n]")
+_HOMO_ED_NOT = frozenset("""need needed speed feed seed bleed breed weed embed indeed proceed exceed succeed hundred sacred
+naked wicked kindred hatred red bed shed sled led fed wed bred fled sped shred""".split())
+
+
+def _homo_has(words: list, listed) -> bool:
+    lst = {str(x).lower() for x in listed or []}
+    return any(w in lst for w in words)
+
+
+def _homo_phrase(words: list, phrases) -> bool:
+    """A listed phrase ('last week', 'in the water') opens `words` (lower case)."""
+    for ph in phrases or []:
+        p = str(ph).lower().split()
+        if p and words[:len(p)] == p:
+            return True
+    return False
+
+
+def _homo_pastish(w: str, rule: dict) -> bool:
+    if w in {str(x).lower() for x in rule.get("past_verbs") or []}:
+        return True
+    return len(w) >= 5 and w.endswith("ed") and w not in _HOMO_ED_NOT
+
+
+def _homo_pick(rule: dict, before: str, after: list, prev: list | None = None, ahead: list | None = None) -> str | None:
+    """The respelling for one occurrence (None = as written). `before` / `after` are the words that touch it (two ahead);
+    `prev` / `ahead` are the words of the same clause around it (nearest first), for the round-two rules."""
     b = (before or "").lower()
     tail = "'" + b.split("'", 1)[1] if "'" in b else ""      # we've -> 've, they'd -> 'd: a listed ending counts
     nxt = [w.lower() for w in after]
+    prv = [w.lower() for w in (prev if prev is not None else ([before] if before else []))]
+    fwd = [w.lower() for w in (ahead if ahead is not None else after)]
     if "past" in rule:
         past = [x.lower() for x in rule.get("past_after") or []]
         if b in past or (tail and tail in past):
             return rule["past"]
+        # 12-14 round 2: a bare 'read' is past by a past-time word after it or a past verb in its clause, but only after a
+        # subject (I, he, and ...), never after a word that asks for the bare verb (to, will, can, did, please, let ...)
+        subj = [x.lower() for x in rule.get("past_subject_before") or []]
+        blocked = _homo_has(prv[:2], rule.get("past_blockers")) or (tail and tail in [x.lower() for x in rule.get("past_blockers") or []])
+        if b and b in [x.lower() for x in rule.get("past_third_person") or []] and not blocked:
+            return rule["past"]
+        if b and b in subj and not blocked:
+            if _homo_phrase(fwd[:1], ["ago"]) or _homo_has(fwd[:6], rule.get("past_time_after")):
+                return rule["past"]
+            for i in range(len(fwd[:6])):
+                if _homo_phrase(fwd[i:i + 2], rule.get("past_time_phrases")):
+                    return rule["past"]
+            if any(_homo_pastish(w, rule) for w in prv[1:5] + fwd[:5]):
+                return rule["past"]
+    _be_live = len(prv) >= 2 and prv[1] in [x.lower() for x in rule.get("be_verbs") or []] and prv[0] in [
+        x.lower() for x in rule.get("be_subjects") or []]
+    if ("verb" in rule or "noun_before" in rule) and not _be_live:
+        # LIVE / LIVES: the noun (their lives) is the long i, the verb after a subject is the short i
+        if b in [x.lower() for x in rule.get("noun_before") or []] or (nxt[:1] == ["of"] and b in ("the", "their", "our", "his", "her")):
+            return rule.get("noun")
+        if b == "of" and len(prv) >= 2 and prv[1] in [x.lower() for x in rule.get("noun_before") or []] + ["loss", "number", "lot", "lots"]:
+            return rule.get("noun")                                  # 'millions of lives', 'the loss of lives'
+        if b in [x.lower() for x in rule.get("verb_before") or []] and not (
+                nxt and nxt[0] in [x.lower() for x in rule.get("long_before") or []]):
+            return rule.get("verb")
     if "long" in rule:
         two = " ".join(nxt[:2])
+        # round 3 (12-14): 'Is it live', 'are they live' (a be-verb, then a subject); a clause that STARTS 'Live from / at ...';
+        # 'live or recorded'; 'live and recorded'
+        be = [x.lower() for x in rule.get("be_verbs") or []]
+        if len(prv) >= 2 and prv[1] in be and prv[0] in [x.lower() for x in rule.get("be_subjects") or []]:
+            return rule["long"]
+        if not prv and nxt and nxt[0] in [x.lower() for x in rule.get("long_start_before") or []]:
+            return rule["long"]
+        if not prv and _homo_phrase(fwd[:3], [" ".join(x.lower().split()) for x in rule.get("long_start_phrase") or []]):
+            return rule["long"]
+        adv = [x.lower() for x in rule.get("long_after_verbs") or []]
+        if prv[:1] and (prv[0] in adv or (len(prv) >= 2 and prv[1] in adv and prv[0] in [x.lower() for x in rule.get("long_after_objects") or []])):
+            return rule["long"]                                      # 'plays live', 'stream it live'
+        if fwd[:1] == ["or"] and b not in [x.lower() for x in rule.get("verb_before") or []]:
+            return rule["long"]
+        if any(fwd[:2] == ph.lower().split() for ph in rule.get("long_after_phrase") or []):
+            return rule["long"]
         if any(two == ph.lower() for ph in rule.get("long_before_phrase") or []):
             return rule["long"]
         if nxt and nxt[0] in [x.lower() for x in rule.get("long_before") or []]:
             return rule["long"]
         if b in [x.lower() for x in rule.get("long_after") or []]:
             return rule["long"]
+    if "substance" in rule:
+        # LEAD the metal ('led'): lead paint / pipes / levels, of lead, tested for lead, lead in the water; not the verb,
+        # a sales lead, lead time, the lead investor
+        if fwd[:1] and fwd[0] in [x.lower() for x in rule.get("not_substance_next") or []]:
+            return rule.get("default")
+        if fwd[:1] and fwd[0] in [x.lower() for x in rule.get("substance_next") or []]:
+            return rule["substance"]
+        if _homo_phrase(fwd, rule.get("substance_next_phrase")):
+            return rule["substance"]
+        if b in [x.lower() for x in rule.get("substance_after") or []]:
+            return rule["substance"]
+        # round 3: 'The pipes are lead.' = a be-verb, a noun subject (never he / she / I / you / we / they: that is a role), and
+        # nothing after it, or only and / or / too ...
+        _be = [x.lower() for x in rule.get("be_verbs") or []]
+        _who = [x.lower() for x in rule.get("be_not_subjects") or []]
+        if any(w in _be for w in prv[:3]) and prv and prv[0] not in _who and not any(
+                prv[k] in _who for k in range(min(len(prv), 4)) if k + 1 < len(prv) and prv[k + 1] in _be):
+            if not fwd or fwd[0] in [x.lower() for x in rule.get("be_then") or []]:
+                return rule["substance"]
+        pair = " ".join(reversed(prv[:2]))
+        if pair in [x.lower() for x in rule.get("substance_after_phrase") or []]:
+            return rule["substance"]
     return rule.get("default")
 
 
+_NAMED_BEFORE = frozenset("word words term verb noun adjective adverb spelling pronunciation".split())
+_NAMED_AFTER = frozenset("means rhymes sounds".split())
+_QUOTES = "\"'\u201c\u201d\u2018\u2019`"
+
+
+def _named_as_word(text: str, toks: list, i: int) -> bool:
+    """'the word live', quoted 'live', 'live means / rhymes / sounds': the word is spoken ABOUT, not used."""
+    m = toks[i]
+    if i > 0 and not text[toks[i - 1].end():m.start()].strip() and toks[i - 1].group(0).lower() in _NAMED_BEFORE:
+        return True
+    if m.start() > 0 and text[m.start() - 1] in _QUOTES and m.end() < len(text) and text[m.end()] in _QUOTES:
+        return True
+    return bool(i + 1 < len(toks) and not text[m.end():toks[i + 1].start()].strip()
+                and toks[i + 1].group(0).lower() in _NAMED_AFTER)
+
+
 def apply_homographs(text: str, table: dict | None = None) -> str:
-    """Respell the table's words by their context (the voice only). Off: the text as it is."""
+    """Respell the table's words by their context (the voice only). Off: the text as it is.
+    ROUND 3: a word named as a word ('the word live') has no context to read: it takes the way the same word was respelled
+    in its own sentence or the sentence on either side, when that was ONE way; else it is left to the voice."""
     if not text or (table is None and not homographs_on()):
         return text
     words = table if table is not None else _homograph_table()
     if not words:
         return text
     toks = list(_HOMO_WORD.finditer(text))
-    out, last = [], 0
+    stops = [m.end() for m in re.finditer(r"[.!?](?=\s|$)", text)]
+
+    def _sent(pos: int) -> int:
+        return sum(1 for e in stops if e <= pos)
+
+    def _join(a: int, c: int) -> str:
+        return text[toks[a].end():toks[c].start()]
+
+    decided: list = []                       # [token index, word, new, named]
     for i, m in enumerate(toks):
         w = m.group(0)
         rule = words.get(w.lower())
         if not rule:
+            continue
+        if _named_as_word(text, toks, i):
+            decided.append([i, w.lower(), None, True])
             continue
         # the word before, only when nothing but spaces sits between (a full stop or comma ends the context)
         before = ""
@@ -532,10 +652,29 @@ def apply_homographs(text: str, table: dict | None = None) -> str:
             after.append(toks[j].group(0))
             pos = toks[j].end()
             j += 1
-        new = _homo_pick(rule, before, after)
+        # the same clause around it (round two): up to 6 words each way, ended by , . ; : ! ? ( ) or a dash
+        prev, k = [], i - 1
+        while k >= 0 and len(prev) < 6 and not _HOMO_BREAK.search(_join(k, k + 1)):
+            prev.append(toks[k].group(0))
+            k -= 1
+        ahead, k = [], i + 1
+        while k < len(toks) and len(ahead) < 6 and not _HOMO_BREAK.search(_join(k - 1, k)):
+            ahead.append(toks[k].group(0))
+            k += 1
+        if before and (not prev or prev[0] != before):
+            prev = [before] + prev
+        decided.append([i, w.lower(), _homo_pick(rule, before, after, prev, ahead), False])
+    for d in decided:
+        if d[3]:
+            sn = _sent(toks[d[0]].start())
+            ways = {o[2] for o in decided if not o[3] and o[1] == d[1] and o[2] and abs(_sent(toks[o[0]].start()) - sn) <= 1}
+            d[2] = next(iter(ways)) if len(ways) == 1 else None
+    out, last = [], 0
+    for i, _w, new, _n in decided:
         if new:
+            m = toks[i]
             out.append(text[last:m.start()])
-            out.append(_homo_case(w, str(new)))
+            out.append(_homo_case(m.group(0), str(new)))
             last = m.end()
     if not out:
         return text

@@ -18,5 +18,15 @@
     "default": "on"
   },
   "test": "tests/ear/bridge/test_file_brief_skill_20261204.py::test_file_brief_ships_and_needs_no_team",
-  "licence": "Apache-2.0"
+  "licence": "Apache-2.0",
+  "permissions": {
+    "reads_local": false,
+    "writes_local": false,
+    "calls_out": false,
+    "calls_local_service": false,
+    "shows": false,
+    "spends": false,
+    "delegates": true,
+    "office": "allowed"
+  }
 }

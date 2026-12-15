@@ -82,6 +82,16 @@ def moment_roles_on() -> bool:
     return os.environ.get("CRISSA_MOMENT_ROLES", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
+def _casual_allowed() -> bool:
+    """PART V (2026-12-13): the Control Panel's Casual clips On / Off. False = no casual clip is dealt or played in any Security
+    position. Read per call (lib/crissa_casual_clips, one stat), so a change needs no restart. Any fault or no file = Off (V2: the kit ships with casual clips off)."""
+    try:
+        import crissa_casual_clips
+        return crissa_casual_clips.casual_on()
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def role_pools_on() -> bool:
     """THE WALKS ARE POOLS (the User 2026-11-13: "they should randomize in and out respecting Secure flag only"; "randomize from all when
     secure and randomize from only refs when not"): a role names a LIST of clips in library.json (the single-key form still reads), the
@@ -1250,7 +1260,7 @@ class Graph:
 
     def pool_eligible(self, role: str) -> list[str]:
         """The pool as Secure allows it: casual rows only while `secure`; formal rows always."""
-        sec = bool(getattr(self, "secure", False))
+        sec = bool(getattr(self, "secure", False)) and _casual_allowed()
         named_casual = set(_role_keys((self.roles or {}).get(role + "_casual")))      # listed as casual counts as casual, whatever the row says
         return [k for k in self.role_pool(role) if sec or not (self.casual(k) or k in named_casual)]
 
@@ -1287,7 +1297,7 @@ class Graph:
         # SECURE WEARS THE CASUAL TAKE (the User 2026-10-29: "Be sure Conductor gets Secure flag so it knows which
         # transitions/flourishes"): while the lamp is sage (apply_privacy sets `secure`), a role with a `<role>_casual`
         # clip in the library plays that one (v2's long-t-shirt walk-in / walk-out); amber keeps the formal one
-        if getattr(self, "secure", False):
+        if getattr(self, "secure", False) and _casual_allowed():
             casual = next((k for k in _role_keys(self.roles.get(role + "_casual", "")) if k in self.clips), "") if role else ""
             if casual and casual in self.clips:
                 return casual
@@ -1365,6 +1375,9 @@ def is_ft_fade_dest(graph: Graph, key: str) -> bool:
     """Webcam view dissolves to these — no leave slide."""
     rest = graph.rest_for(HOME) or "work"
     return key in (rest,) or key in WORK_GLANCE_ALIASES
+
+
+KNEES_GAP_S = 2.0   # (12-14) seconds after a line's last sound that still count as 'speaking' for the hug-knees pose's leave decision
 
 
 class Sequencer:
@@ -1452,6 +1465,10 @@ class Sequencer:
         self.hold_flourishes: bool = False
         # Set by the service every frame: a conversation is on (listening or speaking). Read only under CONV_HOLD.
         self.conversation: bool = False
+        # (build 29 part I-4, lib/lift_notice) THE READY WINDOW: until this time no flourish or glance starts and her core loop does not turn
+        # away from `ready_key` (her multitasking loop). 0 = no window = today. Set only by the player's ready notice.
+        self.ready_until: float = 0.0
+        self.ready_key: str | None = None
         # Non-speech mix. Speech never reads this (hold_flourishes wins).
         self.flourish_pct: int = FLOURISH_PCT_DEFAULT
         # In a call: the brain rotates the comms cores; the bag sits out.
@@ -1584,8 +1601,8 @@ class Sequencer:
         clip starts where she already is. The menu says "travels" with it, so a
         cross-hub loop stops being a button that silently starts a journey."""
         key = self.graph.resolve(key)
-        if key != USER_TALK_KEY and self.graph.casual(key) and not self.private:
-            return {"ok": False, "why": "%s is casual; the room is not Secure" % key,
+        if key != USER_TALK_KEY and self.graph.casual(key) and not self.casual_ok():
+            return {"ok": False, "why": ("casual clips are switched off" if self.private else "%s is casual; the room is not Secure" % key),
                     "hops": []}
         if key == USER_TALK_KEY:
             there = self.graph.start(key)
@@ -1597,7 +1614,7 @@ class Sequencer:
             hops = self.graph.path(here, there)
             if not hops and here != parent:
                 hops = self.graph.path(here, parent)
-            if hops and (self.private or not any(self.graph.casual(h) for h in hops)):
+            if hops and (self.casual_ok() or not any(self.graph.casual(h) for h in hops)):
                 return {"ok": True, "why": "", "hops": hops}
             if hops:
                 return {"ok": False, "hops": [],
@@ -1627,7 +1644,7 @@ class Sequencer:
             if not hops and not guest_hub(here):          # Lila hosting on a kit cuts to the desk (guest_hub above)
                 return {"ok": False, "hops": [],
                         "why": "%s lives on %s and there is no slide from %s" % (key, there, here)}
-            if not self.private and any(self.graph.casual(h) for h in hops):
+            if not self.casual_ok() and any(self.graph.casual(h) for h in hops):
                 return {"ok": False, "hops": [],
                         "why": "the scoot is casual; the room is not Secure"}
             return {"ok": True, "why": "", "hops": hops}
@@ -1768,7 +1785,7 @@ class Sequencer:
         for k in self.comms_cores:
             if k not in self.graph.clips or not self.graph.compose_ok(k):
                 continue
-            if self.graph.casual(k) and not self.private:
+            if self.graph.casual(k) and not self.casual_ok():
                 continue
             there = self.graph.start(k)
             if here is not None and there and there != here and not self.graph.path(here, there):
@@ -1971,7 +1988,7 @@ class Sequencer:
                 # Leave it queued: it plays at the first seam once comms pause (2026-10-01).
                 self.reason = "holding flourish (in conversation)"
                 return None
-            if key != USER_TALK_KEY and self.graph.casual(key) and not self.private:
+            if key != USER_TALK_KEY and self.graph.casual(key) and not self.casual_ok():
                 self._q.pop(0)
                 self.reason = "casual cancelled: room is not Secure"
                 continue
@@ -2001,7 +2018,7 @@ class Sequencer:
                     hops = self.graph.path(here, there)
                     if not hops:
                         hops = self.graph.path(here, parent)
-                    if hops and (self.private or not any(self.graph.casual(h) for h in hops)):
+                    if hops and (self.casual_ok() or not any(self.graph.casual(h) for h in hops)):
                         self.reason = "crossing to %s for %s" % (there, key)
                         self._taken_by, self._taken_for = head.get("by"), key
                         return hops[0]
@@ -2031,6 +2048,233 @@ class Sequencer:
         return None
 
     # ---- what the service tells us -------------------------------------
+    def casual_ok(self) -> bool:
+        """A casual clip may be dealt or played: Secure (`private`) AND the Control Panel's Casual clips switch is On (part V)."""
+        return bool(self.private) and _casual_allowed()
+
+    # ---- the hug-knees casual pose (b29, lib/crissa_knees_loops; dark: CRISSA_CASUAL_KNEES_LOOPS) ----------------------------------
+    def _knees(self):
+        """The pose's state: made when the switch is on (or once it has been), None otherwise, so a switch left off touches nothing."""
+        k = getattr(self, "_knees_obj", None)
+        if k is None:
+            try:
+                import crissa_knees_loops
+                if crissa_knees_loops.switch_on():
+                    k = self._knees_obj = crissa_knees_loops.KneesPose()
+            except Exception:  # noqa: BLE001
+                return None
+        return k
+
+    def knees_observe(self, now: float) -> None:
+        """Every frame, from the player: is her voice on the air (a long reading is told by it)."""
+        k = self._knees()
+        if k is not None:
+            k.observe(now, bool(self.hold_flourishes), conversation=bool(self.conversation))
+            _jl = float(getattr(self, "_job_leave_at", 0.0) or 0.0)
+            if _jl and not self.hold_flourishes:
+                self._job_leave_at = 0.0
+                if now - _jl <= 90.0:
+                    self.knees_leave_now(now)           # (12-14) the line that was on the air at a job's hold has ended
+
+    def knees_note_tool(self, now: float | None = None) -> None:
+        """A tool call began (the player's tool-work and work-step doors): the pose's way down at the next loop end."""
+        k = self._knees()
+        if k is not None:
+            k.note_tool(time.time() if now is None else float(now))
+
+    def knees_line(self, now: float | None = None, end: float | None = None, cancelled: bool = False) -> None:
+        """(12-14 wake fault) a line of hers is announced to the drawn head (waiting to be spoken) or cancelled: the pose is never dealt under it."""
+        k = self._knees()
+        if k is not None:
+            if cancelled:
+                k.line_cancelled()
+            else:
+                k.note_line(time.time() if now is None else float(now), end)
+
+    def knees_voice(self, stamp: float | None) -> None:
+        """(12-14, CRISSA_KNEES_IN_SESSION) the player's last-heard stamp: when he was last heard (voice activity, or a turn on its way); None = unknown."""
+        k = self._knees()
+        if k is not None:
+            k.voice_at = None if stamp is None else float(stamp)
+
+    def knees_he_speaking(self, now: float | None = None) -> bool:
+        """(12-14) the pending move waits for him: True = a move is not armed now. CRISSA_KNEES_IN_SESSION on: only while he is being HEARD (the last-heard stamp
+        within 2 s; an unknown stamp counts as heard, the old fail-safe), and not at all outside a session; off: the old rule, the session open at all."""
+        try:
+            import crissa_knees_loops as zk
+            if not self.conversation:
+                return False
+            if not zk.in_session_on():
+                return True
+            k = self._knees()
+            va = getattr(k, "voice_at", None) if k is not None else None
+            t = time.time() if now is None else float(now)
+            return True if va is None else (t - float(va)) < 2.0
+        except Exception:  # noqa: BLE001
+            return bool(getattr(self, "conversation", False))
+
+    def knees_force_down(self, now: float | None = None) -> bool:
+        """(12-14) a piece drawn for the desk starts while the glass is still in the pose: the way down is decided now (the caller arms it). True = marked."""
+        try:
+            k = self._knees()
+            if k is None:
+                return False
+            t = time.time() if now is None else float(now)
+            if k.move != "down":
+                k.move, k.move_why = "down", "a piece drawn for the desk found the glass in the pose"
+            k.move_since = t
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
+    def knees_pose_loop(self, key: str) -> bool:
+        """(12-14) `key` is one of the pose's three LOOPS (not the way up or down): the stall's time waster there is the loop itself."""
+        try:
+            k = self._knees()
+            return bool(k is not None and k.in_pose(key))
+        except Exception:  # noqa: BLE001
+            return False
+
+    def knees_in_pose(self, key: str) -> bool:
+        """(12-14) `key` is a loop of the hug-knees pose (or its way-up film): the working-film move (tool_work_down) waits until she is out of it."""
+        try:
+            k = self._knees()
+            return bool(k is not None and (k.in_pose(key) or key == k.keys["up"]))
+        except Exception:  # noqa: BLE001
+            return False
+
+    def knees_leave_now(self, now: float | None = None) -> bool:
+        """(12-14, CRISSA_KNEES_LEAVE_FOR_JOB) a document job's hold (the ear bridge's tool-work 'hold') ends the pose AT ONCE whenever NO LINE OF HERS IS ON THE
+        AIR, the session open or not (`conversation` is the open session on his Wall, not 'the person is speaking'; the way down is a silent film, so the
+        person speaking does not matter). A line of hers on the air at the hold: the move waits and is armed the moment the line ends (knees_observe), for
+        at most 90 s. True = a move down is marked now."""
+        try:
+            import crissa_knees_loops as zk
+            k = self._knees()
+            if k is None or not zk.leave_for_job_on():
+                return False
+            t = time.time() if now is None else float(now)
+            cur = getattr(self, "_knees_cur", "") or ""
+            if not (k.in_pose(cur) or cur == k.keys["up"]):
+                self._job_leave_at = 0.0
+                return False
+            if self.hold_flourishes:
+                self._job_leave_at = t                      # armed when the line ends
+                return False
+            self._job_leave_at = 0.0
+            k.last_tool = t
+            if k.move != "down":
+                k.move, k.move_why = "down", "a document job starts"
+            k.armed, k.move_since = True, t
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
+    def knees_next(self, key: str, now: float) -> tuple[str | None, bool]:
+        """At a clip's end: (clip, owned). owned = the pose decides this seam (the same key = round again). (None, False) = not the pose's business."""
+        k = self._knees()
+        if k is None:
+            return None, False
+        # (12-14, found on the reading proof) the 1 s gap between a reading's pieces counts as speaking for this decision: a way down that began in the
+        # gap ran on under the next piece's voice (that piece's lift-hold ask had already been answered 'no hold')
+        _speaking = bool(self.hold_flourishes) or (now - float(getattr(self, "_air_last_at", 0.0) or 0.0) < KNEES_GAP_S)
+        return k.next(now, key, self.graph, secure=bool(self.private), casual_on=_casual_allowed(),
+                      speaking=_speaking, conversation=bool(self.conversation),
+                      due=self._knees_due(), n_casual=self._knees_n_casual())
+
+    def _knees_due(self) -> bool:
+        """The flourish dealer would deal now (the rule's entry asks only then). A mid-air draw does not move the dealer's clock."""
+        try:
+            return bool(self.due())
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _knees_n_casual(self) -> int:
+        """How many casual flourishes the bag can deal on this hub (the knees' default weight is one share of them, plus itself)."""
+        try:
+            return 1 + sum(1 for k in self.pool() if self.graph.casual(k) and self.graph.role(k) == "flourish")
+        except Exception:  # noqa: BLE001
+            return 1
+
+    def knees_film_hold(self, key: str) -> bool:
+        """(b29, 12-14) `key` is the hug-knees way up or way down: a line that begins now holds its first word for the film (CRISSA_KNEES_HOLD_VOICE_ON_WAY_UP)."""
+        try:
+            import crissa_knees_loops as zk
+            k = self._knees()
+            return bool(k is not None and zk.hold_voice_on() and key in (k.keys["up"], k.keys["down"]))
+        except Exception:  # noqa: BLE001
+            return False
+
+    def knees_move_pending(self):
+        """(b29, 12-14) 'up' | 'down' | None: a way up / way down decided under her voice, to be done at the next piece start."""
+        k = self._knees()
+        return getattr(k, "move", None) if k is not None else None
+
+    def knees_arm(self) -> bool:
+        """(b29, 12-14) a line is about to start and waits for the pending move: the next loop end plays the film. False = nothing pending."""
+        k = self._knees()
+        return bool(k is not None and k.arm())
+
+    def knees_armed(self) -> bool:
+        """(12-14) a pending move is armed (a line's lift-hold ask): the player starts the film at once. Cheap: read every frame."""
+        k = getattr(self, "_knees_obj", None)
+        return bool(k is not None and k.move is not None and k.armed)
+
+    def knees_go_now(self, key: str, now: float) -> tuple[str | None, bool]:
+        """(12-14, CRISSA_KNEES_MOVE_NOW) the armed move, now, on a stable loop (a down from a pose loop; an up from a desk clip that is not one of the five): the
+        rule's own seam answer for this moment. (None, False) = not now."""
+        try:
+            import crissa_knees_loops as zk
+            k = self._knees()
+            if k is None or not zk.move_now_on() or not (k.move and k.armed):
+                return None, False
+            if k.move == "down" and not k.in_pose(key):
+                return None, False
+            if k.move == "up" and key in k.keys.values():
+                return None, False
+            # armed = a line waits for the move: it IS speaking, whatever the gap between two pieces says
+            return k.next(now, key, self.graph, secure=bool(self.private), casual_on=_casual_allowed(), speaking=True,
+                          conversation=bool(self.conversation), due=self._knees_due(), n_casual=self._knees_n_casual())
+        except Exception:  # noqa: BLE001
+            return None, False
+
+    def knees_overdue(self, now: float, air: bool) -> bool:
+        """(12-14) a move nobody armed within CRISSA_KNEES_MOVE_WAIT_S is armed now when no line is on the air (`air`)."""
+        k = getattr(self, "_knees_obj", None)
+        return bool(k is not None and k.move_overdue(now, air))
+
+    def knees_entry_draw(self, now: float) -> bool:
+        """(12-14, CRISSA_KNEES_ENTER_ON_AIR) a piece of a reading is handed out: one draw for the way up at its start (see KneesPose.entry_draw)."""
+        k = self._knees()
+        if k is None:
+            return False
+        cur = getattr(self, "_knees_cur", "")
+        return k.entry_draw(now, cur, self.graph, secure=bool(self.private), casual_on=_casual_allowed(), speaking=bool(self.hold_flourishes),
+                            conversation=bool(self.conversation), n_casual=self._knees_n_casual())
+
+    def knees_desk(self) -> str | None:
+        """(b29, 12-14) the desk loop the pose's exit lands on (None when the rule is off)."""
+        try:
+            return (self.graph.rest_for(HOME) or self.graph.rest_loop) if self._knees() is not None else None
+        except Exception:  # noqa: BLE001
+            return None
+
+    def knees_exit(self, key: str):
+        """(b29, 12-14) The pose's way down asked at a loop end (`key` is what the rule returned): None = play it as it is (reverse, the default, or not
+        the way down); else (mode, desk loop key, melt seconds) for the player to cut or melt to the desk instead of playing the reversed film."""
+        try:
+            import crissa_knees_loops as zk
+            k = self._knees()
+            if k is None or key != k.keys["down"]:
+                return None
+            mode = zk.way_down_mode()
+            if mode == "reverse":
+                return None
+            desk = self.graph.rest_for(HOME) or self.graph.rest_loop
+            return (mode, desk, zk.melt_s(), key) if desk else None
+        except Exception:  # noqa: BLE001
+            return None
+
     def drop_casual(self) -> list[str]:
         """Pull every casual row. No wind-down. Returns the dropped keys."""
         kept: list[dict[str, Any]] = []
@@ -2049,7 +2293,7 @@ class Sequencer:
         """Next queued key, no attach walk. Casual abort is a cut, not a slide."""
         while self._q:
             key = self._q[0]["key"]
-            if self.graph.casual(key) and not self.private:
+            if self.graph.casual(key) and not self.casual_ok():
                 self._q.pop(0)
                 continue
             row = self._q.pop(0)
@@ -2150,8 +2394,15 @@ class Sequencer:
             return rk
         return None
 
+    def ready_active(self, now: float | None = None) -> bool:
+        """(build 29 part I-4) the ready window is open: room speech was heard, she is ready to answer for a few seconds."""
+        return (time.time() if now is None else float(now)) < float(getattr(self, "ready_until", 0.0) or 0.0)
+
     def conversation_holds(self, key: str) -> bool:
         """Is this a NEW flourish/glance pick that waits for comms to pause? (CONV_HOLD, 2026-10-01)"""
+        if self.ready_active() and self.graph.role(key) in ("flourish", "glance") \
+                and not (getattr(self, "wait_pass", None) and key in self.wait_pass):
+            return True                                       # the ready window: no flourish starts
         if not (CONV_HOLD and self.conversation):
             return False
         if getattr(self, "wait_pass", None) and key in self.wait_pass:     # (2026-11-29) a stall / look_up / back_to_work in flight
@@ -2216,7 +2467,7 @@ class Sequencer:
             for k in keys:
                 if k in rolls or not self.graph.rollable(k):
                     continue
-                if self.graph.casual(k) and not self.private:
+                if self.graph.casual(k) and not self.casual_ok():
                     continue
                 if here is None or self.graph.start(k) == here:
                     rolls.append(k)
@@ -2241,7 +2492,7 @@ class Sequencer:
         for k, row in self.graph.clips.items():
             if not self.graph.compose_ok(k):
                 continue
-            if self.graph.casual(k) and not self.private:
+            if self.graph.casual(k) and not self.casual_ok():
                 continue
             if self.graph.role(k) in ("slide", "glance"):
                 continue
@@ -2310,6 +2561,8 @@ class Sequencer:
         change of core on CORE_ROTATE_P of the turns, the rest go to the flourish roll."""
         if not core_rotate_on() or self.hold_flourishes or not self.now or self.graph.role(self.now) != "loop":
             return None
+        if self.ready_active() and self.now == getattr(self, "ready_key", None):
+            return None                                       # (build 29 part I-4) the ready window: she stays on her multitasking loop
         cores = self.graph.core_set(self.here, working=not self.conversation)
         if not cores:
             return None
@@ -2355,6 +2608,8 @@ class Sequencer:
 
     def _roll(self, context: dict[str, Any] | None = None) -> str | None:
         """The fidget, plus one pick-log row per roll when HOUSE_BRAIN_LOG=1 (lib/conductor_brain.brain_log)."""
+        if self.ready_active():
+            return None                                       # (build 29 part I-4) the ready window: no fidget is rolled
         key = self._roll_pick(context)
         log = _brain_log()
         if log is not None:
@@ -2509,7 +2764,7 @@ class Sequencer:
                 self._tour_advance()
                 continue
             hub = self.graph.start(target)
-            if not self.graph.compose_ok(target) or (self.graph.casual(target) and not self.private):
+            if not self.graph.compose_ok(target) or (self.graph.casual(target) and not self.casual_ok()):
                 # a casual loop only plays while the wall is Secure — skipped this lap, tried again next
                 self._tour_advance(skipped=target)
                 continue
