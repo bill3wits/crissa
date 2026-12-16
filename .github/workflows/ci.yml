@@ -19,7 +19,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Tools the tests call
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg poppler-utils
       - name: Requirements
         run: python -m pip install -r requirements.txt pytest
       - name: Tests, one process per file (code only; tests that need her library are listed in tests/ci-skip.txt)
