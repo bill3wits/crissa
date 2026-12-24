@@ -115,7 +115,7 @@ def test_rehearsal_fixtures_all_formats_and_traps(monkeypatch, tmp_path):
     if _sh.which("tesseract"):
         assert "(no extractable text found)" not in scan and len(scan.strip()) > 40
     else:
-        assert "(no extractable text found)" in scan
+        assert "(no extractable text found)" in scan or "OCR unavailable" in scan   # (2.0.0) the reader now names the missing scan reader
 
     # 5. CSV comps
     csv_path = str(FIXTURES / "05_sales_comps_pacific_palms_invented.csv")
