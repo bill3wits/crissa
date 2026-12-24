@@ -9,6 +9,7 @@ on the Composer live stage).
 from __future__ import annotations
 
 import os
+import crissa_procgroup as _PG
 import sys
 import signal
 import subprocess
@@ -176,13 +177,7 @@ def stop() -> None:
     _proc = None
     if p is None or p.poll() is not None:
         return
-    try:
-        os.killpg(p.pid, signal.SIGTERM)
-    except (ProcessLookupError, PermissionError, OSError):
-        try:
-            p.terminate()
-        except OSError:
-            pass
+    _PG.stop_now(p)        # b30 12-18: its group only when it leads its own, else the one process
 
 
 def playing() -> bool:

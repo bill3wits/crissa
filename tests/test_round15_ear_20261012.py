@@ -88,7 +88,8 @@ def _ol():
     return importlib.import_module("crissa_bridge.over_line")
 
 
-def test_b_the_model_is_told_what_she_is_saying_and_where_and_chooses():
+def test_b_the_model_is_told_what_she_is_saying_and_where_and_chooses(monkeypatch):
+    monkeypatch.setenv("CRISSA_BACKCHANNEL_QUIET", "0")      # b30 12-17: a backchannel is IGNORE by rule; this is the model's road
     ol = _ol()
     where = {"said": READING[:120], "next_sentence": "It is a way I have of driving off the spleen."}
     msgs = ol.messages(ONE_SECOND, where, request="Read me the opening of Moby-Dick")

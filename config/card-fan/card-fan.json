@@ -1,0 +1,10 @@
+{
+  "points": [[50, 42], [60, 56], [68, 70], [74, 82], [79, 100]],
+  "hand_back_below_c": 48,
+  "hold_s": 18,
+  "every_s": 2,
+  "speech_fraction": 0.83,
+  "speech_watts": 0,
+  "speech_health_url": "",
+  "speech_hold_s": 6
+}

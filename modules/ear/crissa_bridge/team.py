@@ -50,6 +50,13 @@ from pathlib import Path
 
 from .home import HOME
 
+try:
+    from . import crissa_procgroup as _PG        # the pack's vendored copy (the manifest's `vendor`)
+except ImportError:                              # the source tree keeps it in lib/
+    import sys as _sys
+    _sys.path.append(str(Path(__file__).resolve().parents[3] / "lib"))
+    import crissa_procgroup as _PG
+
 ON_ENV = "CRISSA_TEAM"
 ROOT = HOME / "team"
 JOBS = ROOT / "jobs"
@@ -189,9 +196,9 @@ def _kill_group(pid, start) -> None:
     if not _alive(pid, start) or start is None:
         return
     for sig, wait_s in ((signal.SIGTERM, 3.0), (signal.SIGKILL, 2.0)):
-        try:
-            os.killpg(int(pid), sig)
-        except (OSError, ValueError):
+        # b30 12-18: the pid came from a job record; the start time above says it is the process we started, and the
+        # group is signalled only when that process leads its OWN group (never pid 1, never this process's group)
+        if not _PG.signal_recorded(pid, sig, start):
             return
         end = time.time() + wait_s
         while time.time() < end and _alive(pid, start):

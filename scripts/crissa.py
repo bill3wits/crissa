@@ -113,6 +113,7 @@ PERSON_ENV = {k: v for k, v in os.environ.items() if k not in _FILLED}
 
 import crissa_egress  # noqa: E402  the one switch for what leaves (2026-10-05); off = urllib's own call
 import crissa_ports  # noqa: E402
+import crissa_procgroup as _PG  # noqa: E402  the one place a process group is signalled (b30 12-18)
 import crissa_service  # noqa: E402  who restarts the launcher itself (2026-10-06)
 import crissa_watch  # noqa: E402  who restarts a lane that went down (2026-10-06)
 import crissa_procs  # noqa: E402  the panel's view of every child + its Restart/Stop/Start (2026-10-06)
@@ -197,8 +198,9 @@ def extras_ready(env=None, install=None) -> list[str]:
     if not miss:
         return []
     vpy = venv_python()
+    asked = _in_venv(vpy) and _start_asks("extras", env)
     if (_in_venv(vpy) and str(env.get("CRISSA_EXTRA_INSTALL", "1")).strip() != "0"
-            and str(env.get("CRISSA_PACKAGE_INSTALL", "1")).strip() != "0"):
+            and str(env.get("CRISSA_PACKAGE_INSTALL", "1")).strip() != "0" and not asked):
         print("Installing segno (the QR code on Your phone)…", flush=True)
         ok, note = (install or install_app_packages)(miss)
         if ok:
@@ -213,6 +215,9 @@ def extras_ready(env=None, install=None) -> list[str]:
             return miss
     print("Crissa: Your phone will show the address and no QR code until %s is installed:  %s -m pip install %s"
           % (", ".join(miss), sys.executable, " ".join(miss)), file=sys.stderr, flush=True)
+    if asked:
+        print("From: https://pypi.org (%s)\nNothing is installed until you run it." % ", ".join(miss),
+              file=sys.stderr, flush=True)
     return miss
 
 
@@ -269,6 +274,18 @@ def opencv_error(miss: list[str], why: str) -> str:
     return "Crissa could not install what it needs (%s): %s. Crissa did not start." % (", ".join(miss), why)
 
 
+def _start_asks(part: str, env=None) -> bool:
+    """CRISSA_START_ASKS_FIRST (build 30): True when Setup has finished on this home and the switch is 1, so this start
+    fetches nothing by itself. report logs 'a start would ask first: <part>' and answers False. lib/crissa_home.py."""
+    try:
+        if str(ROOT / "lib") not in sys.path:
+            sys.path.insert(0, str(ROOT / "lib"))
+        import crissa_home
+        return crissa_home.start_asks_first(part, env=env)
+    except Exception:  # noqa: BLE001  a start never stops on this check: today's road
+        return False
+
+
 def packages_ready(argv: list, env=None, execv=None, install=None) -> int | None:
     """None when this Python carries the app's packages (or the check is off). Otherwise install them into
     .venv and start again in that Python, or switch to a .venv that already has them. A failed install, or a
@@ -291,10 +308,14 @@ def packages_ready(argv: list, env=None, execv=None, install=None) -> int | None
         os.environ["CRISSA_VENV_SWITCHED"] = "1"           # never twice
         (execv or os.execv)(str(vpy), [str(vpy), str(Path(__file__).resolve()), *argv])
         return 2                                          # only a stubbed execv gets here
-    if str(env.get("CRISSA_PACKAGE_INSTALL", "1")).strip() == "0":
+    asked = str(env.get("CRISSA_PACKAGE_INSTALL", "1")).strip() != "0" and _start_asks("packages", env)   # build 30: after Setup a start installs nothing by itself
+    if str(env.get("CRISSA_PACKAGE_INSTALL", "1")).strip() == "0" or asked:
         print("Crissa needs its packages installed first (missing: %s).\n"
               "Run this once, in %s:\n\n    %s\n\nthen start Crissa again:  python3 scripts/crissa.py"
               % (", ".join(miss), ROOT, SETUP_CMD), file=sys.stderr, flush=True)
+        if asked:
+            print("From: https://pypi.org (%s)\nNothing is installed until you run it." % ", ".join(miss),
+                  file=sys.stderr, flush=True)
         if vpy is not None:
             print("(%s is there but is missing packages too: run the second half, .venv/bin/pip install -r "
                   "requirements.txt)" % vpy.parent.parent, file=sys.stderr, flush=True)
@@ -2179,14 +2200,10 @@ class Group:
             p.stop_service()
             return p.poll()
         if p.poll() is None:
-            lead = False
-            try:
-                lead = os.getpgid(p.pid) == p.pid and p.pid != self.pgid   # a child leading its own group (its own kids)
-            except OSError:
-                pass
+            lead = bool(_PG.own_group(p)) and p.pid != self.pgid   # a child leading its own group (its own kids)
             for sig, w in ((signal.SIGTERM, wait), (signal.SIGKILL, 2.0)):
                 try:
-                    os.killpg(p.pid, sig) if lead else os.kill(p.pid, sig)
+                    _PG.signal_group(p.pid, sig) if lead else os.kill(p.pid, sig)
                 except (ProcessLookupError, PermissionError):
                     break
                 try:
@@ -2224,10 +2241,7 @@ class Group:
             return
         for sig, wait in ((signal.SIGTERM, STOP_WAIT_S), (signal.SIGKILL, 2.0)):
             for pg in [self.pgid] + sorted(self.extra_pgids):
-                try:
-                    os.killpg(pg, sig)
-                except (ProcessLookupError, PermissionError):
-                    pass
+                _PG.signal_group(pg, sig)              # never group 0 or 1, never the launcher's own group
             for p in self.procs.values():              # a child that left the group still stops
                 if hasattr(p, "stop_service") or p.poll() is not None:
                     continue
@@ -2257,13 +2271,7 @@ def stop_waits_group_on(env: dict | None = None) -> bool:
 
 def _group_alive(pg: int | None) -> bool:
     """Any process left in group pg (signal 0 sends nothing)."""
-    if not pg:
-        return False
-    try:
-        os.killpg(pg, 0)
-    except (ProcessLookupError, PermissionError):
-        return False
-    return True
+    return _PG.group_alive(pg, foreign_counts=False)
 
 
 def ready_check(g: Group, name: str, timeout: float | None = None) -> "tuple[bool, str]":
@@ -2538,6 +2546,15 @@ def install_voice_on_start(a, home: Path, env=None) -> bool:
         return False
     if not VI.enabled(env) or VI.running(home):
         return False
+    try:                                               # build 30: after Setup a start fetches nothing by itself
+        import crissa_home as _zh
+        if _zh.start_asks_first("voice", env=env, home_dir=home, log=lambda m: _log("voice   " + m)):
+            line = ("Crissa has no voice installed. Open the Connect page and press Retry voice install. "
+                    "Nothing is downloaded until you press it.")
+            _log("voice   not installed; a start asks first (the Connect page's Retry voice install)", plain=line)
+            return False
+    except ImportError:
+        pass
     import threading
     _log("voice   installing %s (progress on the Connect page)" % VI.label(want[0]))
 
@@ -2717,8 +2734,8 @@ def stop_strays() -> int:
         if (_stray_argv(cmd, mine) if strays_by_argv_on() else any(m in cmd for m in mine)):
             pid = int(pid_s)
             try:
-                if os.getpgid(pid) == pid:      # the aligner leads its own group (its MFA child is in it)
-                    os.killpg(pid, signal.SIGTERM)
+                if _PG.own_group(pid):          # the aligner leads its own group (its MFA child is in it)
+                    _PG.signal_group(pid, signal.SIGTERM)
                 else:
                     os.kill(pid, signal.SIGTERM)
                 n += 1
@@ -3087,6 +3104,13 @@ def _run(a, crissa_home, why: dict) -> int:
         note = desk_wall(sys.executable, fullscreen=fullscreen_wanted(a), env=os.environ)[1]
         _log("ready: the Wall is the screen; the Control Panel is %s (voice plays on the %s)"
              % (panel_url, "page" if a.audio_at == "page" else "computer"), plain=note)
+        try:                                      # (b30 M4) the brain after the drawn head is READY: lib/crissa_brain_order
+            import crissa_brain_order
+            fh = g.specs.get("flashhead") if "flashhead" in g.procs else None
+            crissa_brain_order.start_thread(crissa_home.HOME, ("http://127.0.0.1:%d" % fh[2]) if fh and fh[2] else "", _log,
+                                            face_alive=lambda: g.alive("flashhead"))
+        except Exception as e:  # noqa: BLE001  a start never fails on the brain's order
+            _log("brain   start order not watched (%s)" % type(e).__name__)
         closed = _has_wall(p) and "wall" not in g.procs and wall_closed_words(crissa_home.HOME, p["player"])
         closed = start_wall_closed(closed, crissa_home.HOME)    # (ee): a running Qt glass is the desk Wall
         if closed:                                # the Wall stayed closed on purpose: never "the Wall is the screen"

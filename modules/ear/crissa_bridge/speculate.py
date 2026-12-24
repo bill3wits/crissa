@@ -54,6 +54,21 @@ CRISSA_DIALS_AT_MIN=1 holds it at the floor whatever the files or CRISSA_TURN_FI
 
 Kills: CRISSA_EAR_SPECULATE=0 (no speculation, the ear's 2.0 s hangover back; the gap stays), CRISSA_SPEAK_GAP_S=2
 (round 16's 2.0 s quiet before her mouth). The house: never (is_house; its bridge is rail-voice).
+
+AN UNFINISHED SENTENCE WAITS LONGER (build 30, 12-16; his words: "she keeps interrupting me 10 or 20 words into a
+request"): on his Wall 12-16 14:09-14:15 his turns were final about 1.2-1.3 s after his last speech (the quiet wait,
+turn.final_s, at its floor), so a thinking pause inside a request started her answer. The quiet wait of the turn in
+flight is now read from its words: when they end unfinished (no sentence end, or a joining word last: and, or, but, so,
+the, a, to, of, with, like, if, because, that, which, um, uh) it is at least UNFINISHED_S (2.2 s), never past
+UNFINISHED_CAP_S (3.0 s); a finished sentence keeps turn.final_s. A joining word wins over a full stop the decoder put
+at the pause ("I want the report and."). turn_final_s() is the wait used (held, expected release, the quiet_wait log).
+Kill: EAR_BRIDGE_UNFINISHED_WAIT=0 (the same name in the kit). Dials: EAR_BRIDGE_UNFINISHED_WAIT_S (2.2),
+EAR_BRIDGE_UNFINISHED_EXTRA_S (1.0 over the owner's dial, b30 grammar), EAR_BRIDGE_UNFINISHED_CAP_S (3.5; 3.0 before),
+EAR_BRIDGE_UNFINISHED_NO_END=0 (only a joining word counts, for a decoder that writes no punctuation).
+THE WORDS' OWN GRAMMAR (b30, 12-16 ~15:00): the decoder puts '?' / '.' on a cut fragment ('Could you read for me?'), so the
+last sentence's words are read too: a determiner, possessive or preposition last ('it's on my.'), a subject with no verb
+after a helper ('Hey, can you?', 'how do you?'), a request whose verb has no object ('Could you read for me?'). Kill:
+EAR_BRIDGE_UNFINISHED_GRAMMAR=0. The quiet_wait row says unfinished_why.
 """
 from __future__ import annotations
 
@@ -67,7 +82,7 @@ from pathlib import Path
 from .home import HOME, PACK_ROOT
 
 # what config/crissa-talk.json `turn` says when nothing can be read (lib/crissa_talk.FALLBACK holds the same)
-DEFAULTS = {"speculate": True, "end_s": 0.6, "final_s": 1.0, "gap_s": 0.3}
+DEFAULTS = {"speculate": True, "end_s": 0.6, "final_s": 2.0, "gap_s": 0.3}
 FINAL_S_FLOOR = 1.0                         # the quiet wait dial's minimum (lib/crissa_talk.DIALS["quiet_wait"]["min"])
 STATUS_TIMEOUT_S = 0.35                     # as ear_still_hearing's /health read
 _CACHE: dict = {"key": None, "v": None}
@@ -200,6 +215,141 @@ def final_s() -> float:
         return DEFAULTS["final_s"]
 
 
+# ---- an unfinished sentence waits longer (build 30) ----------------------------------------------------------------
+JOINING = frozenset(("and", "or", "but", "so", "the", "a", "an", "to", "of", "with", "like", "if", "because", "that",
+                     "which", "um", "uh", "umm", "uhm", "er", "erm"))
+_ENDS = (".", "?", "!")
+
+
+def _env_f(name: str, default: float) -> float:
+    try:
+        return float(os.environ.get(name, "") or default)
+    except ValueError:
+        return default
+
+
+def unfinished_on(env=None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get("EAR_BRIDGE_UNFINISHED_WAIT", "1")).strip().lower() not in ("0", "false", "no", "off")
+
+
+def unfinished(text: str, env=None) -> bool:
+    """Do these words stop mid-sentence? A joining word last (whatever punctuation the decoder put after it), a trailing
+    '...', no sentence end at all (unless EAR_BRIDGE_UNFINISHED_NO_END=0), or (EAR_BRIDGE_UNFINISHED_GRAMMAR) the last
+    sentence's own words say more is coming, whatever mark the decoder put at the pause."""
+    return bool(unfinished_why(text, env))
+
+
+# THE WORDS' OWN GRAMMAR (b30, the foreman 12-16 ~15:00: the ear's decoder puts '?' or '.' on a cut fragment, 'Could you read
+# for me?' when he paused mid-sentence, so the rule above caught only a joining word last). Read from his own cut turns in
+# bridge.log (12-14..12-16, a dispatch his next words finished within seconds): 'it's on my.', 'Put it on our.', 'Hey, can
+# you?', 'Yeah, how do you?', '...so that you?', 'like when.', 'Could you read for me?'. Cheap and local: a few word lists over
+# the LAST sentence. A false 'unfinished' costs only the longer quiet wait (EAR_BRIDGE_UNFINISHED_WAIT_S), never a word.
+# Kill: EAR_BRIDGE_UNFINISHED_GRAMMAR=0 (the joining-word rule alone, as merged in 5b910cf91).
+HANGING = frozenset((
+    # a determiner or possessive waits for its noun ('it's on my.', 'Put it on our.')
+    # ('this' / 'these' / 'those' stay out: 'Do you have one of those?', 'Are you not amazed at this?')
+    "my", "your", "our", "their", "his", "its", "every", "each", "another", "some", "any",
+    "several", "both", "either", "neither", "whose",
+    # a preposition that is not also a verb's particle ('fill in', 'pull up', 'turn on' end real requests)
+    # (a question word before it strands it: 'where are you from?', 'that's what I'm talking about.' stay finished)
+    "for", "from", "into", "onto", "about", "between", "without", "toward", "towards", "via", "per", "than",
+    "as", "by", "at", "versus", "vs", "against", "among", "upon", "within", "plus", "minus",
+    # a joining or leading word ('like when.', 'whether or')
+    "when", "while", "where", "whereas", "whether", "though", "although", "unless", "until", "since", "nor",
+    "also", "just", "maybe", "actually", "basically", "really", "very", "more", "most", "less",
+    "i'm", "i've", "i'd", "i'll", "you're", "we're", "they're", "it's", "that's", "there's", "here's", "what's",
+    "we'll", "you'll", "they'll", "we've", "you've", "let's", "gonna", "wanna", "gotta",
+))
+PREPS = frozenset(("for", "from", "into", "onto", "about", "between", "without", "toward", "towards", "via", "per", "than",
+                   "as", "by", "at", "versus", "vs", "against", "among", "upon", "within"))
+WH = frozenset(("what", "where", "who", "whom", "which", "whatever", "wherever"))
+SUBJECTS = frozenset(("i", "we", "you", "they", "he", "she"))
+# (a form of 'be' stays out: 'Which model are you?', 'How are you?' are whole)
+AUX = frozenset(("can", "could", "would", "will", "do", "does", "did", "should", "shall", "may", "might", "must",
+                 "have", "has", "had", "that", "if", "so", "because", "when", "where", "how",
+                 "why", "what", "which", "whether", "and", "but", "or", "then", "once", "until", "unless", "while"))
+ASK_OPEN = ("can you", "could you", "would you", "will you", "can we", "could we", "please", "i want you to",
+            "i'd like you to", "let's", "i need you to")
+NEED_OBJECT = frozenset((
+    "read", "make", "create", "write", "run", "open", "show", "find", "review", "compare", "fill", "build", "draw", "put",
+    "send", "check", "pull", "bring", "display", "load", "give", "get", "grab", "do", "start", "add", "take", "use",
+    "summarize", "analyze", "draft", "prepare", "set", "change", "move", "save", "search", "play", "list", "tell",
+    "invent", "explain", "describe", "calculate", "look",
+))
+FILLERS = frozenset(("for me", "to me", "for us", "to us", "please", "up", "now", "again", "real quick", "quickly",
+                     "here", "there", "for me please", "up for me", "me", "us"))
+
+
+def _last_sentence(t: str) -> str:
+    body = t.rstrip(" .?!\u2026")
+    cut = max(body.rfind(". "), body.rfind("? "), body.rfind("! "))
+    return body[cut + 2:] if cut >= 0 else body
+
+
+def grammar_on(env=None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get("EAR_BRIDGE_UNFINISHED_GRAMMAR", "1")).strip().lower() not in ("0", "false", "no", "off")
+
+
+def unfinished_why(text: str, env=None) -> str:
+    """'' when the words read as finished, else why not (the quiet_wait log row's `unfinished_why`)."""
+    e = os.environ if env is None else env
+    t = " ".join(str(text or "").split()).rstrip(" \"')]}")
+    if not t:
+        return ""
+    words = [w.strip(".,;:!?\"'()[]{}-").lower() for w in t.split()]
+    words = [w for w in words if w]
+    if words and words[-1] in JOINING:
+        return "joining word last: %s" % words[-1]
+    if t.endswith("...") or t.endswith("\u2026") or t.endswith(",") or t.endswith("-") or t.endswith(";"):
+        return "trailing mark"
+    if grammar_on(e) and not t.endswith("!"):              # an exclamation is whole ('oh my!')
+        last = [w.strip(".,;:!?\"()[]{}-").lower().replace("\u2019", "'") for w in _last_sentence(t).split()]
+        last = [w for w in last if w]
+        if last and last[-1] in HANGING and not (last[-1] in PREPS and WH.intersection(last[:-1])):
+            return "hanging word last: %s" % last[-1]
+        if len(last) >= 2 and last[-1] == "then" and last[-2] in ("and", "but", "so", "or"):
+            return "joining word last: %s then" % last[-2]
+        if len(last) >= 2 and last[-1] in SUBJECTS and last[-2] in AUX:
+            return "no verb after its subject: %s %s" % (last[-2], last[-1])
+        low = " ".join(last)
+        for opener in ASK_OPEN:
+            if low.startswith(opener + " ") or (" " + opener + " ") in (" " + low + " "):
+                if WH.intersection(low[:low.index(opener)].split()) or low.startswith(("what ", "which ")):
+                    break                                 # 'what can you do?': the question word is the object
+                rest = low[low.index(opener) + len(opener):].strip()
+                rw = rest.split()
+                if rw and rw[0] == "please":
+                    rw = rw[1:]
+                if rw and rw[0] in NEED_OBJECT and " ".join(rw[1:]) in FILLERS | {""}:
+                    return "a request with no object: %s" % " ".join(rw)
+                break
+    if t.endswith(_ENDS):
+        return ""
+    if str(e.get("EAR_BRIDGE_UNFINISHED_NO_END", "1")).strip().lower() not in ("0", "false", "no", "off"):
+        return "no sentence end"
+    return ""
+
+
+def turn_final_s(text: str | None = None) -> float:
+    """The quiet wait for this turn: turn.final_s, or at least UNFINISHED_S (capped at UNFINISHED_CAP_S) when its words
+    stop mid-sentence. `text` None = the turn in flight."""
+    base = final_s()
+    if not unfinished_on():
+        return base
+    if text is None:
+        rec = _CUR["rec"]
+        text = str((rec or {}).get("text") or "")
+    if not unfinished(text):
+        return base
+    # (b30 grammar) the wait rides on the owner's dial: his Wall's quiet wait read 2.0 s on all 67 of his 12-16 turns, so the
+    # flat 2.2 s added 0.2 s there. At least UNFINISHED_S, at least the dial + UNFINISHED_EXTRA_S (1.0), never past the cap.
+    cap = max(base, _env_f("EAR_BRIDGE_UNFINISHED_CAP_S", 3.5))
+    want = max(base, _env_f("EAR_BRIDGE_UNFINISHED_WAIT_S", 2.2), base + _env_f("EAR_BRIDGE_UNFINISHED_EXTRA_S", 1.0))
+    return min(cap, want)
+
+
 def flush(need: float, cut_mid_sentence: bool = False) -> float:
     """The gather's quiet before her turn is dispatched: none when speculating (her mouth waits for the final turn
     instead), else `need`. A block cut mid-sentence (the ear's utterance cap) still waits its full window."""
@@ -302,7 +452,8 @@ def final_ok(now: float | None = None) -> bool:
 
 def held(now: float | None = None, status: dict | None = None) -> bool:
     """True while his turn may still go on: the ear is in an utterance or decoding, or heard speech less than
-    turn.final_s ago. False when speculation is off, or the ear does not answer (its absence never holds her)."""
+    turn.final_s ago (or inline_final_s for an inline interrupt wrap-in). False when speculation is off, or the ear
+    does not answer (its absence never holds her)."""
     if not on():
         return False
     st = ear_status() if status is None else status
@@ -315,7 +466,10 @@ def held(now: float | None = None, status: dict | None = None) -> bool:
         at = float(st.get("speech_at") or 0.0)
     except (TypeError, ValueError):
         at = 0.0
-    return bool(at) and (now - at) < final_s()
+    wait_s = inline_final_s() if inline_active() else turn_final_s()
+    if wait_s <= 0.0:
+        return False
+    return bool(at) and (now - at) < wait_s
 
 
 # ---- one speculative turn at a time (the bridge dispatches one turn at a time) ----------------------------------
@@ -331,7 +485,8 @@ def begin(text: str, meta: dict | None, token: int) -> None:
     with _LOCK:
         _CUR["rec"] = {"text": str(text or ""), "meta": m, "token0": int(token), "at": time.time(),
                        "committed": False, "cancelled": False, "bumped_to": None, "final": False, "tick_at": 0.0,
-                       "ask_at_final": bool(m.get("spec_at_final")), "tools_ok": False}
+                       "ask_at_final": bool(m.get("spec_at_final")), "tools_ok": False,
+                       "inline": bool(m.get("inline_interrupt"))}
         STATS["started"] += 1
 
 
@@ -495,3 +650,62 @@ def before_ask(now_fn=time.time, sleep=time.sleep) -> bool:
 def snapshot() -> dict:
     rec = _CUR["rec"] or {}
     return {"on": on(), **STATS, "current": {k: rec.get(k) for k in ("committed", "cancelled")} if rec else None}
+
+
+# b30 2026-12-17 (the User: "the broadcasts on top of my sentences ... start only when his voice has stopped at the
+# microphone"): her mouth (and the commit of his turn) waits for the ear's LIVE mic stamp `voice_at` (turn_end.note_voice:
+# his speech frames on the echo-cancelled mic, her own echo discounted) to be quiet for MIC_QUIET_S, capped at
+# MIC_CAP_S so she never hangs. Kill EAR_BRIDGE_START_ON_MIC_QUIET=0 (today's rule).
+def mic_quiet_on() -> bool:
+    return os.environ.get("EAR_BRIDGE_START_ON_MIC_QUIET", "1").strip().lower() not in ("0", "off", "false", "no")
+
+
+def _envf(name: str, d: float) -> float:
+    try:
+        return float(os.environ.get(name, "") or d)
+    except ValueError:
+        return d
+
+
+def mic_quiet_s() -> float:
+    return max(0.3, _envf("EAR_BRIDGE_MIC_QUIET_S", 0.6))
+
+
+def inline_no_wait_on(env=None) -> bool:
+    """Skip the new-request quiet wait (final_s / gap_s) when answering an inline interrupt so she wraps in and
+    continues immediately when ready. Kill: EAR_BRIDGE_INLINE_NO_WAIT=0."""
+    e = os.environ if env is None else env
+    return str(e.get("EAR_BRIDGE_INLINE_NO_WAIT", "1")).strip().lower() not in ("0", "false", "no", "off")
+
+
+def inline_final_s() -> float:
+    return max(0.0, _envf("EAR_BRIDGE_INLINE_FINAL_S", 0.0))
+
+
+def inline_mic_quiet_s() -> float:
+    return max(0.0, _envf("EAR_BRIDGE_INLINE_MIC_QUIET_S", 0.25))
+
+
+def inline_active() -> bool:
+    """True when the turn in flight originated from an inline interrupt / cut wrap-in and inline no-wait is on."""
+    rec = _CUR["rec"]
+    return bool(inline_no_wait_on() and rec and rec.get("inline") and not rec.get("cancelled"))
+
+
+def mic_cap_s() -> float:
+    return max(1.0, _envf("EAR_BRIDGE_MIC_CAP_S", 8.0))
+
+
+def mic_busy(status: dict | None, need: float, now: float | None = None) -> bool:
+    """True while the ear's status says his voice was at the mic less than `need` s ago (or is now). A status with no
+    `voice_at` (an older ear, or the ear not answering) never holds her."""
+    if not status:
+        return False
+    try:
+        va = float(status.get("voice_at") or 0.0)
+    except (TypeError, ValueError):
+        return False
+    if not va:
+        return False
+    now = time.time() if now is None else float(now)
+    return (now - va) < need

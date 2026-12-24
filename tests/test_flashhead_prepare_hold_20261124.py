@@ -281,6 +281,9 @@ def test_the_bridge_side_is_off_by_default_and_asks_the_player():
 def test_take_releases_only_the_same_text_in_the_same_turn(monkeypatch, tmp_path):
     killed = []
     monkeypatch.setattr(PH.os, "killpg", lambda pid, sig: killed.append(pid))
+    # b30 12-18: a group is signalled only for a child that leads its own group (lib/crissa_procgroup.own_group reads the
+    # real process table); these stand-ins are made leaders here so the test never asks about a real pid 4242
+    monkeypatch.setattr(PH._PG, "own_group", lambda pr: getattr(pr, "pid", 0))
     prep = PH.Prep()
     p = _Proc()
     prep.start("Hello there.", 7, spawn=lambda t: (p, tmp_path / "a.txt"))

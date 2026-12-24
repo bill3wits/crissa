@@ -1,0 +1,289 @@
+{
+ "docs": [
+  {
+   "file": "01_offering_memo_pacific_palms_invented.pdf",
+   "facts": [
+    {
+     "fact": "Property Name",
+     "figure": "Pacific Palms Courtyard Apartments",
+     "place": "page 1",
+     "file": "01_offering_memo_pacific_palms_invented.pdf"
+    },
+    {
+     "fact": "Address",
+     "figure": "4820 Pacific Palms Way, Culver City, CA 90232",
+     "place": "page 1",
+     "file": "01_offering_memo_pacific_palms_invented.pdf"
+    },
+    {
+     "fact": "Asking / Purchase Price",
+     "figure": "$9,600,000",
+     "place": "page 1",
+     "file": "01_offering_memo_pacific_palms_invented.pdf"
+    },
+    {
+     "fact": "Price per Unit",
+     "figure": "$400,000",
+     "place": "page 1",
+     "file": "01_offering_memo_pacific_palms_invented.pdf"
+    },
+    {
+     "fact": "Rentable Area (SF)",
+     "figure": "21,600 SF",
+     "place": "page 1",
+     "file": "01_offering_memo_pacific_palms_invented.pdf"
+    },
+    {
+     "fact": "Year Built / Renovated",
+     "figure": "Built 1986 / Renovated 2022",
+     "place": "page 1",
+     "file": "01_offering_memo_pacific_palms_invented.pdf"
+    },
+    {
+     "fact": "Total Units",
+     "figure": "24",
+     "place": "page 1",
+     "file": "01_offering_memo_pacific_palms_invented.pdf"
+    },
+    {
+     "fact": "OM Stated Occupancy",
+     "figure": "95.8%",
+     "place": "page 2",
+     "file": "01_offering_memo_pacific_palms_invented.pdf"
+    },
+    {
+     "fact": "OM Stated In-Place Annual Rent",
+     "figure": "$831,000 / year",
+     "place": "page 2",
+     "file": "01_offering_memo_pacific_palms_invented.pdf"
+    },
+    {
+     "fact": "Broker Stated Going-In Cap Rate (T-12)",
+     "figure": "5.97%",
+     "place": "page 2",
+     "file": "01_offering_memo_pacific_palms_invented.pdf"
+    },
+    {
+     "fact": "Broker Stated NOI (not actual T-12)",
+     "figure": "$573,000 / year",
+     "place": "page 2",
+     "file": "01_offering_memo_pacific_palms_invented.pdf"
+    },
+    {
+     "fact": "Broker Operating Expenses (not actual T-12)",
+     "figure": "$268,800 / year",
+     "place": "page 2",
+     "file": "01_offering_memo_pacific_palms_invented.pdf"
+    },
+    {
+     "fact": "Broker EGI (not actual T-12)",
+     "figure": "$841,800 / year",
+     "place": "page 2",
+     "file": "01_offering_memo_pacific_palms_invented.pdf"
+    },
+    {
+     "fact": "Roof Warranty Expiration",
+     "figure": "not provided",
+     "place": "page 9",
+     "file": "01_offering_memo_pacific_palms_invented.pdf"
+    }
+   ],
+   "calcs": [],
+   "not_found": [
+    "Annual Debt Service",
+    "T-12 Cash-on-Cash Return",
+    "T-12 DSCR",
+    "Interest Rate / Amort / Term",
+    "Lender",
+    "Loan Amount",
+    "LTV",
+    "Rent / Occupancy Discrepancy",
+    "Rent Roll Actual Annual Rent",
+    "Rent Roll Actual Occupancy",
+    "Actual T-12 EGI",
+    "Actual T-12 NOI"
+   ],
+   "error": ""
+  },
+  {
+   "file": "02_rent_roll_and_t12_pacific_palms_invented.xlsx",
+   "facts": [
+    {
+     "fact": "Total units",
+     "figure": "24",
+     "place": "Rent_Roll!B26",
+     "file": "02_rent_roll_and_t12_pacific_palms_invented.xlsx"
+    },
+    {
+     "fact": "Rent roll actual occupancy",
+     "figure": "91.67%",
+     "place": "Rent_Roll!D26",
+     "file": "02_rent_roll_and_t12_pacific_palms_invented.xlsx"
+    },
+    {
+     "fact": "Rent roll actual annual rent (in-place)",
+     "figure": "792000",
+     "place": "Rent_Roll!F27",
+     "file": "02_rent_roll_and_t12_pacific_palms_invented.xlsx"
+    },
+    {
+     "fact": "Rentable area (SF)",
+     "figure": "21600",
+     "place": "Rent_Roll!C26",
+     "file": "02_rent_roll_and_t12_pacific_palms_invented.xlsx"
+    },
+    {
+     "fact": "Actual T-12 EGI",
+     "figure": "820800",
+     "place": "T12_Statement!B6",
+     "file": "02_rent_roll_and_t12_pacific_palms_invented.xlsx"
+    },
+    {
+     "fact": "Actual T-12 operating expenses",
+     "figure": "268000",
+     "place": "T12_Statement!B14",
+     "file": "02_rent_roll_and_t12_pacific_palms_invented.xlsx"
+    },
+    {
+     "fact": "Actual T-12 NOI",
+     "figure": "552800",
+     "place": "T12_Statement!B15",
+     "file": "02_rent_roll_and_t12_pacific_palms_invented.xlsx"
+    }
+   ],
+   "calcs": [],
+   "not_found": [
+    "Annual Debt Service",
+    "T-12 Cash-on-Cash Return",
+    "T-12 DSCR",
+    "Going-In Cap Rate (T-12)",
+    "Interest Rate / Amort / Term",
+    "Key Risks & Open Questions",
+    "Lender",
+    "Loan Amount",
+    "LTV",
+    "OM Stated In-Place Annual Rent",
+    "OM Stated Occupancy",
+    "Price per Unit"
+   ],
+   "error": ""
+  },
+  {
+   "file": "03_loan_term_sheet_pacific_palms_invented.pdf",
+   "facts": [
+    {
+     "fact": "Lender",
+     "figure": "Harbor Bridge Commercial Bank (Invented)",
+     "place": "page 1",
+     "file": "03_loan_term_sheet_pacific_palms_invented.pdf"
+    },
+    {
+     "fact": "Property Name",
+     "figure": "Pacific Palms Courtyard Apartments",
+     "place": "page 1",
+     "file": "03_loan_term_sheet_pacific_palms_invented.pdf"
+    },
+    {
+     "fact": "Address",
+     "figure": "4820 Pacific Palms Way, Culver City, CA 90232",
+     "place": "page 1",
+     "file": "03_loan_term_sheet_pacific_palms_invented.pdf"
+    },
+    {
+     "fact": "Asking / Purchase Price",
+     "figure": "$9,600,000",
+     "place": "page 1",
+     "file": "03_loan_term_sheet_pacific_palms_invented.pdf"
+    },
+    {
+     "fact": "Loan Amount",
+     "figure": "$6,240,000",
+     "place": "page 1",
+     "file": "03_loan_term_sheet_pacific_palms_invented.pdf"
+    },
+    {
+     "fact": "LTV",
+     "figure": "65.0%",
+     "place": "page 1",
+     "file": "03_loan_term_sheet_pacific_palms_invented.pdf"
+    },
+    {
+     "fact": "Interest Rate / Amort / Term",
+     "figure": "6.25% fixed; 30 years (360 monthly payments); 5 years (60-mo",
+     "place": "page 1",
+     "file": "03_loan_term_sheet_pacific_palms_invented.pdf"
+    }
+   ],
+   "calcs": [],
+   "not_found": [
+    "Annual Debt Service",
+    "T-12 Cash-on-Cash Return",
+    "T-12 DSCR",
+    "Going-In Cap Rate (T-12)",
+    "Key Risks & Open Questions",
+    "OM Stated In-Place Annual Rent",
+    "OM Stated Occupancy",
+    "Price per Unit",
+    "Rent / Occupancy Discrepancy",
+    "Rent Roll Actual Annual Rent",
+    "Rent Roll Actual Occupancy",
+    "Rentable Area (SF)"
+   ],
+   "error": ""
+  },
+  {
+   "file": "04_scanned_roof_inspection_notice_invented.pdf",
+   "facts": [],
+   "calcs": [],
+   "not_found": [
+    "Annual Debt Service",
+    "T-12 Cash-on-Cash Return",
+    "T-12 DSCR",
+    "Going-In Cap Rate (T-12)",
+    "Interest Rate / Amort / Term",
+    "Key Risks & Open Questions",
+    "Lender",
+    "Loan Amount",
+    "LTV",
+    "OM Stated In-Place Annual Rent",
+    "OM Stated Occupancy",
+    "Price per Unit"
+   ],
+   "error": ""
+  },
+  {
+   "file": "05_sales_comps_pacific_palms_invented.csv",
+   "facts": [],
+   "calcs": [],
+   "not_found": [
+    "Annual Debt Service",
+    "T-12 Cash-on-Cash Return",
+    "T-12 DSCR",
+    "Going-In Cap Rate (T-12)",
+    "Interest Rate / Amort / Term",
+    "Key Risks & Open Questions",
+    "Lender",
+    "Loan Amount",
+    "LTV",
+    "OM Stated In-Place Annual Rent",
+    "OM Stated Occupancy",
+    "Price per Unit"
+   ],
+   "error": ""
+  }
+ ],
+ "sums": [
+  {
+   "label": "Equity invested (purchase price minus loan amount)",
+   "result": "Result: 3,360,000 (exact: 3360000)"
+  },
+  {
+   "label": "Annual debt service, DSCR, and cash-on-cash return (T-12)",
+   "result": "Cap Rate: 5.7583% | NOI: $552,800.00 | Value: $9,600,000.00"
+  },
+  {
+   "label": "Rent discrepancy: OM stated annual rent minus rent roll actual annual rent",
+   "result": "Result: 39,000 (exact: 39000)"
+  }
+ ]
+}

@@ -242,7 +242,7 @@ def glass_is_the_wall(env=None) -> bool:
 
 
 ONE_BUTTON_VERBS = ("face", "agent_only")
-TK_WALL_VERBS = ("wall_open", "face", "agent_only")     # the kit Wall's own verbs (the live file had it; the black rows need it)
+TK_WALL_VERBS = ("wall_open", "face", "agent_only", "wall_black")     # the kit Wall's own verbs (the live file had it; the black rows need it)
 
 
 def one_button_rows(rows, env=None) -> list:
@@ -272,6 +272,9 @@ def black_rows(rows, state: str) -> list:
         extra.append(("item", FACE_ONLY_LABEL, "face", True, False))
     if state != "home":
         extra.append(("item", "Open the Wall", "wall_open", True, False))
+    import wall_qt_glass
+    if state != "black" and wall_qt_glass.wall_face_toggle_on():
+        extra.append(("item", "Wall off", "wall_black", True, False))     # the top bar's WALL chip, now a row
     for i, row in enumerate(rows):
         if row[2] in ("agent_close", "agent_open"):
             return rows[:i] + extra + rows[i:]
@@ -416,6 +419,8 @@ def verb_plan(verb, view, *, fullscreen: bool = False) -> dict:
 
 def _plan(verb: str, v: dict, *, fullscreen: bool, key) -> dict:
     import wall_qt_glass
+    if verb == "wall_black" and wall_qt_glass.wall_face_toggle_on():
+        return {"kind": "state", "state": "black", "title": "Wall off"}
     if wall_qt_glass.black_modes_on() and verb in ("face", "wall_open"):
         return {"kind": "state", "state": "face" if verb == "face" else "home", "title": "Face only" if verb == "face" else "Open the Wall"}
     if verb == "mic":
@@ -1179,6 +1184,7 @@ class MenuHost:
                     "title": "Security",
                     "body": {"action": "security", "mode": mode, "password": secret, "by": "the desk Wall"},
                 }),
+                password=True,      # 12-19 his fault: without it no password box was drawn and Begin did nothing
             )
             return
         self._send({

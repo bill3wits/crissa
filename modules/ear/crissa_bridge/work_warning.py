@@ -159,6 +159,10 @@ class Desk:
         self.verdict = ""
         self.waiting = 0                       # her answer's lines waiting behind the warning
         self.answer_waited = False
+        self.started = self.clock() if token is not None else 0.0     # b30 12-23: when the turn began (the priority row's gap_s)
+        self.collector = None                  # b30 12-23 (priority_line, mode 1): takes his words in the listening wait
+        self.names: tuple = ()                 # b30 12-23 (speech_wins_work): the open round's call names
+        self.fill = False                      # b30 12-23 (speech_wins_work): a template was written in THIS turn
         self._heard = threading.Event()
 
     # ---- the turn's hooks (called by the bridge whatever the switch: cheap) ----------------------------------------
@@ -173,10 +177,30 @@ class Desk:
             if self.active and (new_round or not self.round_open):
                 self.rounds += 1
                 self.round_open = True
+                self.names = ()
+            if self.active and name and name != "tool event" and name not in self.names:
+                self.names = self.names + (str(name),)
 
-    def round_start(self, n: int) -> None:
+    def round_start(self, n: int, names=()) -> None:
         if int(n) > 1:
             self.tool(new_round=True)
+        for nm in names or ():
+            if nm:
+                self.tool(str(nm))
+
+    def round_names(self) -> tuple:
+        with self._lock:
+            return tuple(self.names)
+
+    def fill_written(self) -> None:
+        """b30 12-23: the template fill wrote its file in this turn (a fact kept for speech_wins_work)."""
+        with self._lock:
+            if self.active:
+                self.fill = True
+
+    def fill_written_now(self) -> bool:
+        with self._lock:
+            return bool(self.fill)
 
     def clause_kicked(self) -> None:
         with self._lock:
@@ -262,6 +286,9 @@ class Desk:
         if hw and all(w in lw for w in hw) and (phase == "warning" or (s0 is not None and end and float(s0) < end + 0.5)):
             log({"event": "work_warning_heard", "what": "her own words", "text": str(text)[:80]})
             return True
+        col = self.collector
+        if col is not None:                    # b30 12-23 (priority_line = 1): his words are queued, never an answer
+            return bool(col(text, log))
         got = answer_of(text)
         log({"event": "work_warning_heard", "what": got or "not an answer", "text": str(text)[:80]})
         if got:

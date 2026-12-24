@@ -217,6 +217,16 @@ def paths(h, version: str) -> dict:
             "facts": v / "runner.json"}
 
 
+def source_url(p: dict | None = None) -> str:
+    """The page of the pinned version at its own project: <repo>/tree/<tag> (the pin's repo and tag). '' when the pin names
+    no https repo or no tag, or CRISSA_PULL_SOURCE_LINE is 0. No network."""
+    if str(os.environ.get("CRISSA_PULL_SOURCE_LINE", "1")).strip().lower() in ("0", "off", "false", "no"):
+        return ""
+    p = p or pin()
+    repo, tag = str(p.get("repo") or "").strip().rstrip("/"), str(p.get("tag") or "").strip()
+    return "%s/tree/%s" % (repo, tag) if (tag and repo.startswith("https://") and len(repo) > 8) else ""
+
+
 def licence_words(p: dict | None = None) -> str:
     p = p or pin()
     return LICENCE_WORDS % (p.get("repo", "").replace("https://", ""), p.get("license", "GPL-3.0"))
@@ -380,6 +390,8 @@ def status(h=None, p: dict | None = None) -> dict:
         return {"state": "failed", "words": "Runner pin missing", "hover": "The kit's runner pin file is unreadable.",
                 "version": "", "licence": "", "tick": ""}
     out = {"version": p["version"], "licence": licence_words(p), "tick": tick_words(p)}
+    if source_url(p):
+        out["source"] = source_url(p)
     d = _state(h)
     pl = d.get("pull") or {}
     if pl.get("state") == "pulling":

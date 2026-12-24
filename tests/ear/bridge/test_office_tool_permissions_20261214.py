@@ -359,13 +359,15 @@ def test_a_tool_with_no_declaration_is_not_offered_in_office(office):
 def test_every_tool_the_bridge_offers_has_a_manifest():
     """Every name the bridge's own modules define must be spoken for by a manifest in modules/tools (so a declaration can exist)."""
     names = set()
-    for mod in (own_tools, calculate_call, local_docs, template_fill, review_call, team, todo, skills, render_call, update_item_call):
+    from crissa_bridge import helpers_call
+    for mod in (own_tools, calculate_call, local_docs, template_fill, review_call, team, todo, skills, render_call, update_item_call,
+                helpers_call):
         for t in mod.tools():
             names.add(((t or {}).get("function") or {}).get("name"))
     # tools() are off by default; read the module-level definitions where the offered list is empty
     names |= {"recall", "remember", "add_document", "web_read", "read_source", "web_search", "web_read_deep", "read_document",
               "list_documents", "fill_template", "review_deliverable", "calculate", "team", "todo", "skill", "render", "update_item",
-              "display"}
+              "display", "ask_helpers", "make_practice_deal"}
     provided = set()
     for m in MANIFESTS:
         provided |= set(json.loads(m.read_text()).get("provides") or [])
@@ -380,9 +382,17 @@ def test_only_the_one_road_runs_the_tool_modules():
     display_call._auto_review, and from nowhere else in the bridge. A new caller is a new road past the gate."""
     import re
     bridge = ROOT / "modules" / "ear" / "crissa_bridge"
-    pat = re.compile(r"\b(?:own_tools|local_docs|template_fill|review_call|calculate_call|team|skills|todo|render_call|update_item_call)\.run\(")
+    pat = re.compile(r"\b(?:own_tools|local_docs|template_fill|review_call|calculate_call|team|skills|todo|render_call|update_item_call"
+                     r"|practice_deal)\.run\(")
     callers = sorted(p.name for p in bridge.glob("*.py") if p.name != "display_call.py" and pat.search(p.read_text()))
-    assert callers == [], callers
+    # (b30 T3/T4) the helpers' calculator runs from helpers_call, itself one gated call (ask_helpers), and asks the gate again per sum
+    # (b30 job chain) the chain's fill asks the same gate first, every time (job_chain._gated_fill), like the helpers' calculator
+    assert callers == ["helpers_call.py", "job_chain.py"], callers
+    src = (bridge / "helpers_call.py").read_text()
+    assert src.index("tool_gate_call.decide_call(calculate_call.NAME") < src.index("calculate_call.run(calculate_call.NAME")
+    src = (bridge / "job_chain.py").read_text()
+    assert src.count("template_fill.run(") == 1
+    assert src.index("tool_gate_call.decide_call(template_fill.NAME") < src.index("template_fill.run(template_fill.NAME")
 
 
 def test_auto_review_road_is_inside_the_gated_road_and_local():

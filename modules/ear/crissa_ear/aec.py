@@ -328,14 +328,20 @@ def ensure(mic: str, spk: str | None = None, *, pactl=_pactl, env=None, sleep=ti
             if rc_b == 0 and before and not ours(before) and rc_n == 0 and ours(now.strip()):
                 pactl("set-default-" + kind, before)
                 restored.append(kind)
-        dead = dead_output(mic, pactl=pactl, env=e)
+        _LAST.clear()
+        dead = dead_output(mic, pactl=pactl, env=e, spk=spk)
         if dead:
             _unload(pactl, idx)
             return _write_state({"on": False, "mic": mic, "speaker": spk, "why": "released: " + dead,
                                  "defaults_put_back": restored})
         _unity(pactl, e, idx)
-        return _write_state({"on": True, "mic": mic, "speaker": spk, "module": idx, "why": "loaded",
-                             "defaults_put_back": restored})
+        why = "loaded"
+        if _LAST.get("verdict"):
+            _note_proof(idx, _LAST)
+            if _LAST["verdict"] == "unproven":
+                why = "loaded; " + _LAST["why"]
+        return _stamp(_write_state({"on": True, "mic": mic, "speaker": spk, "module": idx, "why": why,
+                                    "defaults_put_back": restored}))
 
 
 def _own_only_pick(loaded, want: str, mic: str, spk: str, pactl, e) -> dict | None:
@@ -426,15 +432,101 @@ def _rms_db(source: str, seconds: float, run=subprocess.run) -> float | None:
     return 20.0 * math.log10(max(rms, 1.0) / 32768.0)
 
 
-def dead_output(mic: str, *, pactl=_pactl, env=None, run=subprocess.run, levels=None) -> str:
-    """'' when our source carries the microphone, else why it is dead (the words aec.json keeps)."""
+# THE DEAD CHECK NEEDS PROOF (12-22, the User's machine, twice in one day: "-78 vs -41" and "-78 vs -56" released a healthy
+# canceller and the ear ran on the raw microphone about 30 s). The canceller's noise suppression takes steady room noise
+# down about 21 dB (measured: room alone raw -64.9, ours -85.8) and takes a played line down 32-38 dB, so a quiet sample
+# one after the other reads "dead" on a canceller that works. "Dead" is now decided only on evidence of a NEAR sound our
+# source lacks: the microphone, our source and the monitor of the speaker sink the canceller was loaded against are read AT
+# THE SAME TIME over the same second; DEAD = the microphone at or above DEAD_NEAR_DB, the speaker's monitor silent (at or
+# under DEAD_PLAY_DB: nothing played that the canceller would rightly remove) and ours `gap` or more under the microphone;
+# ALIVE = the same two bars and ours within the gap; anything else, or a monitor that cannot be read = UNPROVEN, kept.
+# The watcher goes on sampling only while UNPROVEN; a later DEAD there is REPORT-ONLY (`dead_would` in aec.json) unless
+# CRISSA_EAR_AEC_DEAD_LATE=1 (default `report`; 0 = no later sampling). CRISSA_EAR_AEC_DEAD_CHECK: 1 (default) this rule;
+# `start` = the old one-after-the-other sample at the start, exactly (the rollback); 0 = no check.
+DEAD_NEAR_DB = -50.0
+DEAD_PLAY_DB = -70.0
+_PROOF: dict[str, Any] = {"module": None, "verdict": None, "levels": None, "dead_would": None}
+_LAST: dict[str, Any] = {}        # the last dead_output's answer (read by ensure for aec.json)
+
+
+def dead_check_mode(env=None) -> str:
+    """'0' (no check), 'start' (the old sample) or '1' (the proof rule)."""
     e = os.environ if env is None else env
-    if str(e.get("CRISSA_EAR_AEC_DEAD_CHECK", "1")).strip().lower() in ("0", "off", "false", "no"):
-        return ""
+    v = str(e.get("CRISSA_EAR_AEC_DEAD_CHECK", "1")).strip().lower()
+    if v in ("0", "off", "false", "no"):
+        return "0"
+    return "start" if v == "start" else "1"
+
+
+def dead_late_mode(env=None) -> str:
+    """'report' (default), '1' (a later DEAD releases) or '0' (no later sampling)."""
+    e = os.environ if env is None else env
+    v = str(e.get("CRISSA_EAR_AEC_DEAD_LATE", "report")).strip().lower()
+    if v in ("1", "on", "true", "yes"):
+        return "1"
+    return "0" if v in ("0", "off", "false", "no") else "report"
+
+
+def _fnum(v, default: float) -> float:
     try:
-        gap = float(e.get("CRISSA_EAR_AEC_DEAD_DB", DEAD_DB))
+        return float(v)
     except (TypeError, ValueError):
-        gap = DEAD_DB
+        return default
+
+
+def _sample_levels(mic: str, spk: str, run=subprocess.run) -> tuple:
+    """(raw microphone, our source, the speaker sink's monitor) in dBFS, all read over the SAME second at once; a source
+    that cannot be read is None (the monitor too: no spk = None)."""
+    names = [mic, NODE_SOURCE, (spk + ".monitor") if spk else ""]
+    out: list[float | None] = [None, None, None]
+
+    def one(i: int, name: str) -> None:
+        if name:
+            out[i] = _rms_db(name, DEAD_SAMPLE_S, run)
+
+    ts = [threading.Thread(target=one, args=(i, n), daemon=True) for i, n in enumerate(names)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join(DEAD_SAMPLE_S + 5.0)
+    return tuple(out)
+
+
+def dead_proof(mic: str, spk: str | None = None, *, env=None, run=subprocess.run, levels=None) -> dict:
+    """The proof rule: {"verdict": "dead" | "alive" | "unproven", "levels": {raw, ours, play}, "why": str}."""
+    e = os.environ if env is None else env
+    gap = _fnum(e.get("CRISSA_EAR_AEC_DEAD_DB", DEAD_DB), DEAD_DB)
+    near = _fnum(e.get("CRISSA_EAR_AEC_DEAD_NEAR_DB", DEAD_NEAR_DB), DEAD_NEAR_DB)
+    play_max = _fnum(e.get("CRISSA_EAR_AEC_DEAD_PLAY_DB", DEAD_PLAY_DB), DEAD_PLAY_DB)
+    raw_db, ours_db, play_db = _sample_levels(mic, spk or "", run) if levels is None else tuple(levels)
+    lv = {"raw": raw_db, "ours": ours_db, "play": play_db}
+    unproven = "kept: not yet proven (quiet room / a line playing)"
+    if raw_db is None or ours_db is None or play_db is None or raw_db < near or play_db > play_max:
+        return {"verdict": "unproven", "levels": lv, "why": unproven}
+    if ours_db <= raw_db - gap:
+        return {"verdict": "dead", "levels": lv,
+                "why": "the canceller's output is dead against the microphone (%.0f vs %.0f dBFS)" % (ours_db, raw_db)}
+    return {"verdict": "alive", "levels": lv, "why": "proven: our source carries a near sound"}
+
+
+def dead_output(mic: str, *, pactl=_pactl, env=None, run=subprocess.run, levels=None, spk: str | None = None) -> str:
+    """'' when our source is not proven dead, else why it is (the words aec.json keeps). The proof's answer is left in
+    _LAST for `ensure`. A two-number `levels` is the old sample (no monitor) and keeps the old rule."""
+    e = os.environ if env is None else env
+    mode = dead_check_mode(e)
+    _LAST.clear()
+    if mode == "0":
+        return ""
+    if mode == "start" or (levels is not None and len(levels) == 2):
+        return _dead_old(mic, e, run, levels)
+    r = dead_proof(mic, spk, env=e, run=run, levels=levels)
+    _LAST.update(r)
+    return r["why"] if r["verdict"] == "dead" else ""
+
+
+def _dead_old(mic: str, e, run, levels) -> str:
+    """The sample as it was (the rollback `start`): a second of the microphone, then a second of ours."""
+    gap = _fnum(e.get("CRISSA_EAR_AEC_DEAD_DB", DEAD_DB), DEAD_DB)
     if levels is None:
         raw_db = _rms_db(mic, DEAD_SAMPLE_S, run)
         ours_db = _rms_db(NODE_SOURCE, DEAD_SAMPLE_S, run)
@@ -447,6 +539,51 @@ def dead_output(mic: str, *, pactl=_pactl, env=None, run=subprocess.run, levels=
     if ours_db <= raw_db - gap:
         return "the canceller's output is dead against the microphone (%.0f vs %.0f dBFS)" % (ours_db, raw_db)
     return ""
+
+
+def _note_proof(module: str | None, r: dict | None) -> None:
+    """Remember (in memory, per loaded module) what the proof said; a new module forgets the old one."""
+    if _PROOF.get("module") != module:
+        _PROOF.update(module=module, verdict=None, levels=None, dead_would=None)
+    if r:
+        _PROOF["verdict"] = r["verdict"]
+        _PROOF["levels"] = r["levels"]
+        if r["verdict"] == "dead":
+            _PROOF["dead_would"] = r["levels"]
+
+
+def _stamp(st: dict) -> dict:
+    """Merge the proof's keys (`proven`, `levels`, `dead_would`) into aec.json for the module it names."""
+    if not st.get("on") or st.get("module") != _PROOF.get("module") or not _PROOF.get("verdict"):
+        return st
+    d = {k: v for k, v in st.items() if k not in ("at", "source", "sink")}
+    d["proven"] = _PROOF["verdict"] == "alive"
+    d["levels"] = _PROOF["levels"]
+    if _PROOF.get("dead_would"):
+        d["dead_would"] = _PROOF["dead_would"]
+    return _write_state(d)
+
+
+def watch_tick(st: dict, *, env=None, pactl=_pactl, run=subprocess.run, levels=None, log: Callable[[str], None] = print) -> dict:
+    """One watcher tick's proof sample: only while the canceller is on and UNPROVEN, only with the proof rule and a later
+    mode other than 0. ALIVE = proven, sampling stops. DEAD = `dead_would` only (report), or a release with DEAD_LATE=1;
+    sampling stops too. Returns the state to log (the release's, or `st` stamped with the proof)."""
+    e = os.environ if env is None else env
+    if dead_check_mode(e) != "1" or dead_late_mode(e) == "0" or not st.get("on") or not st.get("module"):
+        return st
+    mod = str(st.get("module"))
+    _note_proof(mod, None)
+    if _PROOF.get("verdict") in ("alive", "dead"):
+        return _stamp(st)                            # settled: no more samples
+    r = dead_proof(st.get("mic") or "", st.get("speaker") or "", env=e, run=run, levels=levels)
+    _note_proof(mod, r)
+    if r["verdict"] == "dead":
+        lv = r["levels"]
+        if dead_late_mode(e) == "1":
+            log("[aec] later check: %s: released" % r["why"])
+            return release(pactl, "released: " + r["why"], env=e)
+        log("[aec] later check would release (report only): %s" % r["why"])
+    return _stamp(st)
 
 
 def capture_source(device: str) -> str:
@@ -480,7 +617,7 @@ def start_watch(get_mic: Callable[[], str], log: Callable[[str], None] = print) 
         last = (st.get("on"), st.get("mic"), st.get("speaker"))
         while True:
             time.sleep(WATCH_S)
-            got = once()
+            got = watch_tick(once(), log=log)
             now = (got.get("on"), got.get("mic"), got.get("speaker"))
             if now != last:
                 log("[aec] %s: %s" % ("on" if got.get("on") else "off", got.get("why")))

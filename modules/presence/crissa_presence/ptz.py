@@ -6,9 +6,12 @@ is not within pan_tol of commanded.
 
 from __future__ import annotations
 
+import fcntl
 import os
 import re
+import struct
 import subprocess
+import threading
 import time
 from dataclasses import dataclass
 
@@ -42,7 +45,56 @@ def _ctl(
         return subprocess.CompletedProcess(["v4l2-ctl", "-d", device, *args], 1, "", "v4l2-ctl: %s" % e)
 
 
+# In-process read of a V4L2 control (RAIL_CAMERA_CTRL_READ: ioctl = default, cli = the v4l2-ctl road, byte for byte).
+# VIDIOC_G_CTRL = _IOWR('V', 27, struct v4l2_control { __u32 id; __s32 value; }); ids from linux/v4l2-controls.h
+# (V4L2_CID_CAMERA_CLASS_BASE 0x009a0900 + 8 / 9 / 13). One read-only fd per device; every call reads the device.
+VIDIOC_G_CTRL = 0xC008561B
+_CTRL_IDS = {"pan_absolute": 0x009A0908, "tilt_absolute": 0x009A0909, "zoom_absolute": 0x009A090D}
+_FDS: dict[str, int] = {}
+_FD_LOCK = threading.Lock()
+
+
+def _read_mode() -> str:
+    return "cli" if os.environ.get("RAIL_CAMERA_CTRL_READ", "ioctl").strip().lower() == "cli" else "ioctl"
+
+
+def _drop_fd(device: str) -> None:
+    with _FD_LOCK:
+        fd = _FDS.pop(device, None)
+    if fd is not None:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
+def _ioctl_get(device: str, name: str) -> int | None:
+    """The control's current value by ioctl, or None on ANY problem (the caller then takes the v4l2-ctl road)."""
+    cid = _CTRL_IDS.get(name)
+    if cid is None:
+        return None
+    for attempt in (0, 1):                       # a stale fd is re-opened once
+        try:
+            with _FD_LOCK:
+                fd = _FDS.get(device)
+                if fd is None:
+                    fd = os.open(device, os.O_RDONLY | os.O_NONBLOCK)
+                    _FDS[device] = fd
+            buf = bytearray(struct.pack("Ii", cid, 0))
+            fcntl.ioctl(fd, VIDIOC_G_CTRL, buf, True)
+            return int(struct.unpack("Ii", bytes(buf))[1])
+        except Exception:  # noqa: BLE001  never raises
+            _drop_fd(device)
+    return None
+
+
 def get_ctrl(device: str, name: str) -> int | None:
+    from . import ports as _ports
+
+    if _read_mode() == "ioctl" and not _ports.camera_off():
+        v = _ioctl_get(device, name)
+        if v is not None:
+            return v
     r = _ctl(device, f"--get-ctrl={name}")
     if r.returncode != 0:
         return None

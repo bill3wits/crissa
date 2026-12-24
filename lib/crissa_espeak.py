@@ -213,6 +213,11 @@ def ensure(home: Path | None = None, env=None, which=shutil.which, run=subproces
     if not install_on(e):
         log("Crissa: better mouths read words by their sounds with espeak-ng, which is not here: %s" % how_to(platform))
         return {"ok": False, "why": "install off (CRISSA_ESPEAK_INSTALL=0)"}
+    if crissa_home.start_asks_first("espeak-ng", env=e, home_dir=home, log=log):
+        # build 30: after Setup a start installs nothing by itself (no apt, no download); Setup's own start still does
+        log("Crissa: better mouths read words by their sounds with espeak-ng, which is not here: %s Nothing is installed "
+            "until you run it." % how_to(platform))
+        return {"ok": False, "why": "asks first (CRISSA_START_ASKS_FIRST)"}
     st = status(home, e, which).get("tried") or {}
     if st and not st.get("ok") and t - float(st.get("at") or 0) < RETRY_S:
         return {"ok": False, "why": "tried %s: %s" % (time.strftime("%Y-%m-%d", time.localtime(float(st.get("at") or 0))),

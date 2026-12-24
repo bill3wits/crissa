@@ -64,7 +64,8 @@ def test_behind_the_newest_tag_is_an_upgrade_with_a_mark(tmp_path):
     _comfy(tmp_path)
     f = Fetch(["v0.47.5", "v0.47.0", "v0.46.2"])
     assert _row(tmp_path, f) == {"id": "comfyui", "title": "ComfyUI", "installed": "0.38.2", "latest": "v0.47.5",
-                                 "upgrade": True, "mark": True, "words": "Upgrade available"}
+                                 "upgrade": True, "mark": True, "words": "Upgrade available",
+                                 "source": "https://github.com/Comfy-Org/ComfyUI/tree/v0.47.5"}   # 12-23: the page of that tag
     assert f.urls == ["https://api.github.com/repos/Comfy-Org/ComfyUI/tags?per_page=20"]
 
 

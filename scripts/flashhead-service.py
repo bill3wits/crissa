@@ -222,6 +222,12 @@ DEFAULTS = {
     # one-chunk first piece hold when both are on. False = today.
     "sized_hold": False, "sized_hold_k": 0.08, "sized_hold_margin_s": 0.3, "sized_hold_max": 3,
     "sized_hold_light_busy_s": 0.95, "sized_hold_chunk_cap_s": 1.4,
+    # (b30 SENTENCE START, 12-19) A sentence never starts on a long silent stare. (1) the hold's cap counts from its start too: once the
+    # first shown chunk is in hand the hold ends at N x cap + sized_hold_total_s after it BEGAN (0 = off: the cap counts from the first
+    # shown chunk only, as before); (2) the forecast house-speak plans its clip on (/line/state hold_wait_s) uses the slowest of the
+    # recent chunk times and the card's last (hold_forecast_worst; off = the median as before); a hold over its cap with no first chunk
+    # yet says so (row hold_over_cap, /line/state hold_over_cap_s).
+    "sized_hold_total_s": 1.5, "hold_forecast_worst": True,
     # (R1b) STAY LIGHT WHILE LIGHT IS SLOW: with a bigger lead the light head hands back to the FULL decoder at
     # light_head_ahead_s ahead, on a contested card (1.49 s chunks), and burns 0.37 s before the fallback pulls it back. With
     # light_stay on there is no hand-back while the line's last light chunk took light_stay_s or more. False = today.
@@ -292,6 +298,19 @@ DEFAULTS = {
     #   for contested, sized_hold_quiet_s for quiet). The decoder is the one the drawer drew that chunk with.
     "sized_hold_quiet_s_full_512": 1.22, "sized_hold_quiet_s_light_512": 0.96,
     "sized_hold_quiet_s_full_448": 0.91, "sized_hold_quiet_s_light_448": 0.70, "sized_hold_quiet_margin": 1.10,
+    # (b30 12-19, VALVE HONEST) the Low rung's quiet times: NOT MEASURED on his card; the bench's 384 / 448 ratio (0.70: share RESULT-20261215-b29-defence-ladder-step1-bench.md,
+    #   384 read between its 320 and 400 rows) on the 448 line above. A measured pair replaces them.
+    "sized_hold_quiet_s_full_384": 0.64, "sized_hold_quiet_s_light_384": 0.49,
+    # (b30 12-22, QUIET DIALS FOLLOW THE FAST DECODER) the quiet times of the FAST full decoder (fast_vae really in use), measured on his Wall 12-22 10:29-10:56 with the brain loaded
+    #   and idle (medians). Read only through quiet_dial(); a hand-set value of the stock key still wins; fast off (HOUSE_FLASHHEAD_FAST_VAE=0) = the stock table above, byte for byte.
+    #   NO fast value for 384: it was not measured, so 384 keeps the stock dial.
+    "sized_hold_quiet_s_full_512_fast": 1.09, "sized_hold_quiet_s_light_512_fast": 0.95,
+    "sized_hold_quiet_s_full_448_fast": 0.78, "sized_hold_quiet_s_light_448_fast": 0.60,
+    # (b30 12-19, VALVE HONEST; HOUSE_FLASHHEAD_VALVE_HONEST, default 1; 0 = exactly before) the valve must read the drawing as it is under FULL FIRST: (1) a chunk is read against the quiet
+    #   time of the SIZE it was drawn at (the table was always the top size's: a 448 chunk of 1.14 s read as the 512 decoder's quiet 1.22 and passed as 'keeps up'), and (2) no forecast on the
+    #   light decoder's rate (valve_catchup assumed the loss-driven light route would catch up; FULL FIRST turned that route off, so a loss now has to be carried by the breath and the tiles).
+    #   Only while full_first is on and full_first_light is off. House-speak's decision (its loaded / flag / breath rules) is untouched: it now sees the true rate.
+    "valve_honest": True,
     # (H1b) sized_hold_brain (dark): her brain's own load page (busy_url, SGLang GET /v1/loads, read only, its own thread)
     #   as the "writing" signal. With a fresh answer of 1 or more requests the line drops to the quiet draw time itself
     #   (no margin: a chunk between 1.22 and 1.34 s on full at 512 counts while she writes); no fresh answer = the
@@ -378,10 +397,34 @@ DEFAULTS = {
     #   clip STARTS on (breath_start_frame, HOUSE_FLASHHEAD_BREATH_START_FRAME, default 0 = the plate's frame 0, where every pause
     #   clip starts and ends), so the clip begins where the drawn head ends. A talk-straight-on join keeps no tail.
     "valve_breath_tail": False, "breath_start_frame": 0,
+    # (b29 12-15, THE SIZE RUNGS; lib/size_rungs.py; HOUSE_FLASHHEAD_SIZE_RUNGS, default OFF until the live drill) the drawer holds one warm view per size
+    #   (the configured size, then the menu's smaller sizes) and a piece starts on the rung the ladder picks: down one rung when the last piece lost even on the
+    #   light decoder or her brain is busy, up after it kept up. Never inside a piece. Off = one size, as before.
+    "size_rungs": False,
+    # (b30 12-19, FULL FIRST; HOUSE_FLASHHEAD_FULL_FIRST, default ON; 0 = exactly before) his ruling 12-18: the ladder is full size -> 448 (never lower) -> time-buying clips ->
+    #   tiles -> the plain film; the small decoder is not a rung of his, and on the 12-19 06:44 line it stilled her eyes and head (share FINDING-20261219-still-eyes-and-head.md).
+    #   A) a piece that loses ground on the FULL decoder at a size above the ladder's lowest rung is marked ("size_before_light"): a size can never change inside a piece (the
+    #   carried motion is size-shaped), so THIS piece goes light as before, and the NEXT piece of the reply starts one rung down on the FULL decoder (not kept light by reply_light).
+    #   (12-19, his rulings 'let callbacks be silent', 'even tiles look better than freeze face') under FULL FIRST the loss-driven light route (light_losing / light_fallback / reply_light) is
+    #   OFF unless full_first_light is 1: the levels are full size -> 448 on the full decoder -> silent pause clips (relief valve) -> his tiles -> her plain film. The 2-chunk light head is untouched.
+    #   B) with full_first_light 1 only: a piece on the light decoder because of a loss goes back to the FULL decoder ("light_hand_back", once a piece) when the pictures in hand cover the full decoder's own
+    #   loss over hand_back_horizon chunks plus hand_back_margin_s (and are at least hand_back_bank_s); and after it, a slow chunk does not send it light again while 
+    #   hand_back_floor_s of pictures are in hand. Needs light_fallback.
+    "full_first": True, "full_first_light": False, "hand_back_bank_s": 4.0, "hand_back_horizon": 20, "hand_back_margin_s": 2.0, "hand_back_floor_s": 2.0, "hand_back_evidence_s": 120.0,
+    # (b30 12-22, FULL DECODER SPEED; lib/flashhead_fast_vae.py):
+    #   gpu_u8_bgr (HOUSE_FLASHHEAD_GPU_U8_BGR, default ON): pixel-exact GPU uint8 + BGR export, 4 JPEG workers on the
+    #     service's own pinned cores, and a float32 NumPy audio ring buffer (0 = stock deque + float32 transfer + 1 worker).
+    #   fast_vae (HOUSE_FLASHHEAD_FAST_VAE, default ON after 12-22 visual pass): static-graph hybrid_4chunk WanVAE
+    #     decoder + full-tensor encoder, native spatial padding, channels_last_3d, cudnn.benchmark, torch.compile(fullgraph),
+    #     and exact head slice; every ladder shape is warmed at start, and any unseen shape or runtime error falls back to
+    #     the eager stock decoder for that chunk (0 = stock decoder byte for byte).
+    "gpu_u8_bgr": True, "fast_vae": True,
     "think_gate": False, "think_cap_s": 8.0, "think_file": "",        # "slower than it lasts" with a margin: normal first chunks reach 1.15 s, busy ones 1.38+
 }
 FIRST_PIECE_HOLD_FRESH_S = 3.0     # (e4 11-29, 77's review) the slow chunk that marks the card contested ended this recently
-ENV_KEYS = {"repo": "HOUSE_FLASHHEAD_REPO", "ckpt_dir": "HOUSE_FLASHHEAD_CKPT", "wav2vec_dir": "HOUSE_FLASHHEAD_WAV2VEC",
+ENV_KEYS = {"full_first": "HOUSE_FLASHHEAD_FULL_FIRST", "valve_honest": "HOUSE_FLASHHEAD_VALVE_HONEST", "full_first_light": "HOUSE_FLASHHEAD_FULL_FIRST_LIGHT", "hand_back_bank_s": "HOUSE_FLASHHEAD_HAND_BACK_BANK_S", "hand_back_horizon": "HOUSE_FLASHHEAD_HAND_BACK_HORIZON",
+            "hand_back_margin_s": "HOUSE_FLASHHEAD_HAND_BACK_MARGIN_S", "hand_back_floor_s": "HOUSE_FLASHHEAD_HAND_BACK_FLOOR_S",
+            "size_rungs": "HOUSE_FLASHHEAD_SIZE_RUNGS", "repo": "HOUSE_FLASHHEAD_REPO", "ckpt_dir": "HOUSE_FLASHHEAD_CKPT", "wav2vec_dir": "HOUSE_FLASHHEAD_WAV2VEC",
             "library": "HOUSE_FLASHHEAD_LIBRARY", "port": "HOUSE_FLASHHEAD_PORT", "work_dir": "HOUSE_FLASHHEAD_WORK",
             "tiny_decoder": "HOUSE_FLASHHEAD_TINY", "tiny_lead_in_full": "HOUSE_FLASHHEAD_TINY_LEAD_IN",
             "squeeze": "HOUSE_FLASHHEAD_SQUEEZE", "rope_real": "HOUSE_FLASHHEAD_ROPE_REAL",
@@ -403,6 +446,7 @@ ENV_KEYS = {"repo": "HOUSE_FLASHHEAD_REPO", "ckpt_dir": "HOUSE_FLASHHEAD_CKPT", 
             "light_losing": "HOUSE_FLASHHEAD_LIGHT_LOSING", "reply_light": "HOUSE_FLASHHEAD_REPLY_LIGHT",
             "decoder_sync": "HOUSE_FLASHHEAD_DECODER_SYNC",
             "sized_hold_quiet": "HOUSE_FLASHHEAD_SIZED_HOLD_QUIET",
+            "sized_hold_total_s": "HOUSE_FLASHHEAD_SIZED_HOLD_TOTAL_S", "hold_forecast_worst": "HOUSE_FLASHHEAD_HOLD_FORECAST_WORST",
             "decline_contested_s": "HOUSE_FLASHHEAD_DECLINE_CONTESTED_S",
             "sized_hold_brain": "HOUSE_FLASHHEAD_SIZED_HOLD_BRAIN", "prime_idle_only": "HOUSE_FLASHHEAD_PRIME_IDLE_ONLY",
             "reply_light_heard": "HOUSE_FLASHHEAD_REPLY_LIGHT_HEARD",
@@ -413,14 +457,16 @@ ENV_KEYS = {"repo": "HOUSE_FLASHHEAD_REPO", "ckpt_dir": "HOUSE_FLASHHEAD_CKPT", 
             "valve_margin": "HOUSE_FLASHHEAD_VALVE_MARGIN",
             "keep_done_pictures": "HOUSE_FLASHHEAD_KEEP_DONE_PICTURES",
             "valve_trigger": "HOUSE_RELIEF_VALVE_TRIGGER", "valve_trigger_open": "HOUSE_RELIEF_VALVE_TRIGGER_OPEN", "valve_breath_tail": "HOUSE_FLASHHEAD_VALVE_BREATH_TAIL", "breath_start_frame": "HOUSE_FLASHHEAD_BREATH_START_FRAME", "valve_no_tail": "HOUSE_FLASHHEAD_VALVE_NO_TAIL", "valve_promote_early": "HOUSE_FLASHHEAD_VALVE_PROMOTE_EARLY",
-            "valve_skip_empty": "HOUSE_FLASHHEAD_VALVE_SKIP_EMPTY", "valve_skip_empty_s": "HOUSE_FLASHHEAD_VALVE_SKIP_EMPTY_S"}
+            "valve_skip_empty": "HOUSE_FLASHHEAD_VALVE_SKIP_EMPTY", "valve_skip_empty_s": "HOUSE_FLASHHEAD_VALVE_SKIP_EMPTY_S",
+            "gpu_u8_bgr": "HOUSE_FLASHHEAD_GPU_U8_BGR", "fast_vae": "HOUSE_FLASHHEAD_FAST_VAE"}
 INT_KEYS = ("port", "tiny_lead_in_full", "quiet_lead_chunks", "light_head_chunks", "busy_reqs", "breath_start_frame")
-BOOL_KEYS = ("rope_real", "prime_quiet_lead", "join_lines", "light_fallback", "loop_anchors", "think_gate", "loop_no_lead",
+BOOL_KEYS = ("valve_honest", "full_first", "full_first_light", "size_rungs", "rope_real", "prime_quiet_lead", "join_lines", "light_fallback", "loop_anchors", "think_gate", "loop_no_lead",
              "busy_until_heard", "join_first_only", "loop_key_match", "prepare_next", "loop_bias_by_kind",
              "light_hold_voice", "queued_ahead", "first_piece_hold", "sized_hold", "light_stay", "dead_line", "stall_redraw", "warm_start",
              "ahead_guard", "light_losing", "reply_light", "decoder_sync",
-             "sized_hold_quiet", "prime_idle_only", "reply_light_heard", "sized_hold_brain", "ttl_after_sound", "relief_valve", "valve_brain", "valve_catchup", "valve_held", "valve_own",
-             "valve_no_tail", "valve_promote_early", "valve_skip_empty", "valve_trigger", "valve_trigger_open", "valve_breath_tail", "keep_done_pictures")
+             "sized_hold_quiet", "hold_forecast_worst", "prime_idle_only", "reply_light_heard", "sized_hold_brain", "ttl_after_sound", "relief_valve", "valve_brain", "valve_catchup", "valve_held", "valve_own",
+             "valve_no_tail", "valve_promote_early", "valve_skip_empty", "valve_trigger", "valve_trigger_open", "valve_breath_tail", "keep_done_pictures",
+             "gpu_u8_bgr", "fast_vae")
 REPLY_NAME = re.compile(r"^(r[a-z]*\d+(?:-\d+)?)-p\d+(?:-s\d+)?$")
 
 
@@ -438,6 +484,50 @@ SQUEEZES = ("off", "mxfp8", "nvfp4mid")
 SQUEEZE_MID = r"^blocks\.([4-9]|1\d|2[0-5])\."
 # the 30 blocks' big Linear layers (run_quant.py's "blocks" scope; a layer under 1024 wide stays bf16)
 SQUEEZE_PATTERN = r"^blocks\.\d+\.(self_attn\.[qkvo]|cross_attn\.[qo]|ffn\.[02])$"
+
+
+def _size_rungs_mod():
+    """lib/size_rungs.py (pure arithmetic), found beside this file's own repo."""
+    lib = str(Path(__file__).resolve().parents[1] / "lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    import size_rungs  # noqa: PLC0415
+    return size_rungs
+
+
+def _relief_valve_mod():
+    """lib/relief_valve.py (pure arithmetic: the valve's own decision), found beside this file's own repo."""
+    lib = str(Path(__file__).resolve().parents[1] / "lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    import relief_valve  # noqa: PLC0415
+    return relief_valve
+
+
+def quiet_dial(cfg, dec: str, size, fast: bool):
+    """(b30 12-22) the ONE reader of the quiet-time dials sized_hold_quiet_s_<dec>_<size>. A cfg value that differs from the stock default wins (a hand-set dial);
+    else, with the fast decoder really in use and a `_fast` dial for (dec, size), that; else the stock dial; else None."""
+    key = "sized_hold_quiet_s_%s_%d" % (dec, int(size))
+    v = (cfg or {}).get(key)
+    if v is not None and v != DEFAULTS.get(key):
+        return float(v) if float(v) > 0 else None             # hand-set; 0 = no dial for this size (the old lines), as before
+    if fast:
+        f = DEFAULTS.get(key + "_fast")
+        if f is not None and float(f) > 0:
+            return float(f)
+    if v is not None and float(v) > 0:
+        return float(v)
+    d = DEFAULTS.get(key)
+    return float(d) if d else None
+
+
+def _fast_vae_mod():
+    """lib/flashhead_fast_vae.py, found beside this file's own repo."""
+    lib = str(Path(__file__).resolve().parents[1] / "lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    import flashhead_fast_vae  # noqa: PLC0415
+    return flashhead_fast_vae
 
 
 def say(event: str, **kv) -> None:
@@ -792,6 +882,14 @@ def parse_feed(body: dict) -> tuple[str, float, int, list]:
     return line, t0, sr, rows
 
 
+def due_hold_on(env=None) -> bool:
+    """(b30 DUE HOLD, his 12-16 13:02 fall to tiles: a piece's second chunk was done 0.03 s after the player let it go) /pictures
+    tells the player when the chunk now being drawn for the line should be done (next_due_at), so a late picture is held for it
+    instead of the line going to the tiles. CRISSA_FLASHHEAD_DUE_HOLD, default 1; 0 = today (no next_due_at)."""
+    return str((os.environ if env is None else env).get("CRISSA_FLASHHEAD_DUE_HOLD", "1")).strip().lower() not in (
+        "0", "off", "false", "no", "")
+
+
 def picture_time(t0: float, k: int, fps: float) -> float:
     """When picture k of a line is shown: the line's first sound plus k pictures."""
     return round(float(t0) + int(k) / float(fps), 4)
@@ -962,6 +1060,30 @@ class Hub:
         for _r in (((box or {}).get("pose_sets") or {}).values() if isinstance(box, dict) and pose_set_on() else []):
             if _r.get("way_up") and _r["way_up"] not in self.pose_by_film:
                 self.pose_by_film[_r["way_up"]] = _r["anchor"]
+        # (b29 12-15, the size rungs) one ladder over the sizes the drawer holds warm; None = off = one size, today
+        self.size_top = int(size)
+        self.ladder, self.size_log = None, []
+        self.pose_anchor_names = {r.get("anchor") for r in ((box or {}).get("pose_sets") or {}).values()} if isinstance(box, dict) else set()
+        self._ended_log, self._last_end_at, self._size_brain_n, self._size_brain_at = [], -1e9, 0, 0.0
+        self._ended_full_lost = False      # (b30 FULL FIRST) the piece that ended lost ground on the FULL decoder above the lowest rung
+        self._full_hist = []               # (b30 FULL FIRST) (clock, size, draw_s) of recent chunks drawn on the full decoder
+        self._reply_light_size = None
+        self.full_first = bool(cfg.get("full_first", True))
+        self.ff_light = bool(cfg.get("full_first_light", False))      # FULL FIRST: the loss-driven light route as the LAST level (default 0 = off, tiles come first)
+        self.hb_bank_s = float(cfg.get("hand_back_bank_s", DEFAULTS["hand_back_bank_s"]))
+        self.hb_horizon = max(1, int(float(cfg.get("hand_back_horizon", DEFAULTS["hand_back_horizon"]))))
+        self.hb_margin_s = float(cfg.get("hand_back_margin_s", DEFAULTS["hand_back_margin_s"]))
+        self.hb_floor_s = float(cfg.get("hand_back_floor_s", DEFAULTS["hand_back_floor_s"]))
+        self.hb_evidence_s = float(cfg.get("hand_back_evidence_s", DEFAULTS["hand_back_evidence_s"]))
+        self.size_brain_fn = None      # tests: a function -> requests her brain runs now
+        if cfg.get("size_rungs"):
+            _sr = _size_rungs_mod()
+            _sizes = list(cfg.get("size_held") or []) or _sr.rungs(self.size_top, dict(os.environ, HOUSE_FLASHHEAD_SIZE_RUNGS="1"))
+            if len(_sizes) > 1:
+                self.ladder = _sr.Ladder(_sizes, dict(os.environ), clock=clock)
+                self._size_brain_url = os.environ.get("HOUSE_FLASHHEAD_SIZE_BRAIN_URL", "").strip() or str(cfg.get("busy_url") or "").strip()
+                if self._size_brain_url:
+                    threading.Thread(target=self._poll_size_brain, daemon=True, name="size-brain").start()
         self.queued_ahead = bool(cfg.get("queued_ahead"))                              # (e4 11-28)
         self.first_piece_hold = bool(cfg.get("first_piece_hold")) and self.queued_ahead   # (e4 11-29) the first piece's hold
         self.first_piece_hold_cap_s = float(cfg.get("first_piece_hold_cap_s", DEFAULTS["first_piece_hold_cap_s"]) or 0.0)
@@ -972,6 +1094,8 @@ class Hub:
         self.sized_hold_max = max(1, int(cfg.get("sized_hold_max", DEFAULTS["sized_hold_max"]) or 1))
         self.sized_hold_light_busy_s = float(cfg.get("sized_hold_light_busy_s", DEFAULTS["sized_hold_light_busy_s"]))
         self.sized_hold_chunk_cap_s = float(cfg.get("sized_hold_chunk_cap_s", DEFAULTS["sized_hold_chunk_cap_s"]))
+        self.sized_hold_total_s = max(0.0, float(cfg.get("sized_hold_total_s", DEFAULTS["sized_hold_total_s"]) or 0.0))   # (b30 SENTENCE START)
+        self.hold_forecast_worst = bool(cfg.get("hold_forecast_worst", DEFAULTS["hold_forecast_worst"]))
         self.light_stay = bool(cfg.get("light_stay"))                                  # (R1b)
         self.light_stay_s = float(cfg.get("light_stay_s", DEFAULTS["light_stay_s"]))
         self.dead_line = bool(cfg.get("dead_line"))                                    # (R2)
@@ -990,10 +1114,9 @@ class Hub:
         self.sized_hold_quiet_n = max(0, int(cfg.get("sized_hold_quiet_n", DEFAULTS["sized_hold_quiet_n"]) or 0))
         self.sized_hold_quiet_s = float(cfg.get("sized_hold_quiet_s", DEFAULTS["sized_hold_quiet_s"]) or 0.0)
         self.sized_hold_quiet_by = {}                                                    # (b26 H1) (decoder, size) -> quiet s
-        for dec in ("full", "light"):
-            v = cfg.get("sized_hold_quiet_s_%s_%d" % (dec, int(size)))
-            if v is not None and float(v) > 0:
-                self.sized_hold_quiet_by[dec] = float(v)
+        self._dial_cfg = cfg
+        self.fast_dials = bool(cfg.get("fast_vae", True))                              # (b30 12-22) the fast decoder's quiet times, while it is really in use
+        self._build_quiet_by()
         self.sized_hold_quiet_margin = float(cfg.get("sized_hold_quiet_margin", DEFAULTS["sized_hold_quiet_margin"]) or 1.0)
         self.sized_hold_brain = bool(cfg.get("sized_hold_brain"))                        # (b26 H1b)
         self.draw_dec = None          # (b26 H1) the decoder the drawer drew the last stored chunk with ("full" / "light")
@@ -1005,6 +1128,7 @@ class Hub:
         self._vb = {"n": None, "at": None, "loaded_at": None, "polls": 0, "touch": None}
         self._valve_fetch = None      # tests: a function -> the load page's JSON; else GET busy_url
         self.valve_catchup = bool(cfg.get("valve_catchup", True))                     # (b26 E3 fix 2)
+        self.valve_honest = bool(cfg.get("valve_honest", True))                       # (b30 VALVE HONEST)
         self.valve_held = bool(cfg.get("valve_held", True))                           # (b26 E4 fix 1)
         self.valve_own = bool(cfg.get("valve_own", True))                             # (b26 E4 fix 2)
         try:
@@ -1040,6 +1164,13 @@ class Hub:
         self.queue_ahead_s = float(cfg.get("queue_ahead_s", DEFAULTS["queue_ahead_s"]))
         self.lead_cap_s = float(cfg.get("lead_cap_s", DEFAULTS["lead_cap_s"]))
         self.prepare_next = bool(cfg.get("prepare_next")) or self.queued_ahead        # (S4)
+        # (b30 12-17, (d) of share PLAN-20261217-card-turn-taking.md; HOUSE_FLASHHEAD_NEXT_BEFORE_TAIL = report (default) | 1 | 0) 07:39: a 35-character
+        # lead-in drew its quiet tail chunks while the next piece, its voice ready, got no chunk; it was promoted with 0 in hand and the valve played a
+        # 4.1 s pause clip. ON: when the piece on the air has drawn ALL its sound and only its tail chunks are left, the next piece's first chunk(s)
+        # ONE (its first shown chunk) is drawn first, then the tail. A tail that then comes late is the player's short-line keep (HOUSE_FLASHHEAD_SHORT_LINE_KEEP=1: the last
+        # picture held, the line let go). REPORT: one 'next_before_tail' row a line, nothing changes.
+        _nbt = str(os.environ.get("HOUSE_FLASHHEAD_NEXT_BEFORE_TAIL", "report")).strip().lower()
+        self.next_before_tail = "off" if _nbt in ("0", "off", "false", "no") else ("on" if _nbt in ("1", "on", "true", "yes") else "report")
         self.next = None                 # (S4) the prepared line beside the one on the air
         self.next_pictures: list = []
         self.next_ci_n = 0
@@ -1068,8 +1199,11 @@ class Hub:
         self.loop_on = bool(cfg.get("loop_anchors"))                                    # B1-B3
         self.bias_by_kind = bool(cfg.get("loop_bias_by_kind"))                         # (4e)
         self.think_on = bool(cfg.get("think_gate"))                                     # A7
+        self.fast_vae = bool(cfg.get("fast_vae", True))
+        self.gpu_u8_bgr = bool(cfg.get("gpu_u8_bgr", True))
         self.think_cap_s = float(cfg.get("think_cap_s", DEFAULTS["think_cap_s"]))
         self.thinking_until = 0.0
+        self.card_plan_hold = None       # (b30 S1) the hold the card plan WOULD be in: {"event", "since"}; report only
         self.think_file = str(cfg.get("think_file") or "")
         self.loop_tail_chunks = int(cfg.get("loop_tail_chunks", DEFAULTS["loop_tail_chunks"]))
         self.loop_no_lead = self.loop_on and bool(cfg.get("loop_no_lead"))
@@ -1089,6 +1223,7 @@ class Hub:
         self.draw_s: list = []
         self.counts = {"lines": 0, "chunks": 0, "pictures": 0}
         self._valve_decs: list = []   # (E3 fix 2) the decoder of each stored chunk, beside draw_s
+        self._valve_sizes: list = []  # (b30 VALVE HONEST) the size of each stored chunk, beside draw_s
         if self._vb_start:            # (E3 fix 1) every field the poll thread reads exists by now
             threading.Thread(target=self._valve_brain_loop, daemon=True, name="valve-brain").start()
 
@@ -1250,6 +1385,22 @@ class Hub:
             return max(held, self.lead_chunks + max(1, int(math.ceil(self.queue_ahead_s * self.fps / float(self.slice_len) - 1e-9))))
         return max(held, self.lead_chunks + 1)
 
+    def _tails_left(self, s) -> int:
+        """Lock held. (b30 (d)) the quiet tail chunks still to draw for the line on the air, once all its sound is handed out (else 0)."""
+        if s is None or s is not self.sound:
+            return 0
+        ns = chunk_samples(self.slice_len, self.fps, s.sr)
+        if not s.final(self.idle_s) or s.buf.size > self.next_ci * ns:
+            return 0
+        n = getattr(s, "tails_last", None)               # the count decided when its chunks were handed out (no new decision here)
+        return max(0, int(self.tail_chunks if n is None else n) - int(self.tails))
+
+    def _tails_only(self, s) -> bool:
+        """Lock held. (b30 (d)) the line on the air is scheduled, has drawn all its sound and has only quiet tail chunks left."""
+        if s is None or s.unscheduled or getattr(s, "reported", False) or getattr(s, "declined", "") or getattr(s, "dead", False):
+            return False
+        return self._tails_left(s) > 0
+
     def _slack_s(self, s) -> float:
         """Lock held. How long the line on the air can wait for its next chunk (its deadline minus one drawing)."""
         if s is None or getattr(s, "reported", False) or s.unscheduled:
@@ -1295,11 +1446,20 @@ class Hub:
         return (reply_key(s.line) == self.reply_light
                 and reply_key(getattr(s, "beside", None)) == self.reply_light)
 
+    def _rung_blocks_ahead(self, s) -> bool:
+        """Lock held. (size rungs) the next line's first chunk is drawn between the line on the air's chunks only when both are at the top size (the
+        carried motion is size-shaped, and a size swap between chunks would cost a compile-sized pause)."""
+        if self.ladder is not None and self.full_first and getattr(s, "full_lost", False):
+            return True                    # (b30 FULL FIRST) the piece on the air lost ground at its size: the next one waits for its own, lower, start
+        return self.ladder is not None and (int(getattr(s, "size", self.size_top)) != self.size_top or self.ladder.idx != 0)
+
     def _next_job(self) -> dict | None:
         """Lock held. (S4) a chunk of the next line, when it has sound for it and still wants one."""
         nx = self.next
         if nx is None or self.next_ci_n >= self._next_want():
             return None
+        if self.ladder is not None and not getattr(nx, "size_set", False):
+            nx.size, nx.size_set = self.size_top, True            # (size rungs) a piece drawn ahead is at the top size, for life
         if ((self.next_ci_n == 0 or getattr(nx, "redraw_pin", False))
                 and float(getattr(nx, "pin_until", 0.0) or 0.0) > self.clock()):
             return None                  # (S4) its start may yet move onto her listening plate (a stall is being asked)
@@ -1318,6 +1478,8 @@ class Hub:
             return None
         job = {"line": nx.line, "ci": self.next_ci_n, "samples": seg, "sr": nx.sr, "next": True, "sound": nx,
                "reset": self.next_state is None, "state": self.next_state}
+        if self.ladder is not None:
+            job["size"] = self.size_top
         # ^ (e4 11-29, the promote-mid-chunk fix, 77's read) the drawer state this chunk continues from travels IN the job:
         #   read at draw time, hub.next_state can already be None (a promotion between the handout and the draw)
         if self._reply_sticky(nx):
@@ -1395,7 +1557,8 @@ class Hub:
         self.counts["pictures"] += len(jpgs)
         self.counts["promoted_while_drawn"] = self.counts.get("promoted_while_drawn", 0) + 1
         say("chunk_done", line=line, ci=ci, k_first=base, k_last=base + len(jpgs) - 1, draw_s=round(draw_s, 3),
-            unscheduled=bool(sound.unscheduled), promoted=True)
+            unscheduled=bool(sound.unscheduled), promoted=True, decoder=self.draw_dec, size=int(getattr(sound, "size", self.size_top)),
+            anchor=str(getattr(sound, "anchor", "") or ""))
         say("promoted_while_drawn", line=line, ci=ci, why="promoted while drawn: stored as current")
         return len(jpgs)
 
@@ -1420,7 +1583,8 @@ class Hub:
             if self.sized_hold and ci == self.lead_chunks:
                 self._sized_check(sound, "its first chunk is drawn", own_draw_s=draw_s)
             say("chunk_done", line=line, ci=ci, k_first=base, k_last=base + len(jpgs) - 1, draw_s=round(draw_s, 3),
-                unscheduled=True, next=True)
+                unscheduled=True, next=True, decoder=self.draw_dec, size=int(getattr(sound, "size", self.size_top)),
+                anchor=str(getattr(sound, "anchor", "") or ""))
             return len(jpgs)
 
     def loop_bias(self, kind: str | None = None) -> float:
@@ -1656,6 +1820,8 @@ class Hub:
         if s is None or getattr(s, "reported", False):
             return
         s.reported = True
+        self._ended_log, self._last_end_at = list(getattr(s, "chunk_log", [])), self.clock()      # (size rungs) the evidence for the next piece's size
+        self._ended_full_lost = bool(self.full_first and getattr(s, "full_lost", False))          # (b30 FULL FIRST) it lost on the full decoder above the floor
         d = getattr(s, "draw_s", [])
         say("line_done", line=s.line, why=why, chunks=len(d),
             draw_s_median=(round(float(np.median(d)), 3) if d else None),
@@ -1986,9 +2152,15 @@ class Hub:
         dec_now = dec
         if self.valve_catchup and dec == "full" and self.fallback_on and self.light_losing:
             dec = "light"                      # (E3 fix 2) the service's own catch-up: it goes light when it loses ground
-        q = self._valve_quiet_s(dec)
+        sz_now = None
+        if self._honest():
+            dec = "light" if light else "full"           # (b30 VALVE HONEST) no forecast on a light catch-up that FULL FIRST turned off
+            dec_now = dec
+            sizes = list(getattr(self, "_valve_sizes", None) or [])
+            sz_now = int(sizes[-1]) if sizes else int(self.size)
+        q = self._valve_quiet_s(dec, sz_now)
         return {"dec": dec,
-                **({"dec_now": dec_now} if self.valve_catchup else {}), "size": int(self.size), "quiet_s": round(float(q), 3), "rho_quiet": round(float(q) / chunk, 4),
+                **({"dec_now": dec_now} if self.valve_catchup else {}), "size": int(sz_now if sz_now is not None else self.size), "quiet_s": round(float(q), 3), "rho_quiet": round(float(q) / chunk, 4),
                 # the last four chunks' rates, only while fresh (a line left to the tiles draws nothing: after
                 # VALVE_RECENT_FRESH_S of no drawing the forecast is the quiet rate again, so the drawn head is tried again)
                 "recent_rho": (self._valve_recent_for(tgt, chunk, q) if self._valve_recent_stand() else []),
@@ -2009,12 +2181,44 @@ class Hub:
                             "armings": t.armings, "breaths": t.breaths, "cooling": bool(t.cooling),
                             "slow": bool(t.slow), "open": bool(self.valve_trigger_open), "forecast": dict(self.fc_counts)}}
 
-    def _valve_quiet_s(self, dec: str) -> float:
-        """Lock held. A decoder's quiet draw time per chunk at this face size (its dial; no dial = the chunk's length)."""
+    def _honest(self) -> bool:
+        """(b30 VALVE HONEST) the valve reads the drawing as it is: FULL FIRST on, its light route off, the switch on."""
+        return bool(self.valve_honest and self.full_first and not self.ff_light)
+
+    def _build_quiet_by(self) -> None:
+        """(b30 12-22) sized_hold_quiet_by from quiet_dial(): the table of the decoder really in use."""
+        self.sized_hold_quiet_by = {}
+        for dec in ("full", "light"):
+            v = quiet_dial(self._dial_cfg, dec, self.size, self.fast_dials)
+            if v is not None and float(v) > 0:
+                self.sized_hold_quiet_by[dec] = float(v)
+
+    def quiet_dials_row(self) -> dict:
+        d = {"%s_%d" % (dec, sz): quiet_dial(self._dial_cfg, dec, sz, self.fast_dials) for dec in ("full", "light") for sz in (512, 448)}
+        d["table"] = "fast" if self.fast_dials else "stock"
+        return d
+
+    def set_fast_dials(self, fast: bool) -> None:
+        """(b30 12-22) the drawer tells the Hub whether the fast decoder is really in use (its install fell back at init = False)."""
+        fast = bool(fast)
+        with self.lock:
+            if fast == self.fast_dials:
+                return
+            self.fast_dials = fast
+            self._build_quiet_by()
+        say("quiet_dials", **self.quiet_dials_row())
+
+    def _valve_quiet_s(self, dec: str, size=None) -> float:
+        """Lock held. A decoder's quiet draw time per chunk at this face size (its dial; no dial = the chunk's length). (b30 VALVE HONEST) with `size` given and the
+        switch honest, the table of THAT size (a chunk drawn at 448 is read against 448's quiet time, not the top size's)."""
         chunk = self.slice_len / self.fps
+        if size is not None and self._honest() and int(size) != int(self.size):
+            v = quiet_dial(self._dial_cfg, dec, size, self.fast_dials)
+            if v:
+                return float(v)
         q = self.sized_hold_quiet_by.get(dec)
         if q is None:
-            q = float(DEFAULTS.get("sized_hold_quiet_s_%s_%d" % (dec, int(self.size)), chunk) or chunk)
+            q = float(quiet_dial(self._dial_cfg, dec, self.size, self.fast_dials) or chunk)
         return float(q)
 
     def _valve_recent_for(self, tgt, chunk: float, q: float) -> list:
@@ -2023,7 +2227,8 @@ class Hub:
         through the margin (valve_margin): the piece must fit with that share of its length to spare."""
         own = list(getattr(tgt, "valve_own", None) or []) if (tgt is not None and self.valve_own) else []
         if len(own) >= 2:
-            rs = self._valve_recent(chunk, q, [x for x, _ in own][-4:], [d for _, d in own][-4:])
+            rs = self._valve_recent(chunk, q, [x for x, _ in own][-4:], [d for _, d in own][-4:],
+                                    list(getattr(tgt, "valve_own_sizes", None) or [])[-4:] or None)
         else:
             rs = self._valve_recent(chunk, q)
         return [self._valve_margin_rate(x) for x in rs]
@@ -2037,7 +2242,7 @@ class Hub:
         d = 1.0 - (1.0 + m) * (1.0 - 1.0 / x)
         return round(1.0 / d, 4) if d > 0.05 else 20.0
 
-    def _valve_recent(self, chunk: float, q: float, xs=None, decs=None) -> list:
+    def _valve_recent(self, chunk: float, q: float, xs=None, decs=None, sizes=None) -> list:
         """Lock held. The last four chunks' rates. (E3 fix 2, valve_catchup) each read against the quiet time of the decoder
         that drew it and put on the forecast decoder's scale (q): a full chunk at its own quiet 1.22 s reads as the light
         decoder's quiet 0.857, so only a really slower card takes over the forecast. Off: the raw rates (E2)."""
@@ -2046,6 +2251,10 @@ class Hub:
             return [round(x / chunk, 4) for x in xs]
         decs = list((getattr(self, "_valve_decs", None) if decs is None else decs) or [])[-len(xs):] if xs else []
         decs = [None] * (len(xs) - len(decs)) + decs
+        if self._honest():
+            szs = list((getattr(self, "_valve_sizes", None) if sizes is None else sizes) or [])[-len(xs):] if xs else []
+            szs = [None] * (len(xs) - len(szs)) + szs
+            return [round(x / self._valve_quiet_s(d or self.draw_dec or "full", z) * q / chunk, 4) for x, d, z in zip(xs, decs, szs)]
         return [round(x / self._valve_quiet_s(d or self.draw_dec or "full") * q / chunk, 4) for x, d in zip(xs, decs)]
 
     def _valve_recent_stand(self) -> bool:
@@ -2285,8 +2494,11 @@ class Hub:
         else:
             self.draw_dec = "light" if self.light_now else "full"
         self._valve_decs = (list(getattr(self, "_valve_decs", None) or []) + [self.draw_dec])[-50:]   # (E3 fix 2)
+        _sz = int(getattr(sound, "size", self.size_top) if sound is not None else (getattr(self.sound, "size", self.size_top) if self.sound is not None else self.size_top))
+        self._valve_sizes = (list(getattr(self, "_valve_sizes", None) or []) + [_sz])[-50:]            # (b30 VALVE HONEST)
         if sound is not None and draw_s is not None:                                  # (E4 fix 2) the piece's OWN chunks
             sound.valve_own = (list(getattr(sound, "valve_own", None) or []) + [(float(draw_s), self.draw_dec)])[-12:]
+            sound.valve_own_sizes = (list(getattr(sound, "valve_own_sizes", None) or []) + [_sz])[-12:]
 
     def _brain_writing(self):
         """(b26 H1b) her brain writing now? True / False on a fresh answer of its load page, None without one."""
@@ -2365,6 +2577,8 @@ class Hub:
         chunk = self.slice_len / self.fps
         rec = sorted(self.draw_s[-6:]) or [1.2]
         per = max(chunk, float(rec[len(rec) // 2]))
+        if self.hold_forecast_worst and self.draw_s:
+            per = max(per, float(self.draw_s[-1]))            # (b30 SENTENCE START) the card's last chunk, when slower than the median
         todo = max(0.0, (1 + h["n"]) * chunk - shown) / chunk
         before = 0.0
         cur = self.sound
@@ -2383,8 +2597,18 @@ class Hub:
                 >= float(getattr(self, "draw_at", -1e9) or -1e9)):        # handed out at or after the last chunk stored
             ago = min(per_e, max(0.0, self.clock() - float(self.job_at)))
         due = max(0.0, math.ceil(todo - 1e-6) * per_e - ago) + before * per_e
-        return {"hold_s": round(h["n"] * self.sized_hold_chunk_cap_s, 3), "hold_n": h["n"], "hold_per_s": round(per, 3),
-                "hold_wait_s": round((todo + before) * per, 3), "hold_due_s": round(due, 3)}
+        out = {"hold_s": round(h["n"] * self.sized_hold_chunk_cap_s, 3), "hold_n": h["n"], "hold_per_s": round(per, 3),
+               "hold_wait_s": round((todo + before) * per, 3), "hold_due_s": round(due, 3)}
+        over = self._hold_over_cap(h)
+        if over > 0:
+            out["hold_over_cap_s"] = round(over, 3)
+        return out
+
+    def _hold_over_cap(self, h: dict) -> float:
+        """Lock held. (b30 SENTENCE START) Seconds a sized hold has run past N x cap + sized_hold_total_s from its BEGINNING (0 when under, or off)."""
+        if self.sized_hold_total_s <= 0 or not h or h.get("since") is None:
+            return 0.0
+        return max(0.0, self.clock() - float(h["since"]) - (int(h["n"]) * self.sized_hold_chunk_cap_s + self.sized_hold_total_s))
 
     def _held(self, s, shown: float) -> bool:
         """Lock held. (e4 11-29) Is this line's first piece hold still on? It starts when its first shown chunk is in hand
@@ -2400,12 +2624,21 @@ class Hub:
             if self.sized_hold_quiet:
                 self._sized_quiet(s, h)                          # (b26 H1) ... unless the card has gone quiet since
             if shown + 1e-6 < chunk:
+                if self._hold_over_cap(h) > 0 and not h.get("over_said"):
+                    h["over_said"] = True            # (b30 SENTENCE START) past its cap and not one chunk in hand: said once
+                    self.counts["hold_over_cap"] = self.counts.get("hold_over_cap", 0) + 1
+                    say("hold_over_cap", line=s.line, n=h["n"], held_s=round(now - float(h["since"]), 3), in_hand_s=round(shown, 3),
+                        cap_s=round(h["n"] * self.sized_hold_chunk_cap_s, 2),
+                        why="the first chunk is not drawn yet: the card is busy with something else; no picture can end this hold")
                 return True
             if h["first_at"] is None:
                 h["first_at"] = now
             waited = now - h["first_at"]
             if shown + 1e-6 >= (1 + h["n"]) * chunk:
                 self._end_sized(s, shown, "%d chunks are in hand" % (1 + h["n"]))
+                return False
+            if self._hold_over_cap(h) > 0:
+                self._end_sized(s, shown, "the cap (%.1f s) counted from the hold's start" % (h["n"] * self.sized_hold_chunk_cap_s + self.sized_hold_total_s))
                 return False
             if waited >= h["n"] * self.sized_hold_chunk_cap_s:
                 self._end_sized(s, shown, "the cap (%.1f s)" % (h["n"] * self.sized_hold_chunk_cap_s))
@@ -2599,6 +2832,131 @@ class Hub:
             say("unjoined", line=s.line, join=jid, heard_at=j["t"])
             return {"ok": True, "join": jid, "dropped": True, "sound_until": round(s.wall_end(), 4)}
 
+    def _poll_size_brain(self) -> None:
+        """(b29 size rungs) her brain's load page (loopback, read only) on its own thread: how many requests it runs now."""
+        while True:
+            try:
+                with urllib.request.urlopen(self._size_brain_url, timeout=0.3) as r:
+                    d = json.loads(r.read() or b"{}")
+                self._size_brain_n = sum(int(x.get("num_running_reqs") or 0) + int(x.get("num_waiting_reqs") or 0) for x in (d.get("loads") or []))
+                self._size_brain_at = time.time()
+            except Exception:  # noqa: BLE001 - no answer: not busy
+                self._size_brain_n = 0
+            time.sleep(0.5)
+
+    def _size_brain_busy(self) -> bool:
+        if self.size_brain_fn is not None:
+            return int(self.size_brain_fn() or 0) >= 1
+        return self._size_brain_n >= 1 and time.time() - self._size_brain_at < 2.0
+
+    def _brain_signal_now(self, now: float, first: bool = False) -> bool:
+        """(b30 BRAIN SIGNAL) the bridge said 'brain starting' and has not said 'done' (+ hold). Only the ON mode counts it as busy.
+        (b30 SENTENCE START) the FIRST piece of a session holds longer after 'done' (HOUSE_FLASHHEAD_BRAIN_SIGNAL_FIRST_HOLD_S, 6 s; 0 = the plain hold)."""
+        _sr = _size_rungs_mod()
+        st = getattr(self, "_bsig", None) or {}
+        hold = _sr.signal_hold_s()
+        if first:
+            hold = max(hold, _sr.signal_first_hold_s())
+        return _sr.signal_active(st, now, hold)
+
+    def _size_for(self, s) -> None:
+        """Lock held. (b29 size rungs) the size a piece is drawn at, decided ONCE at its start (never inside a piece): the ladder's evidence is the piece
+        that ended before (its chunks on the light decoder) and her brain now; a long first piece in the pose opens one rung down."""
+        if self.ladder is None or getattr(s, "size_set", False):
+            return
+        _sr = _size_rungs_mod()
+        now = self.clock()
+        chunk_s = self.slice_len / self.fps
+        lost_light = _sr.lost_on_light(self._ended_log, chunk_s)
+        lost_full = bool(self.full_first and self._ended_full_lost)
+        self._ended_full_lost = False
+        lost = lost_light or lost_full
+        est = float(getattr(s, "est_s", 0.0) or 0.0)
+        pose = getattr(s, "anchor", None) in self.pose_anchor_names if self.pose_anchor_names else False
+        first = now - self._last_end_at > self.ladder.pose_gap_s
+        busy = self._size_brain_busy()
+        _sig = self._brain_signal_now(now, first)
+        if _sig and _sr.signal_mode() == "on" and getattr(self.ladder, "turn", "off") == "on":
+            busy = True                                 # (b30 BRAIN SIGNAL) a brain request began after the last piece started: this piece starts one rung down
+        try:
+            contested = bool(self._card_contested()[0])    # (b30 SENTENCE START) the last chunk, fresh, slower than the line at this size
+        except Exception:  # noqa: BLE001 - no evidence: not contested
+            contested = False
+        d = self.ladder.choose(now, lost=lost, brain_busy=busy, pose_long_first=bool(pose and first and est >= self.ladder.long_s), contested=contested)
+        s.size, s.size_set = int(d["size"]), True
+        if d["changed"] and lost_full and not lost_light and d.get("why") == "the last piece lost on the light decoder":
+            d["why"] = "the last piece lost ground on the full decoder: this one is drawn smaller on the full decoder, not light"
+        if getattr(self.ladder, "turn", "off") == "report" and (busy or int(d.get("turn_size", s.size)) != s.size):
+            # (b30 SIZE BY TURN, report) what the turn rule would have drawn this piece at; nothing changes
+            say("size_turn", line=s.line, mode="report", size=s.size, would=int(d.get("turn_size", s.size)), why=d.get("turn_why", ""),
+                brain_busy=busy, lost_on_light=lost)
+        if d["changed"]:
+            row = {"ts": round(now, 3), "line": s.line, "size": s.size, "label": d["label"], "why": d["why"], "text": "drawing: " + d["label"],
+                   "opened_low": bool(d["opened_low"])}
+            self.size_log = (self.size_log + [row])[-40:]
+            say("size_step", line=s.line, size=s.size, label=d["label"], why=d["why"], lost_on_light=lost_light, lost_on_full=lost_full, brain_busy=busy,
+                opened_low=bool(d["opened_low"]), turn=getattr(self.ladder, "turn", "off"))
+        fmode = getattr(self.ladder, "forecast", "off")
+        if fmode != "off":
+            try:
+                fc = self._size_forecast(s, d, est, busy, lost)
+            except Exception as e:  # noqa: BLE001 - a forecast that cannot be made changes nothing
+                fc = None
+                say("size_forecast_error", line=s.line, err=repr(e)[:120])
+            if fc is not None:
+                brain_reqs = (self._vb.get("n") if getattr(self, "valve_brain", False) else None)
+                if fmode == "on":
+                    here = int(s.size)
+                    s.size = int(fc["lower"])
+                    row = {"ts": round(now, 3), "line": s.line, "size": s.size, "label": _sr.label(s.size), "why": fc["why"], "text": "drawing: " + _sr.label(s.size),
+                           "opened_low": True}
+                    self.size_log = (self.size_log + [row])[-40:]
+                    say("size_step", line=s.line, size=s.size, label=row["label"], why=fc["why"], lost_on_light=lost_light, lost_on_full=lost_full, brain_busy=busy,
+                        opened_low=True, turn=getattr(self.ladder, "turn", "off"), forecast=True, was=here)
+                else:
+                    say("size_forecast", line=s.line, size=int(s.size), would=int(fc["lower"]), est_s=round(est, 2), bank_s=fc["bank_s"], rho_here=fc["rho_here"], rho_lower=fc["rho_lower"],
+                        verdict_here=fc["verdict_here"], verdict_lower=fc["verdict_lower"], brain_busy=busy, brain_reqs=brain_reqs, mode="report")
+
+    def _size_forecast(self, s, d: dict, est: float, busy: bool, lost: bool):
+        """Lock held. (b30 SIZE FORECAST, 12-22) The valve's own verdict for this piece's length at the size just chosen and at the next rung down, from what the
+        Hub holds at a piece's start: est_s (house-speak's first feed), the quiet dial of each size through quiet_dial() (the fast table while the fast decoder is in
+        use), a fresh piece's ASSUMED bank ((lead_chunks + 1) chunks: what is drawn ahead before the first frame shows) and the cap house-speak uses (lead_cap_s less half a chunk). No new threshold: the valve's own margin and
+        worth rule. -> None (nothing to say) or a dict {lower, rho_here, rho_lower, verdict_here, verdict_lower, why}."""
+        sizes = list(self.ladder.sizes)
+        size = int(s.size)
+        if est <= 0.0 or size not in sizes or sizes.index(size) >= len(sizes) - 1:
+            return None                                   # no length, or no rung below (his menu bounds the ladder)
+        if d.get("opened_low") or size != int(sizes[self.ladder.idx]):
+            return None                                   # already opened one rung down this piece (pose, brain turn): never a second step
+        lower = int(sizes[sizes.index(size) + 1])
+        rv = _relief_valve_mod()
+        chunk = self.slice_len / self.fps
+        rk = reply_key(s.line)
+        dec = "light" if (self.light_now or (self.reply_light_on and rk is not None and self.reply_light == rk)) else "full"
+        q_here = quiet_dial(self._dial_cfg, dec, size, self.fast_dials)
+        q_low = quiet_dial(self._dial_cfg, dec, lower, self.fast_dials)
+        if not q_here or not q_low:
+            return None                                   # no dial for a size: no guess
+        cap = max(0.0, float(self.lead_cap_s or self.queue_ahead_s) - chunk * 0.5)
+        pts = [{"t": 0.0, "kind": "period"}, {"t": est, "kind": "period"}]
+        bank = (int(self.lead_chunks) + 1) * chunk
+        out = {"bank_s": round(bank, 3)}
+        for key, q in (("here", q_here), ("lower", q_low)):
+            rho, _ = rv.forecast_rho(float(q) / chunk, None)
+            v = rv.decide(pts, bank, rho, known=False, cap_bank_s=cap, piece_s=est, loaded=False)
+            out["rho_" + key], out["verdict_" + key] = round(float(rho), 4), str(v.get("act"))
+        if out["verdict_here"] not in ("hold", "clip", "tiles") or out["verdict_lower"] not in ("none", "loop"):
+            return None
+        out["lower"] = lower
+        out["why"] = "this piece would need a pause at %d and none at %d: drawn at %d" % (size, lower, lower)
+        return out
+
+    def size_rows(self) -> dict:
+        """The Wall's quiet log lines: one per step (GET /size/log)."""
+        with self.lock:
+            return {"ok": True, "on": self.ladder is not None, "now": (int(getattr(self.sound, "size", self.size_top)) if self.sound is not None else self.size_top),
+                    "sizes": list(self.ladder.sizes) if self.ladder is not None else [self.size_top], "rows": list(self.size_log)}
+
     def _poll_brain(self) -> None:
         """(4d) her brain's load page, read every busy_poll_s on its own thread (the drawer never waits on it)."""
         while True:
@@ -2638,6 +2996,37 @@ class Hub:
             say("light_hold_voice", line=s.line, ci=self.next_ci)
         return True
 
+    def _ff_no_light(self) -> bool:
+        """(b30 FULL FIRST STAY) True when FULL FIRST is on and its light route as the last level is off: a spoken line is on the light decoder for the light head's chunks
+        only, never longer (the light route stills the eyes and head: his ladder is full size -> 448 on the full decoder -> silent pause clips -> tiles -> plain film)."""
+        return bool(self.full_first and not self.ff_light)
+
+    def _ff_released(self, s, rule: str, ahead, last_light=None) -> None:
+        """Lock held. One event a line and rule: this rule would have held the line on the light decoder and FULL FIRST let it go to the full one."""
+        said = getattr(s, "_ff_released_said", None)
+        if said is None:
+            said = s._ff_released_said = set()
+        if rule in said:
+            return
+        said.add(rule)
+        mine = getattr(s, "draw_s", None) or []
+        last = float(last_light) if last_light is not None else (float(mine[-1]) if mine else (float(self.draw_s[-1]) if self.draw_s else 0.0))
+        self.counts["light_stay_released"] = self.counts.get("light_stay_released", 0) + 1
+        say("light_stay_released", line=s.line, ci=self.next_ci, rule=rule, size=int(getattr(s, "size", self.size_top)), last_light_s=round(last, 3),
+            ahead_s=round(min(float(ahead), 99.0), 3),
+            why="FULL FIRST: the light head is the only light a line gets; the rule would have held it on the light decoder, the full decoder draws on")
+
+    def switches_row(self) -> dict:
+        """(b30 FULL FIRST STAY) the switches as THIS process read them: the one row the start logs."""
+        lad = self.ladder
+        return {"full_first": bool(self.full_first), "full_first_light": bool(self.ff_light), "light_stay": bool(self.light_stay),
+                "light_fallback": bool(self.fallback_on), "light_head_chunks": int(self.light_head_n),
+                "light_hold_voice": bool(self.light_hold_voice), "light_head_ahead_s": float(self.light_head_ahead_s),
+                "reply_light": bool(self.reply_light_on), "size_rungs": lad is not None,
+                "rungs": (list(lad.sizes) if lad is not None else [int(self.size_top)]),
+                "floor": (min(lad.sizes) if lad is not None else int(self.size_top)), "size_top": int(self.size_top),
+                "fast_vae": bool(self.fast_vae), "gpu_u8_bgr": bool(self.gpu_u8_bgr)}
+
     def _fallback_use(self, s, seg) -> str | None:
         """Lock held. (A6) "small" when this chunk is where the drawer goes light, "full" at a new line after a fallback,
         else None. (4d) the light head: "small" at a new line her brain is busy at, "full" again after its first chunks."""
@@ -2648,7 +3037,15 @@ class Hub:
                     and not self._reply_sticky(s)):
                 self.reply_light = None            # (b26 reply_light) a piece of ANOTHER reply: it starts fresh, as today
             n_busy = self.brain_busy() if (self.light_head_n and (self.busy_reqs == 0 or self.busy_url or self.brain_busy_fn)) else 0
-            if self._reply_sticky(s):
+            sticky = self._reply_sticky(s)
+            if (sticky and self.full_first and self.ladder is not None and self._reply_light_size is not None
+                    and int(getattr(s, "size", self.size_top)) < int(self._reply_light_size)):
+                # (b30 FULL FIRST, A) the reply went light at a bigger size: this piece starts one rung down, on the FULL decoder
+                sticky = False
+                say("reply_light_released", line=s.line, reply=self.reply_light, size=int(getattr(s, "size", self.size_top)),
+                    was_size=int(self._reply_light_size), why="the reply fell behind at a bigger size: this piece is drawn smaller on the full decoder")
+                self.reply_light, self._reply_light_size = None, None
+            if sticky:
                 # (b26 reply_light) a later piece of the reply that fell behind: the small decoder from its first chunk to
                 # its last. The switch is always SAID (the drawer's state, put back at a promotion, may hold the other one),
                 # and there is no light head to end, so no hand-back to the full decoder inside this piece.
@@ -2667,25 +3064,39 @@ class Hub:
                 self.light_now, out = False, "full"
         elif getattr(s, "light_head_to", None) is not None and self.next_ci >= s.light_head_to:
             ahead = (self.chunk_wall(s, self.next_ci) - self.clock()) if not s.unscheduled else float("inf")
+            ff_free = self._ff_no_light()          # (b30 FULL FIRST STAY) the light head is all the light a spoken line gets: every rule below that would keep it light is released
             if self.light_head_ahead_s > 0 and not self.behind and self.brain_busy() and ahead < self.light_head_ahead_s:
-                return None                        # (B-adaptive) her brain still writes and no chunk in hand: stay light
+                if not ff_free:
+                    return None                    # (B-adaptive) her brain still writes and no chunk in hand: stay light
+                self._ff_released(s, "light_head_ahead", ahead)
             if self.light_hold_voice and not self.behind and self._voice_running(s):
-                return None                        # (way 2 C) her voice is still making this line's sound: stay light
+                if not ff_free:
+                    return None                    # (way 2 C) her voice is still making this line's sound: stay light
+                self._ff_released(s, "light_hold_voice", ahead)
             if self.light_stay and self.light_now:
                 mine = getattr(s, "draw_s", None) or []
                 last_light = float(mine[-1]) if mine else (float(self.draw_s[-1]) if self.draw_s else 0.0)
                 if last_light >= self.light_stay_s:
-                    if not getattr(s, "_light_stay_said", False):
-                        s._light_stay_said = True
-                        say("light_stay", line=s.line, ci=self.next_ci, last_light_s=round(last_light, 3),
-                            why="the light decoder is slow (her brain on the card): no hand-back to the full one")
-                    return None                    # (R1b) light is slow: the full decoder would be slower still
+                    if ff_free:
+                        self._ff_released(s, "light_stay", ahead, last_light)
+                    else:
+                        if not getattr(s, "_light_stay_said", False):
+                            s._light_stay_said = True
+                            say("light_stay", line=s.line, ci=self.next_ci, last_light_s=round(last_light, 3),
+                                why="the light decoder is slow (her brain on the card): no hand-back to the full one")
+                        return None                # (R1b) light is slow: the full decoder would be slower still
             s.light_head_to = None
+            if ff_free:
+                self.behind = False                # (b30 FULL FIRST STAY) a slow light head is not a reason to stay light: the full decoder draws on, a loss there is FULL FIRST's (size, valve, tiles)
             if not self.behind:
                 self.light_now, out = False, "full"
                 say("light_head_end", line=s.line, ci=self.next_ci, ahead_s=round(min(ahead, 99.0), 3))
             else:
+                s._light_loss = True
                 self._reply_light_set(s, "its light head ended while it was behind")   # (b26) kept light: behind
+        elif (self.full_first and self.light_now and getattr(s, "light_head_to", None) is None and not s.unscheduled
+              and not getattr(s, "hb_done", False) and (getattr(s, "_light_loss", False) or getattr(s, "reply_light", False))):
+            out = self._hand_back(s)               # (b30 FULL FIRST, B) back to the full decoder when the pictures in hand cover its loss
         elif self.behind and not self.light_now and not s.unscheduled:
             n = max(1, int(self.light_quiet_s * s.sr))
             head = seg[:n]
@@ -2695,21 +3106,58 @@ class Hub:
             urgent = self.chunk_wall(s, self.next_ci) - self.clock() < self.light_urgent_x * last
             if quiet or urgent:
                 self.light_now, out = True, "small"
+                s._light_loss = True
                 say("light_fallback", line=s.line, ci=self.next_ci, why="a quiet moment" if quiet else "the next chunk would be late",
-                    last_draw_s=round(last, 3))
+                    last_draw_s=round(last, 3), size=int(getattr(s, "size", self.size_top)))
                 self._reply_light_set(s, "it went to the small decoder because it was behind")
         n = max(1, int(self.light_quiet_s * s.sr))
         self._prev_tail = seg[-n:].copy() if seg.size else None
         return out
 
+    def _full_estimate(self, size: int):
+        """Lock held. (b30 FULL FIRST) the full decoder's draw time at this size: the median of its last chunks within hand_back_evidence_s, or None (two at least)."""
+        now = self.clock()
+        xs = [d for (t, sz, d) in self._full_hist if sz == int(size) and now - t <= self.hb_evidence_s][-3:]
+        return float(np.median(xs)) if len(xs) >= 2 else None
+
+    def _hand_back(self, s):
+        """Lock held. (b30 FULL FIRST, B) "full" when this piece, on the light decoder because of a loss, can carry on on the full one: the pictures in hand (bank) are at
+        least hand_back_bank_s AND cover the full decoder's own loss per chunk (its recent draw time over the chunk's video) for the chunks the piece still has (its
+        sound all in hand) or hand_back_horizon chunks, plus hand_back_margin_s. No evidence of the full decoder's speed at this size = no hand-back. Once a piece (the switch within a line is use(): no reset, the motion
+        is carried)."""
+        live = self.slice_len / float(self.fps)
+        size = int(getattr(s, "size", self.size_top))
+        est = self._full_estimate(size)
+        if est is None:
+            return None
+        bank = self.chunk_wall(s, self.next_ci) - self.clock()
+        loss = max(0.0, est - live)
+        horizon = self.hb_horizon
+        try:                                       # the piece's sound is all in hand (its end said): the loss over the chunks it still has, else the dial's horizon
+            if s.final(self.idle_s):
+                horizon = max(1, self._n_sound(s, chunk_samples(self.slice_len, self.fps, s.sr)) - int(self.next_ci))
+        except Exception:  # noqa: BLE001 - a stand-in sound without the numbers: the dial
+            horizon = self.hb_horizon
+        need = max(self.hb_bank_s, loss * horizon + self.hb_margin_s)
+        if bank < need:
+            return None
+        s.hb_done = True
+        self.light_now, self.behind = False, False
+        self.counts["light_hand_back"] = self.counts.get("light_hand_back", 0) + 1
+        say("light_hand_back", line=s.line, ci=self.next_ci, size=size, bank_s=round(bank, 3), need_s=round(need, 3), horizon_chunks=int(horizon), full_draw_s=round(est, 3),
+            chunk_video_s=round(live, 3), loss_per_chunk_s=round(loss, 3), light_draw_s=[round(float(x), 3) for x in (getattr(s, "draw_s", None) or [])[-3:]],
+            why="the pictures in hand cover the full decoder's loss: back to the full decoder for the rest of this piece")
+        return "full"
+
     def _reply_light_set(self, s, why: str) -> None:
         """Lock held. (b26 reply_light) This piece is on the small decoder because it was behind: the rest of its reply
         stays there. A line with no announced name marks nothing."""
-        if not self.reply_light_on:
-            return
+        if not self.reply_light_on or self._ff_no_light():
+            return                                 # (b30 FULL FIRST STAY) no piece is kept on the light decoder under FULL FIRST: nothing to mark
         key = reply_key(s.line)
         if key is None:
             return
+        self._reply_light_size = int(getattr(s, "size", self.size_top))
         if self.reply_light != key:
             self.reply_light = key
             self.counts["reply_light"] = self.counts.get("reply_light", 0) + 1
@@ -2737,6 +3185,109 @@ class Hub:
             self.thinking_until = (self.clock() + self.think_cap_s) if (on and self.think_on) else 0.0
         say("think", on=on, gate=self.think_on, why=str((body or {}).get("why") or "")[:80])
         return {"ok": True, "gate": self.think_on, "thinking": on and self.think_on}
+
+    # ---- (b30 S1) the card plan, REPORT ONLY ---------------------------------------------------------------------------------------------
+    CARD_PLAN_HOLD = ("mic_on", "brain_busy", "tool_round")
+    CARD_PLAN_GO = ("mic_end", "first_clause", "turn_end")
+    CARD_PLAN_ENDS = {"mic_end": ("mic_on",), "first_clause": ("brain_busy", "tool_round"),
+                      "turn_end": ("mic_on", "brain_busy", "tool_round")}
+    CARD_PLAN_TTL_S = 20.0               # the plan's hold lapses by itself (a lost go never freezes her face)
+
+    def _card_free_until(self, now: float):
+        """Lock held. (b30 S1) until when the card is free of the piece on the air: its next chunk's show time less one drawing
+        (None = nothing in hand: free; == now = it is needed now)."""
+        s = self.sound
+        if s is None or getattr(s, "reported", False):
+            return None
+        if s.unscheduled:
+            return now                                      # a prepared piece in hand is drawn as fast as it can be
+        due = self.chunk_wall(s, self.next_ci) - self._draw_est()
+        return max(now, due)
+
+    def _brain_signal(self, ev: str, b: dict) -> dict:
+        """(b30 BRAIN SIGNAL) 'brain_start' / 'brain_done' from the bridge. Never blocks. REPORT: a row; ON: the next piece starts one rung down."""
+        _sr = _size_rungs_mod()
+        mode = _sr.signal_mode()
+        if mode == "off":
+            return {"ok": True, "ignored": True}
+        with self.lock:
+            now = self.clock()
+            st = getattr(self, "_bsig", None)
+            if st is None:
+                st = self._bsig = {"start": None, "done": None}
+            if ev == "brain_start":
+                st["start"], st["done"] = now, None
+            else:
+                st["done"] = now
+            s = self.sound
+            on_air = s is not None and not s.unscheduled and not getattr(s, "reported", False)
+            top = int(self.ladder.top) if self.ladder is not None else int(self.size_top)
+            lower = int(self.ladder.sizes[1]) if (self.ladder is not None and len(self.ladder.sizes) > 1) else top
+            turn = getattr(self.ladder, "turn", "off") if self.ladder is not None else "off"
+            if ev == "brain_start":
+                would = ("the next piece starts at %d (one rung down); the piece on the air keeps %d to its end" % (lower, int(getattr(s, "size", top)))
+                         if on_air else "the next piece starts at %d (one rung down)" % lower)
+            else:
+                would = "the first piece that starts %.1f s after this goes back to %d" % (_sr.signal_hold_s(), top)
+            if mode == "on" and turn != "on":
+                would += " (NOT done: SIZE BY TURN is %s)" % turn
+            row = {"ev": ev, "mode": mode, "who": str(b.get("why") or "")[:80], "on_air": s.line if on_air else None,
+                   "size_now": int(getattr(s, "size", top)) if s is not None else None, "would": would}
+        say("brain_signal", **row)
+        return {"ok": True, "mode": mode, "would": would}
+
+    def card_plan(self, body: dict) -> dict:
+        """(b30 S1, share PLAN-20261217-card-turn-taking.md) POST /card/plan {event, token?, why?, t?} from the bridge: where her
+        turn is. NOTHING CHANGES: one 'card_plan' row says what the card plan would do (S3 hold / go, S2 the next piece one
+        size down) and until when the card is free of the piece on the air."""
+        b = body if isinstance(body, dict) else {}
+        ev = str(b.get("event") or "")
+        if ev in ("brain_start", "brain_done"):
+            return self._brain_signal(ev, b)
+        if ev not in self.CARD_PLAN_HOLD + self.CARD_PLAN_GO:
+            raise BadRequest("card plan: unknown event %r" % ev[:40])
+        with self.lock:
+            now = self.clock()
+            s, nx = self.sound, self.next
+            on_air = s is not None and not s.unscheduled and not getattr(s, "reported", False)
+            fu = self._card_free_until(now)
+            row = {"turn_event": ev, "on_air": s.line if on_air else None, "next": nx.line if nx is not None else None,
+                   "free_for_s": None if fu is None else round(fu - now, 3), "why_in": str(b.get("why") or "")[:80],
+                   "size_now": int(getattr(s, "size", self.size_top)) if s is not None else None}
+            if b.get("token") is not None:
+                row["token"] = b.get("token")
+            if self.ladder is not None and len(self.ladder.sizes) > 1:
+                row["sizes"] = list(self.ladder.sizes[:2])
+            held = self.card_plan_hold
+            if held is not None and now - float(held["since"]) > self.CARD_PLAN_TTL_S:
+                row["lapsed"] = {"by": held["event"], "after_s": round(now - float(held["since"]), 3)}
+                held = self.card_plan_hold = None
+            if ev in self.CARD_PLAN_HOLD:
+                if on_air and fu is not None and fu - now < 2 * self._draw_est():
+                    would = "draw on: the piece on the air needs the card (its next chunk is due)"
+                elif s is not None or nx is not None:
+                    would = "hold after its due chunks; the next piece one size down" if self.ladder is not None else \
+                        "hold after its due chunks"
+                else:
+                    would = "hold: the card is free; no next chunk starts until go"
+                if held is None:
+                    self.card_plan_hold = {"event": ev, "since": now}
+                else:
+                    row["held_since_s"] = round(now - float(held["since"]), 3)
+                    row["held_by"] = held["event"]
+            elif held is not None and held["event"] in self.CARD_PLAN_ENDS[ev]:
+                row["held_s"] = round(now - float(held["since"]), 3)
+                row["held_by"] = held["event"]
+                would = "go: the hold since %s would end; the next piece back at the top size" % held["event"]
+                self.card_plan_hold = None
+            elif held is not None:
+                row["held_by"] = held["event"]
+                would = "hold on: %s does not end a hold by %s" % (ev, held["event"])
+            else:
+                would = "go: nothing was held"
+            row["would"] = would
+        say("card_plan", **row)
+        return {"ok": True, "report": True, "would": would}
 
     # ---- (warm start) -------------------------------------------------------------------------------------------------
     def warm_routes(self) -> list:
@@ -2837,10 +3388,23 @@ class Hub:
                 elif s is None or getattr(s, "reported", False) or getattr(s, "declined", ""):
                     self._promote_next("the line before it ended")
                     s = self.sound
-                elif self._slack_s(s) > 0 and not self._ahead_guarded(s):
+                elif self._slack_s(s) > 0 and not self._ahead_guarded(s) and not self._rung_blocks_ahead(s):
                     nj = self._next_job()                # (S4) the line on the air can wait one drawing: the next line's
                     if nj is not None:                    # first chunk now. (b26 F1) never while it is losing ground
                         return nj
+                elif self.next_before_tail != "off" and self._tails_only(s) and not self._rung_blocks_ahead(s):
+                    if self.next_before_tail == "on" and self.next_ci_n < self.lead_chunks + 1:
+                        nj = self._next_job()            # (b30 (d)) its sound is all drawn: the next piece's chunk before this one's quiet tail
+                        if nj is not None:
+                            if getattr(s, "_nbt_said", "") != "on":
+                                s._nbt_said = "on"
+                                say("next_before_tail", line=s.line, next=self.next.line, mode="on", tails_left=self._tails_left(s))
+                            return nj
+                    elif self.next_before_tail == "report" and getattr(s, "_nbt_said", "") != "report" and self.next_ci_n < self.lead_chunks + 1:
+                        s._nbt_said = "report"
+                        say("next_before_tail", line=s.line, next=self.next.line, mode="report", tails_left=self._tails_left(s),
+                            tail_due_in_s=round(self.chunk_wall(s, self.next_ci) - self.clock(), 3),
+                            why="its sound is all drawn: the next piece's first chunk would be drawn before its tail")
             if s is None or getattr(s, "declined", "") or getattr(s, "dead", False):
                 return None                      # (R2) a dead line draws nothing more
             if s.unscheduled:
@@ -2868,8 +3432,12 @@ class Hub:
             elif (self.queued_ahead and self.lead_cap_s > 0 and not getattr(s, "reported", False)
                   and self.chunk_wall(s, self.next_ci) - self.clock() > self.lead_cap_s):
                 return None                      # (e4 11-28) the line on the air is lead_cap_s ahead: the card waits
+            if self.ladder is not None and self.next_ci == 0 and self.reset_due:
+                self._size_for(s)                # (size rungs) this piece's size, once, at its start
+            off_top = self.ladder is not None and int(getattr(s, "size", self.size_top)) != self.size_top
+            # ^ a piece on a lower rung starts from its own reset: the stored quiet leads and the primed lead are the top size's
             warm_job = None
-            if self.next_ci == 0 and self.reset_due and self.warm_on:
+            if self.next_ci == 0 and self.reset_due and self.warm_on and not off_top:
                 st, key = self._warm_for(s)
                 if st is not None:
                     # (warm start) the stored quiet lead of this still: the line starts at its first shown chunk with motion
@@ -2879,12 +3447,12 @@ class Hub:
                     say("warm_start_used", line=s.line, anchor=key[0], route=key[1])
             if warm_job is not None:
                 pass
-            elif (self.next_ci == 0 and self.reset_due and self.primed is not None
+            elif (self.next_ci == 0 and self.reset_due and self.primed is not None and not off_top
                     and self.primed == (getattr(s, "anchor", None) or "")):
                 # (a1) the drawer already holds the quiet lead for this still: the line starts at its first shown chunk
                 self.next_ci, self.reset_due = self.lead_chunks, False
                 s.drawn, s.primed_lead = self.lead_chunks, True
-            elif (self.next_ci == 0 and self.reset_due and self.loop_no_lead and self.lead_chunks
+            elif (self.next_ci == 0 and self.reset_due and self.loop_no_lead and self.lead_chunks and not off_top
                   and getattr(s, "loop_start_frame", None) is not None):
                 # (B3a) no quiet lead: the first chunk drawn is her first shown chunk, straight from the loop frame anchor
                 self.next_ci = self.lead_chunks
@@ -2911,6 +3479,8 @@ class Hub:
                 return None                        # (b) the last part chunk: a joining rest may still fill it
             self.primed = None                     # the drawer moves on: whatever was primed is spent
             job = {"line": s.line, "ci": self.next_ci, "samples": seg, "sr": s.sr, "reset": self.reset_due, "sound": s}
+            if self.ladder is not None:
+                job["size"] = int(getattr(s, "size", self.size_top))     # the drawer's view for this piece
             if self.restore_state is not None:
                 job["restore"], self.restore_state = self.restore_state, None     # (S4) a promoted next line's drawer state
             if (self.loop_on and getattr(s, "loop_clock", None) and not s.unscheduled and final
@@ -2938,6 +3508,7 @@ class Hub:
                 job["anchor"] = s.anchor
             if warm_job is not None:
                 job["warm"] = warm_job                 # (warm start) put back after the reset, before the first draw
+            s._due_ci, s._due_handed_at = self.next_ci, self.clock()     # (b30 DUE HOLD) when this chunk is expected: /pictures next_due_at
             self.next_ci += 1
             self.reset_due = False
             s.handed = True                        # (S4) a chunk of it is with the drawer: its start is fixed
@@ -2954,6 +3525,8 @@ class Hub:
                 say("chunk_dropped", line=line, ci=ci, why="the line was cancelled or replaced while it was drawn")
                 return 0                      # the line was replaced while it was drawn: its pictures are no use
             line = self.sound.line
+            if getattr(self.sound, "_due_ci", None) == ci:
+                self.sound._due_ci = None          # (b30 DUE HOLD) in hand: nothing of it is due
             if self.decline_slow_s > 0 and ci >= self.lead_chunks and not getattr(self.sound, "judged", False):
                 self.sound.judged = True
                 if draw_s > self.decline_slow_s:
@@ -2974,9 +3547,23 @@ class Hub:
             self.pictures = self.pictures[-self.keep:]
             self.draw_s = (self.draw_s + [round(draw_s, 3)])[-50:]; self.draw_at = self.clock(); self._trigger_tick()
             self._note_dec(dec, self.sound, draw_s)
-            if self.fallback_on and not self.sound.unscheduled and draw_s > self.light_behind_x * self.slice_len / self.fps:
+            trust = False
+            if self.full_first:
+                # (b30 FULL FIRST) the full decoder's own times, for the hand-back's reckoning; and after a hand-back the full decoder is trusted while pictures are in hand
+                if self.draw_dec == "full":
+                    self._full_hist = (self._full_hist + [(self.clock(), int(getattr(self.sound, "size", self.size_top)), float(draw_s))])[-12:]
+                # HIS RULING 12-19 ('even tiles look better than freeze face'): the loss-driven light route is OFF under FULL FIRST (full_first_light 0, the default): the
+                # drawing stays on the full decoder, the size steps down at the next piece, the valve's silent pause clips buy time, and a picture that still comes late
+                # is let go to his tiles by the player (its own rule). full_first_light 1 = the light route as the LAST level: only with the pictures in hand under
+                # hand_back_floor_s (and only after a hand-back or with the valve on), and handed back when they cover the loss.
+                trust = bool(not self.light_now and not self.sound.unscheduled and (
+                    not self.ff_light or ((getattr(self.sound, "hb_done", False) or self.relief_valve)
+                                          and self.chunk_wall(self.sound, ci + 1) - self.clock() >= self.hb_floor_s)))
+            losing = bool(self.fallback_on and not self.sound.unscheduled and draw_s > self.light_behind_x * self.slice_len / self.fps)
+            if losing and not trust:
                 self.behind = True                 # (A6) the drawing runs slower than her sound: go light at the next chance
             self.sound.draw_s = getattr(self.sound, "draw_s", []) + [round(draw_s, 3)]
+            self.sound.chunk_log = (getattr(self.sound, "chunk_log", []) + [(dec, round(draw_s, 3))])[-30:]
             if (self.light_losing and self.fallback_on and not self.behind and not self.light_now
                     and not self.sound.unscheduled and not getattr(self.sound, "reported", False)):
                 # (b26 F2, sooner) the full decoder at 512 sits UNDER the trip-line above (1.18-1.235 s against 1.232) and
@@ -2984,16 +3571,31 @@ class Hub:
                 mine = self.sound.draw_s[-self.light_losing_n:]
                 live = self.slice_len / float(self.fps)
                 if len(mine) >= self.light_losing_n and min(mine) >= live:
-                    self.behind = True
+                    losing = True
+                    if not trust:
+                        self.behind = True
                     self.counts["light_losing"] = self.counts.get("light_losing", 0) + 1
                     say("light_losing", line=line, ci=ci, last_s=mine,
                         why="its last %d chunks were each drawn slower than they last (%.2f s of video): losing ground"
                             % (len(mine), live))
+            if (self.full_first and losing and not self.light_now and self.draw_dec == "full"
+                    and self.ladder is not None and not getattr(self.sound, "full_lost", False)
+                    and int(getattr(self.sound, "size", self.size_top)) > min(self.ladder.sizes)):
+                # (b30 FULL FIRST, A) lost ground on the FULL decoder at a size above the lowest rung. A size never changes inside a piece, so this piece goes light as
+                # before (and may be handed back); the NEXT piece starts one rung down on the full decoder.
+                sz = int(getattr(self.sound, "size", self.size_top))
+                self.sound.full_lost = True
+                self.counts["size_before_light"] = self.counts.get("size_before_light", 0) + 1
+                say("size_before_light", line=line, ci=ci, size=sz, next_size=max([x for x in self.ladder.sizes if x < sz] or [sz]), floor=min(self.ladder.sizes),
+                    decoder="full", draw_s=[round(float(x), 3) for x in self.sound.draw_s[-3:]],
+                    bank_s=round(self.chunk_wall(self.sound, ci + 1) - self.clock(), 3),
+                    why="the full decoder lost ground at %d: this piece cannot change size inside the line; the next piece starts smaller on the full decoder" % sz)
             self.sound.drawn = ci + 1
             if self.sized_hold and ci == self.lead_chunks and self.sound.unscheduled:
                 self._sized_check(self.sound, "its first chunk is drawn", own_draw_s=draw_s)
             say("chunk_done", line=line, ci=ci, k_first=base, k_last=base + len(jpgs) - 1, draw_s=round(draw_s, 3),
-                unscheduled=bool(self.sound.unscheduled))
+                unscheduled=bool(self.sound.unscheduled), decoder=self.draw_dec, size=int(getattr(self.sound, "size", self.size_top)),
+                anchor=str(getattr(self.sound, "anchor", "") or ""))
             if ci == 0:
                 say("first_chunk", line=line, ready_at=round(self.clock(), 3),
                     ahead_s=round(self.sound.t0 - self.clock(), 3), draw_s=round(draw_s, 3))
@@ -3022,6 +3624,10 @@ class Hub:
             out = {"line": line, "fps": self.fps, "t0": self.sound.t0,
                    "sound_until": round(self.sound.wall_end(), 4),      # (b) a joined rest included: the slot's line end
                    "pictures": [p for p in self.pictures if p["k"] > after]}
+            if due_hold_on() and getattr(self.sound, "_due_ci", None) is not None:
+                # (b30 DUE HOLD) a chunk of this line is with the drawer: when it should be done (its start + the recent median draw)
+                xs = sorted(float(x) for x in self.draw_s[-4:]) or [1.0]
+                out["next_due_at"] = round(float(self.sound._due_handed_at) + xs[len(xs) // 2], 4)
             if self.pose_by_film:
                 out["anchor"] = str(getattr(self.sound, "anchor", "") or "")      # (12-14) the still it was REALLY drawn from: the slot's paste gate keys on it (pose set on only)
             s = self.sound
@@ -3039,6 +3645,8 @@ class Hub:
                     "new_pictures_per_chunk": self.slice_len, "head_box": self.box.get("head_box"),
                     "frame_wh": self.box.get("frame_wh"), "line": self.sound.line if self.sound else None,
                     "draw_s_median": med, **self.counts, "library": self.library,
+                    **({"size_now": int(getattr(self.sound, "size", self.size_top)) if self.sound is not None else self.size_top,
+                        "sizes": list(self.ladder.sizes)} if self.ladder is not None else {}),
                     # (stored lines) is anything of hers in hand or queued, and how long since the last chunk was drawn
                     "in_hand": bool(self.next is not None or (self.sound is not None
                                                               and not getattr(self.sound, "reported", False))),
@@ -3050,22 +3658,42 @@ _JPEG_POOL_N = 1
 
 
 def cool_half_on(env: dict | None = None) -> bool:
-    """(b29 part B1) Pin the drawn-head process onto the machine's cool L3 cache group. Dark (default off)."""
+    """(b29 part B1; ON by default since b30, his yes 12-16) Pin the drawn-head process onto the machine's cool L3 cache
+    group; pins nothing on one-CCD chips. HOUSE_FLASHHEAD_COOL_HALF=0 turns it off."""
     e = os.environ if env is None else env
-    return str(e.get("HOUSE_FLASHHEAD_COOL_HALF", "0")).strip().lower() in ("1", "true", "yes", "on")
+    return str(e.get("HOUSE_FLASHHEAD_COOL_HALF", "1")).strip().lower() in ("1", "true", "yes", "on")
 
 
 def blocking_sync_on(env: dict | None = None) -> bool:
-    """(b29 part B2/B4) Ask the CUDA driver for blocking sync instead of busy-spin before CUDA init. Dark (default off)."""
+    """(b29 part B2/B4; ON by default since b30, his yes 12-16) Ask the CUDA driver for blocking sync instead of busy-spin
+    before CUDA init. HOUSE_FLASHHEAD_BLOCKING_SYNC=0 turns it off."""
     e = os.environ if env is None else env
-    return str(e.get("HOUSE_FLASHHEAD_BLOCKING_SYNC", "0")).strip().lower() in ("1", "true", "yes", "on")
+    return str(e.get("HOUSE_FLASHHEAD_BLOCKING_SYNC", "1")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def gpu_u8_bgr_on(env: dict | None = None) -> bool:
+    """(b30 12-22) Pixel-exact GPU uint8 + BGR export, 4 JPEG workers on the service's own cores, and NumPy audio ring.
+    Default ON; HOUSE_FLASHHEAD_GPU_U8_BGR=0 restores the stock float32 transfer, RGB copy, deque, and 1 worker."""
+    e = os.environ if env is None else env
+    return str(e.get("HOUSE_FLASHHEAD_GPU_U8_BGR", "1")).strip().lower() not in ("0", "false", "no", "off")
+
+
+def fast_vae_on(env: dict | None = None) -> bool:
+    """(b30 12-22) Static-graph hybrid_4chunk WanVAE decoder + full-tensor encoder + channels_last_3d + cudnn.benchmark.
+    Default ON (visual passed 12-22); HOUSE_FLASHHEAD_FAST_VAE=0 restores the stock decoder byte for byte."""
+    e = os.environ if env is None else env
+    return str(e.get("HOUSE_FLASHHEAD_FAST_VAE", "1")).strip().lower() not in ("0", "false", "no", "off")
 
 
 def jpeg_workers_n(env: dict | None = None) -> int:
-    """(b29 part B3) Worker count for per-chunk JPEG encoding (cv2 releases the GIL). Default 1 (serial, unchanged)."""
+    """(b29 part B3; b30 12-22 default 4 when HOUSE_FLASHHEAD_GPU_U8_BGR is on, else 1) Worker count for per-chunk JPEG
+    encoding (cv2 releases the GIL; ThreadPoolExecutor workers inherit this process's cool-half CPU affinity)."""
     e = os.environ if env is None else env
+    explicit = "HOUSE_FLASHHEAD_JPEG_WORKERS" in e and bool(str(e["HOUSE_FLASHHEAD_JPEG_WORKERS"]).strip())
+    if not explicit and not gpu_u8_bgr_on(e):
+        return 1
     try:
-        return max(1, min(8, int(str(e.get("HOUSE_FLASHHEAD_JPEG_WORKERS", "1")).strip() or "1")))
+        return max(1, min(8, int(str(e.get("HOUSE_FLASHHEAD_JPEG_WORKERS", "4")).strip() or "4")))
     except ValueError:
         return 1
 
@@ -3097,7 +3725,7 @@ def enable_cuda_blocking_sync(env: dict | None = None) -> dict:
 
 
 def apply_cool_half_pin(env: dict | None = None) -> str:
-    """(b29 part B1) Pin this process to the machine's cool L3 group when HOUSE_FLASHHEAD_COOL_HALF=1; no-op elsewhere."""
+    """(b29 part B1) Pin this process to the machine's cool L3 group unless HOUSE_FLASHHEAD_COOL_HALF=0; no-op elsewhere."""
     if not cool_half_on(env):
         return ""
     try:
@@ -3110,9 +3738,15 @@ def apply_cool_half_pin(env: dict | None = None) -> str:
         return ""
 
 
-def encode_jpeg(rgb: np.ndarray, quality: int) -> bytes:
+class _BgrList(list):
+    """List of contiguous HxWx3 uint8 BGR frames already flipped on GPU (skips CPU rgb[:, :, ::-1] copy)."""
+    is_bgr = True
+
+
+def encode_jpeg(rgb: np.ndarray, quality: int, is_bgr: bool = False) -> bytes:
     import cv2  # noqa: PLC0415
-    ok, buf = cv2.imencode(".jpg", np.ascontiguousarray(rgb[:, :, ::-1]), [int(cv2.IMWRITE_JPEG_QUALITY), int(quality)])
+    arr = rgb if is_bgr else np.ascontiguousarray(rgb[:, :, ::-1])
+    ok, buf = cv2.imencode(".jpg", arr, [int(cv2.IMWRITE_JPEG_QUALITY), int(quality)])
     if not ok:
         raise RuntimeError("a picture could not be written as JPEG")
     return buf.tobytes()
@@ -3120,14 +3754,15 @@ def encode_jpeg(rgb: np.ndarray, quality: int) -> bytes:
 
 def encode_jpegs(pics: list, quality: int) -> list[bytes]:
     global _JPEG_POOL, _JPEG_POOL_N
+    is_bgr = bool(getattr(pics, "is_bgr", False))
     n = jpeg_workers_n()
     if n <= 1 or len(pics) <= 1:
-        return [encode_jpeg(p, quality) for p in pics]
+        return [encode_jpeg(p, quality, is_bgr=is_bgr) for p in pics]
     if _JPEG_POOL is None or _JPEG_POOL_N != n:
         from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
         _JPEG_POOL = ThreadPoolExecutor(max_workers=n, thread_name_prefix="fh-jpeg")
         _JPEG_POOL_N = n
-    return list(_JPEG_POOL.map(lambda p: encode_jpeg(p, quality), pics))
+    return list(_JPEG_POOL.map(lambda p: encode_jpeg(p, quality, is_bgr=is_bgr), pics))
 
 
 def draw_warm(hub: Hub, drawer, job: dict) -> bool:
@@ -3168,6 +3803,9 @@ def work_once(hub: Hub, drawer, quality: int) -> bool:
     job = hub.next_job()
     if job is None:
         return False
+    _want = job.get("size") or getattr(drawer, "top_size", None)
+    if _want and callable(getattr(drawer, "use_size", None)):
+        drawer.use_size(int(_want))                 # (size rungs) the view this piece is drawn on; the idle jobs (prime, warm) are the top's
     if job.get("warm_make"):
         draw_warm(hub, drawer, job)
         return True
@@ -3293,6 +3931,8 @@ def make_handler(hub: Hub):
                 return self._send(200, hub.pictures_after((q.get("line") or [""])[0], after))
             if u.path == "/line/state":
                 return self._send(200, hub.line_state((parse_qs(u.query).get("line") or [""])[0]))
+            if u.path == "/size/log":
+                return self._send(200, hub.size_rows())      # (size rungs) the quiet lines for the Wall's log
             return self._send(404, {"ok": False, "why": "no such page here"})
 
         def do_POST(self):  # noqa: N802
@@ -3320,6 +3960,8 @@ def make_handler(hub: Hub):
                     return self._send(200, hub.unjoin(body))
                 if self.path == "/think":
                     return self._send(200, hub.think(body))
+                if self.path == "/card/plan":
+                    return self._send(200, hub.card_plan(body))      # (b30 S1) report only
                 if self.path == "/line/valve":
                     return self._send(200, hub.valve(body))       # (b26 relief valve)
             except BadRequest as e:
@@ -3365,16 +4007,26 @@ class FlashHeadDrawer:
             have_ao = False
         if cold_cache_compile_on():
             enable_compile_cache_runtime(torch)
+        self.gpu_u8_bgr = bool(cfg.get("gpu_u8_bgr", True))
+        self.fast_vae = bool(cfg.get("fast_vae", True))
+        self._fast_vae_guard = None
+        if self.fast_vae:
+            torch.backends.cudnn.benchmark = True
         self.squeeze, self.squeeze_note = choose_squeeze(cfg, have_ao)
         import flash_head.src.pipeline.flash_head_pipeline as PM0  # noqa: PLC0415
         compile_was = PM0.COMPILE_MODEL
+        compile_vae_was = PM0.COMPILE_VAE
         if self.squeeze != "off":
             PM0.COMPILE_MODEL = False        # compiled below, AFTER the squeeze (the VAE is compiled by the repo as shipped)
+        if self.fast_vae:
+            # Keep stock WanVAE eager so fallback on an unwarmed shape or runtime error never compiles mid-line.
+            PM0.COMPILE_VAE = False
         try:
             p = get_pipeline(world_size=1, ckpt_dir=str(cfg["ckpt_dir"]), wav2vec_dir=str(cfg["wav2vec_dir"]),
                              model_type=str(cfg["model_type"]))
         finally:
             PM0.COMPILE_MODEL = compile_was
+            PM0.COMPILE_VAE = compile_vae_was
         self.squeezed_layers = 0
         if self.squeeze in ("mxfp8", "nvfp4mid"):
             from torchao.quantization import quantize_  # noqa: PLC0415
@@ -3421,6 +4073,7 @@ class FlashHeadDrawer:
                 ts = [PM.timestep_transform(x, shift=ip["sample_shift"], num_timesteps=p.num_timesteps) for x in ts]
             p.timesteps = ts
         g, passes = float(cfg["cfg"]), int(cfg["cfg_passes"])
+        gpu_u8_flag = self.gpu_u8_bgr
         if g != 1.0:
             def _generate(audio_embedding, self=p):
                 with torch.no_grad():
@@ -3448,9 +4101,11 @@ class FlashHeadDrawer:
                     videos = match_and_blend_colors_torch(videos, self.original_color_reference,
                                                           self.color_correction_strength)
                 self.latent_motion_frames = self.vae.encode(videos[:, :, -self.motion_frames_num:].to(self.device))
-                return videos[0].to(torch.float32)
+                return videos[0] if gpu_u8_flag else videos[0].to(torch.float32)
             p.generate = _generate
         self.p = p
+        if self.fast_vae:
+            self._install_fast_vae(p, ip, torch)
         self.decoder, self.k, self.decoder_note = choose_decoder(cfg)
         self._show: dict = {}
         if self.decoder == "small":
@@ -3470,6 +4125,47 @@ class FlashHeadDrawer:
         self.end_idx = int(ip["cached_audio_duration"]) * int(self.fps)
         self.start_idx = self.end_idx - self.frame_num
         self.dq = deque([0.0] * self.cached, maxlen=self.cached)
+        self._audio_ring = _fast_vae_mod().AudioRingBuffer(self.cached) if self.gpu_u8_bgr else None
+
+    def _install_fast_vae(self, p, ip: dict, torch) -> None:
+        """Install compiled hybrid_4chunk FastWanDecoder + FastWanEncoder behind GuardedFastVAE."""
+        try:
+            fv = _fast_vae_mod()
+            mfn = int(ip["motion_frames_num"])
+            t_lat = (int(ip["frame_num"]) - 1) // int(p.config.vae_stride[0]) + 1
+            stock_dec = p.vae.decode
+            stock_enc = p.vae.encode
+            fast_dec = fv.FastWanDecoder(
+                p.vae, mode="hybrid_4chunk", native_spatial=True, skip_head_frames=mfn, channels_last_3d=True
+            ).eval()
+            fast_enc = fv.FastWanEncoder(p.vae, native_spatial=True, channels_last_3d=True).eval()
+            fast_dec_c = torch.compile(fast_dec, fullgraph=True, mode="default")
+            fast_enc_c = torch.compile(fast_enc, fullgraph=True, mode="default")
+            guard = fv.GuardedFastVAE(
+                fast_dec_fn=fast_dec_c, stock_dec_fn=stock_dec,
+                fast_enc_fn=fast_enc_c, stock_enc_fn=stock_enc,
+                expected_decode_t=t_lat, expected_encode_t=mfn,
+                on_fallback=lambda **kw: say("fast_vae_fallback", **kw),
+            )
+            p.vae.decode = guard.decode
+            p.vae.encode = guard.encode
+            self._fast_vae_guard = guard
+        except Exception as e:  # noqa: BLE001 - Ruling 5: fall back cleanly to stock if setup fails
+            say("fast_vae_fallback", op="init", shape=[], why="%s: %s" % (type(e).__name__, str(e)[:160]))
+            self.fast_vae = False
+            self._fast_vae_guard = None
+
+    def freeze_fast_vae(self) -> dict:
+        """Freeze warmed shapes before live lines start: any unwarmed shape routes to eager stock (zero live compile)."""
+        guard = getattr(self, "_fast_vae_guard", None)
+        if guard is None:
+            return {"enabled": False, "warm_dec": [], "warm_enc": []}
+        guard.freeze()
+        return {
+            "enabled": True,
+            "warm_dec": [list(s) for s in sorted(guard.warm_dec_shapes)],
+            "warm_enc": [list(s) for s in sorted(guard.warm_enc_shapes)],
+        }
 
     def _rope_real(self, p, ip, torch) -> None:
         """The position step in plain float32 sine / cosine (run_quant.py --rope_real): the repo's complex float64 maths,
@@ -3520,6 +4216,119 @@ class FlashHeadDrawer:
         else:
             p.vae.decode = _tiny_decode          # the speckling setting: the small decoder's own lead-in
 
+    # ---- (b29 12-15) THE SIZE RUNGS: one warm view per size over the same weights --------------------------------------------------------
+    _VIEW_KEYS = ("target_h", "target_w", "lat_h", "lat_w", "cond_image_dict", "cond_image_tensor_dict", "ref_img_latent_dict")
+
+    def _capture_view(self) -> dict:
+        import flash_head.src.modules.flash_head_model as FM  # noqa: PLC0415
+        v = {k: getattr(self.p, k) for k in self._VIEW_KEYS}
+        v["rope"] = FM.rope_apply
+        return v
+
+    def add_views(self, cfg: dict, box: dict, sizes: list) -> list:
+        """Encode the start stills of every size under the top (own anchor folder and latents cache per size: work_dir/rung-<size>) and keep the
+        drawer's per-size state beside the top's: the picture grid, the position tables, every anchor's reference latents. The model weights are the
+        same object: nothing is loaded twice. Returns the sizes held. The shapes differ per size, so every size compiles once (warm_views)."""
+        p, torch = self.p, self.torch
+        import flash_head.inference as FI  # noqa: PLC0415
+        import flash_head.src.modules.flash_head_model as FM  # noqa: PLC0415
+        try:
+            import torch._dynamo as _D  # noqa: PLC0415
+            _D.config.automatic_dynamic_shapes = False           # a size is a static shape: its own graph, never a symbolic one
+            _D.config.cache_size_limit = max(int(_D.config.cache_size_limit), 32)
+        except Exception:  # noqa: BLE001
+            pass
+        self.top_size = int(cfg["size"])
+        self.views = {self.top_size: self._capture_view()}
+        self.cur_size = self.top_size
+        top_rope = FM.rope_apply
+        for r in [int(x) for x in sizes if int(x) != self.top_size]:
+            try:
+                cfg_r = dict(cfg, size=r, work_dir=str(Path(str(cfg.get("work_dir") or "")) / ("rung-%d" % r)))
+                still_r, anchors_r = prepare_anchors(cfg_r, box)
+                FI.infer_params["height"] = FI.infer_params["width"] = r
+                ip_r = FI.get_infer_params()
+                load_or_encode_anchors(p, cfg_r, ip_r, still_r, list(anchors_r or []), torch, FI.get_base_data)
+                if self.anchors:
+                    p.reset_person_name("base")
+                if self.rope_real:
+                    self._rope_real(p, ip_r, torch)
+                self.views[r] = self._capture_view()
+            except Exception as e:  # noqa: BLE001 - a size that cannot be built is not a rung
+                say("size_view_dropped", size=r, why="build: %s: %s" % (type(e).__name__, str(e)[:160]))
+            finally:
+                FI.infer_params["height"] = FI.infer_params["width"] = self.top_size
+                FM.rope_apply = top_rope
+                self._apply_view(self.views[self.top_size])           # back to the top (its own start) before the next size is encoded
+        FI.infer_params["height"] = FI.infer_params["width"] = self.top_size
+        FM.rope_apply = top_rope
+        say("size_views", held=sorted(self.views), top=self.top_size)
+        return sorted(self.views)
+
+    def _apply_view(self, v: dict) -> None:
+        """Swap EVERY size-shaped thing to this view's, and put the carried state (the motion latents, the reference latent, the colour reference) back
+        at this view's own start: they are built from the view's dicts by reset_person_name. Size-free and left alone: the generator, the timesteps, the
+        sound window (dq), the decoders (full / small / mixed: convolutions) and the model weights."""
+        import flash_head.src.modules.flash_head_model as FM  # noqa: PLC0415
+        for k in self._VIEW_KEYS:
+            setattr(self.p, k, v[k])
+        FM.rope_apply = v["rope"]
+        name = getattr(self.p, "person_name", None) if self.anchors else None
+        if self.anchors:
+            self.p.reset_person_name(name if name in self.anchors else "base")
+        else:
+            self.p.reset_person_name(None)
+
+    def use_size(self, size: int) -> bool:
+        """The view for this piece. Idempotent. Only at a piece's start (the Hub's job carries it): the carried motion is size-shaped, so the caller
+        always resets next. False = no such view (the piece is drawn on the current one)."""
+        views = getattr(self, "views", None)
+        if not views or int(size) not in views:
+            return False
+        if int(size) != self.cur_size:
+            self._apply_view(views[int(size)])
+            self.cur_size = int(size)
+        return True
+
+    def drop_view(self, size: int, why: str) -> None:
+        """A view that cannot be built or warmed leaves the ladder (a row in the log); the top always stays, and the drawer goes back to it."""
+        size = int(size)
+        if size == getattr(self, "top_size", None):
+            return
+        (getattr(self, "views", {}) or {}).pop(size, None)
+        say("size_view_dropped", size=size, why=str(why)[:200])
+        try:
+            self.cur_size = None
+            self.use_size(self.top_size)
+        except Exception as e:  # noqa: BLE001
+            say("size_view_top_restore_failed", why=str(e)[:200])
+
+    def warm_views(self, cfg: dict) -> float:
+        """Compile every held size (both decoders) at start, so a rung is never first drawn in a line. Seconds spent. A size that fails to warm is dropped
+        from the ladder (size_view_dropped) and the service goes on with the rest; the top always stays."""
+        t = time.perf_counter()
+        start_dec = self.decoder
+        for r in sorted(getattr(self, "views", {}), reverse=True):
+            if r == self.top_size:
+                continue
+            try:
+                self.cur_size = None                       # force a clean swap + the view's own start
+                self.use_size(r)
+                for route in (("small", "full") if getattr(self, "_decoders", None) else ("full",)):
+                    self.use(route)
+                    self.warm()
+                self.use(start_dec)
+            except Exception as e:  # noqa: BLE001 - a bad rung never takes the drawn head down
+                try:
+                    self.use(start_dec)
+                except Exception:  # noqa: BLE001
+                    pass
+                self.drop_view(r, "%s: %s" % (type(e).__name__, e))
+        self.cur_size = None
+        self.use_size(self.top_size)
+        self.reset()
+        return time.perf_counter() - t
+
     def use(self, route: str) -> bool:
         """(dd 11-25, a test only: nothing calls it in the service) switch the decoder for the chunks that follow, without a
         reset: 'full' or 'small' (the light route). Only on a drawer loaded on the light route (both decoders in hand)."""
@@ -3531,13 +4340,23 @@ class FlashHeadDrawer:
         self._show.pop("tiny", None)
         return True
 
-    def _draw_window(self) -> np.ndarray:
-        emb = self._emb(self.p, np.array(self.dq), self.start_idx, self.end_idx)
+    def _draw_window(self):
+        ring = getattr(self, "_audio_ring", None)
+        audio_arr = ring.array() if ring is not None else np.array(self.dq)
+        emb = self._emb(self.p, audio_arr, self.start_idx, self.end_idx)
+        if getattr(self, "gpu_u8_bgr", False):
+            fv = _fast_vae_mod()
+            sample = self.p.generate(emb.to(self.p.device))
+            if self.decoder == "small" and self.k > 0 and self._show.get("tiny") is not None:
+                sample = self._show["tiny"][0]
+            return fv.export_u8_bgr(sample, self.slice_len)
         video = self._run(self.p, emb)
         if self.decoder == "small" and self.k > 0 and self._show.get("tiny") is not None:
             # the pictures KEPT and served are the small decoder's (the composite only fed the next chunk)
             t = self.torch
             video = (((self._show["tiny"][0].to(t.float32) + 1) / 2).permute(1, 2, 3, 0).clip(0, 1) * 255).contiguous()
+        if video.shape[0] <= self.slice_len:
+            return video
         return video[self.mfn:]
 
     def warm(self) -> float:
@@ -3561,6 +4380,9 @@ class FlashHeadDrawer:
         else:
             self.p.reset_person_name(None)
         self.dq = self.deque([0.0] * self.cached, maxlen=self.cached)
+        ring = getattr(self, "_audio_ring", None)
+        if ring is not None:
+            ring.reset()
         self.torch.cuda.reset_peak_memory_stats(0)            # the card peak is reported per line
 
     def snapshot(self) -> dict:
@@ -3568,9 +4390,11 @@ class FlashHeadDrawer:
         generator, the sound window and the decoder in use (the small decoder keeps nothing between chunks)."""
         p = self.p
         gen = getattr(p, "generator", None)
+        ring = getattr(self, "_audio_ring", None)
         return {"person": getattr(p, "person_name", None), "ocr": p.original_color_reference, "ril": p.ref_img_latent,
                 "lmf": p.latent_motion_frames.clone(), "gen": gen.get_state() if gen is not None else None,
-                "dq": self.deque(self.dq, maxlen=self.cached), "decode": p.vae.decode, "decoder": self.decoder}
+                "dq": ring.snapshot() if ring is not None else self.deque(self.dq, maxlen=self.cached),
+                "decode": p.vae.decode, "decoder": self.decoder}
 
     def restore(self, st: dict) -> None:
         p = self.p
@@ -3580,7 +4404,11 @@ class FlashHeadDrawer:
         p.latent_motion_frames = st["lmf"].clone()
         if st.get("gen") is not None and getattr(p, "generator", None) is not None:
             p.generator.set_state(st["gen"])
-        self.dq = self.deque(st["dq"], maxlen=self.cached)
+        ring = getattr(self, "_audio_ring", None)
+        if ring is not None:
+            ring.restore(st["dq"])
+        else:
+            self.dq = self.deque(st["dq"], maxlen=self.cached)
         p.vae.decode, self.decoder = st["decode"], st["decoder"]
         self._show.pop("tiny", None)
 
@@ -3631,8 +4459,15 @@ class FlashHeadDrawer:
         seg = self.librosa.resample(np.asarray(samples, np.float32), orig_sr=int(sr), target_sr=self.model_sr)[:n]
         if seg.size < n:
             seg = np.concatenate([seg, np.zeros(n - seg.size, np.float32)])
-        self.dq.extend(seg.tolist())
+        ring = getattr(self, "_audio_ring", None)
+        if ring is not None:
+            ring.extend(seg)
+        else:
+            self.dq.extend(seg.tolist())
         video = self._draw_window()
+        if getattr(self, "gpu_u8_bgr", False):
+            arr = video.cpu().numpy()
+            return _BgrList(arr[i] for i in range(arr.shape[0]))
         return [f for f in video.cpu().numpy().astype(np.uint8)]
 
 
@@ -4066,10 +4901,20 @@ LOOP_ERR_KEEP = 5
 STALE_LINE_S = float(os.environ.get("HOUSE_FLASHHEAD_STALE_LINE_S", "2.0") or 2.0)
 
 
+def _tell_hub_dials(hub, drawer) -> None:
+    """(b30 12-22) the Hub's quiet dials follow the decoder the drawer really has: an install that fell back (fast_vae false or no guard) = the stock table."""
+    if not getattr(hub, "fast_dials", False):
+        return
+    if hasattr(drawer, "fast_vae") and (not drawer.fast_vae or getattr(drawer, "_fast_vae_guard", True) is None):
+        hub.set_fast_dials(False)
+
+
 def time_chunk(drawer, n: int = TIMED_CHUNKS, sr: int = 16000) -> int:
     """(K4/K5) Init's timed test: after the warm-up, n chunks of a line drawn back to back on this route, each timed; the
     median is the machine's fact flashhead_full_chunk_s (the tier table's FULL needs it at or under its timed_chunk_s_max)."""
     drawer.warm()
+    if callable(getattr(drawer, "freeze_fast_vae", None)):
+        drawer.freeze_fast_vae()
     ns = chunk_samples(drawer.slice_len, drawer.fps, sr)
     rng = np.random.default_rng(7)
     drawer.reset()
@@ -4094,6 +4939,7 @@ def make_warm_starts(cfg: dict, drawer, box: dict | None, still: str, anchors: l
     JSON line {"warm_starts_made", "wanted", "have", "seconds"} last; exit 0 = every wanted one is on disk."""
     t = time.perf_counter()
     hub = Hub(drawer.fps, drawer.slice_len, int(cfg["size"]), box, cfg, anchors=anchors)
+    _tell_hub_dials(hub, drawer)
     made = 0
     if not hub.warm_on:
         out = {"warm_starts_made": 0, "wanted": 0, "have": 0, "seconds": 0.0,
@@ -4103,6 +4949,8 @@ def make_warm_starts(cfg: dict, drawer, box: dict | None, still: str, anchors: l
         return 1
     warm_attach(hub, drawer, cfg, still, anchors)      # the stored ones that still fit, and the saver for new ones
     drawer.warm()                                       # the compile and the first slow chunks, as the service does
+    if callable(getattr(drawer, "freeze_fast_vae", None)):
+        drawer.freeze_fast_vae()
     with hub.lock:
         wanted = len(hub.warm_names()) * len(hub.warm_routes())
     while True:
@@ -4188,6 +5036,14 @@ def main(argv=None) -> int:
     drawer = FlashHeadDrawer(ccfg, still, anchors)
     pre_warm_s = warm_fallback(cfg, drawer)
     start = start_decoder(cfg, drawer)
+    if cfg.get("size_rungs"):
+        _sizes = _size_rungs_mod().rungs(int(cfg["size"]), dict(os.environ, HOUSE_FLASHHEAD_SIZE_RUNGS="1"))
+        if len(_sizes) > 1:
+            held = drawer.add_views(ccfg, box, _sizes)
+            _secs = drawer.warm_views(ccfg)
+            held = sorted(drawer.views, reverse=True)
+            cfg["size_held"] = held                   # the Hub's ladder is the sizes that really warmed
+            say("size_views_warm", seconds=round(_secs, 1), held=held)
     if a.time_chunk:
         return time_chunk(drawer)
     if a.make_warm:
@@ -4197,6 +5053,8 @@ def main(argv=None) -> int:
         squeezed_layers=drawer.squeezed_layers, squeeze_note=drawer.squeeze_note, rope_real=drawer.rope_real,
         torch=getattr(drawer.torch, "__version__", "?"), decoder_start=start)
     hub = Hub(drawer.fps, drawer.slice_len, int(cfg["size"]), box, cfg, anchors=anchors)
+    _tell_hub_dials(hub, drawer)
+    say("switches", note="the switches as this process read them (b30 FULL FIRST STAY)", **hub.switches_row())
     if hub.warm_on:
         warm_attach(hub, drawer, cfg, still, anchors)      # (warm start) the stored leads that still fit, and where to keep new
     if anchors:
@@ -4205,10 +5063,16 @@ def main(argv=None) -> int:
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     say("listening", address="http://%s:%d" % (cfg["host"], cfg["port"]), note="warming up before the first line")
     warm_s = drawer.warm() + pre_warm_s
+    fv_state = drawer.freeze_fast_vae() if callable(getattr(drawer, "freeze_fast_vae", None)) else {"enabled": False}
+    if not fv_state.get("enabled"):
+        hub.set_fast_dials(False)
     with hub.lock:
         hub.ready, hub.why = True, ""
     aot_hit, aot_miss = _aot_cache_counts()
-    say("ready", warm_up_seconds=round(warm_s, 1), aot_cache_hit=aot_hit, aot_cache_miss=aot_miss)
+    say("ready", warm_up_seconds=round(warm_s, 1), aot_cache_hit=aot_hit, aot_cache_miss=aot_miss,
+        fast_vae=bool(fv_state.get("enabled")), gpu_u8_bgr=bool(getattr(drawer, "gpu_u8_bgr", False)),
+        jpeg_workers=jpeg_workers_n(), fast_vae_warm_dec=fv_state.get("warm_dec", []),
+        fast_vae_warm_enc=fv_state.get("warm_enc", []), quiet_dials=hub.quiet_dials_row())
     stop = threading.Event()
     try:
         work(hub, drawer, int(cfg["jpeg_quality"]), stop)

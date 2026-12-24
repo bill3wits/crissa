@@ -21,11 +21,12 @@ from pathlib import Path
 
 from . import fetch, paths, scan
 
-NAMES = ("kit", "release", "camera", "files", "memory", "krew")
+NAMES = ("kit", "release", "camera", "files", "memory", "krew", "manual")
 LABELS = {"kit": "this install's own files", "release": "our READMEs and docs at the release tag",
           "camera": "the camera's documentation and firmware notes", "files": "your files (the folders you approved)",
-          "memory": "what she keeps (memories, documents, days)", "krew": "krew (its docs and services)"}
-EVERY_S = {"kit": 3600.0, "release": 86400.0, "camera": 30 * 86400.0, "files": None, "memory": 600.0, "krew": 600.0}
+          "memory": "what she keeps (memories, documents, days)", "krew": "krew (its docs and services)",
+          "manual": "the manual (tools, skills and workspace)"}
+EVERY_S = {"kit": 3600.0, "release": 86400.0, "camera": 30 * 86400.0, "files": None, "memory": 600.0, "krew": 600.0, "manual": 600.0}
 KIT_TEXT = (".md", ".txt")
 KIT_CONFIG_MAX = 200 * 1024
 FOLDER_TEXT = (".md", ".mdx", ".txt", ".rst", ".yaml", ".yml", ".json")
@@ -485,8 +486,25 @@ def collect_krew(ctx: dict, stats: dict):
         if (n_friends or idx) else "not installed: the agent framework's docs come with krew"
 
 
+# ---- manual (build 30: tool manifests, skills, her workspace) ------------------------------------------------------------
+def collect_manual(ctx: dict, stats: dict):
+    """Three pages under <home>/memory/manual/ made from the tool manifests, the skills (the kit's and her own) and the
+    Library / Projects / Intake (lib/crissa_manual.py). Rewritten only when their words change; read as ordinary files."""
+    from . import _shared  # noqa: PLC0415
+    man = _shared.shared("crissa_manual")
+    home = Path(ctx.get("home") or paths.home())
+    if not man.on():
+        empty(ctx, "manual", "the manual is off here (CRISSA_MANUAL=0)")
+        return
+    man.write_pages(home, ctx.get("pack") or paths.PACK)
+    for p in man.sources(home):
+        d = _doc(p, "manual: " + p.stem)
+        if d:
+            yield d
+
+
 COLLECT = {"kit": collect_kit, "release": collect_release, "camera": collect_camera, "files": collect_files,
-           "memory": collect_memory, "krew": collect_krew}
+           "memory": collect_memory, "krew": collect_krew, "manual": collect_manual}
 
 
 def every_s(name: str, home: Path | None = None) -> float | None:

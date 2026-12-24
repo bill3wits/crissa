@@ -45,7 +45,9 @@
    "id": "render",
    "title": "Render",
    "icon": "render",
-   "depends": ["brain"],
+   "depends": [
+    "brain"
+   ],
    "page": "/render",
    "sentence": "The picture runner and its engines. Open the Render page from here."
   },
@@ -198,6 +200,7 @@
    "id": "krew-twins",
    "title": "Krew twins",
    "full": "Krew's own camera and speech recognizer",
+   "shown": "Krew's own helpers",
    "icon": "people",
    "tab": "krew",
    "stage": 0,
@@ -207,12 +210,23 @@
    ],
    "sentence": "Krew's own copies of the camera and speech recognizer. Off on a Crissa install: the install's own camera and recognizer do the work. Never start the copies beside them: they fight for the camera and port 8096.",
    "path": "support",
-   "not_addon": true
+   "not_addon": true,
+   "unit_names": {
+    "audio8-asr": {
+     "shown": "Krew speech to text",
+     "sentence": "Krew's own copy of the speech recognizer. Off on a Crissa install."
+    },
+    "rail-camera": {
+     "shown": "Krew camera",
+     "sentence": "Krew's own copy of the room camera. Off on a Crissa install."
+    }
+   }
   },
   {
    "id": "mic",
    "title": "Mic",
    "full": "Microphone",
+   "shown": "Microphone",
    "icon": "mic",
    "tab": "core",
    "stage": 1,
@@ -226,6 +240,7 @@
    "id": "camera",
    "title": "Camera",
    "full": "Room camera",
+   "shown": "Room camera",
    "icon": "camera",
    "tab": "core",
    "stage": 1,
@@ -242,6 +257,7 @@
    "id": "presence",
    "title": "Face",
    "full": "Face finder",
+   "shown": "Face finder",
    "icon": "face",
    "tab": "core",
    "stage": 2,
@@ -258,6 +274,7 @@
    "id": "stt",
    "title": "Ear",
    "full": "Speech to text, echo cancel and voice print",
+   "shown": "Hearing",
    "icon": "ear",
    "tab": "core",
    "stage": 2,
@@ -276,6 +293,7 @@
    "id": "oracle",
    "title": "Face ID",
    "full": "Face ID",
+   "shown": "Face ID",
    "icon": "eye",
    "tab": "core",
    "stage": 3,
@@ -292,6 +310,7 @@
    "id": "asr",
    "title": "Words",
    "full": "Speech recognizer",
+   "shown": "Speech to text",
    "icon": "text",
    "tab": "core",
    "stage": 4,
@@ -307,6 +326,7 @@
    "id": "knowledge",
    "title": "Memory",
    "full": "Knowledge lane",
+   "shown": "Memory",
    "icon": "book",
    "tab": "kit",
    "stage": 0,
@@ -323,6 +343,7 @@
    "id": "vetter",
    "title": "Vet",
    "full": "Question vetter",
+   "shown": "Question check",
    "icon": "check",
    "tab": "core",
    "stage": 5,
@@ -336,6 +357,7 @@
    "id": "pocket",
    "title": "Voice",
    "full": "The voice (Pocket, on the processor)",
+   "shown": "Voice",
    "icon": "speaker",
    "tab": "core",
    "stage": 8,
@@ -356,6 +378,7 @@
    "id": "turbo",
    "title": "Voice+",
    "full": "The voice (Turbo, on a card)",
+   "shown": "Voice on the card",
    "icon": "speaker",
    "tab": "core",
    "stage": 8,
@@ -371,6 +394,7 @@
    "id": "bridge",
    "title": "Turn",
    "full": "Turn loop and sign-in check",
+   "shown": "Conversation",
    "icon": "shield",
    "tab": "core",
    "stage": 6,
@@ -386,6 +410,7 @@
    "id": "aligner",
    "title": "Align",
    "full": "Aligner",
+   "shown": "Lip timing",
    "icon": "lips",
    "tab": "core",
    "stage": 9,
@@ -401,6 +426,7 @@
    "id": "flashhead",
    "title": "Face draw",
    "full": "Drawn face (FlashHead)",
+   "shown": "Drawn face",
    "icon": "face-card",
    "tab": "core",
    "stage": 10,
@@ -415,6 +441,7 @@
    "id": "player",
    "title": "Player",
    "full": "Player (mouth clock and painter)",
+   "shown": "Picture player",
    "icon": "brush",
    "tab": "core",
    "stage": 10,
@@ -430,6 +457,7 @@
    "id": "tiles",
    "title": "Tiles",
    "full": "Painted mouth (tiles)",
+   "shown": "Painted mouth",
    "icon": "tiles",
    "tab": "core",
    "stage": 10,
@@ -444,6 +472,7 @@
    "id": "feed",
    "title": "Feed",
    "full": "Wall feed",
+   "shown": "Wall feed",
    "icon": "home",
    "tab": "core",
    "stage": 11,
@@ -459,6 +488,7 @@
    "id": "glass",
    "title": "Glass",
    "full": "The glass (Wall and window)",
+   "shown": "Screen",
    "icon": "screen",
    "tab": "core",
    "stage": 11,
@@ -473,12 +503,27 @@
     "house-wall-ascii*"
    ],
    "sentence": "The screen you see the agent on, and the pictures built for it.",
-   "col": "show"
+   "col": "show",
+   "unit_names": {
+    "faceshell": {
+     "shown": "Face window",
+     "sentence": "The window that shows the face on its own."
+    },
+    "wall": {
+     "shown": "Wall",
+     "sentence": "The full-screen Wall."
+    },
+    "window": {
+     "shown": "Wall window",
+     "sentence": "The Wall in a window on the desktop."
+    }
+   }
   },
   {
    "id": "warm",
    "title": "Warm",
    "full": "Warm starts",
+   "shown": "Warm starts",
    "icon": "power",
    "tab": "core",
    "stage": 0,
@@ -493,6 +538,7 @@
    "id": "enroll",
    "title": "Enroll",
    "full": "Register (voice and face)",
+   "shown": "Voice and face sign-up",
    "icon": "id",
    "tab": "core",
    "stage": 0,
@@ -507,6 +553,7 @@
    "id": "panel",
    "title": "Panel",
    "full": "Control Panel",
+   "shown": "Control panel",
    "icon": "panel",
    "tab": "core",
    "stage": 0,
@@ -521,6 +568,7 @@
    "id": "launcher",
    "title": "Start",
    "full": "Launcher",
+   "shown": "Starter",
    "icon": "power",
    "tab": "core",
    "stage": 0,
@@ -535,6 +583,7 @@
    "id": "brain",
    "title": "Brain",
    "full": "Brain",
+   "shown": "Brain",
    "icon": "brain",
    "tab": "core",
    "stage": 7,
@@ -546,12 +595,21 @@
     "crew.*"
    ],
    "sentence": "The language model the agent thinks with: on this computer or a cloud connection. The model is the owner's pick.",
-   "col": "think"
+   "col": "think",
+   "unit_names": {
+    "ops": {
+     "shown": "Ops brain"
+    },
+    "crew": {
+     "shown": "Crew brain"
+    }
+   }
   },
   {
    "id": "krewcore",
    "title": "Krew",
    "full": "Krew services",
+   "shown": "Krew service",
    "icon": "krew",
    "tab": "krew",
    "stage": 0,
@@ -560,12 +618,27 @@
     "agent-*",
     "openmausbot*"
    ],
-   "sentence": "Krew's own services: its gateway, dashboard and work loops."
+   "sentence": "Krew's own services: its gateway, dashboard and work loops.",
+   "unit_names": {
+    "krew-engine@crew": {
+     "shown": "Krew engine (Crew)",
+     "sentence": "Krew's engine on the Crew brain."
+    },
+    "krew-engine@ops": {
+     "shown": "Krew engine (Ops)",
+     "sentence": "Krew's engine on the Ops brain."
+    },
+    "krew-render-window.timer": {
+     "shown": "Krew render window",
+     "sentence": "The timer that opens Krew's render window."
+    }
+   }
   },
   {
    "id": "render",
    "title": "Render",
    "full": "Render studio",
+   "shown": "Render engine",
    "icon": "render",
    "tab": "render",
    "stage": 0,
@@ -579,6 +652,7 @@
    "id": "devtools",
    "title": "Dev",
    "full": "Developer and house helpers",
+   "shown": "Helper",
    "icon": "tool",
    "tab": "other",
    "stage": 0,
@@ -595,7 +669,13 @@
     "*-night*",
     "*-old-probe"
    ],
-   "sentence": "Developer tools, trials and this machine's own services. Not part of a stranger's install."
+   "sentence": "Developer tools, trials and this machine's own services. Not part of a stranger's install.",
+   "unit_names": {
+    "demo": {
+     "shown": "Demo helper",
+     "sentence": "Runs the demo script."
+    }
+   }
   }
  ],
  "columns": [

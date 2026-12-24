@@ -620,3 +620,150 @@ def fresh_values(path: Path, zf: zipfile.ZipFile, entries: list, shared: list, r
     except Exception as ex:  # noqa: BLE001
         return {"overrides": {}, "unresolved": {}, "note": "NOTE: I could not check whether the totals in this file are current (%s); "
                 "treat the formula cells as possibly out of date." % type(ex).__name__, "stale": False, "engine": ""}
+
+
+def _set_full_calc_on_load(wb_bytes: bytes) -> bytes:
+    """Ensure xl/workbook.xml carries <calcPr fullCalcOnLoad=\"1\"/> so Excel recalculates on open."""
+    import io
+    for _, (prefix, uri) in ET.iterparse(io.BytesIO(wb_bytes), events=("start-ns",)):
+        try:
+            ET.register_namespace(prefix, uri)
+        except ValueError:
+            continue
+    root = ET.fromstring(wb_bytes)
+    cp = root.find(f"./{_S}calcPr")
+    if cp is None:
+        cp = ET.SubElement(root, f"{_S}calcPr")
+    cp.set("fullCalcOnLoad", "1")
+    return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+
+
+def _apply_formula_cache(sheet_bytes: bytes, updated_cells: dict) -> tuple[bytes, int]:
+    """Write fresh cached <v> values into formula <c> cells of one worksheet, preserving all styles and XML."""
+    import io
+    for _, (prefix, uri) in ET.iterparse(io.BytesIO(sheet_bytes), events=("start-ns",)):
+        try:
+            ET.register_namespace(prefix, uri)
+        except ValueError:
+            continue
+    root = ET.fromstring(sheet_bytes)
+    n_updated = 0
+    for c in root.iter(f"{_S}c"):
+        f_el = c.find(f"{_S}f")
+        if f_el is None:
+            continue
+        ref = (c.attrib.get("r") or "").upper().replace("$", "")
+        if ref not in updated_cells:
+            continue
+        kind, val = updated_cells[ref]
+        v_el = c.find(f"{_S}v")
+        if v_el is None:
+            v_el = ET.SubElement(c, f"{_S}v")
+        if kind == "n":
+            c.attrib.pop("t", None)
+            v_el.text = fmt(val)
+        elif kind == "b":
+            c.set("t", "b")
+            v_el.text = "1" if val else "0"
+        elif kind == "s":
+            c.set("t", "str")
+            v_el.text = str(val)
+        elif kind == "e":
+            c.set("t", "e")
+            v_el.text = str(val)
+        else:
+            continue
+        n_updated += 1
+    return ET.tostring(root, encoding="utf-8", xml_declaration=True), n_updated
+
+
+def recalc_xlsx_file(path: Path, read_member, shared_reader, entries_reader, env=None) -> dict:
+    """Recalculate formula cells in a newly filled .xlsx through the xlsx_fresh fence (scan_outside first).
+
+    Preserves 100% of the template's styles and XML by writing recalculated <v> caches back into the
+    workbook's formula cells and setting fullCalcOnLoad=\"1\" on xl/workbook.xml. Never raises.
+    """
+    out = {"ok": False, "recalculated": False, "engine": "none", "cells": 0, "reason": "", "outside": []}
+    try:
+        with zipfile.ZipFile(path, "r") as zf:
+            entries = entries_reader(zf)
+            shared = shared_reader(zf)
+            cells = {n: parse_cells(zf, m, shared, read_member) for n, m in entries}
+            fcells = [(s, r) for s, d in cells.items() for r, c in d.items() if c.formula is not None]
+            if not fcells or len(fcells) > MAX_FORMULA_CELLS:
+                out.update(ok=True, reason="no formulas" if not fcells else "too many formula cells")
+                return out
+            outside = scan_outside(zf, read_member)
+            if outside:
+                out.update(
+                    ok=False,
+                    engine="refused",
+                    outside=outside,
+                    reason="this file reaches outside (%s); not recalculated, LibreOffice was not started"
+                           % "; ".join(outside[:3]),
+                )
+                return out
+
+        lo_vals = None
+        lo_reason = ""
+        if lo_on(env):
+            if office_mode(env) and no_network_prefix() is None:
+                lo_reason = "Office mode: LibreOffice may only run with no network and this computer cannot give it that"
+            else:
+                lo_vals, lo_reason = libreoffice_values(path, read_member, shared_reader, entries_reader)
+
+        updates: dict[str, dict[str, tuple[str, object]]] = {}
+        engine = ""
+        if lo_vals is not None:
+            engine = "libreoffice"
+            for s, r in fcells:
+                c = lo_vals.get(s, {}).get(r)
+                if c is not None and c.cached and c.kind in ("n", "b", "s", "e"):
+                    updates.setdefault(s, {})[r] = (c.kind, c.value)
+        else:
+            ev = Evaluator(cells)
+            engine = "evaluator"
+            for s, r in fcells:
+                try:
+                    val = ev.value(s, r)
+                except Unsupported:
+                    continue
+                if val is not None:
+                    kind = "b" if isinstance(val, bool) else ("n" if isinstance(val, (int, float)) else "s")
+                    updates.setdefault(s, {})[r] = (kind, val)
+
+        member_by_sheet = {s: m for s, m in entries}
+        sheet_by_member = {m: s for s, m in entries}
+        n_updated = 0
+        tmp = path.with_name(path.name + ".recalc.tmp")
+        try:
+            with zipfile.ZipFile(path, "r") as zin, zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+                for info in zin.infolist():
+                    data = zin.read(info.filename)
+                    if info.filename == "xl/workbook.xml":
+                        data = _set_full_calc_on_load(data)
+                    elif info.filename in sheet_by_member:
+                        sh = sheet_by_member[info.filename]
+                        if sh in updates:
+                            data, cnt = _apply_formula_cache(data, updates[sh])
+                            n_updated += cnt
+                    zout.writestr(info, data)
+            os.replace(tmp, path)
+        finally:
+            if tmp.exists():
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
+
+        out.update(
+            ok=True,
+            recalculated=n_updated > 0,
+            engine=engine,
+            cells=n_updated,
+            reason=lo_reason if engine != "libreoffice" else "",
+        )
+        return out
+    except Exception as ex:  # noqa: BLE001
+        out["reason"] = "recalc failed (%s)" % type(ex).__name__
+        return out

@@ -182,6 +182,15 @@ class SayLog:
                     r["end"] = now or time.time()
                     break
 
+    def drop_last(self, text: str) -> bool:
+        """Remove the newest open row when a line yielded before airing any sound (mic_in_use YIELD_RC)."""
+        want = str(text or "")
+        with self._lock:
+            if self._rows and self._rows[-1].get("end") is None and self._rows[-1].get("text") == want:
+                self._rows.pop()
+                return True
+        return False
+
     def add(self, start: float, end: float, text: str) -> None:
         with self._lock:
             self._rows.append({"start": start, "end": end, "text": text or ""})

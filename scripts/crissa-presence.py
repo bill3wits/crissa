@@ -71,7 +71,7 @@ def camera_look(home: Path):
             faces = eng.detect(img)
             if not faces:
                 return {"found": False, "skipped": "no_face"}
-            doc = es.read_enroll(home / "enroll.json")
+            doc = es.read_enroll_cached(home / "enroll.json")
             owner = str(doc.get("owner") or "").strip().lower()
             refs = [np.asarray(v, dtype=np.float32) for v in (doc.get("faces") or []) if isinstance(v, list)]
             best = -1.0

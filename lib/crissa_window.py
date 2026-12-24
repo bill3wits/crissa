@@ -55,6 +55,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import crissa_egress  # noqa: E402  every open goes through the one switch (loopback here, still routed)
 import crissa_home  # noqa: E402
 import crissa_ports  # noqa: E402
+import crissa_procgroup as _PG  # noqa: E402  the one place a process group is signalled (b30 12-18)
 
 SWITCH = "CRISSA_OWN_WINDOW"
 QUIET_SWITCH = "CRISSA_WINDOW_QUIET"
@@ -688,10 +689,13 @@ def _alive(pid: int, proc: str = "/proc") -> bool:
 
 
 def _kill_her(pid: int, sig: int) -> None:
-    """spawn() starts her in her own session, so her process group is hers alone; else the one process."""
-    if os.getpgid(pid) == pid:
-        os.killpg(pid, sig)
-    else:
+    """spawn() starts her in her own session, so her process group is hers alone; else the one process. (b30 12-18: the
+    pid here comes from a scan of /proc for HER profile on the command line, so the process is hers by its record; the
+    group is signalled only through lib/crissa_procgroup: never pid 1 or the caller's own group.)"""
+    g = _PG.own_group(pid)
+    if g:
+        _PG.signal_group(g, sig)
+    elif int(pid) > 1:
         os.kill(pid, sig)
 
 
@@ -1077,7 +1081,7 @@ def _raise_after_launch(home: Path | None = None) -> None:
     _note(home, "raise after launch: %s" % ", ".join(got))
 
 
-def _bring(port_: int, page: dict, url: str, front: bool, after_launch: bool = False) -> dict:
+def _bring(port_: int, page: dict, url: str, front: bool, after_launch: bool = False, activate: bool = True) -> dict:
     """Show `url` in `page`: navigate when it is elsewhere, restore it when minimised (and, right after our own launch,
     when the window manager maximised it), bring it to the front."""
     how = []
@@ -1095,15 +1099,17 @@ def _bring(port_: int, page: dict, url: str, front: bool, after_launch: bool = F
                                 or (after_launch and state in ("maximized", "fullscreen"))):
             if _set_normal(port_, wid):
                 how.append("restored" if state == "minimized" else "normal (was %s)" % state)
-    if front:
+    if front and activate:
         calls.append(("Page.bringToFront", {}))
         how.append("front")
+    elif front:
+        how.append("shown, no activation")      # b30 12-16: stacked above by _keep_above, the keyboard never moves
     if calls and ws:
         res = cdp(ws, calls)
         errs = [r["error"] for r in res if r.get("error")]
         if errs:
             return {"ok": False, "how": how, "error": errs[0], "id": str(page.get("id") or "")[:8]}
-    if front:
+    if front and activate:
         raised = pager_raise()                 # round 17: over the window that has the keyboard (see pager_raise)
         if raised.startswith("activated"):
             how.append("activated")
@@ -1337,7 +1343,7 @@ def show_face(url: str, bounds: dict | None, *, env: dict | None = None, above: 
     if page is None:
         return {"ok": False, "why": "no page", "message": "the face window did not open"}
     placed = False
-    if fresh and bounds:
+    if (fresh or resize) and bounds:
         placed = _place(p_, page, bounds)                # round 26: from normal, checked (see FACE_TITLE)
     out = _bring(p_, page, url, True)
     if fresh:
@@ -1786,6 +1792,8 @@ ICON_NAME = "crissa-icon.png"
 DOCK_RECORD = "dock-entry.json"
 PIN_SWITCH = "CRISSA_DOCK_PIN"
 DESKTOP_SWITCH = "CRISSA_DESKTOP_ICON"          # 12-10 (his ask): the same entry on the person's desktop, once; 0 = none
+INTAKE_LINK_SWITCH = "CRISSA_DESKTOP_INTAKE_LINK"   # b30 12-17 (his ask): ONE link on the desktop to her Intake folder, default 1; 0 = none
+INTAKE_LINK_NAME = "Crissa Intake"
 
 
 def desktop_file_name() -> str:
@@ -1808,6 +1816,34 @@ def desktop_dir(e: dict, run) -> Path | None:
         pass
     d = Path(got) if got else Path(home) / "Desktop"
     return d if d.is_dir() else None
+
+
+def intake_link(state_home: Path, e: dict, run) -> dict:
+    """(b30 12-17, CRISSA_DESKTOP_INTAKE_LINK, default 1) The one folder put on the desktop: a symlink 'Crissa Intake' to
+    <state home>/documents/Intake (made here, with its Done / Refused folders). A symlink to a folder shows as a folder in
+    GNOME's file manager and on the desktop. A file of that name already there is never touched; written once
+    (dock-entry.json remembers), so a link he removes stays removed. Never raises."""
+    out = {"link": "", "why": ""}
+    try:
+        if _off(e.get(INTAKE_LINK_SWITCH, "1")):
+            out["why"] = "off"
+            return out
+        target = Path(state_home) / "documents" / "Intake"
+        for sub in ("", "Done", "Refused"):
+            (target / sub).mkdir(parents=True, exist_ok=True)
+        dd = desktop_dir(e, run)
+        if dd is None:
+            out["why"] = "no desktop folder"
+            return out
+        link = dd / INTAKE_LINK_NAME
+        if os.path.lexists(link):
+            out["why"] = "a file of that name is already there; left alone"
+            return out
+        os.symlink(str(target), str(link), target_is_directory=True)
+        out["link"] = str(link)
+    except OSError as ex:
+        out["why"] = "not made (%s)" % type(ex).__name__
+    return out
 
 
 def apps_dir(env: dict | None = None) -> Path:
@@ -1972,6 +2008,14 @@ def install_dock(python: str, launcher: Path, *, home: Path | None = None, env: 
             rec["desktop_once"] = True
             rec["desktop_file"] = str(df)
             out["desktop"] = str(df)
+    if rec.get("intake_link_once"):
+        out["intake_link"], out["intake_link_why"] = "", "made once before; never re-created"
+    else:
+        il = intake_link(h, e, run)
+        out["intake_link"], out["intake_link_why"] = il["link"], il["why"]
+        if il["link"]:
+            rec["intake_link_once"] = True
+            rec["intake_link_file"] = il["link"]
     rec.update(file=str(f), at=time.strftime("%Y-%m-%dT%H:%M:%S%z"))
     h.mkdir(parents=True, exist_ok=True)
     (h / DOCK_RECORD).write_text(json.dumps(rec, indent=1) + "\n", encoding="utf-8")
@@ -2039,6 +2083,94 @@ def letter_rect(screen: tuple | None) -> dict:
     x = sw - 0.02 * sw - w
     y = max(0.06 * sh, (sh - h) / 2.0)
     return {"x": int(x), "y": int(y), "w": int(round(w)), "h": int(round(h))}
+
+
+def board_rect(screen: tuple | None) -> dict:
+    """Wide canvas for Crissa's interactive Blackboard over the open Black Wall (~72% x 86%, leaving room for her face)."""
+    sw, sh = (screen or (1920, 1080))
+    sw, sh = int(sw), int(sh)
+    w = min(int(round(0.72 * sw)), max(900, sw - 260))
+    h = int(round(0.86 * sh))
+    x = max(int(round(0.03 * sw)), int(round((sw - w) * 0.35)))
+    y = max(int(round(0.06 * sh)), int(round((sh - h) / 2.0)))
+    return {"x": int(x), "y": int(y), "w": int(w), "h": int(h)}
+
+
+def reader_rect(screen: tuple | None) -> dict:
+    """Landscape two-column Reader across the open half of the Wall (~50% width, ~88% height) with margin column."""
+    sw, sh = (screen or (1920, 1080))
+    sw, sh = int(sw), int(sh)
+    w = min(int(round(0.50 * sw)), max(960, sw - 260))
+    w = min(w, int(round(0.92 * sw)))
+    h = int(round(0.88 * sh))
+    x = max(int(round(0.02 * sw)), sw - int(round(0.02 * sw)) - w)
+    y = max(int(round(0.06 * sh)), int(round((sh - h) / 2.0)))
+    return {"x": int(x), "y": int(y), "w": int(w), "h": int(h)}
+
+
+def slide_rect(screen: tuple | None) -> dict:
+    """16:9 widescreen Slide display over the open Wall, leaving room for her face."""
+    sw, sh = (screen or (1920, 1080))
+    sw, sh = int(sw), int(sh)
+    w = min(0.68 * sw, 0.84 * sh * 16.0 / 9.0)
+    h = w * 9.0 / 16.0
+    w_i = max(640, int(round(w)))
+    h_i = max(360, int(round(h)))
+    x = max(int(round(0.02 * sw)), sw - int(round(0.03 * sw)) - w_i)
+    y = max(int(round(0.06 * sh)), int(round((sh - h_i) / 2.0)))
+    return {"x": int(x), "y": int(y), "w": w_i, "h": h_i}
+
+
+def shape_rect(shape: str | None, screen: tuple | None) -> dict:
+    """Window rectangle for one of the three page shapes: 'letter' (default), 'reader', or 'slide'."""
+    s = str(shape or "").strip().lower()
+    if s == "reader":
+        return reader_rect(screen)
+    if s == "slide":
+        return slide_rect(screen)
+    return letter_rect(screen)
+
+
+# THE PAGE'S WIDTH BY ITS COLUMNS (b30, 12-17, his words: 'a width according to columns ... if 1 then single size and if two the
+# landscape. Both top to bottom. User can adjust but just default'). One column = the letter's width, two = the Reader's, both the
+# screen's full height (a small margin at the top / bottom, CRISSA_SHEET_EDGE_PX, default 0). A default on each press of the page's
+# columns key only: a window he resized stays until he presses it again. Kill CRISSA_SHEET_BY_COLUMNS=0 (today's shape rects).
+def by_columns_on(env: dict | None = None) -> bool:
+    e = os.environ if env is None else env
+    return not _off(e.get("CRISSA_SHEET_BY_COLUMNS", "1"))
+
+
+def columns_rect(cols: int, screen: tuple | None, env: dict | None = None) -> dict:
+    e = os.environ if env is None else env
+    sw, sh = (screen or (1920, 1080))
+    sw, sh = int(sw), int(sh)
+    try:
+        edge = max(0, min(int(e.get("CRISSA_SHEET_EDGE_PX", "0")), sh // 4))
+    except ValueError:
+        edge = 0
+    w = reader_rect((sw, sh))["w"] if int(cols) == 2 else letter_rect((sw, sh))["w"]
+    x = max(int(round(0.02 * sw)), sw - int(round(0.02 * sw)) - w)
+    return {"x": int(x), "y": edge, "w": int(w), "h": sh - 2 * edge}
+
+
+def sheet_resize(bounds: dict, env: dict | None = None) -> dict:
+    """Move / resize the open sheet window to `bounds`; {"ok", "why"}. Never opens a window, never takes focus."""
+    e = os.environ if env is None else env
+    if not enabled(e) or _in_test(e):
+        return {"ok": False, "why": "off"}
+    tid = SHEET.get("target")
+    p_ = port(e)
+    if not tid or not up(p_):
+        return {"ok": False, "why": "no sheet window"}
+    wid, _st = _window_state(p_, tid)
+    ws = _browser_ws(p_)
+    if wid is None or not ws:
+        return {"ok": False, "why": "no window"}
+    got = cdp(ws, [("Browser.setWindowBounds", {"windowId": int(wid), "bounds": {"windowState": "normal"}}),
+                   ("Browser.setWindowBounds", {"windowId": int(wid), "bounds": {
+                       "left": int(bounds["x"]), "top": int(bounds["y"]),
+                       "width": int(bounds["w"]), "height": int(bounds["h"])}})])
+    return {"ok": not got[-1].get("error"), "why": str(got[-1].get("error") or "")[:120]}
 
 
 def x11_above(xid: int, display: str | None = None) -> bool:
@@ -2118,7 +2250,21 @@ def above_on(env: dict | None = None) -> bool:
     return not _off(e.get(ABOVE_SWITCH, "1"))
 
 
-def _keep_above(env: dict | None = None, run=None, send=None, plat: str | None = None, sleep=time.sleep) -> str:
+def sheet_xid(env: dict | None = None, run=None) -> int | None:
+    """Her sheet window's X id: the top-most of her windows whose WM_CLASS instance names the /letter page."""
+    import re
+    e = dict(os.environ if env is None else env)
+    run = run or (lambda a: subprocess.run(a, capture_output=True, text=True, timeout=2, env=e).stdout or "")
+    found = None
+    for xid in her_xids(e, run):
+        names = re.findall(r'"([^"]*)"', run(["xprop", "-id", hex(xid), "WM_CLASS"]))
+        if names and names[0].endswith("__letter"):
+            found = xid
+    return found
+
+
+def _keep_above(env: dict | None = None, run=None, send=None, plat: str | None = None, sleep=time.sleep,
+                sheet_only: bool = False) -> str:
     """Her active window (the sheet, just brought forward) kept above the rest. Returns what it did."""
     e = dict(os.environ if env is None else env)
     if not above_on(e):
@@ -2138,6 +2284,15 @@ def _keep_above(env: dict | None = None, run=None, send=None, plat: str | None =
     if run is None and not shutil.which("xprop"):
         return "no xprop"
     send = send or x11_above
+    if sheet_only:
+        # b30 12-16: nothing activated her sheet, so it is never "the active window": find it by its own class and
+        # stack it above without asking for the keyboard.
+        for _ in range(6):
+            xid = sheet_xid(e, run)
+            if xid:
+                return "above 0x%x (no activation)" % xid if send(xid, e.get("DISPLAY")) else "could not ask"
+            sleep(0.4)
+        return "sheet window not found"
     for _ in range(6):
         act = active_xid(e, run)
         if act and act in her_xids(e, run):
@@ -2146,7 +2301,8 @@ def _keep_above(env: dict | None = None, run=None, send=None, plat: str | None =
     return "not active"
 
 
-def show_sheet(player_url: str, url: str | None, bounds: dict | None, *, env: dict | None = None, **kw) -> dict:
+def show_sheet(player_url: str, url: str | None, bounds: dict | None, *, env: dict | None = None,
+               resize: bool = False, **kw) -> dict:
     """The sheet window: the player's /letter in a window of her own (reused while it is open), moved to `url` when she
     shows a web address, placed at `bounds` when it is new, brought forward and kept above. {"ok", "how", ...}"""
     e = os.environ if env is None else env
@@ -2195,7 +2351,7 @@ def show_sheet(player_url: str, url: str | None, bounds: dict | None, *, env: di
         return {"ok": False, "why": "no page", "message": "the sheet window did not open"}
     SHEET["target"] = str(page.get("id") or "")
     placed = False
-    if fresh and bounds:
+    if (fresh or resize) and bounds:
         wid, _st = _window_state(p_, SHEET["target"])
         ws = _browser_ws(p_)
         if wid is not None and ws:
@@ -2204,8 +2360,9 @@ def show_sheet(player_url: str, url: str | None, bounds: dict | None, *, env: di
                                "left": int(bounds["x"]), "top": int(bounds["y"]),
                                "width": int(bounds["w"]), "height": int(bounds["h"])}})])
             placed = not got[-1].get("error")
-    out = _bring(p_, page, want, True)
-    out["above"] = _keep_above(e)
+    quiet = _keep_focus_on()             # b30 12-16: her sheet is shown and kept above, never activated
+    out = _bring(p_, page, want, True, activate=False) if quiet else _bring(p_, page, want, True)
+    out["above"] = _keep_above(e, sheet_only=True) if quiet else _keep_above(e)
     return dict(out, opened=fresh, placed=placed)
 
 

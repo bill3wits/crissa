@@ -27,6 +27,9 @@
     "shows": false,
     "spends": false,
     "writes_confined": true,
-    "office": "allowed"
+    "office": "allowed",
+    "sends_file": true,
+    "export_where": "outside_outputs",
+    "export_face": "fresh"
   }
 }

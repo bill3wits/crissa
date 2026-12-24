@@ -1,4 +1,6 @@
-"""consider: her short think before she answers (conversation mechanics step 3, the User's brief 2026-11-12), REPORT-ONLY first.
+"""CRISSA_CONSIDER DEFAULTS TO OFF (12-23: a report mode never adds a brain call during a turn; "report" and "on" stay values a person may set).
+
+consider: her short think before she answers (conversation mechanics step 3, the User's brief 2026-11-12), REPORT-ONLY first.
 
 The brief: "One short structured ask of her model, run beside the speculative draft inside the existing turn.final_s 2.0 s window:
 Done? / Meant (one line) / To me? / Tone (+ at most one tag). Not done -> hold her mouth, listen up to 3.5 s more, drop the draft,
@@ -8,7 +10,8 @@ at 98-664 ms)." And: "Measure the ask's latency on her current brain before armi
 
 This module is the pure part: the ask's messages, its parse, and what she WOULD do (`would`). The bridge runs it beside her
 speculative turn and LOGS it (event "consider": the four answers, the ask's ms, `would`, and later what she actually did) - it
-changes nothing while CRISSA_CONSIDER is "report" (the default for a day, the brief's rule). "on" is the armed mode, built later
+changes nothing while CRISSA_CONSIDER is "report" (a person may set it; since 12-23 the default is "off": a report mode
+never adds a brain request during a turn, and "report" spent one on every turn). "on" is the armed mode, built later
 from the day's report; "off" asks nothing.
 """
 from __future__ import annotations
@@ -33,10 +36,11 @@ SYSTEM = (
 
 
 def mode(env=None) -> str:
-    """'report' (default: ask and log, change nothing), 'on' (armed; not built yet), 'off' (ask nothing)."""
+    """'off' (DEFAULT: ask nothing), 'report' (ask and log, change nothing), 'on' (armed; not built yet). Default off since 12-23: a
+    report mode never adds a brain call during a turn (the house rule); 'report' costs one extra request on every turn."""
     e = os.environ if env is None else env
-    v = str(e.get("CRISSA_CONSIDER", "report") or "report").strip().lower()
-    return v if v in ("report", "on", "off") else "report"
+    v = str(e.get("CRISSA_CONSIDER", "off") or "off").strip().lower()
+    return v if v in ("report", "on", "off") else "off"
 
 
 def messages(user: str, her_last: str = "") -> list:

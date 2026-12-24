@@ -60,6 +60,12 @@ def on() -> bool:
     return os.environ.get("CRISSA_LOG_LIVE_WORDS", "1").strip().lower() not in ("0", "false", "no", "off")
 
 
+def reading_on() -> bool:
+    """(b30 12-17) A reading is ONE line on the log ("Reading: <title> (<where>)"), not its text: the page shows the text.
+    Kill: CRISSA_LOG_READING_LINE=0 = every spoken piece of a reading is on the log, as before."""
+    return os.environ.get("CRISSA_LOG_READING_LINE", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
 def path() -> Path:
     return HOME / "her-words.json"
 
@@ -170,7 +176,8 @@ def begin(now: float | None = None) -> str | None:
         row = _OPEN.get("row")
         if row is not None and row.get("state") == "open" and not row.get("pieces"):
             row.update(text="", at=now)          # the draft before his last words: never said, replaced
-            _OPEN.update(raw_n=0, said=None, acc="", raw="")
+            _OPEN.update(raw_n=0, said=None, acc="", raw="", reading=None)
+            row.pop("reading", None)
             _save(now)
             return str(row["rid"])
         if row is not None:
@@ -178,9 +185,41 @@ def begin(now: float | None = None) -> str | None:
         row = {"rid": "h%d" % int(now * 1000), "ts": round(now, 3), "at": round(now, 3), "text": "",
                "state": "open", "said_n": None, "pieces": [], "why": ""}
         _ROWS.append(row)
-        _OPEN.update(row=row, raw_n=0, said=None, acc="", raw="")
+        _OPEN.update(row=row, raw_n=0, said=None, acc="", raw="", reading=None)
         _save(now)
         return str(row["rid"])
+
+
+def reading(label: str, lead: str = "", now: float | None = None) -> None:
+    """(b30 12-17) The reply now streaming is a READING, shown on her page: the row keeps her lead-in and `label`
+    (e.g. "Reading: The Iliad, chapter 1 (gutenberg.org)"), and none of the read text. Called before the head is
+    streamed. `lead` = her lead-in words (default: what the row holds so far). Never raises."""
+    if not on() or not reading_on() or not (label or "").strip():
+        return
+    try:
+        with _LOCK:
+            row = _OPEN.get("row")
+            if row is None or row.get("state") != "open":
+                return
+            _OPEN["reading"] = {"label": " ".join(str(label).split()), "lead": str(lead or row.get("text") or "")}
+            row["reading"] = True
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _collapse_reading(txt: str) -> str:
+    """The row's text for a reading reply: her lead-in, then the one reading line, never the read text."""
+    rd = _OPEN.get("reading")
+    if not rd:
+        return txt
+    lw, sp = _words(_clean(rd.get("lead") or "")), _spans(txt)
+    if not lw:
+        return rd["label"]
+    if len(sp) < len(lw):
+        return txt if [s[2] for s in sp] == lw[:len(sp)] else rd["label"]   # the lead-in is still arriving
+    if [s[2] for s in sp[:len(lw)]] != lw:
+        return rd["label"]
+    return (txt[:sp[len(lw) - 1][1]] + " " + rd["label"]).strip()
 
 
 def _flush_locked(now: float) -> bool:
@@ -196,7 +235,7 @@ def _flush_locked(now: float) -> bool:
         return False
     acc = (str(_OPEN.get("acc") or "") + " " + add).strip()
     _OPEN["acc"] = acc
-    txt = _lead_out(acc)[:MAX_CHARS]
+    txt = _collapse_reading(_lead_out(acc))[:MAX_CHARS]
     if not txt or txt == row.get("text"):
         return False
     row["text"], row["at"] = txt, round(now, 3)
@@ -326,6 +365,11 @@ def cut(rec: dict | None, why: str = "", now: float | None = None) -> None:
             if row is None or row.get("state") != "open":
                 return
             _flush_locked(now)
+            if _OPEN.get("reading"):                 # a reading stopped: one line says so (the read text is not on the log)
+                row.update(text=(str(row.get("text") or "") + " Reading stopped.").strip(), state="cut", said_n=None,
+                           why=str(why or (rec or {}).get("why") or "")[:40], at=round(now, 3))
+                _save(now)
+                return
             text = row.get("text") or ""
             pieces = row.get("pieces") or []
             on_p = pieces[-1] if pieces and pieces[-1][3] is None else None
@@ -371,8 +415,11 @@ def done(reply: str | None, said: str | None, stopped: bool = False, now: float 
                 _flush_locked(now)
                 said = " ".join(str(said or "").split())
                 streamed = row.get("text") or ""
-                final = _clean(str(reply or ""))[:MAX_CHARS]
-                if not said:
+                final = _collapse_reading(_clean(str(reply or "")))[:MAX_CHARS]
+                if _OPEN.get("reading"):             # a reading row is its lead-in and its one line
+                    row["text"] = (streamed or final) + (" Reading stopped." if stopped else "")
+                    row["state"], row["said_n"] = ("cut" if stopped else "done"), None
+                elif not said:
                     row["text"] = streamed or final
                     row["state"] = "cut" if stopped else "done"
                     row["said_n"] = 0 if (stopped and row["text"]) else None
@@ -402,7 +449,7 @@ def _close_locked(now: float) -> None:
     if row.get("state") == "open":
         said_end = max([int(p[1]) for p in row.get("pieces") or [] if p[3] is not None] or [0])
         row["state"] = "cut"
-        row["said_n"] = said_end if said_end < len(row.get("text") or "") else None
+        row["said_n"] = None if row.get("reading") else (said_end if said_end < len(row.get("text") or "") else None)
         row["at"] = round(now, 3)
     if not row.get("text"):
         _ROWS[:] = [r for r in _ROWS if r is not row]

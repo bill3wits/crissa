@@ -19,7 +19,12 @@
         "already",
         "just",
         "never",
-        "ever"
+        "ever",
+        "#number",
+        "being",
+        "getting",
+        "got",
+        "gets"
       ],
       "_rule": "past ('red') when the word before is in past_after (have, was ...); or, after a subject (past_subject_before) that is not behind a word that asks for the bare verb (past_blockers, within two words), when a past-time word follows in the clause (past_time_after / past_time_phrases) or another past verb sits in the clause (past_verbs or an -ed word); after he / she / it (past_third_person: the present would be 'reads') the bare 'read' is past unless a blocker is in front; otherwise 'reed'. Holes: 'she said I read slowly' says red; 'The clerk read it' (a noun subject) stays reed.",
       "past_subject_before": [
@@ -141,7 +146,29 @@
         "he",
         "she",
         "it"
-      ]
+      ],
+      "past_after_nouns": [
+        "documents",
+        "pages",
+        "files",
+        "sheets",
+        "memos",
+        "reports",
+        "emails",
+        "contracts",
+        "figures",
+        "notes",
+        "rows",
+        "lines",
+        "items",
+        "statements",
+        "schedules",
+        "sources",
+        "filings",
+        "tabs",
+        "cells"
+      ],
+      "_rule_b30": "b30 live fault F5: a plural noun of things that are read, or a number, before a bare 'read' makes it past: '3 documents read', 'two of 3 read' ('#number' stands for a digit group before the word). Say 'went through' where a line can."
     },
     "live": {
       "default": null,
@@ -289,6 +316,9 @@
         "and streaming"
       ],
       "_rule2": "round 3: 'Is it live' (be_verbs + be_subjects), a clause that starts 'Live from / at / on air ...', 'live or ...', 'live and recorded'. REFUSED: a bare 'Live on' / 'Live in' / 'Live with' at a clause start ('Live on forever', 'Live in the moment', 'Live with it' are the verb).",
+      "_rule4": "12-23: live right after a determiner or a possessive ('the live page', \"CNBC's live updates\") is the long i, whatever noun follows; 'that' and 'some' are left out (they can lead the verb)",
+      "long_after_determiners": ["a", "the", "this", "these", "its", "our", "their", "his", "her", "my", "your", "any", "no", "every", "each", "another"],
+      "long_after_possessive": true,
       "long_after_verbs": [
         "play",
         "plays",
@@ -594,6 +624,14 @@
         "like"
       ],
       "_rule2": "round 3: 'The pipes are lead.' = led: a be-verb within three words before, a subject that is not a person pronoun (that is a role: 'She is lead on this'), and nothing after it or only and / or / but / too. REFUSED: 'will be lead' / 'to be lead' (a role), 'lead time' (leed)."
+    },
+    "job": {
+      "default": "jahb",
+      "_rule": "b30 live fault F5: 'Job' was said as the biblical name ('Jobe'). Here it is always the common noun (a background job). NOT yet listened to on the voice: the foreman picks the respelling by ear (jahb / jawb)."
+    },
+    "jobs": {
+      "default": "jahbs",
+      "_rule": "plural of job, always the common noun"
     }
   }
 }

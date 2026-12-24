@@ -71,6 +71,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import crissa_procgroup as _PG
+
 # THE SEAM: THIS MODULE NEVER KNOWS ABOUT THE AIR CLOCK. It owns "bytes to a
 # device"; MouthAir owns "envelope to /v1/mouth". That is why the stream is a
 # HANDLE you write to rather than a play() that blocks — the streamed voice's player keeps
@@ -338,6 +340,7 @@ class Stream:
 
     def __init__(self, proc, sink: str | None, own_session: bool = True):
         self._p, self.sink, self.own_session = proc, sink, bool(own_session)
+        self._pgid = _PG.own_group(proc) if self.own_session else 0   # b30 12-18: recorded at the spawn; 0 = the one process only
 
     @property
     def pid(self) -> int | None:
@@ -410,15 +413,7 @@ class Stream:
         the player."""
         if self._p is None or self._p.poll() is not None:
             return
-        if self.own_session:
-            try:
-                os.killpg(os.getpgid(self._p.pid), signal.SIGKILL)
-            except (OSError, ProcessLookupError):
-                try:
-                    self._p.kill()
-                except OSError:
-                    pass
-        else:
+        if not (self._pgid and _PG.signal_group(self._pgid, signal.SIGKILL)):
             try:
                 self._p.kill()
             except OSError:

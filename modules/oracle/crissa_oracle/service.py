@@ -35,6 +35,58 @@ def faces_idle(env=None) -> bool:
         return False
 
 
+def _zh():
+    """lib/crissa_home: the copy a pack puts beside this file, else the source tree's; None when neither loads."""
+    try:
+        try:
+            from . import crissa_home as H          # the copy a pack puts beside this file
+        except ImportError:
+            import sys
+            from pathlib import Path
+            sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
+            import crissa_home as H                 # noqa: E402  the source tree's
+        return H
+    except Exception:  # noqa: BLE001
+        return None
+
+
+# LIGHT ID (b30 12-18, the User: "important we preserve the no constant FF mode for laptop though. If we do it must be low
+# res maybe every 30secs as it is intrusive. For docs exports it is a minimum"; "the authorization cannot be constant FF
+# mode as here if not in Secure mode ... even [in Security off] we need a auth check on any exports ... constant FF mode is
+# for User auth"). ID-only on a camera not known to turn (lib/crissa_home.light_id_on): no look once a second. ONE look
+# every CRISSA_LIGHT_ID_EVERY_S (30) s, the frame shrunk to CRISSA_LIGHT_ID_WIDTH (320) px wide before the landmarker and
+# the recogniser see it, plus a look at once whenever POST /v1/oracle/check asks (a document export: check_now below).
+# The same ask works with Security Off (the idle look stands down; the ask takes ONE look and goes back to idle).
+# Anything else (a turning camera, On, the house) loops as before. Kill: CRISSA_LIGHT_ID=0.
+def light_id(env=None) -> bool:
+    H = _zh()
+    try:
+        return bool(H is not None and H.light_id_on(env))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def light_params(env=None) -> tuple[float, int]:
+    """(seconds between looks, frame width in pixels)."""
+    H = _zh()
+    try:
+        return float(H.light_id_every_s(env)), int(H.light_id_width(env))
+    except Exception:  # noqa: BLE001
+        return 30.0, 320
+
+
+def downscale(frame, width: int):
+    """The frame no wider than `width` pixels (aspect kept); a smaller frame, or a failure, is returned as it was."""
+    try:
+        h, w = frame.shape[:2]
+        if w <= width:
+            return frame
+        import cv2
+        return cv2.resize(frame, (int(width), max(1, int(round(h * width / float(w))))), interpolation=cv2.INTER_AREA)
+    except Exception:  # noqa: BLE001
+        return frame
+
+
 def presence_url(env=None) -> str:
     """Where the presence service listens (the launcher sets CRISSA_PRESENCE_URL); '' = no presence service."""
     e = os.environ if env is None else env
@@ -95,6 +147,11 @@ class Oracle:
         self.voice_ok: bool | None = None          # the voice backup posts here; None = it has not spoken
         self.state = self._blank()
         self._stop = threading.Event()
+        self._now = threading.Event()              # a look is asked for at once (check_now)
+        self._force = False                        # that look runs even while Security is Off
+        self._cond = threading.Condition()
+        self._ticks = 0                            # looks finished
+        self._busy = False                         # a look is in flight
 
     def _blank(self) -> dict:
         return {"ok": True, "camera": False, "camera_off": bool(getattr(self.cam, "off", False)),
@@ -107,12 +164,18 @@ class Oracle:
         now = time.time() if now is None else now
         st = self._blank()
         st["at"] = now
-        if faces_idle():                          # Security Off: no frame, no look, no post (above)
+        force, self._force = self._force, False   # an export's ask looks once even in Off
+        if faces_idle() and not force:            # Security Off: no frame, no look, no post (above)
             st.update(idle="security_off", camera=bool((self.state or {}).get("camera")), posted=self.posted)
             self.state = st
             return st
         frame = self.cam.read()
         st["camera"] = frame is not None
+        if light_id() or (force and faces_idle()):   # light ID / one export look: a small frame (above)
+            every, width = light_params()
+            st.update(light_id=True, light_every_s=every, light_width=width)
+            if frame is not None:
+                frame = downscale(frame, width)
         seen = self.look(frame, enroll.load()) if frame is not None else None
         st["engine"] = seen is not None
         st["face"] = bool(seen and seen.get("seen"))
@@ -142,6 +205,8 @@ class Oracle:
         now = time.time() if now is None else now
         if (self.state or {}).get("idle"):        # Security Off: the setting is read every REST_PERIOD_S
             return max(self.period_s, self.REST_PERIOD_S)
+        if light_id():                            # light ID: one look per cadence, no rest rule, no constant loop
+            return light_params()[0]
         if (self.state or {}).get("face"):
             self._last_face = now
         last = getattr(self, "_last_face", None)
@@ -152,12 +217,36 @@ class Oracle:
         return self.period_s
 
     def run(self) -> None:
-        while not self._stop.wait(self.next_wait()):
+        while not self._stop.is_set():
+            self._now.wait(self.next_wait())      # the cadence, or an ask (check_now), or stop()
+            if self._stop.is_set():
+                break
+            self._now.clear()
+            with self._cond:
+                self._busy = True
             try:
                 self.tick()
             except Exception:
                 self.state = dict(self._blank(), at=time.time())
+            finally:
+                with self._cond:
+                    self._busy = False
+                    self._ticks += 1
+                    self._cond.notify_all()
+
+    def check_now(self, timeout: float = 6.0) -> dict:
+        """ONE look that starts after this call, and the state it left (a document export asks: POST /v1/oracle/check).
+        On light ID or with Security Off it is taken at once; elsewhere the loop is already looking, so its state stands."""
+        if not (light_id() or faces_idle()):
+            return dict(self.state or {}, checked=False)
+        with self._cond:
+            target = self._ticks + (2 if self._busy else 1)     # a look in flight began before the ask
+            self._force = True
+            self._now.set()
+            ok = self._cond.wait_for(lambda: self._ticks >= target or self._stop.is_set(), timeout=max(0.1, timeout))
+        return dict(self.state or {}, checked=bool(ok))
 
     def stop(self) -> None:
         self._stop.set()
+        self._now.set()
         self.cam.close()

@@ -54,6 +54,7 @@ textarea{width:100%;box-sizing:border-box;background:#1b222a;border:1px solid #2
 .bar{height:6px;background:#26303a;border-radius:3px;overflow:hidden;flex:1}.bar i{display:block;height:100%;background:#4a7ca3}
 .eng .pk{flex:0 0 auto;padding:3px 10px;font-size:12px}
 .chip.runner{background:#26364a;color:#a9c8ea}
+.from{padding:0 8px 6px;font-size:12px;color:#9fb0c0;word-break:break-all;user-select:text}.from a{color:#9fc3ef}
 .pullrow{display:flex;align-items:center;gap:8px;padding:2px 8px 8px;font-size:12px;color:#9fb0c0}
 .pullrow label{flex:1;display:flex;gap:6px;align-items:center;cursor:pointer}
 .pullrow .btn{padding:4px 12px;font-size:12px}.pullrow .btn:disabled{opacity:.4;cursor:default}
@@ -207,6 +208,7 @@ function paint() {
         const ud = updateOf("comfyui");               // a newer ComfyUI than this kit's pull: the same green dot beside Pull
         if (ud && ud.mark) pr.append(markDot("updot-pull-" + e.id, upLine(ud)));
         pr.append(pb); eng.appendChild(pr);
+        const rf = fromLine(ru.source, "from-" + e.id); if (rf) eng.appendChild(rf);
         eng.appendChild(newestChoice("pull-" + e.id));
       }
       // THE ENGINE FILES (CRISSA_RENDER_PULL) on the same row, after the runner: while the runner is not ready its
@@ -270,7 +272,9 @@ function pullRow(e, r, c, eng, runnerFirst) {
       const bar = document.createElement("div"); bar.className = "bar"; bar.title = p.line;
       const fill = document.createElement("i"); fill.style.width = Math.max(1, p.pct || 0) + "%"; bar.appendChild(fill);
       const t = document.createElement("span"); t.textContent = p.line;
-      row.append(bar, t); box.appendChild(row); eng.appendChild(box);
+      row.append(bar, t); box.appendChild(row);
+      const f0 = fromLine(p.source, "from-p-" + e.id); if (f0) box.appendChild(f0);
+      eng.appendChild(box);
     }
     return;
   }
@@ -289,10 +293,11 @@ function pullRow(e, r, c, eng, runnerFirst) {
     const t = document.createElement("span"); t.textContent = p.line;
     row.append(bar, t); box.appendChild(row);
   }
+  const ff = fromLine(p.source, "from-p-" + e.id); if (ff) box.appendChild(ff);
   if (p.state === "pulling") { eng.appendChild(box); return; }
   const k = document.createElement("button"); k.className = "k pk"; k.id = "pk-" + e.id;
   k.textContent = p.pct > 0 ? "Resume" : "Pull";
-  k.title = "Pull " + p.size_gb + " GB. " + p.hover;
+  k.title = "Pull " + p.size_gb + " GB. " + p.hover + (p.source ? " From: " + p.source : "");
   k.onclick = (ev) => { ev.stopPropagation(); R.pullOpen[e.id] = !R.pullOpen[e.id]; paint(); };
   r.appendChild(k);
   if (!R.pullOpen[e.id]) { if (box.childNodes.length) eng.appendChild(box); return; }
@@ -325,10 +330,18 @@ function pullRow(e, r, c, eng, runnerFirst) {
 // with no dot and no key. A press fetches nothing: the server answers one sentence, shown on the row.
 function updateOf(id) { return ((R.view && R.view.updates) || []).find(u => u.id === id) || null; }
 function upLine(u) {
-  return u.words + "." + (u.installed ? " Installed " + u.installed + "." : "") + (u.latest ? " Latest " + u.latest + "." : "");
+  return u.words + "." + (u.installed ? " Installed " + u.installed + "." : "") + (u.latest ? " Latest " + u.latest + "." : "") + (u.source ? " From: " + u.source : "");
 }
 function markDot(id, title) {
   const d = document.createElement("span"); d.className = "dot on"; d.id = id; d.title = title; return d;
+}
+// THE ADDRESS A PULL FETCHES FROM (CRISSA_PULL_SOURCE_LINE): "From: <address>", selectable and a link; text only, nothing here fetches it
+function fromLine(src, id) {
+  if (!src) return null;
+  const d = document.createElement("div"); d.className = "from"; d.id = id; d.dataset.source = "1";
+  d.append("From: ");
+  const a = document.createElement("a"); a.textContent = src; a.href = src; a.target = "_blank"; a.rel = "noopener";
+  d.appendChild(a); return d;
 }
 function paintUpdates(v) {
   const rows = [...(v.updates || []), ...(v.engine_updates || [])];
@@ -361,6 +374,7 @@ function paintUpdates(v) {
       b.onclick = () => pressUpdate(u.id);
       go.append(markDot("updot-" + u.id, upLine(u)), b); r.append(go);
     }
+    const uf = fromLine(u.source, "upfrom-" + u.id); if (uf) r.append(uf);   // the project's page for the tag this row speaks of
     if (mine && nr.on && nr.line) {                      // the newest release is out: one line and the Update key (a press, never by itself)
       if (!u.mark) {
         const go = document.createElement("span"); go.className = "upgo";

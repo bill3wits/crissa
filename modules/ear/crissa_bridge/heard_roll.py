@@ -45,7 +45,7 @@ def path() -> Path:
     return HOME / "heard-roll.jsonl"
 
 
-def note(who: str, text: str, why: str, kind: str = "heard", now: float | None = None, lane: str = "") -> None:
+def note(who: str, text: str, why: str, kind: str = "heard", now: float | None = None, lane: str = "", raw: str = "") -> None:
     if not on() or not (text or "").strip():
         return
     row = {"ts": round(float(now or time.time()), 3), "who": (who or "").strip().lower()[:40] or "?",
@@ -53,6 +53,10 @@ def note(who: str, text: str, why: str, kind: str = "heard", now: float | None =
     from . import office_clean
     if office_clean.active():                 # part Q2: logging of text is paused while Office holds a document open
         row["text"] = office_clean.mark(row["text"])
+    if raw and raw.strip() != row["text"]:
+        row["heard_raw"] = raw.strip()[:220]   # (b30 CRISSA_NAME_SHOWN_TAKEN) the ear's spelling, beside the line shown
+        if office_clean.active():
+            row["heard_raw"] = office_clean.mark(row["heard_raw"])
     if lane:
         row["lane"] = str(lane)[:16]          # round 18: "room" = side talk, shown as room speech
     with _LOCK:

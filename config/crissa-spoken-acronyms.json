@@ -1,0 +1,41 @@
+{
+  "letters": ["NOI", "DSCR", "EGI", "IC", "LTV", "LTC", "IRR", "GPR", "PGI", "NNN", "LOI", "PSA", "SNDA", "TI", "DCR", "MOIC", "AUM", "LP", "GP", "SPV", "LLC", "MSA", "NDA", "SOW", "SLA", "IP", "UCC", "COI", "RSF", "TPO", "PSF", "SF", "YOY"],
+  "words": {
+    "CAPEX": "capex",
+    "OPEX": "opex",
+    "REIT": "reet",
+    "EBITDA": "ee bit dah",
+    "EBIT": "ee bit",
+    "CAM": "cam",
+    "NOPAT": "no pat",
+    "GAAP": "gap",
+    "SOFR": "so fur",
+    "LIBOR": "lie bore",
+    "NAND": "nand",
+    "DRAM": "dee ram",
+    "RAM": "ram",
+    "ROM": "rom",
+    "LAN": "lan",
+    "WAN": "wan",
+    "SIM": "sim",
+    "NASA": "nasa",
+    "NATO": "nato",
+    "OPEC": "opec",
+    "ASAP": "eh sap",
+    "JPEG": "jay peg",
+    "GIF": "gif"
+  },
+  "lower_before": {
+    "IC": ["memo", "memos", "memorandum", "approval", "meeting", "package", "review", "vote", "deck", "presentation"],
+    "NOI": ["shortfall", "margin", "growth", "figure", "figures", "yield", "forecast", "number", "numbers"],
+    "DSCR": ["covenant", "test", "floor", "cushion", "figure"],
+    "LTV": ["covenant", "test", "ratio", "cap", "figure"],
+    "LOI": ["terms", "draft", "price"],
+    "NDA": ["terms", "draft"]
+  },
+  "after_number": ["SF"],
+  "letter_names": {"A": "eh"},
+  "leave": ["II", "III", "IV", "VI", "VII", "VIII", "IX", "XI", "XII", "XIII", "XIV", "XV", "XVI", "XVII", "XIX", "XX", "AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "FL", "GA", "HI", "ID", "IL", "IN", "IA", "KS", "KY", "LA", "ME", "MD", "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV", "NH", "NJ", "NM", "NY", "NC", "ND", "OH", "OK", "OR", "PA", "RI", "SC", "SD", "TN", "TX", "UT", "VT", "VA", "WA", "WV", "WI", "WY", "DC", "PR", "AB", "BC", "NB", "NL", "NS", "NT", "NU", "ON", "PE", "QC", "YT", "AM", "PM"],
+  "leave_after_number": ["GB", "MB", "TB", "KB", "PB", "EB", "MW", "GW", "KW", "MHZ", "GHZ", "KHZ", "MPH", "RPM"],
+  "why": "Business acronyms are said letter by letter (N O I), so the voice does not guess a word ('noy', 'edgy', 'ick'). Since 12-22 ANY token of two to four capital letters is said by its letters (HBM4 -> H B M 4, SSDs -> S S D's); the lists below are the exceptions. 'words' are said as words, with a respelling the voice reads right (capex, reet, nand). 'leave' is said as written (roman numerals, state and province codes, AM PM OK); 'leave_after_number' is said as written only right after a number (units: 128 GB). Three or more capital words in a row (a headline) are left alone. Edit nothing here: add your own in spoken-acronyms.local.json in the state home (same shape; a name in your 'words' leaves 'letters' and 'leave', and the other way round; 'remove' drops one). The letter A in the middle of a run is spelled 'eh' because a bare A reads as the article. Left out on purpose, not decided: CAGR (letters or 'kagger'; listen first); SK (it is a letter pair in SK hynix, a province code elsewhere)."
+}

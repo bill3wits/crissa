@@ -215,6 +215,10 @@ def row(unit: dict, have: str, tag: str) -> dict:
            "upgrade": False, "mark": False, "words": "Latest not read"}
     if not tag:
         return out
+    repo = str(unit.get("repo") or "").strip().rstrip("/")
+    if repo.startswith("https://") and len(repo) > 8 and \
+            str(os.environ.get("CRISSA_PULL_SOURCE_LINE", "1")).strip().lower() not in ("0", "off", "false", "no"):
+        out["source"] = "%s/tree/%s" % (repo, tag)      # the project's page for the tag this row speaks of (text only)
     if not have:
         return dict(out, mark=True, words="Not installed")
     a, b = tuple_of(have), tuple_of(tag)

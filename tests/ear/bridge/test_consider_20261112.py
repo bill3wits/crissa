@@ -1,6 +1,6 @@
 """Conversation mechanics step 3, her consider pause, REPORT-ONLY (the brief 2026-11-12: "report-only for a day first"): one
 short ask beside her draft - Done? / Meant / To me? / Tone - logged with its latency and what she WOULD do; nothing changes.
-CRISSA_CONSIDER=report (default) | on (armed: not built) | off (no ask)."""
+CRISSA_CONSIDER=off (default since 12-23) | report | on (armed: not built)."""
 from __future__ import annotations
 
 import importlib
@@ -44,14 +44,15 @@ def test_filler_openers_are_named():
         assert c.filler_opener(r) == "", r
 
 
-def test_report_is_the_default_and_off_asks_nothing(monkeypatch):
+def test_off_is_the_default_and_report_stays_a_value(monkeypatch):
+    # b30 12-23 (R11): a report mode never adds a brain call during a turn, so the code default is off
     c = _c()
     monkeypatch.delenv("CRISSA_CONSIDER", raising=False)
-    assert c.mode() == "report"
-    monkeypatch.setenv("CRISSA_CONSIDER", "off")
     assert c.mode() == "off"
-    monkeypatch.setenv("CRISSA_CONSIDER", "nonsense")
+    monkeypatch.setenv("CRISSA_CONSIDER", "report")
     assert c.mode() == "report"
+    monkeypatch.setenv("CRISSA_CONSIDER", "nonsense")
+    assert c.mode() == "off"
 
 
 def test_the_bridge_runs_it_beside_the_draft_and_changes_nothing():

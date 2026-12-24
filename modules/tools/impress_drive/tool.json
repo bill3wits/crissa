@@ -1,0 +1,35 @@
+{
+  "schema": "crissa-tool/v1",
+  "id": "impress_drive",
+  "title": "Drive LibreOffice Impress live over local loopback UNO (open, select_slide, add_shape, move_shape, edit_text, save)",
+  "version": "1.0.30",
+  "provides": [
+    "impress_drive"
+  ],
+  "kind": "tool",
+  "needs": {
+    "wall": [
+      "display_window"
+    ],
+    "hardware": [],
+    "services": [],
+    "env": []
+  },
+  "switch": {
+    "env": "CRISSA_DESKTOP_CONTROL",
+    "default": "off"
+  },
+  "test": "tests/ear/bridge/test_impress_drive_20261217.py::test_dark_switch_guest_refused_and_office_allowed",
+  "licence": "Apache-2.0",
+  "permissions": {
+    "reads_local": true,
+    "writes_local": true,
+    "calls_out": false,
+    "calls_local_service": true,
+    "shows": true,
+    "spends": false,
+    "writes_confined": true,
+    "office": "allowed",
+    "export_face": "none"
+  }
+}

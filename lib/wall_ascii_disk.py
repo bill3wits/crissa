@@ -32,6 +32,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import crissa_procgroup as _PG
 import queue
 import re
 import shutil
@@ -62,6 +63,29 @@ def prefill_enabled(env=None) -> bool:
     """Idle pre-fill of the loops into a new framing (round 13). Kill: HOUSE_WALL_ASCII_PREFILL=0."""
     env = os.environ if env is None else env
     return str(env.get("HOUSE_WALL_ASCII_PREFILL", "1")).strip().lower() not in ("0", "false", "no", "off")
+
+
+def steady_start_on(env=None) -> bool:
+    """Keep pre-fill off the Wall's pinned core, disable numpy THP madvise, fork workers lazily, skip harvest-rack
+    clips, and exit when the owning film child dies (2026-12-22). Kill: HOUSE_WALL_FILM_STEADY_START=0."""
+    e = os.environ if env is None else env
+    return str(e.get("HOUSE_WALL_FILM_STEADY_START", "1")).strip().lower() not in ("0", "false", "no", "off")  # 0 = today's cold-start / respawn / prefill behaviour bit-for-bit
+
+
+def _prepare_prefill_process(env=None) -> None:
+    """Move pre-fill off reserved paint cores onto rest_cpus and disable numpy THP madvise before importing numpy."""
+    e = os.environ if env is None else env
+    if not steady_start_on(e):
+        return
+    os.environ.setdefault("NUMPY_MADVISE_HUGEPAGE", "0")  # avoid kernel THP direct-compaction stalls in prefill workers
+    if sys.platform.startswith("linux"):
+        try:
+            import paint_cores
+            rest = paint_cores.rest_cpus(e)
+            if rest:
+                os.sched_setaffinity(0, rest)
+        except Exception:  # noqa: BLE001
+            pass
 _SAFE = re.compile(r"[^A-Za-z0-9._-]")
 
 
@@ -725,6 +749,11 @@ def clip_order(pack_root, plays: dict, krew: bool = False, env=None) -> list:
                 rows[k] = v
     worn = {k: v for k, v in worn_library_rows(env).items() if k not in rows}      # part X: the worn library's own clips
     rows.update(worn)
+    if steady_start_on(env):
+        # Harvest-rack rows are mouth-tile harvest takes with no Wall clip video on disk: skip them so a cached
+        # library does not start own_source or workers on every boot and 10-minute tick.
+        rows = {k: v for k, v in rows.items() if v.get("rack") != "harvest"}
+        worn = {k: v for k, v in worn.items() if v.get("rack") != "harvest"}
     try:
         boot = json.loads((root / "avatars" / "crissa" / "manifest.json").read_text(encoding="utf-8")).get("boot_loop")
     except (OSError, ValueError):
@@ -941,6 +970,9 @@ def prefill(spec: dict, log=print) -> int:
     if not (spec.get("feed") or spec.get("player")):
         log("house-wall-ascii: ascii disk: prefill: no player named, nothing to build for")
         return 0
+    steady = steady_start_on(os.environ)
+    if steady:
+        _prepare_prefill_process(os.environ)
     try:
         os.sched_setscheduler(0, os.SCHED_IDLE, os.sched_param(0))
     except (AttributeError, OSError):
@@ -949,6 +981,25 @@ def prefill(spec: dict, log=print) -> int:
         os.nice(19)
     except OSError:
         pass
+    owner_pid = 0
+    if steady and spec.get("owner_pid"):
+        try:
+            owner_pid = int(spec["owner_pid"])
+        except (TypeError, ValueError):
+            owner_pid = 0
+
+    def _owner_gone() -> bool:
+        if not owner_pid:
+            return False
+        if os.getppid() != owner_pid:
+            return True
+        try:
+            os.kill(owner_pid, 0)
+            return False
+        except ProcessLookupError:
+            return True
+        except OSError:
+            return False
     import multiprocessing as mp
     root, target = Path(spec["root"]), Path(spec["dir"])
     player = spec.get("player") or ""
@@ -1005,10 +1056,18 @@ def prefill(spec: dict, log=print) -> int:
     t_ask, quiet0 = time.monotonic(), _quiet(feed, ear)
     if quiet0:  # 2026-10-13: asked before the first picture (go was set unasked: 2 drawn on air by warm-forked workers)
         go.set()
-    procs = [ctx.Process(target=_worker, args=(spec, q, done, go, used, cap, k, allowed), daemon=True)
-             for k in range(nw)]
-    for p_ in procs:
-        p_.start()
+    procs: list = []
+
+    def _ensure_workers() -> None:
+        if procs:
+            return
+        procs.extend(ctx.Process(target=_worker, args=(spec, q, done, go, used, cap, k, allowed), daemon=True)
+                     for k in range(nw))
+        for p_ in procs:
+            p_.start()
+
+    if not steady:
+        _ensure_workers()
     log("house-wall-ascii: ascii disk: prefill %s: %d clips to look at, on %d of %d workers (%s); disk %.1f of %.1f GB"
         % (target.name, len(order), allowed.value, nw, "Setup covers the glass" if cover else "under her film",
            used0 / GB, cap0 / GB))
@@ -1064,6 +1123,10 @@ def prefill(spec: dict, log=print) -> int:
         """Hold or free the workers, write the progress, and take one finished frame (or time out)."""
         nonlocal paused_at, paused_s, last_poll, last_prog, finished, wrote, stopped, listen_left, loops_left, cover
         now = time.monotonic()
+        if _owner_gone():
+            if not stopped:
+                stopped = "owner exited"
+            return False
         if now - last_poll >= 0.5:
             last_poll = now
             c_ = crissa_build.under_cover(home)
@@ -1113,8 +1176,13 @@ def prefill(spec: dict, log=print) -> int:
     listen_left = 0
     loops_total = 0
     for key in order:
+        if _owner_gone():
+            stopped = "owner exited"
+            break
         while pump(0.0):  # 2026-10-13: the count asks too, not only after a picture is done (she may start meanwhile)
             pass
+        if stopped == "owner exited":
+            break
         try:
             names = os.listdir(target / clip_dir_name(key))
         except OSError:
@@ -1152,20 +1220,37 @@ def prefill(spec: dict, log=print) -> int:
         if key in loops:
             loops_left += len(todo)
             loops_total += n                                # (frames already on disk count as built)
+        if todo:
+            _ensure_workers()
         for i in todo:
             q.put((key, i, url))
         queued += len(todo)
         if surveyed_loops() and loops_left == 0 and marks["loops"] is None:
             marks["loops"] = round(time.monotonic() - t0, 1)
-    for _ in range(nw):
+    for _ in range(len(procs)):
         q.put(None)
-    while finished < queued:
+    while finished < queued and stopped != "owner exited":
         if not pump(0.25) and not any(p_.is_alive() for p_ in procs):
             break
     marks["all"] = round(time.monotonic() - t0, 1)
     allowed.value = nw                      # every worker takes its own end
+    if steady and stopped == "owner exited":
+        for p_ in procs:
+            if p_.is_alive():
+                try:
+                    p_.terminate()
+                except OSError:
+                    pass
     for p_ in procs:
         p_.join(timeout=5)
+        if steady and p_.is_alive():
+            try:
+                p_.terminate()
+                p_.join(timeout=2)
+                if p_.is_alive():
+                    p_.kill()
+            except OSError:
+                pass
     if src["p"] is not None:
         try:
             src["p"].stdin.close()
@@ -1376,10 +1461,7 @@ class DiskTier:
             # ANOTHER LOOK IS ON THE GLASS NOW (round 15: Setup's machine card set her density while the first start's
             # build ran at the default): that build stops, and this look's starts at once
             self.log("ascii disk: prefill %s stopped: the glass is %s now" % (self.prefill_for, self.fdir.name))
-            try:
-                os.killpg(self.prefill_p.pid, signal.SIGTERM)
-            except (OSError, AttributeError):
-                pass
+            _PG.stop_now(self.prefill_p)       # b30 12-18: its group only when it leads its own, else the one process
             try:
                 self.prefill_p.wait(timeout=5)
             except Exception:  # noqa: BLE001
@@ -1409,10 +1491,21 @@ class DiskTier:
                 "player": self.env.get("HOUSE_WALL_PREFILL_PLAYER") or feed,
                 "ear": self.env.get("CRISSA_EAR_URL") or "",
                 "pack": str(Path(__file__).resolve().parent.parent), "code": code_print()}
+        if steady_start_on(self.env):
+            spec["owner_pid"] = os.getpid()
         try:
             self.prefill_p = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--prefill", json.dumps(spec)],
                                               stdin=subprocess.DEVNULL, stdout=sys.stderr, stderr=sys.stderr,
                                               cwd=os.path.dirname(os.path.abspath(__file__)), start_new_session=True)
+            if steady_start_on(self.env) and sys.platform.startswith("linux"):
+                try:
+                    import paint_cores
+                    rest = paint_cores.rest_cpus(self.env)
+                    pid = getattr(self.prefill_p, "pid", 0)
+                    if rest and pid and pid > 1:
+                        os.sched_setaffinity(pid, rest)
+                except Exception:  # noqa: BLE001
+                    pass
         except OSError as e:
             self.log("ascii disk: prefill could not start (%s)" % e)
 

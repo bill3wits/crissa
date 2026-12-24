@@ -24,6 +24,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
@@ -41,12 +42,18 @@ USER_LEVELS = ("bau", "allow", "legacy")
 LIST_MAX_DEPTH = 4
 LIST_MAX_SCAN = 2000
 
-SUPPORTED_EXT = (".pdf", ".xlsx", ".docx", ".csv", ".tsv", ".txt", ".md", ".json", ".yaml", ".yml")
+SUPPORTED_EXT = (".pdf", ".xlsx", ".docx", ".csv", ".tsv", ".txt", ".md", ".json", ".yaml", ".yml", ".pptx", ".xls")   # b30 T8: + .pptx, .xls (through intake)
 MAX_FILE_BYTES = 50 * 1024 * 1024        # 50 MiB file cap
 MAX_XML_BYTES = 25 * 1024 * 1024         # 25 MiB per XML member inside zip (zip-bomb guard)
 DEFAULT_MAX_CHARS = 8000
 HARD_MAX_CHARS = 8000
 PDF_TIMEOUT_S = 20.0
+OCR_SWITCH_ENV = "CRISSA_PDF_OCR"
+OCR_MAX_PAGES_ENV = "CRISSA_PDF_OCR_MAX_PAGES"
+OCR_MAX_PAGES = 10
+OCR_MIN_PAGE_CHARS = 20
+OCR_TIMEOUT_S = 30.0
+OCR_DPI = 200
 
 BLOCKED_SEGMENTS = frozenset({
     ".ssh", ".gnupg", ".gpg", ".aws", ".azure", ".kube", ".docker",
@@ -103,7 +110,7 @@ LIST_TOOL = {
                 },
                 "query": {
                     "type": "string",
-                    "description": "Optional case-insensitive filename/extension filter (e.g. 'harbor' or '.xlsx')",
+                    "description": "Optional case-insensitive filename or extension filter",
                 },
                 "path": {
                     "type": "string",
@@ -138,6 +145,21 @@ def on(env=None) -> bool:
     return str(e.get(SWITCH_ENV, "0")).strip().lower() in ("1", "true", "yes", "on")
 
 
+def pdf_ocr_on(env=None) -> bool:
+    """Kill switch CRISSA_PDF_OCR (default 1; 0 = disable local tesseract OCR on scanned PDF pages)."""
+    e = os.environ if env is None else env
+    return str(e.get(OCR_SWITCH_ENV, "1")).strip().lower() not in ("0", "false", "no", "off", "")
+
+
+def ocr_max_pages(env=None) -> int:
+    e = os.environ if env is None else env
+    try:
+        v = int(str(e.get(OCR_MAX_PAGES_ENV, OCR_MAX_PAGES)).strip())
+        return max(1, min(50, v))
+    except (TypeError, ValueError):
+        return OCR_MAX_PAGES
+
+
 def tools() -> list:
     return [TOOL, LIST_TOOL] if on() else []
 
@@ -152,7 +174,8 @@ def note_asker(level, user_voice) -> None:
 
 
 def _is_user() -> bool:
-    return _ASKER["level"] in USER_LEVELS and bool(_ASKER["voice"])
+    from . import job_trust                       # build 30: a background job runs for the User who started it
+    return job_trust.on() or (_ASKER["level"] in USER_LEVELS and bool(_ASKER["voice"]))
 
 
 def default_docs_dir() -> Path:
@@ -208,6 +231,59 @@ def read_outputs_on(env=None) -> bool:
     return str(e.get(READ_OUTPUTS_ENV, "1")).strip().lower() not in ("0", "off", "false", "no")
 
 
+FENCE_MARK_RESOLVED_ENV = "CRISSA_FENCE_MARK_RESOLVED"
+
+
+def fence_mark_resolved_on(env=None) -> bool:
+    """(b30 20 Dec) a private read is marked on the file really opened, and a name 'outputs/NAME' / 'share/NAME' / 'documents/NAME'
+    resolves inside that own folder. Default 1; 0 = as before."""
+    e = os.environ if env is None else env
+    return str(e.get(FENCE_MARK_RESOLVED_ENV, "1")).strip().lower() not in ("0", "off", "false", "no")
+
+
+def _named_folder_roots(label: str) -> list[Path]:
+    try:
+        if label == "outputs":
+            return [_outputs_dir()]
+        if label == "documents":
+            return [default_docs_dir()]
+        if label == "share":
+            from . import file_skill_call as fs
+            return [Path(os.path.realpath(r)) for r in fs.share_roots()]
+    except Exception:  # noqa: BLE001
+        pass
+    return []
+
+
+def _named_folder_lookup(s: str) -> tuple[Path | None, Path | None]:
+    """'outputs/NAME' (also share/, documents/): (the file inside that folder, or None; the folder named, or None)."""
+    parts = Path(s).parts
+    if len(parts) < 2 or parts[0].lower() not in ("outputs", "share", "documents"):
+        return None, None
+    first = None
+    for base in _named_folder_roots(parts[0].lower()):
+        first = first or base
+        try:
+            return (base / Path(*parts[1:])).resolve(strict=True), base
+        except OSError:
+            continue
+    return None, first
+
+
+def _similar_names(folder: Path, s: str, limit: int = 5) -> str:
+    """The exact names that DO exist in the folder with a similar stem (names only, at most `limit`)."""
+    import difflib
+    want = Path(s).stem.lower()
+    try:
+        names = [f.name for f in folder.iterdir() if f.is_file() and not f.name.startswith(".")]
+    except OSError:
+        return ""
+    hits = [n for n in names if difflib.SequenceMatcher(None, want, Path(n).stem.lower()).ratio() >= 0.6
+            or Path(n).stem.lower().startswith(want[:12])]
+    hits = sorted(hits)[:limit]
+    return (". In %s the names are: %s" % (folder.name, ", ".join(hits))) if hits else ""
+
+
 def resolve_readable_file(raw_path: str, *, roots: list[Path] | None = None,
                           read_outputs: bool = False) -> tuple[Path | None, str]:
     """Validate and resolve a readable local file inside allowed roots (read_outputs: the output folder too, read only)."""
@@ -228,6 +304,10 @@ def resolve_readable_file(raw_path: str, *, roots: list[Path] | None = None,
                     break
                 except OSError:
                     continue
+        if resolved is None and not p.is_absolute() and fence_mark_resolved_on():
+            resolved, named = _named_folder_lookup(s)
+            if resolved is None and named is not None:
+                return None, f"File not found: {s}" + _similar_names(named, s)
         if resolved is None:
             return None, f"File not found: {s}"
     if not resolved.is_file():
@@ -320,7 +400,7 @@ def _docx_table_lines(tbl_elem: ET.Element) -> list[str]:
     for tr in tbl_elem.findall(f"./{_W_NS}tr"):
         cells: list[str] = []
         for tc in tr.findall(f"./{_W_NS}tc"):
-            cell_ps = [_docx_paragraph_text(p) for p in tc.findall(f"./{_W_NS}p")]
+            cell_ps = [_docx_paragraph_text(p) for p in tc.iter(f"{_W_NS}p")]
             cell_text = " ".join(t for t in cell_ps if t).replace("|", "\\|").replace("\n", " ")
             cells.append(cell_text)
         if any(cells):
@@ -332,31 +412,232 @@ def _docx_table_lines(tbl_elem: ET.Element) -> list[str]:
     return rows
 
 
+def _docx_body_blocks(parent: ET.Element) -> list[ET.Element]:
+    """Body children, with block-level content controls (<w:sdt>) opened up
+    so their paragraphs and tables are read, not dropped."""
+    out: list[ET.Element] = []
+    for child in list(parent):
+        if child.tag == f"{_W_NS}sdt":
+            content = child.find(f"./{_W_NS}sdtContent")
+            if content is not None:
+                out.extend(_docx_body_blocks(content))
+        else:
+            out.append(child)
+    return out
+
+
+def docx_clauses_on(env=None) -> bool:
+    """Kill switch CRISSA_DOCX_CLAUSES (default 1; 0 = Word text as before: no clause numbers, no header / footer text)."""
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_DOCX_CLAUSES", "1")).strip().lower() not in ("0", "false", "no", "off", "")
+
+
+def _roman(n: int, upper: bool) -> str:
+    out = ""
+    for v, r in ((1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"), (50, "L"), (40, "XL"),
+                 (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")):
+        while n >= v:
+            out += r
+            n -= v
+    return out if upper else out.lower()
+
+
+def _num_format(n: int, fmt: str) -> str | None:
+    """One counter value in a Word number format; None when the format cannot be resolved."""
+    if fmt == "decimal":
+        return str(n)
+    if fmt == "decimalZero":
+        return f"{n:02d}"
+    if fmt in ("lowerLetter", "upperLetter") and n >= 1:
+        t = ""
+        k = n
+        while k > 0:
+            k, rem = divmod(k - 1, 26)
+            t = chr(97 + rem) + t
+        return t if fmt == "lowerLetter" else t.upper()
+    if fmt in ("lowerRoman", "upperRoman") and n >= 1:
+        return _roman(n, fmt == "upperRoman")
+    return None
+
+
+class _DocxNumbering:
+    """The clause numbers Word shows, from numbering.xml level counters (and a paragraph style's own numPr)."""
+
+    def __init__(self, zf: zipfile.ZipFile):
+        self.levels: dict[str, dict[int, tuple[int, str, str]]] = {}   # numId -> ilvl -> (start, fmt, lvlText)
+        self.style_num: dict[str, tuple[str, int]] = {}                 # styleId -> (numId, ilvl)
+        self.counters: dict[str, list[int]] = {}
+        self.unresolved = 0
+        names = zf.namelist()
+        if "word/numbering.xml" in names:
+            try:
+                self._load_numbering(ET.fromstring(_read_zip_member(zf, "word/numbering.xml")))
+            except ET.ParseError:
+                self.levels = {}
+        if "word/styles.xml" in names:
+            try:
+                self._load_styles(ET.fromstring(_read_zip_member(zf, "word/styles.xml")))
+            except ET.ParseError:
+                pass
+
+    def _load_numbering(self, root: ET.Element) -> None:
+        abstract: dict[str, dict[int, tuple[int, str, str]]] = {}
+        for an in root.findall(f"./{_W_NS}abstractNum"):
+            aid = an.attrib.get(f"{_W_NS}abstractNumId", "")
+            lv: dict[int, tuple[int, str, str]] = {}
+            for lvl in an.findall(f"./{_W_NS}lvl"):
+                try:
+                    il = int(lvl.attrib.get(f"{_W_NS}ilvl", ""))
+                except ValueError:
+                    continue
+                st = lvl.find(f"./{_W_NS}start")
+                nf = lvl.find(f"./{_W_NS}numFmt")
+                lt = lvl.find(f"./{_W_NS}lvlText")
+                try:
+                    start = int(st.attrib.get(f"{_W_NS}val", "1")) if st is not None else 1
+                except ValueError:
+                    start = 1
+                lv[il] = (start, nf.attrib.get(f"{_W_NS}val", "decimal") if nf is not None else "decimal",
+                          lt.attrib.get(f"{_W_NS}val", "") if lt is not None else "")
+            abstract[aid] = lv
+        for num in root.findall(f"./{_W_NS}num"):
+            nid = num.attrib.get(f"{_W_NS}numId", "")
+            ref = num.find(f"./{_W_NS}abstractNumId")
+            if ref is not None and ref.attrib.get(f"{_W_NS}val", "") in abstract:
+                self.levels[nid] = dict(abstract[ref.attrib[f"{_W_NS}val"]])
+
+    def _load_styles(self, root: ET.Element) -> None:
+        for st in root.findall(f"./{_W_NS}style"):
+            sid = st.attrib.get(f"{_W_NS}styleId", "")
+            np_ = st.find(f"./{_W_NS}pPr/{_W_NS}numPr")
+            if np_ is None:
+                continue
+            nid = np_.find(f"./{_W_NS}numId")
+            il = np_.find(f"./{_W_NS}ilvl")
+            if nid is not None:
+                try:
+                    self.style_num[sid] = (nid.attrib.get(f"{_W_NS}val", ""), int(il.attrib.get(f"{_W_NS}val", "0")) if il is not None else 0)
+                except ValueError:
+                    pass
+
+    def label(self, p: ET.Element) -> str:
+        """The clause number of this paragraph ('6.2'), or '' (no numbering, a bullet, or one that cannot be resolved)."""
+        ppr = p.find(f"./{_W_NS}pPr")
+        if ppr is None:
+            return ""
+        np_ = ppr.find(f"./{_W_NS}numPr")
+        nid, il = None, 0
+        if np_ is not None:
+            e = np_.find(f"./{_W_NS}numId")
+            l_ = np_.find(f"./{_W_NS}ilvl")
+            if e is not None:
+                nid = e.attrib.get(f"{_W_NS}val", "")
+            try:
+                il = int(l_.attrib.get(f"{_W_NS}val", "0")) if l_ is not None else 0
+            except ValueError:
+                il = 0
+        if nid is None:
+            ps = ppr.find(f"./{_W_NS}pStyle")
+            sn = self.style_num.get(ps.attrib.get(f"{_W_NS}val", "")) if ps is not None else None
+            if sn is None:
+                return ""
+            nid, il = sn
+        if nid in ("", "0"):
+            return ""
+        lv = self.levels.get(nid)
+        if not lv or il not in lv:
+            self.unresolved += 1
+            return ""
+        _start, fmt, text = lv[il]
+        if fmt == "bullet" or fmt == "none":
+            return ""
+        cnt = self.counters.setdefault(nid, [])
+        while len(cnt) <= il:
+            cnt.append(lv.get(len(cnt), (1, "", ""))[0] - 1)
+        cnt[il] += 1
+        for k in range(il + 1, len(cnt)):
+            cnt[k] = lv.get(k, (1, "", ""))[0] - 1
+        out = text
+        for k in range(il + 1):
+            tok = f"%{k + 1}"
+            if tok in out:
+                kfmt = lv.get(k, (1, "decimal", ""))[1]
+                val = _num_format(cnt[k] if k < len(cnt) else 1, kfmt)
+                if val is None:
+                    self.unresolved += 1
+                    return ""
+                out = out.replace(tok, val)
+        if "%" in out or not out.strip():
+            self.unresolved += 1
+            return ""
+        return out.strip()
+
+
+def _docx_header_footer_texts(zf: zipfile.ZipFile, root: ET.Element) -> tuple[list[str], list[str]]:
+    """Header and footer text, each distinct text once (not once per page / section kind)."""
+    names = set(zf.namelist())
+    rels: dict[str, str] = {}
+    if "word/_rels/document.xml.rels" in names:
+        try:
+            for r in ET.fromstring(_read_zip_member(zf, "word/_rels/document.xml.rels")):
+                tgt = r.attrib.get("Target", "")
+                tgt = tgt.lstrip("/")
+                rels[r.attrib.get("Id", "")] = tgt if tgt.startswith("word/") else "word/" + tgt
+        except ET.ParseError:
+            return [], []
+    heads: list[str] = []
+    foots: list[str] = []
+    for sect in root.iter(f"{_W_NS}sectPr"):
+        for kind, bucket in (("headerReference", heads), ("footerReference", foots)):
+            for ref in sect.findall(f"./{_W_NS}{kind}"):
+                member = rels.get(ref.attrib.get(f"{_R_NS}id", ""), "")
+                if member not in names:
+                    continue
+                try:
+                    part = ET.fromstring(_read_zip_member(zf, member))
+                except ET.ParseError:
+                    continue
+                txt = "\n".join(t for t in (_docx_paragraph_text(p) for p in part.iter(f"{_W_NS}p")) if t)
+                if txt and txt not in bucket:
+                    bucket.append(txt)
+    return heads, foots
+
+
 def read_docx(path: Path, *, list_only: bool = False) -> tuple[str, dict]:
+    clauses = docx_clauses_on()
     with zipfile.ZipFile(path, "r") as zf:
         if "word/document.xml" not in zf.namelist():
             raise ValueError("Not a valid .docx archive (missing word/document.xml)")
         root = ET.fromstring(_read_zip_member(zf, "word/document.xml"))
+        numbering = _DocxNumbering(zf) if clauses else None
+        heads, foots = _docx_header_footer_texts(zf, root) if clauses else ([], [])
     body = root.find(f"./{_W_NS}body")
     if body is None:
         return "", {"format": "docx", "paragraphs": 0, "tables": 0}
     blocks: list[str] = []
     p_count = 0
     t_count = 0
-    for child in list(body):
+    for child in _docx_body_blocks(body):
         if child.tag == f"{_W_NS}p":
             txt = _docx_paragraph_text(child)
+            lab = numbering.label(child) if numbering is not None else ""
             if txt:
                 p_count += 1
-                blocks.append(txt)
+                blocks.append(f"{lab} {txt}" if lab else txt)
         elif child.tag == f"{_W_NS}tbl":
             t_rows = _docx_table_lines(child)
             if t_rows:
                 t_count += 1
                 blocks.append("\n".join(t_rows))
     meta = {"format": "docx", "paragraphs": p_count, "tables": t_count}
+    if numbering is not None:
+        meta["numbering_unresolved"] = numbering.unresolved
     if list_only:
         return f"Word document {path.name}: {p_count} paragraphs, {t_count} tables.", meta
+    if heads:
+        blocks.insert(0, "[Header] " + "\n".join(heads))
+    if foots:
+        blocks.append("[Footer] " + "\n".join(foots))
     return "\n\n".join(blocks), meta
 
 
@@ -413,12 +694,96 @@ def _xlsx_sheet_entries(zf: zipfile.ZipFile) -> list[tuple[str, str]]:
     return entries
 
 
+_BUILTIN_DATE_FMTS = {14, 15, 16, 17, 18, 19, 20, 21, 22, 45, 46, 47}
+_BUILTIN_PCT_FMTS = {9: 0, 10: 2}
+
+
+def _xlsx_style_kinds(zf: zipfile.ZipFile) -> dict[int, tuple[str, int]]:
+    """cellXfs index -> ('date', 0) or ('pct', decimals)."""
+    if "xl/styles.xml" not in zf.namelist():
+        return {}
+    try:
+        return xlsx_style_kinds_from_bytes(_read_zip_member(zf, "xl/styles.xml"))
+    except Exception:
+        return {}
+
+
+def xlsx_style_kinds_from_bytes(raw: bytes) -> dict[int, tuple[str, int]]:
+    root = ET.fromstring(raw)
+    codes: dict[int, str] = {}
+    nf = root.find(f"./{_S_NS}numFmts")
+    if nf is not None:
+        for e in nf.findall(f"./{_S_NS}numFmt"):
+            try:
+                codes[int(e.attrib.get("numFmtId", ""))] = e.attrib.get("formatCode", "")
+            except ValueError:
+                pass
+    out: dict[int, tuple[str, int]] = {}
+    xfs = root.find(f"./{_S_NS}cellXfs")
+    if xfs is None:
+        return out
+    for i, xf in enumerate(xfs.findall(f"./{_S_NS}xf")):
+        try:
+            fid = int(xf.attrib.get("numFmtId", "0"))
+        except ValueError:
+            continue
+        raw_code = re.sub(r'"[^"]*"|\\.', "", codes.get(fid, ""))
+        code = re.sub(r"\[[^\]]*\]", "", raw_code)
+        if fid == 46 or (fid >= 164 and re.search(r"\[(h+|m+|s+)\]", raw_code, re.I)):
+            out[i] = ("elapsed", 0)          # [h]:mm = a length of time, never a date
+        elif fid in _BUILTIN_PCT_FMTS:
+            out[i] = ("pct", _BUILTIN_PCT_FMTS[fid])
+        elif "%" in code:
+            m = re.search(r"\.(0+)", code)
+            out[i] = ("pct", len(m.group(1)) if m else 0)
+        elif fid in _BUILTIN_DATE_FMTS or (fid >= 164 and re.search(r"[ymd]", code, re.I) and not re.search(r"[0#]", code)):
+            out[i] = ("date", 0)
+    return out
+
+
+def _xlsx_date1904(zf: zipfile.ZipFile) -> bool:
+    """True when the workbook's own flag (workbookPr date1904) says its serial dates count from 1904-01-01."""
+    try:
+        wb = ET.fromstring(_read_zip_member(zf, "xl/workbook.xml"))
+    except Exception:
+        return False
+    pr = wb.find(f"./{_S_NS}workbookPr")
+    return pr is not None and str(pr.attrib.get("date1904", "")).strip().lower() in ("1", "true")
+
+
+def _xlsx_format_number(raw: str, kind: tuple[str, int] | None, date1904: bool = False) -> str:
+    if not kind:
+        return raw
+    try:
+        num = float(raw)
+    except (TypeError, ValueError):
+        return raw
+    if kind[0] == "elapsed":
+        if num < 0 or num != num or num > 1e7:
+            return raw
+        mins = int(round(num * 24 * 60))
+        return f"{mins // 60}:{mins % 60:02d} [{raw}]"
+    if kind[0] == "date":
+        if (0 if date1904 else 1) <= num < 2958466:
+            import datetime as _dt
+            try:
+                epoch = _dt.date(1904, 1, 1) if date1904 else _dt.date(1899, 12, 30)
+                return (epoch + _dt.timedelta(days=int(num))).isoformat()
+            except (OverflowError, ValueError):
+                return raw
+        return raw
+    pct = f"{num * 100:.{kind[1]}f}%"
+    return f"{pct} [{raw}]"
+
+
 def _xlsx_parse_sheet(zf: zipfile.ZipFile, member: str, shared: list[str], max_rows: int = 500,
                       fresh: dict | None = None, sheet_name: str = "") -> list[list[str]]:
     root = ET.fromstring(_read_zip_member(zf, member))
     sdata = root.find(f"./{_S_NS}sheetData")
     if sdata is None:
         return []
+    kinds = _xlsx_style_kinds(zf)
+    d1904 = _xlsx_date1904(zf)
     rows: list[list[str]] = []
     for row_el in sdata.findall(f"./{_S_NS}row"):
         if len(rows) >= max_rows:
@@ -450,7 +815,11 @@ def _xlsx_parse_sheet(zf: zipfile.ZipFile, member: str, shared: list[str], max_r
                 elif fresh and _k in fresh["unresolved"]:
                     val = fresh["unresolved"][_k][0] + " (saved, may be out of date)"
                 elif v_el is not None and v_el.text is not None:
-                    val = v_el.text
+                    try:
+                        _sidx = int(c_el.attrib.get("s", "-1"))
+                    except ValueError:
+                        _sidx = -1
+                    val = _xlsx_format_number(v_el.text, kinds.get(_sidx), d1904)
                 else:
                     f_el = c_el.find(f"./{_S_NS}f")
                     if f_el is not None and f_el.text:
@@ -503,7 +872,8 @@ def read_xlsx(path: Path, *, sheet: str = "", list_only: bool = False) -> tuple[
 
 
 # ---------------------------------------------------------------------------
-# PDF reader (poppler `pdftotext` / `pdfinfo` subprocess, optional pypdf fallback)
+# PDF reader (poppler `pdftotext` / `pdfinfo` subprocess, optional pypdf fallback,
+# local `tesseract` OCR fallback on blank/scanned pages — never ocrmypdf)
 # ---------------------------------------------------------------------------
 def _pdf_pages_pdfinfo(path: Path) -> int | None:
     exe = shutil.which("pdfinfo")
@@ -520,6 +890,141 @@ def _pdf_pages_pdfinfo(path: Path) -> int | None:
     return None
 
 
+def _ocr_pdf_pages(path: Path, page_numbers: list[int], *, env=None) -> tuple[dict[int, str], dict]:
+    """Run local tesseract OCR (Apache-2.0 only; never ocrmypdf) on specific 1-based PDF pages.
+
+    Renders each requested scanned page with pdftoppm into a scratch temp folder and runs
+    `tesseract <png> stdout`. Page-capped and timeout-bounded; source PDF is never modified.
+    Returns ({page_no: text}, info_dict).
+    """
+    info: dict = {"used": False, "pages": [], "missing": "", "capped": 0, "errors": []}
+    if not page_numbers:
+        return {}, info
+    tesseract = shutil.which("tesseract")
+    pdftoppm = shutil.which("pdftoppm")
+    if not tesseract:
+        info["missing"] = "tesseract"
+        return {}, info
+    if not pdftoppm:
+        info["missing"] = "pdftoppm"
+        return {}, info
+
+    cap = ocr_max_pages(env)
+    todo = page_numbers[:cap]
+    if len(page_numbers) > cap:
+        info["capped"] = len(page_numbers) - cap
+
+    results: dict[int, str] = {}
+    with tempfile.TemporaryDirectory(prefix="crissa-ocr-") as td:
+        tdir = Path(td)
+        for pno in todo:
+            prefix = tdir / f"p{pno}"
+            try:
+                rr = subprocess.run(
+                    [pdftoppm, "-png", "-r", str(OCR_DPI), "-f", str(pno), "-l", str(pno), str(path), str(prefix)],
+                    capture_output=True,
+                    text=True,
+                    stdin=subprocess.DEVNULL,
+                    timeout=OCR_TIMEOUT_S,
+                )
+                if rr.returncode != 0:
+                    info["errors"].append(f"page {pno}: pdftoppm failed (exit {rr.returncode})")
+                    continue
+                imgs = sorted(tdir.glob(f"p{pno}*.png"))
+                if not imgs:
+                    info["errors"].append(f"page {pno}: pdftoppm produced no image")
+                    continue
+                tr = subprocess.run(
+                    [tesseract, str(imgs[0]), "stdout"],
+                    capture_output=True,
+                    text=True,
+                    stdin=subprocess.DEVNULL,
+                    timeout=OCR_TIMEOUT_S,
+                )
+                if tr.returncode != 0:
+                    info["errors"].append(f"page {pno}: tesseract failed (exit {tr.returncode})")
+                    continue
+                txt = (tr.stdout or "").strip()
+                results[pno] = txt
+                info["pages"].append(pno)
+                info["used"] = True
+            except subprocess.TimeoutExpired:
+                info["errors"].append(f"page {pno}: OCR timed out after {int(OCR_TIMEOUT_S)} s")
+            except OSError as exc:
+                info["errors"].append(f"page {pno}: {type(exc).__name__}")
+            finally:
+                for img in tdir.glob(f"p{pno}*.png"):
+                    try:
+                        img.unlink()
+                    except OSError:
+                        pass
+    return results, info
+
+
+def _split_pdftotext_pages(raw_stdout: str, first_page: int, expected_count: int | None) -> list[tuple[int, str]]:
+    """Split pdftotext stdout on form-feeds (\f) into [(1-based page_no, page_text)]."""
+    parts = raw_stdout.split("\f")
+    # pdftotext emits a trailing form-feed after the last page
+    if parts and parts[-1] == "":
+        parts = parts[:-1]
+    if not parts and expected_count and expected_count > 0:
+        parts = [""] * expected_count
+    elif not parts:
+        parts = [""]
+    return [(first_page + i, p.strip()) for i, p in enumerate(parts)]
+
+
+def _apply_pdf_ocr(path: Path, page_pairs: list[tuple[int, str]], meta: dict, *, env=None) -> tuple[str, dict]:
+    """Run local OCR on blank/scanned pages when CRISSA_PDF_OCR is on, tagging every OCR passage [OCR]."""
+    blank_pages = [pno for pno, txt in page_pairs if len("".join(txt.split())) < OCR_MIN_PAGE_CHARS]
+    if not blank_pages or not pdf_ocr_on(env):
+        # No OCR attempted: preserve exact legacy output formatting
+        if meta.get("backend") == "pypdf":
+            return "\n\n".join(f"--- Page {pno} ---\n{txt}" for pno, txt in page_pairs), meta
+        return "\f".join(txt for _, txt in page_pairs).strip(), meta
+
+    ocr_map, oinfo = _ocr_pdf_pages(path, blank_pages, env=env)
+    notes: list[str] = []
+    if oinfo.get("missing"):
+        tool = oinfo["missing"]
+        pkg = "tesseract-ocr" if tool == "tesseract" else "poppler-utils"
+        meta["ocr_missing"] = tool
+        notes.append(
+            f"[OCR unavailable: {len(blank_pages)} scanned page(s) had no text layer and '{tool}' is not installed. "
+            f"Install {pkg} (e.g. sudo apt install {pkg}) to read scanned pages.]"
+        )
+    if oinfo.get("capped"):
+        notes.append(
+            f"[OCR page cap: OCR ran on the first {ocr_max_pages(env)} scanned page(s); "
+            f"{oinfo['capped']} more scanned page(s) skipped — pass page_start/page_end to read them.]"
+        )
+    if oinfo.get("errors"):
+        notes.append("[OCR note: " + "; ".join(oinfo["errors"][:3]) + "]")
+
+    if not oinfo.get("used"):
+        base = (
+            "\n\n".join(f"--- Page {pno} ---\n{txt}" for pno, txt in page_pairs)
+            if meta.get("backend") == "pypdf"
+            else "\f".join(txt for _, txt in page_pairs).strip()
+        )
+        if not base.strip():
+            meta["no_text_layer"] = True          # (b30) only notes, no page text: the work page still flags the scan (its scan_limit step)
+        if notes:
+            return ("\n".join(notes) + ("\n\n" + base if base else "")).strip(), meta
+        return base, meta
+
+    meta["ocr_used"] = True
+    meta["ocr_pages"] = list(oinfo["pages"])
+    blocks: list[str] = list(notes)
+    for pno, txt in page_pairs:
+        if pno in ocr_map:
+            body = ocr_map[pno] or "(no text recognized by OCR)"
+            blocks.append(f"--- Page {pno} [OCR] ---\n[OCR] {body}")
+        else:
+            blocks.append(f"--- Page {pno} ---\n{txt}")
+    return "\n\n".join(blocks).strip(), meta
+
+
 def read_pdf(path: Path, *, page_start: int | None = None, page_end: int | None = None,
              list_only: bool = False) -> tuple[str, dict]:
     pages = _pdf_pages_pdfinfo(path)
@@ -530,6 +1035,7 @@ def read_pdf(path: Path, *, page_start: int | None = None, page_end: int | None 
             p_str = f"{pages} page(s)" if pages is not None else "unknown page count"
             return f"PDF document {path.name}: {p_str}.", meta
         cmd = [pdftotext, "-layout"]
+        s_pg = max(1, int(page_start)) if page_start is not None else 1
         if page_start is not None and page_start >= 1:
             cmd += ["-f", str(int(page_start))]
         if page_end is not None and page_end >= 1:
@@ -538,7 +1044,10 @@ def read_pdf(path: Path, *, page_start: int | None = None, page_end: int | None 
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=PDF_TIMEOUT_S)
         if r.returncode != 0:
             raise RuntimeError(r.stderr.strip() or f"pdftotext failed (exit {r.returncode})")
-        return r.stdout.strip(), meta
+        e_pg = min(pages, int(page_end)) if (pages and page_end is not None) else (pages or int(page_end or s_pg))
+        expected = max(1, e_pg - s_pg + 1) if pages is not None else None
+        page_pairs = _split_pdftotext_pages(r.stdout, s_pg, expected)
+        return _apply_pdf_ocr(path, page_pairs, meta)
     try:
         import pypdf  # noqa: PLC0415
     except ImportError as exc:
@@ -550,9 +1059,30 @@ def read_pdf(path: Path, *, page_start: int | None = None, page_end: int | None 
         return f"PDF document {path.name}: {total} page(s).", meta
     s = max(1, int(page_start or 1))
     e = min(total, int(page_end or total))
-    out = []
-    for idx in range(s - 1, e):
-        out.append(f"--- Page {idx + 1} ---\n{(reader.pages[idx].extract_text() or '').strip()}")
+    page_pairs = [(idx + 1, (reader.pages[idx].extract_text() or "").strip()) for idx in range(s - 1, e)]
+    return _apply_pdf_ocr(path, page_pairs, meta)
+
+
+_A_NS = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+
+
+def read_pptx(path: Path, *, list_only: bool = False) -> tuple[str, dict]:
+    """(b30 T8) A slide deck's words, slide by slide (plain XML: nothing in the deck runs). Notes and pictures are not read."""
+    with zipfile.ZipFile(path, "r") as zf:
+        slides = sorted((n for n in zf.namelist() if re.match(r"^ppt/slides/slide\d+\.xml$", n)),
+                        key=lambda n: int(re.search(r"(\d+)\.xml$", n).group(1)))
+        meta = {"format": "pptx", "slides": len(slides)}
+        if list_only:
+            return f"Slide deck {path.name}: {len(slides)} slide(s).", meta
+        out = []
+        for i, n in enumerate(slides[:300], 1):
+            root = ET.fromstring(read_zip_member_capped(zf, n))
+            paras = []
+            for para in root.iter(_A_NS + "p"):
+                t = "".join(x.text or "" for x in para.iter(_A_NS + "t")).strip()
+                if t:
+                    paras.append(t)
+            out.append(f"--- Slide {i} ---\n" + "\n".join(paras))
     return "\n\n".join(out), meta
 
 
@@ -593,6 +1123,10 @@ def extract_document_text(
         return read_xlsx(path, sheet=sheet, list_only=list_only)
     if ext == ".docx":
         return read_docx(path, list_only=list_only)
+    if ext == ".pptx":
+        return read_pptx(path, list_only=list_only)
+    if ext == ".xls":
+        raise ValueError("an old .xls workbook is read only through the intake's conversion (read_document)")
     if ext in (".csv", ".tsv"):
         return read_csv_file(path, list_only=list_only)
     if ext in SUPPORTED_EXT:
@@ -631,6 +1165,17 @@ def _run_inner(name: str, args: dict, *, roots: list[Path] | None = None) -> str
     path, err = resolve_readable_file(str(a.get("path") or ""), roots=roots, read_outputs=True)
     if err or path is None:
         return err
+    from . import intake                                  # (b30 T8) the file intake: the type from the bytes, what reaches outside,
+    act, intake_note, read_path = intake.gate(path)       # .xls by a fenced copy, one record line (CRISSA_INTAKE, report by default)
+    if act == "refuse" or read_path is None:
+        return intake_note
+    try:
+        return _read_after_intake(path, read_path, intake_note, a)
+    finally:
+        intake.cleanup(read_path, path)
+
+
+def _read_after_intake(path: Path, read_path: Path, intake_note: str, a: dict) -> str:
     sheet = str(a.get("sheet") or "").strip()
     p_start = a.get("page_start")
     p_end = a.get("page_end")
@@ -640,22 +1185,27 @@ def _run_inner(name: str, args: dict, *, roots: list[Path] | None = None) -> str
         p_end = int(p_end)
     list_only = bool(a.get("list_only", False))
     text, meta = extract_document_text(
-        path, sheet=sheet, page_start=p_start, page_end=p_end, list_only=list_only
+        read_path, sheet=sheet, page_start=p_start, page_end=p_end, list_only=list_only
     )
     if _detail_on():
         LAST_DETAIL.update(ok=True, file=path.name, format=meta.get("format"), pages=meta.get("pages"),
                            sheets=meta.get("sheets"), sheet=sheet, page_start=p_start, page_end=p_end,
                            list_only=list_only, text=("" if list_only else text[:WORK_TEXT_CAP]),
                            truncated=(not list_only and len(text) > WORK_TEXT_CAP),
-                           no_text_layer=(not list_only and not text.strip() and meta.get("format") == "pdf"))
+                           ocr_used=bool(meta.get("ocr_used")), ocr_pages=meta.get("ocr_pages") or [],
+                           no_text_layer=(not list_only and meta.get("format") == "pdf" and (not text.strip() or bool(meta.get("no_text_layer")))))
     if list_only:
-        return text
+        return (intake_note + "\n" + text) if intake_note else text
     header_bits = [f"Source: {path.name} ({meta.get('format', 'file')})"]
     if meta.get("pages") is not None:
         header_bits.append(f"pages={meta['pages']}")
+    if meta.get("ocr_pages"):
+        header_bits.append("ocr_pages=" + ",".join(str(p) for p in meta["ocr_pages"]))
     if meta.get("sheets"):
         header_bits.append("sheets=" + ",".join(meta["sheets"]))
-    header = "[" + " | ".join(header_bits) + "]\n"
+    if meta.get("slides") is not None:
+        header_bits.append(f"slides={meta['slides']}")
+    header = "[" + " | ".join(header_bits) + "]\n" + ((intake_note + "\n") if intake_note else "")
     if not text.strip():
         return header + "(no extractable text found)"
     return header + text

@@ -1,0 +1,184 @@
+{
+ "schema": "crissa_headline_feeds/v1",
+ "note": "The news sites the Headline key may read, by topic. The topic is picked in Setup (site.json news.topics); none picked = general. Every address here is shown in the key's hover.",
+ "default_topic": "general",
+ "lexicons": {
+  "ai": [
+   "ai",
+   "a.i.",
+   "artificial intelligence",
+   "machine learning",
+   "llm",
+   "gpt",
+   "openai",
+   "anthropic",
+   "deepmind",
+   "xai",
+   "x.ai",
+   "neural",
+   "model weights"
+  ],
+  "business": [
+   "company",
+   "market",
+   "ipo",
+   "funding",
+   "revenue",
+   "deal",
+   "startup",
+   "valuation",
+   "antitrust",
+   "chip",
+   "nvidia",
+   "microsoft",
+   "google",
+   "amazon",
+   "meta"
+  ]
+ },
+ "topics": [
+  {
+   "id": "general",
+   "label": "General / top",
+   "feeds": [
+    {
+     "url": "https://feeds.npr.org/1001/rss.xml",
+     "label": "NPR Top"
+    }
+   ]
+  },
+  {
+   "id": "intl",
+   "label": "International",
+   "feeds": [
+    {
+     "url": "http://feeds.bbci.co.uk/news/world/rss.xml",
+     "label": "BBC World"
+    }
+   ]
+  },
+  {
+   "id": "politics",
+   "label": "Politics",
+   "feeds": [
+    {
+     "url": "http://feeds.bbci.co.uk/news/politics/rss.xml",
+     "label": "BBC Politics"
+    }
+   ]
+  },
+  {
+   "id": "science",
+   "label": "Science (general)",
+   "feeds": [
+    {
+     "url": "http://feeds.bbci.co.uk/news/science_and_environment/rss.xml",
+     "label": "BBC Science"
+    }
+   ]
+  },
+  {
+   "id": "tech",
+   "label": "Technology (general)",
+   "feeds": [
+    {
+     "url": "http://feeds.bbci.co.uk/news/technology/rss.xml",
+     "label": "BBC Tech"
+    }
+   ]
+  },
+  {
+   "id": "business",
+   "label": "Business (general)",
+   "feeds": [
+    {
+     "url": "http://feeds.bbci.co.uk/news/business/rss.xml",
+     "label": "BBC Business"
+    }
+   ]
+  },
+  {
+   "id": "art",
+   "label": "Art / culture",
+   "feeds": [
+    {
+     "url": "http://feeds.bbci.co.uk/news/entertainment_and_arts/rss.xml",
+     "label": "BBC Arts"
+    }
+   ]
+  },
+  {
+   "id": "ai.science",
+   "label": "AI · Science",
+   "parent": "ai",
+   "include_any": "ai",
+   "feeds": [
+    {
+     "url": "http://feeds.bbci.co.uk/news/science_and_environment/rss.xml",
+     "label": "BBC Science"
+    },
+    {
+     "url": "http://feeds.bbci.co.uk/news/technology/rss.xml",
+     "label": "BBC Tech"
+    },
+    {
+     "url": "https://www.technologyreview.com/feed/",
+     "label": "MIT Tech Review"
+    },
+    {
+     "url": "https://feeds.arstechnica.com/arstechnica/index",
+     "label": "Ars Technica"
+    }
+   ]
+  },
+  {
+   "id": "ai.tech",
+   "label": "AI · Tech",
+   "parent": "ai",
+   "include_any": "ai",
+   "feeds": [
+    {
+     "url": "http://feeds.bbci.co.uk/news/technology/rss.xml",
+     "label": "BBC Tech"
+    },
+    {
+     "url": "https://feeds.arstechnica.com/arstechnica/index",
+     "label": "Ars Technica"
+    },
+    {
+     "url": "https://www.theguardian.com/uk/technology/rss",
+     "label": "Guardian Tech"
+    },
+    {
+     "url": "https://feeds.npr.org/1019/rss.xml",
+     "label": "NPR Technology"
+    }
+   ]
+  },
+  {
+   "id": "ai.business",
+   "label": "AI · Business",
+   "parent": "ai",
+   "include_any": "ai",
+   "include_all": "business",
+   "feeds": [
+    {
+     "url": "http://feeds.bbci.co.uk/news/business/rss.xml",
+     "label": "BBC Business"
+    },
+    {
+     "url": "http://feeds.bbci.co.uk/news/technology/rss.xml",
+     "label": "BBC Tech"
+    },
+    {
+     "url": "https://www.theguardian.com/uk/technology/rss",
+     "label": "Guardian Tech"
+    },
+    {
+     "url": "https://feeds.npr.org/1019/rss.xml",
+     "label": "NPR Technology"
+    }
+   ]
+  }
+ ]
+}

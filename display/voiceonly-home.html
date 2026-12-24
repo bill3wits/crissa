@@ -1600,7 +1600,7 @@ body.wallpaper-off #arZoom{visibility:hidden}
     <div class="modewrap">
       <div class="modechip" id="modechip"><span class="dot" id="modedot"></span><span id="modetext">—</span></div>
       <button type="button" class="chip" id="commsHold" title="Comms hold off" aria-label="Comms hold off" aria-pressed="false"><span id="commsHoldText">HOLD</span></button>
-      <button type="button" class="chip warn" id="visitDot" title="not Secure" aria-label="not Secure"></button>
+      <button type="button" class="chip warn" id="visitDot" title="Not a Secure room" aria-label="Not a Secure room"></button>
       <span id="secRow" class="sec-row" hidden></span>
     </div>
   </div>
@@ -6704,7 +6704,9 @@ function paintVisitDot(h){
   var info=(h && h.visit_lamp_info) || ((h && h.presence) || {}).visit_lamp_info || {};
   var c=String((h && h.visit_lamp) || ((h && h.presence) || {}).visit_lamp || info.color || "amber").toLowerCase();
   if(c!=="sage" && c!=="rust") c="amber";
-  var hover=c==="sage"?"Secure":c==="rust"?"Faulty":"not Secure";
+  /* b30 12-17: the ROOM's words (presence's visit_lamp: hover = the label, detail = the hover's sentence, with the export rule when it runs) */
+  var hover=String(info.hover||"")||(c==="sage"?"Secure room":c==="rust"?"Faulty":"Not a Secure room");
+  if(info.detail) hover=String(info.detail);
   var so=info.secure_offer;
   SECURE_NA=(so && so.ok===false && c!=="sage") ? so : null;
   if(SECURE_NA){
@@ -6830,12 +6832,15 @@ function paint(h){
   } else {
     mk = "paused";
   }
+  /* b30 D8 (his 12-17 'flag for crissa leaves'): out of her room for the day (or on the phone), the player's one away flag */
+  var dayAway = !!(h.day && h.day.away), mk0 = mk;      /* mk0: the arm key below is as before */
+  if(dayAway && mk!=="speaking" && mk!=="alert") mk = "away";
   mood = MOOD[mk] || MOOD.paused;
-  document.getElementById("modetext").textContent = mood.label;
+  document.getElementById("modetext").textContent = (dayAway && mk==="away" && h.day.label) ? String(h.day.label) : mood.label;
   document.getElementById("modedot").style.background = mood.dot;
   var chip=document.getElementById("modechip");
   /* Voice on: chip toggles LISTENING \u2194 PAUSED. Mic off = Away = no arm. */
-  var canArm = von && (mk==="attending"||mk==="speaking"||mk==="paused");
+  var canArm = von && (mk0==="attending"||mk0==="speaking"||mk0==="paused");
   if(chip){
     chip.classList.toggle("listen", mk==="attending");
     chip.classList.toggle("paused", mk==="paused");
@@ -6863,7 +6868,8 @@ function paint(h){
 
   document.getElementById("wx").innerHTML = wx.text
     ? esc(wx.text).replace(/(\d+°F)/,'<span class="u">$1</span>')
-    : (/no location/i.test(wx.mark || "") ? '<span class="u">set your town in Setup</span>' : "—");
+    : (/no location/i.test(wx.mark || "") ? '<span class="u">set your town in Setup</span>'
+      : (/weather off/i.test(wx.mark || "") ? '<span class="u">weather off: Control Panel</span>' : "—"));
 
 
   // ear.engine reports the CLIENT CLASS ("parakeet"), not the model. The live

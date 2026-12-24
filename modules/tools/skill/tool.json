@@ -33,6 +33,7 @@
         "save",
         "delete"
       ]
-    }
+    },
+    "export_face": "none"
   }
 }

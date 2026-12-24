@@ -23,6 +23,7 @@ the Tk glass, unless HOUSE_WALL_QT_ONLY=1.
 """
 from __future__ import annotations
 
+import collections
 import json
 import os
 import queue
@@ -50,6 +51,14 @@ def black_modes_on() -> bool:
     return _default_on("HOUSE_WALL_QT_BLACK_MODES")
 
 
+def wall_face_toggle_on() -> bool:
+    """12-16 (his words: "the button that turns Wall off ... swapped with the Face only toggle ... easiest to toggle that
+    in render button back and forth ... Menu can stand alone"): the WALL chip leaves the top bar (Wall off is a Menu row)
+    and her face box carries ONE key that toggles Wall <-> Face only. On unless CRISSA_WALL_FACE_TOGGLE=0 (= the chip in
+    the top bar and the per-state keys, as before). Needs the black modes."""
+    return _default_on("CRISSA_WALL_FACE_TOGGLE") and black_modes_on()
+
+
 def next_state(state: str, press: str) -> str:
     """The glass's state after one press. state: home | black | face. press: wall (the WALL chip/key), face (the menu's
     Face only), home (Open the Wall, or any way back). WALL toggles HOME <-> BLACK and leaves FACE for HOME."""
@@ -58,6 +67,10 @@ def next_state(state: str, press: str) -> str:
         return "black" if state == "home" else "home"
     if press == "face":
         return "face"
+    if press == "black":                        # the Menu's Wall off (the chip's old job)
+        return "black"
+    if press == "toggle":                       # her face box's one key: HOME / BLACK -> FACE, FACE -> HOME
+        return "home" if state == "face" else "face"
     return "home"
 
 
@@ -604,7 +617,7 @@ def chrome_view(pref, house, presence, *, ptr, which, on_zoom_frame, wallpaper=T
     p["dock_ubuntu"] = True
     # The WALL chip sits on her tile's row, after Blur. Lit is the wallpaper.
     # Off leaves the render tile and clears the wallpaper.
-    p["wall_key"] = True
+    p["wall_key"] = not wall_face_toggle_on()      # the chip is a Menu row now (CRISSA_WALL_FACE_TOGGLE)
     p["wallpaper_off"] = not wallpaper
     p["ptr"] = ptr
     try:
@@ -1355,6 +1368,64 @@ class _Speed:
         self.ok_on = not _off("HOUSE_WALL_QT_OK_LOG")
         self.ok_frames = 0
         self.ok_t0 = time.time()
+        self.tile_only = 0                  # (b30) pictures that redrew only her render tile (HOUSE_WALL_QT_TILE_ONLY_REPEAT)
+        # THE CACHE LINE (b30, 12-17): the Tk glass's 'ascii cache:' line, lost on this glass. 12-17 06:45 his glass's film
+        # step went 4.4 -> 18-50 ms after the drawn head's and the brain's restarts squeezed memory (36 GB swap); a
+        # Wall restart cured it, and the lap line could not say why: its 'memory' counts a bytes hit (the JPEG known:
+        # no decode) and a grid hit (decode + grid, then found) alike. This line splits them, with the film child's own
+        # time for each, and the cache's held / cap / evicted / refused and unpack times. Report only.
+        # Kill HOUSE_WALL_QT_CACHE_LOG=0.
+        self.cache_on = not _off("HOUSE_WALL_QT_CACHE_LOG")
+        self.hows: dict = {}                # how -> [count, [child ms]]
+        self.cache_stats = None
+        self.cache_prev = None              # the counts at the last line: the line says what moved since
+
+    def note_film(self, how, child_ms, stats) -> None:
+        """One film-child answer: how it was drawn (bytes / grid / region / disk / full / today), its own time, and
+        the cache's running counts from that reply."""
+        if not (self.on and self.cache_on):
+            return
+        with self.lock:
+            h = self.hows.setdefault(str(how or "today"), [0, []])
+            h[0] += 1
+            if isinstance(child_ms, (int, float)):
+                h[1].append(float(child_ms))
+            if isinstance(stats, dict):
+                self.cache_stats = stats
+
+    def cache_line(self, hows: dict, cs, prev, dt: float) -> str | None:
+        """The 'ascii cache:' line (pure: the tests read it). None when nothing was asked of the film child."""
+        if not hows:
+            return None
+
+        def med(v):
+            v = sorted(v)
+            return v[len(v) // 2] if v else 0.0
+        parts = " ".join("%s=%d/%.1fms" % (k, n, med(ms)) for k, (n, ms) in sorted(hows.items()))
+        line = "ascii cache: %s in %.0fs" % (parts, dt)
+        if isinstance(cs, dict):
+            moved = ""
+            if isinstance(prev, dict):
+                moved = " evicted+%d refused+%d kept+%d" % tuple(
+                    int(cs.get(k, 0) or 0) - int(prev.get(k, 0) or 0) for k in ("evicted", "refused", "kept"))
+            line += " held=%.0fMB of %.0fMB pictures=%d%s" % (
+                (cs.get("bytes_held") or 0) / 2 ** 20, (cs.get("cap") or 0) / 2 ** 20, cs.get("pictures") or 0, moved)
+            z = cs.get("zmem")
+            if isinstance(z, dict):
+                line += " unpack=%.1f/%.1fms raw=%d behind=%d" % (
+                    z.get("unpack_p50") or 0.0, z.get("unpack_p90") or 0.0, z.get("raw") or 0, z.get("behind") or 0)
+            if cs.get("rss"):
+                line += " rss=%.0fMB" % (cs["rss"] / 2 ** 20)
+            if cs.get("over") is not None:
+                line += " over=%.0fMB" % (cs["over"] / 2 ** 20)
+            if cs.get("dead"):
+                line += " OFF: %s" % cs["dead"]
+        return line
+
+    def note_tile_only(self) -> None:
+        if self.on:
+            with self.lock:
+                self.tile_only += 1
 
     def make(self, ms: float, **parts) -> None:
         if self.on:
@@ -1396,16 +1467,94 @@ class _Speed:
                 return
             dt, made, n, lags = now - self.t0, sorted(self.made), self.painted, sorted(self.lags)
             parts = {k: sorted(v) for k, v in self.parts.items()}
+            tonly, self.tile_only = self.tile_only, 0
             self.made, self.parts, self.painted, self.lags, self.t0 = [], {}, 0, [], now
+            hows, cs, prev = self.hows, self.cache_stats, self.cache_prev
+            self.hows = {}
+            if cs is not None:
+                self.cache_prev = dict(cs)
 
         def q(v, f):
             return v[min(len(v) - 1, int(f * len(v)))] if v else 0.0
-        wall.log("qt glass speed: drawn=%.1f/s made=%d make=%.1fms p90=%.1fms lag=%.0fms in %.0fs%s"
+        wall.log("qt glass speed: drawn=%.1f/s made=%d make=%.1fms p90=%.1fms lag=%.0fms in %.0fs%s%s"
                  % (n / dt, len(made), q(made, 0.5), q(made, 0.9), q(lags, 0.5), dt,
-                    "".join(" %s=%.1fms" % (k, q(v, 0.5)) for k, v in sorted(parts.items()))))
+                    "".join(" %s=%.1fms" % (k, q(v, 0.5)) for k, v in sorted(parts.items())),
+                    (" tile_only=%d" % tonly) if tonly else ""))
+        if self.cache_on:
+            try:
+                cl = self.cache_line(hows, cs, prev, dt)
+            except Exception:  # noqa: BLE001 - a report line never stops the glass
+                cl = None
+            if cl:
+                wall.log(cl)
 
 
 SPEED = _Speed()
+
+
+class _FilmHeal:
+    """THE FILM HEAL (b30, 12-17; HOUSE_WALL_QT_FILM_HEAL: report (default) | 1 | 0). 12-17 06:45 the drawn head's and the
+    brain's restarts squeezed memory and the film child's cache stayed on its slow GRID path (a picture found only after
+    the JPEG's decode and its grid: 16-29 ms) instead of its BYTES path (3-5 ms) until the Wall was restarted at 07:2x.
+    The cache lives in the film child, so a fresh child cures it (the disk tier refills it in a lap). STUCK = over
+    WINDOW_S, at least MIN_ANSWERS answers, GRID_SHARE or more of them grid hits, while fewer than KEPT_SHARE of them
+    were new pictures kept (a clip's first lap is also grid hits, but it keeps what it draws). report: one line, nothing
+    done; 1: the film child is renewed; at most once per COOL_S. 0: off."""
+    WINDOW_S = 120.0
+    MIN_ANSWERS = 60
+    GRID_SHARE = 0.5
+    KEPT_SHARE = 0.1
+    COOL_S = 600.0
+
+    def __init__(self, env=None):
+        e = os.environ if env is None else env
+        v = str(e.get("HOUSE_WALL_QT_FILM_HEAL", "report")).strip().lower()
+        self.mode = "off" if v in ("0", "off", "false", "no") else ("on" if v in ("1", "on", "true", "yes") else "report")
+        self.rows: collections.deque = collections.deque()    # (t, grid?, kept so far)
+        self.last_fired = -1e18
+
+    def verdict(self, now: float):
+        """(stuck, why) over the window; pure on the rows (the tests read it)."""
+        while self.rows and now - self.rows[0][0] > self.WINDOW_S:
+            self.rows.popleft()
+        n = len(self.rows)
+        if n < self.MIN_ANSWERS or now - self.rows[0][0] < self.WINDOW_S * 0.9:
+            return False, ""
+        grid = sum(1 for r in self.rows if r[1])
+        kept = (self.rows[-1][2] - self.rows[0][2]) if self.rows[-1][2] is not None and self.rows[0][2] is not None \
+            else None
+        if grid < self.GRID_SHARE * n or (kept is not None and kept >= self.KEPT_SHARE * n):
+            return False, ""
+        return True, ("stuck on the grid path: %d of %d answers in %.0f s were grid hits, %s new pictures kept"
+                      % (grid, n, now - self.rows[0][0], "no" if not kept else str(kept)))
+
+    def note(self, film, how, stats, now: float | None = None, log=None) -> str | None:
+        """One film answer. Returns the line written, if any."""
+        if self.mode == "off":
+            return None
+        now = time.monotonic() if now is None else now
+        kept = stats.get("kept") if isinstance(stats, dict) else None
+        self.rows.append((now, how == "grid", kept))
+        if now - self.last_fired < self.COOL_S:
+            return None
+        stuck, why = self.verdict(now)
+        if not stuck:
+            return None
+        self.last_fired = now
+        self.rows.clear()
+        if self.mode == "on" and film is not None and hasattr(film, "renew"):
+            line = "film heal: the film child is renewed (%s)" % why
+            film.renew("renewed by the film heal")
+        else:
+            line = "film heal: would renew the film child (%s; report only: HOUSE_WALL_QT_FILM_HEAL=1 acts)" % why
+        if log is None:
+            import house_wall_ascii as wall
+            log = wall.log
+        log(line)
+        return line
+
+
+HEAL = _FilmHeal()
 
 
 def finish_thread_on() -> bool:
@@ -1462,10 +1611,14 @@ def _render(st, q: queue.Queue, W: int, H: int, chrome=None) -> None:
     last_pref = None
     last_jpeg = None
     last_key = None
+    last_wbucket = None
     present_period = 1.0 / 24.0
     last_present = 0.0
     logged_frame = False
     kit = kit_feed_on()
+    tile_only = repeat_tile_only_on()                       # HOUSE_WALL_QT_TILE_ONLY_REPEAT (b30)
+    last_clip_at = None
+    last_whole_at = 0.0
     more = False
     ac = {"engaged": False}
     lap = {"clip": None, "last": -1, "n": 0, "t0": 0.0, "mem": 0, "disk": 0, "fresh": 0}
@@ -1473,10 +1626,14 @@ def _render(st, q: queue.Queue, W: int, H: int, chrome=None) -> None:
     tiles = _TileCache() if tile_cache_on() else None      # HOUSE_WALL_QT_TILE_CACHE (build 26, A29; 0 = off)
     tile_state = {"failing": False}
     send_clip = film_clip_on()                             # HOUSE_WALL_QT_FILM_CLIP: the non-kit film call names its clip
+    qimage_on = finish_qimage_on()                         # HOUSE_WALL_QT_FINISH_QIMAGE (b30): Qt pictures made here
 
     def _finish(job: dict) -> None:
         """The glyph-row soften and her render tile for one made picture, then the offer to the glass."""
         im = job["im"]
+        if job.get("tile_only"):
+            _finish_tile_only(job)
+            return
         if job["soften"]:
             im = soften_glyph_rows(im)
             if not logged["soft"] and not _off("HOUSE_WALL_QT_ROW_SOFT"):
@@ -1505,7 +1662,7 @@ def _render(st, q: queue.Queue, W: int, H: int, chrome=None) -> None:
                     # FACE, or her opened render in HOME (uniform): her window's own picture, sized by the dial
                     # (up to the whole glass), in its look
                     import wall_qt_black
-                    pkt["ft"] = wall_qt_black.face_picture(R, src, W, H, pref, *job.get("face_look", (False, False)))
+                    pkt["ft"] = R.with_working_dot(wall_qt_black.face_picture(R, src, W, H, pref, *job.get("face_look", (False, False))), 0)
                 elif src is not None:
                     show = opened_ft_prefs(pref, job["which"])
                     if tiles is not None:
@@ -1515,9 +1672,9 @@ def _render(st, q: queue.Queue, W: int, H: int, chrome=None) -> None:
                         got_ft = tiles.get(job["jpeg"], job["geom"], show, _draw)
                         if got_ft is None:
                             raise ValueError("picture not decoded")
-                        pkt["ft"] = got_ft
+                        pkt["ft"] = R.with_working_dot(got_ft, R.FT_SHADOW_M)    # a copy while the dot shows; the kept tile is untouched
                     else:
-                        pkt["ft"] = R.render_ft(src, job["geom"], show)
+                        pkt["ft"] = R.with_working_dot(R.render_ft(src, job["geom"], show), R.FT_SHADOW_M)
                     if not logged["tile"]:
                         logged["tile"] = True
                         wall.log("qt glass: her render tile is on the picture")
@@ -1535,9 +1692,53 @@ def _render(st, q: queue.Queue, W: int, H: int, chrome=None) -> None:
         if "ft" in pkt and black_modes_on():
             pkt["ft_for"] = ft_tag(job.get("state"), job.get("which"))   # the pump drops it if the glass has since changed state
         t_end = time.time()
-        SPEED.make((t_end - job["t0"]) * 1000.0, film=(job["t_film"] - job["t0"]) * 1000.0,
-                   finish=(t_end - job["t_film"]) * 1000.0, soften=(t_soft - job["t_film"]) * 1000.0,
-                   tile=(t_end - t_soft) * 1000.0)
+        parts = dict(film=(job["t_film"] - job["t0"]) * 1000.0, finish=(t_end - job["t_film"]) * 1000.0,
+                     soften=(t_soft - job["t_film"]) * 1000.0, tile=(t_end - t_soft) * 1000.0)
+        if qimage_on:                           # (b30) the screen thread only swaps the picture in
+            try:
+                import wall_backend as WB
+                pkt["bg_q"] = WB.pil_to_qimage_now(pkt["bg"])
+                if isinstance(pkt.get("ft"), tuple):
+                    pkt["ft_q"] = WB.pil_to_qimage_now(pkt["ft"][0])
+            except Exception as e:  # noqa: BLE001 - the screen thread converts as before
+                pkt.pop("bg_q", None)
+                pkt.pop("ft_q", None)
+                if not logged.get("qimage_fail"):
+                    logged["qimage_fail"] = True
+                    wall.log("qt glass: Qt pictures on the screen thread (%s)" % type(e).__name__)
+            parts["qimage"] = (time.time() - t_end) * 1000.0
+        SPEED.make((t_end - job["t0"]) * 1000.0, **parts)
+        _offer(q, pkt)
+
+    def _finish_tile_only(job: dict) -> None:
+        """(HOUSE_WALL_QT_TILE_ONLY_REPEAT) Only her render tile, for a picture whose film frame the glass already shows."""
+        pref = job["pref"]
+        if (black_modes_on() and job.get("state") == "black") or bool(pref.get("ft_bar")):
+            return                              # no tile shown: nothing to redraw
+        src = R._open(job["jpeg"])
+        if src is None:
+            return
+        face_way = black_modes_on() and (
+            job.get("state") == "face"
+            or (uniform_on() and job.get("state") == "home" and job.get("which") == "ft"))
+        try:
+            if face_way:
+                import wall_qt_black
+                ft = R.with_working_dot(wall_qt_black.face_picture(R, src, W, H, pref, *job.get("face_look", (False, False))), 0)
+            else:
+                ft = R.with_working_dot(R.render_ft(src, job["geom"], opened_ft_prefs(pref, job["which"])), R.FT_SHADOW_M)
+        except Exception:  # noqa: BLE001 - the next whole picture carries the tile
+            return
+        pkt = {"ft": ft}
+        if black_modes_on():
+            pkt["ft_for"] = ft_tag(job.get("state"), job.get("which"))
+        if qimage_on and isinstance(ft, tuple):
+            try:
+                import wall_backend as WB
+                pkt["ft_q"] = WB.pil_to_qimage_now(ft[0])
+            except Exception:  # noqa: BLE001 - the screen thread converts
+                pass
+        SPEED.note_tile_only()
         _offer(q, pkt)
 
     fin = None
@@ -1545,6 +1746,10 @@ def _render(st, q: queue.Queue, W: int, H: int, chrome=None) -> None:
         fin = queue.Queue(maxsize=1)            # one picture waits at most: order kept, the film thread is held back
 
         def _finisher() -> None:
+            if split_finish_core_on():          # (b30) HOUSE_WALL_QT_SPLIT_FINISH: off the pinned paint core
+                got = _pin_frames_sibling_core(name="qt-finish", on=True)
+                if got:
+                    wall.log("[paint-cores] " + got)
             while True:
                 job = fin.get()
                 if job is None:
@@ -1559,7 +1764,8 @@ def _render(st, q: queue.Queue, W: int, H: int, chrome=None) -> None:
     try:
         while not st.stop.is_set():
             if not more:
-                st.frame_event.wait(0.5)
+                # the globe breathes on this picture: wake ten times a second while she works (a quiet loop repaints)
+                st.frame_event.wait(0.1 if R.working_bucket(time.time()) not in (None, -1) else 0.5)
                 st.frame_event.clear()
             if st.stop.is_set():
                 break
@@ -1567,6 +1773,7 @@ def _render(st, q: queue.Queue, W: int, H: int, chrome=None) -> None:
             src_img = None                      # this frame's decoded picture, when this process decoded it (fallback)
             if kit:
                 jpeg, stamp, f_mouth, f_clip, f_head, distinct, more = _take(st, True)
+                R.note_frame(f_head is not None, time.time())   # 12-19: the globe's turn look follows the frame
                 with st.lock:
                     quiet_now = not (st.on_air or st.zlevel > 0.02)
             else:
@@ -1600,8 +1807,24 @@ def _render(st, q: queue.Queue, W: int, H: int, chrome=None) -> None:
             )
             if not jpeg and wallpaper:
                 continue
-            if jpeg == last_jpeg and film_key == last_key:
+            wbucket = R.working_bucket(t0)          # the globe's breath slice: a new slice repaints a still picture
+            if jpeg == last_jpeg and film_key == last_key and wbucket == last_wbucket:
                 continue
+            last_wbucket = wbucket
+            clip_at = ((f_clip[0], f_clip[1]) if (kit and isinstance(f_clip, tuple) and len(f_clip) >= 2) else None)
+            if (tile_only and wallpaper and geom is not None and clip_at is not None and clip_at == last_clip_at
+                    and film_key == last_key and last_jpeg is not None and t0 - last_whole_at < REPEAT_WHOLE_S):
+                last_jpeg = jpeg                # the same film frame, her face changed: her tile only
+                tjob = {"tile_only": True, "im": None, "soften": False, "jpeg": jpeg, "pref": pref, "which": which,
+                        "geom": geom, "state": getattr(chrome, "state", "home") if chrome is not None else "home",
+                        "face_look": face_look(chrome)}
+                if fin is not None:
+                    fin.put(tjob)
+                else:
+                    _finish(tjob)
+                continue
+            last_clip_at = clip_at
+            last_whole_at = t0
             last_jpeg = jpeg
             last_key = film_key
             if not wallpaper:
@@ -1649,6 +1872,12 @@ def _render(st, q: queue.Queue, W: int, H: int, chrome=None) -> None:
                             head=f_head if (f_head is not None and wall_frame.head_region_on()) else None,
                         )
                         src_l = wall.LAP_SRC.get(film.how or "today", "fresh") if got is not None else "fresh"
+                        if got is not None:
+                            SPEED.note_film(film.how, getattr(film, "child_ms", None), getattr(film, "cache_stats", None))
+                            try:
+                                HEAL.note(film, film.how, getattr(film, "cache_stats", None))
+                            except Exception:  # noqa: BLE001 - the heal never stops the film
+                                pass
                         wall._lap_count(lap, f_clip, src_l, time.time())
                         if got is not None and got[0] is not None:
                             im = got[0]
@@ -2225,6 +2454,7 @@ def run(mode: str, fps: float, size: tuple[int, int] | None) -> int | None:
         for target, name in (
             (wall.t_house, "qt-house"),
             (wall.t_sound, "qt-sound"),
+            (wall.t_work, "qt-work"),
             (wall.t_state, "qt-state"),
             (wall.t_camera, "qt-camera"),
         ):
@@ -2281,16 +2511,55 @@ def run(mode: str, fps: float, size: tuple[int, int] | None) -> int | None:
             painter.join(timeout=3.0)
 
 
+def repeat_tile_only_on(env=None) -> bool:
+    """(b30, the foreman's question on his 12-16 rows: 29-33 made/s against the film's 24) While she speaks the player sends a
+    new picture each time her drawn face changes (25/s) AND each time the filmed loop advances (24/s); they do not line up,
+    so the glass got ~33 pictures a second, a third of them the SAME film frame with only her face changed (his log: 331-358
+    pictures in one 259-frame lap of v2-listen-screen; 312 such rows with no page up). Each made a whole 3440x1440 picture:
+    film, soften, the Qt picture, the paint. With this on (default) a picture of the same clip frame as the last one, all
+    else equal, redraws ONLY her render tile (her face, every picture as before); the room picture keeps the film's own
+    pace, its ASCII head taking her newest face at each film frame. HOUSE_WALL_QT_TILE_ONLY_REPEAT=0 = every picture whole,
+    as before."""
+    e = os.environ if env is None else env
+    return str(e.get("HOUSE_WALL_QT_TILE_ONLY_REPEAT", "1")).strip().lower() in ("1", "true", "yes", "on")
+
+
+# A held film frame (a still hold, a pause hold) keeps one clip frame while her face moves: a whole picture is still made
+# when the last one is older than this, so the room picture's head never freezes (at least ~16 whole pictures a second).
+REPEAT_WHOLE_S = 0.06
+
+
+def split_finish_core_on(env=None) -> bool:
+    """(b30, his 12-16 fault: the glass falls 100-180 ms behind while her page is up beside her render) The finisher thread
+    (the glyph-row soften, her render tile, and with HOUSE_WALL_QT_FINISH_QIMAGE the Qt pictures) moves off the Wall's one
+    pinned paint core onto the sibling cores, as qt-frames does (B5): the film thread and the screen thread keep the pinned
+    core. Measured offscreen 12-16: soften 12 ms + tile 6 ms + the background's Qt picture 11 ms a frame shared ONE physical
+    core with the screen thread. Default on; HOUSE_WALL_QT_SPLIT_FINISH=0 keeps it on the pinned core, as 30 before."""
+    e = os.environ if env is None else env
+    return str(e.get("HOUSE_WALL_QT_SPLIT_FINISH", "1")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def finish_qimage_on(env=None) -> bool:
+    """(b30, same fault) The made picture's Qt image (the 3440x1440 background: RGBA convert + bytes + copy, ~11 ms) and her
+    render tile's are built on the finisher thread, not on the screen thread at every frame. QImage is safe off the GUI
+    thread (a QPixmap is not; none is made here). Default on; HOUSE_WALL_QT_FINISH_QIMAGE=0 = the screen thread converts,
+    as before."""
+    e = os.environ if env is None else env
+    return str(e.get("HOUSE_WALL_QT_FINISH_QIMAGE", "1")).strip().lower() in ("1", "true", "yes", "on")
+
+
 def split_frames_core_on(env=None) -> bool:
     """(b29 part B5) Run qt-frames off the Wall's single pinned paint core onto a sibling core (same L3 group on
-    multi-CCD Linux chips) so reader + Qt paint do not contend on one physical core. Dark (default off)."""
+    multi-CCD Linux chips) so reader + Qt paint do not contend on one physical core. ON by default since b30 (his yes 12-16);
+    HOUSE_WALL_QT_SPLIT_FRAMES=0 turns it off."""
     e = os.environ if env is None else env
-    return str(e.get("HOUSE_WALL_QT_SPLIT_FRAMES", "0")).strip().lower() in ("1", "true", "yes", "on")
+    return str(e.get("HOUSE_WALL_QT_SPLIT_FRAMES", "1")).strip().lower() in ("1", "true", "yes", "on")
 
 
-def _pin_frames_sibling_core(log=None, env=None) -> str:
-    """Move the calling qt-frames thread off the pinned wall core onto a sibling core on the same L3 group (or rest)."""
-    if not split_frames_core_on(env):
+def _pin_frames_sibling_core(log=None, env=None, name: str = "qt-frames", on=None) -> str:
+    """Move the calling thread (qt-frames, or with name='qt-finish' the finisher) off the pinned wall core onto a sibling
+    core on the same L3 group (or rest)."""
+    if not (split_frames_core_on(env) if on is None else on):
         return ""
     try:
         import paint_cores  # noqa: PLC0415
@@ -2304,7 +2573,7 @@ def _pin_frames_sibling_core(log=None, env=None) -> str:
         if not cand or not hasattr(os, "sched_setaffinity"):
             return ""
         os.sched_setaffinity(0, cand)
-        msg = "qt-frames: cpus %s" % " ".join(str(c) for c in sorted(cand))
+        msg = "%s: cpus %s" % (name, " ".join(str(c) for c in sorted(cand)))
         if callable(log):
             log("[paint-cores] " + msg)
         return msg

@@ -188,10 +188,92 @@ TOOL_GLOSS = {
     "team": "team (hand a longer job to your helper bots in the background; ask how it stands; get its result)",
     "todo": "todo (your own to-do list: add an item, list them, mark one done, see what is due)",
     "skill": "skill (your written skills: save one he asks for, list them, read one to follow it, show one on the sheet only when he asks to see it, delete one)",
+    "project": "project (the User's projects: a folder each with a README and a work-breakdown plan; start one, rough out the plan, mark a piece for review, park a note)",
+    "blackboard": "blackboard (interactive dark canvas on the Black Wall: zones, draggable cards/nodes, arrows, and your chalk marker)",
 }
+def _derive_gloss(base: dict) -> dict:
+    """ONE SOURCE (12-18): a tool the hand list above does not describe is glossed from its own manifest
+    (modules/tools/<id>/tool.json: its title), so a new tool can never be offered with no words. A hand line wins."""
+    out = dict(base)
+    try:
+        dirs = sorted(d for d in (PACK_ROOT / "modules" / "tools").iterdir() if d.is_dir() and not d.is_symlink())
+    except OSError:
+        return out
+    for d in dirs:
+        try:
+            m = json.loads((d / "tool.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(m, dict) or m.get("kind", "tool") != "tool":
+            continue
+        title = " ".join(str(m.get("title") or "").split())[:110]
+        if not title:
+            continue
+        if title[1:2].islower():
+            title = title[0].lower() + title[1:]
+        for n in m.get("provides") or []:
+            n = str(n)
+            if n and n not in out:
+                out[n] = "%s (%s)" % (n, title)
+    return out
+
+
+TOOL_GLOSS = _derive_gloss(TOOL_GLOSS)
 EXPERT_LINE = (" You are the expert on yourself, on krew and its agent framework, on your camera, on this install and on "
                "the User's indexed files: for ANY question about those, call recall FIRST and answer from what it "
                "returns, naming the file it came from (its name).")
+CALC_LINE = (" Every figure that is worked out from other figures (a gap, a share, a ratio, a fee, the price or loan amount that "
+             "would clear a test, what a lease adds) comes from calculate, run with the source figures, before you say or write it.")
+SPOKEN_ENV = "CRISSA_SPOKEN_LENGTH"
+SPOKEN_WPM = 160
+SPOKEN_WORDS_MAX = 90                  # the word budget of an answer with no time asked (the one source: SPOKEN_LINE and skill_one_line read it)
+# measured on the live voice 12-18 (ear-bridge log, speak rows): 656 chars in 39.5 s, 688 in 39.9 s, 656 in 40.1 s = about 16.5 characters a
+# second = about 175 words a minute at 5.7 characters a word; 160 is stated (pace.py's 11-27 figure, 15 characters a second, is 158).
+SPOKEN_LINE = (" Your answers about documents and figures are SPOKEN aloud, at about %d words a minute (2.7 words a second), so words are "
+               "seconds of the User's time. A time the User asks for is the most you use (one minute is %d words, thirty seconds %d); "
+               "with no time asked, an answer is %d words or fewer: the verdict first, then the two or three figures that carry it, "
+               "and one clause saying the detail is there when they ask for it." % (SPOKEN_WPM, SPOKEN_WPM, SPOKEN_WPM // 2, SPOKEN_WORDS_MAX))
+
+
+def spoken_slot(env=None) -> str:
+    """Where the length line rides: 'turn' (after the User's words; default) or 'system' (the tools paragraph)."""
+    env = os.environ if env is None else env
+    return "system" if str(env.get("CRISSA_SPOKEN_SLOT", "turn")).strip().lower() == "system" else "turn"
+
+
+def calc_at_ask_on(env=None) -> bool:
+    """(CRISSA_CALC_AT_ASK, default 1): the calculator line is also said beside the ask (a line in the middle of a 20,000-character
+    system text is read weakly: 12-18 A/B, see test_calc_at_ask)."""
+    env = os.environ if env is None else env
+    return str(env.get("CRISSA_CALC_AT_ASK", "1")).strip().lower() not in ("0", "false", "no", "off", "")
+
+
+def spoken_turn_note(tool_names) -> str:
+    """The lines for the end of the User's message when this turn offers the document tools (the length line) and the calculator
+    (its line), else ''."""
+    names = tool_names or ()
+    body = ""
+    if spoken_on() and spoken_slot() == "turn" and "read_document" in names:
+        body += SPOKEN_LINE
+    if calc_at_ask_on() and "calculate" in names and "read_document" in names:
+        body += CALC_LINE
+    return ("\n\n[Bridge note:" + body + "]") if body else ""
+
+
+AT_LENGTH_FACTOR = 1.5                 # an answer is "at length" only clearly past the budget (the brain's 90 words run 60 to 110 in practice)
+
+
+def within_spoken_budget(text, slack: float = 1.0) -> bool:
+    """True when an answer is within the spoken-length budget (SPOKEN_WORDS_MAX words, times `slack`)."""
+    return len(str(text or "").split()) <= int(SPOKEN_WORDS_MAX * slack)
+
+
+def spoken_on(env=None) -> bool:
+    """(CRISSA_SPOKEN_LENGTH, default 1; 0 = no length line)."""
+    env = os.environ if env is None else env
+    return str(env.get(SPOKEN_ENV, "1")).strip().lower() not in ("0", "false", "no", "off", "")
+
+
 LOOK_UP_LINE = " When the User asks for something you do not have, look it up with them before saying you cannot."
 
 
@@ -210,6 +292,10 @@ def tools_paragraph(names) -> str:
                                          "the sheet and is read aloud for you)")
     listed = parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
     text = (" Your tools: %s." % listed) + (EXPERT_LINE if "recall" in seen else "") + LOOK_UP_LINE
+    if "calculate" in seen:
+        text += CALC_LINE
+    if "read_document" in seen and spoken_on() and spoken_slot() == "system":
+        text += SPOKEN_LINE                             # b30 12-18: a time asked for is a word budget; no time = the verdict first, short
     if "display" in seen:
         text += (" When he asks what is on your screen, or to show him something, call display. "
                  "The sheet beside you is that screen.")
@@ -267,6 +353,29 @@ RECALL_PUBLIC = " It does not hold public texts (scripture, books, news): fetch 
 SHOW_LINE = ("shown and being read aloud: %s (document, %d lines). Do not fetch or show anything else in this turn. Say "
              "one short line, then stop. When he asks you to keep reading, call web_read with show=true for the next "
              "chapter.")
+# b30 12-22 (EAR_BRIDGE_SHORT_READ_SAID, default 1; 0 = today byte for byte): SHOW_LINE promises a reading before the bridge has
+# decided there will be one (12:15: a 90-character voice text, under EAR_BRIDGE_READ_SHORT_CHARS, was never read and the brain had
+# been told to stop). The one decision is made in ear_bridge where it is known; for a text the bridge will not read, the line the
+# brain gets says what will really happen: the short text to say word for word, or that nothing readable was found.
+SHORT_READ_SAID_ENV = "EAR_BRIDGE_SHORT_READ_SAID"
+SHORT_READ_LINE = "shown: %s (document, %d lines); it is short, so say its text yourself now, word for word:\n%s"
+EMPTY_READ_LINE = ("shown: %s (document, %d lines), but nothing readable was found on the page: tell the User so, or search "
+                   "again for another page. If you then say the text from memory, say first that it is from memory.")
+
+
+def short_read_said_on(env=None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get(SHORT_READ_SAID_ENV, "1")).strip().lower() not in ("0", "off", "false", "no", "")
+
+
+def short_read_line(title: str, doc_text: str, voice: str) -> str:
+    """The tool's line for a shown text the bridge will not read aloud (short or empty voice text)."""
+    n = len(str(doc_text or "").splitlines())
+    if str(voice or "").strip():
+        return SHORT_READ_LINE % (title, n, str(voice).strip())
+    return EMPTY_READ_LINE % (title, n)
+
+
 SHOW_DOC_CHARS = 20000                       # the display tool's own cap on a document (lib/crissa_display MAX_DOC_CHARS)
 
 
@@ -322,10 +431,15 @@ def _json_doc(body: str) -> tuple[str, str] | None:
     return ref, ((ref + "\n\n") if ref else "") + "\n".join(lines)
 
 
-def web_read_doc(url: str, find: str = "", title: str = "") -> tuple[str, dict | None]:
+def web_read_doc(url: str, find: str = "", title: str = "", keep_front: bool = False,
+                 place: dict | None = None) -> tuple[str, dict | None]:
     """web_read show=true: fetch exactly as web_read does; ('', {"title", "text"}) for the sheet, or (today's failure
     text, None): nothing is shown."""
+    _PAGE_TITLES.pop((url or "").strip(), None)
     got = _fetch(url)
+    page_title = _PAGE_TITLES.pop((url or "").strip(), "")
+    if len(_PAGE_TITLES) > 64:
+        _PAGE_TITLES.clear()
     if got.startswith("NOT DONE"):
         return got + _miss_hint(got), None
     _note_turn("read", url.strip()[:160])
@@ -337,15 +451,33 @@ def web_read_doc(url: str, find: str = "", title: str = "") -> tuple[str, dict |
         ref, text = j
         return "", {"title": title or ref or "Reading", "text": text[:SHOW_DOC_CHARS]}
     body = got.strip()
-    if " ".join((find or "").split()):           # the sheet starts where web_read's text would (uncut)
-        body = _from_find(body, find)
+    gbfile = bool(re.search(r"gutenberg\.org/(?:ebooks/\d+|cache/epub/\d+/pg\d+)", url or ""))
+    ch = _chapter_body(body, find, gbfile) if " ".join((find or "").split()) else None
+    pl_at = None
+    if place and not " ".join((find or "").split()):      # (b30 12-18) the asked place is looked for in the WHOLE page; the cut comes after
+        try:
+            from . import reading_source as _rs
+            pl_at = _rs.find_place(body, place) if _rs.place_on() else None
+        except Exception:  # noqa: BLE001 - not found / no finder: the page as before
+            pl_at = None
+    if pl_at:
+        body = body[pl_at:].lstrip("\n")
+    elif ch is not None:                           # (b30, CRISSA_READING_SKIP_CONTENTS) at the chapter's own heading
+        body = ch
+    elif " ".join((find or "").split()):         # the sheet starts where web_read's text would (uncut)
+        body = _from_find(body, find, keep_breaks=True)
         if body is None:
             return "NOT DONE: '%s' is not on that page" % " ".join(find.split())[:80], None
     elif re.search(r"gutenberg\.org/(?:ebooks/\d+|cache/epub/\d+/pg\d+)", url or "") and \
             os.environ.get("EAR_BRIDGE_GUTENBERG_BODY", "1") != "0":
-        body = _gb_open(body)
+        if keep_front:       # (b30 12-18) he asked for the preface / the beginning: after the licence header only
+            m0 = re.search(r"\*\*\* ?START OF (?:THE|THIS) PROJECT GUTENBERG EBOOK[^*]*\*\*\*", body)
+            body = body[m0.end():].strip() if m0 else body
+        else:
+            body = _gb_open(body)
     first = next((ln.strip() for ln in body.splitlines() if ln.strip()), "")
-    return "", {"title": title or first[:80] or url.strip()[:80], "text": body.strip()[:SHOW_DOC_CHARS]}
+    return "", {"title": title or first[:80] or url.strip()[:80], "text": body.replace("\r\n", "\n").strip()[:SHOW_DOC_CHARS],
+                "page_title": page_title, "first_line": first[:120]}
 
 
 def handles(name: str) -> bool:
@@ -423,7 +555,57 @@ def _sources() -> list[tuple[Path, str]]:
     if MEMORIES.is_file():
         out.append((MEMORIES, "memory"))
     out += [(d, "place") for d in _places()]
+    out += [(p, "manual") for p in _manual_pages()]
     return out
+
+
+def _manual_pages() -> list:
+    """The manual's pages (lib/crissa_manual: tools by area, skills, workspace) under <home>/memory/manual/."""
+    try:
+        import crissa_manual as _m
+        return _m.sources(HOME) if _m.on() else []
+    except Exception:  # noqa: BLE001 - the index reads what it can
+        return []
+
+
+def reindex() -> dict:
+    """HER MANUAL, KEPT CURRENT (build 30): write the manual's pages and the tools catalog from the manifests, the skills and
+    the workspace, read what changed into this keyword index, and ask the knowledge lane to read its manual and memory
+    again. Run at the bridge's start (in the background, after she is ready) and in the nightly dream run; never on a
+    turn's path. -> {"pages": [...written], "reread": n, "lane": "asked" | ""}."""
+    out = {"pages": [], "reread": 0, "lane": ""}
+    try:
+        import crissa_manual as _m
+        if not _m.on():
+            return dict(out, off=True)
+        out["pages"] = _m.write_pages(HOME).get("written", [])
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        out["reread"] = refresh()
+    except Exception:  # noqa: BLE001
+        pass
+    url = knowledge_url()
+    if url:
+        try:
+            req = urllib.request.Request(url + "/v1/refresh", data=json.dumps({"source": "manual,memory"}).encode("utf-8"),
+                                         method="POST", headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=KNOWLEDGE_TIMEOUT_S) as r:  # noqa: S310 - this machine's own lane
+                out["lane"] = "asked" if 200 <= r.status < 300 else ""
+        except Exception:  # noqa: BLE001
+            pass
+    return out
+
+
+def counts() -> dict:
+    """What this keyword index holds, by kind (the morning test prints it)."""
+    c = _db()
+    try:
+        return {k: n for k, n in c.execute("SELECT kind, COUNT(DISTINCT path) FROM chunks GROUP BY kind")}
+    except sqlite3.Error:
+        return {}
+    finally:
+        c.close()
 
 
 # HER PLACES (the house's lib/house_places, by subtraction; the User 2026-10-29: "Filesystem also was a quick lookup"):
@@ -637,10 +819,25 @@ def saved_notes(query: str, limit: int = 3) -> list[str]:
     return out
 
 
+def inventory_sheet(query: str) -> str:
+    """'what can you do' / 'what is in your workspace': the answer is the manual's own inventory (tools by area, skills, the
+    Library / Projects / Intake counts), short. '' for any other question or with CRISSA_MANUAL=0."""
+    try:
+        import crissa_manual as _m
+        if _m.on() and _m.is_inventory_ask(query):
+            return "found (your own inventory; say it short, one area at a time):\n" + _m.inventory_text(HOME, PACK_ROOT)
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
+
+
 def recall(query: str) -> str:
     q = _match(query)
     if not q:
         return "NOT DONE: say what to look for"
+    sheet = inventory_sheet(query)
+    if sheet:
+        return sheet
     lane = recall_lane(query)
     if lane is not None:
         if str(os.environ.get(MEM_FILE_ENV, "0")).strip().lower() in ("1", "true", "yes", "on"):
@@ -693,14 +890,18 @@ def add_document(*, title: str, path: str = "", url: str = "", text: str = "") -
         return _no
     t = " ".join((title or "").split())[:80] or "Document"
     if path:
-        p = Path(os.path.expanduser(path)).resolve()
-        home = Path.home().resolve()
-        if home not in p.parents or not p.is_file():
-            return "NOT DONE: a document must be a file in the User's home folder"
+        # b30 12-18 (review C2): a path goes through the SAME place rules as read_document: her documents / outputs / share folders,
+        # and with the file skill on the home reach with its secrets table and the Vault closed. Not "any file under home".
+        from . import local_docs
+        p, _why = local_docs.resolve_readable_file(path, read_outputs=True)
+        if p is None:
+            return "NOT DONE: " + (_why or "that file is not in a place I may read")
         if p.suffix.lower() not in DOC_EXT:
             return "NOT DONE: only text documents (%s)" % ", ".join(sorted(DOC_EXT))
         if p.stat().st_size > DOC_BYTES:
             return "NOT DONE: the file is over 2 MB"
+        from . import file_skill_call
+        file_skill_call.mark_private_read(p)          # (b30 review item 6) marked AT the read, whoever called
         body = p.read_text(encoding="utf-8", errors="replace")
         if p.suffix.lower() in (".html", ".htm"):
             body = _html_text(body)[1]
@@ -722,18 +923,58 @@ def add_document(*, title: str, path: str = "", url: str = "", text: str = "") -
 
 # ---- the web ---------------------------------------------------------------------------------------------------------
 
+# (b30 12-17, his 'bad display or doc': a dictionary page for 'great' showed 19,300 characters of menus, sign-in and social
+# links.) EAR_BRIDGE_WEB_MAIN_TEXT, default 1: a page's MAIN text only. <main> / role=main (else <article>) when the page has one;
+# header / aside / nav / footer / form / noscript and any element whose class or id says nav, menu, footer, header, cookie, social,
+# share, signin, login, breadcrumb, sidebar, ad ... are dropped; then boilerplate lines and short lines repeated 3+ times (menus).
+# 0 = today's text. Applies to web_read and the reading road alike (both go through _fetch).
+_VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
+_CLUTTER_TOKENS = {"nav", "navbar", "navigation", "menu", "menus", "footer", "header", "cookie", "cookies", "social", "share",
+                   "sharing", "signin", "login", "signup", "breadcrumb", "breadcrumbs", "sidebar", "ad", "ads", "advert",
+                   "advertisement", "banner", "modal", "popup", "newsletter", "consent"}
+_BOILER = re.compile(r"^(?:your browser (?:doesn'?t|does not) support|log ?in|log ?out|sign ?in|sign ?up|log in / sign up|"
+                     r"add to word list|accept (?:all )?cookies|we use cookies|skip to (?:main )?content|share this|"
+                     r"follow us|facebook|instagram|twitter|x|youtube|linkedin|my profile|\+plus help|"
+                     r"cambridge dictionary \+plus|\{\{.*\}\})\b", re.I)
+
+
+def web_main_text_on() -> bool:
+    return str(os.environ.get("EAR_BRIDGE_WEB_MAIN_TEXT", "1")).strip().lower() not in ("0", "false", "no", "off")
+
+
 class _Text(HTMLParser):
     SKIP = {"script", "style", "noscript", "svg", "head", "nav", "footer", "form"}
     BLOCK = {"p", "div", "br", "li", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "section", "article", "pre"}
 
-    def __init__(self, links: bool = False) -> None:
+    def __init__(self, links: bool = False, main: bool = False, scope: str = "") -> None:
         super().__init__(convert_charrefs=True)
         self.out, self.skip, self.title, self._in_title = [], 0, "", False
         self.links, self._href = links, ""
+        self.main, self.scope = main, scope          # scope: "", "main" (<main>/role=main) or "article"
+        self._stack: list = []                       # main mode: (tag, skipped, in_scope)
+        self._inscope = 0
+
+    def _clutter(self, tag, attrs) -> bool:
+        if tag in ("aside", "header"):
+            return True
+        if tag in ("body", "html", "main", "article"):
+            return False
+        d = dict(attrs)
+        toks = re.split(r"[\s_\-]+", ("%s %s" % (d.get("class") or "", d.get("id") or "")).lower())
+        return bool(_CLUTTER_TOKENS.intersection(toks)) or (d.get("role") or "").lower() in ("navigation", "banner", "contentinfo", "complementary")
 
     def handle_starttag(self, tag, attrs):
         if tag == "title":
             self._in_title = True
+        if self.main and tag not in _VOID:
+            skipped = tag not in self.SKIP and self._clutter(tag, attrs)
+            ins = (self.scope == "main" and (tag == "main" or dict(attrs).get("role", "").lower() == "main")) \
+                or (self.scope == "article" and tag == "article")
+            self._stack.append((tag, skipped, ins))
+            if skipped:
+                self.skip += 1
+            if ins:
+                self._inscope += 1
         if tag == "a" and self.links and not self.skip:
             self._href = next((v for k, v in attrs if k == "href" and v), "")
         if tag in self.SKIP:
@@ -750,23 +991,63 @@ class _Text(HTMLParser):
                 self.out.append(" [%s]" % h)             # a results page: the address of each result, so a book / page can be picked by its own number (cut 9)
         if tag in self.SKIP and self.skip:
             self.skip -= 1
+        if self.main and tag not in _VOID:
+            for i in range(len(self._stack) - 1, -1, -1):
+                if self._stack[i][0] == tag:
+                    for _t, sk, ins in self._stack[i:]:
+                        if sk and self.skip:
+                            self.skip -= 1
+                        if ins and self._inscope:
+                            self._inscope -= 1
+                    del self._stack[i:]
+                    break
 
     def handle_data(self, data):
         if self._in_title:
             self.title += data
-        elif not self.skip:
+        elif not self.skip and (not self.scope or self._inscope):
             self.out.append(data)
 
 
+def _main_scope(raw: str) -> str:
+    if re.search(r"<main\b|\brole\s*=\s*[\"']main[\"']", raw, re.I):
+        return "main"
+    if re.search(r"<article\b", raw, re.I):
+        return "article"
+    return ""
+
+
+def _drop_clutter_lines(text: str) -> str:
+    lines = text.split("\n")
+    from collections import Counter
+    cnt = Counter(ln.strip().lower() for ln in lines if ln.strip() and len(ln.split()) <= 4 and len(ln.strip()) <= 30)
+    out = []
+    for ln in lines:
+        k = ln.strip()
+        if k and (_BOILER.match(k) or cnt.get(k.lower(), 0) >= 3):
+            continue
+        out.append(ln)
+    return re.sub(r"\n\s*\n+", "\n\n", "\n".join(out)).strip()
+
+
 def _html_text(raw: str, links: bool = False) -> tuple[str, str]:
-    p = _Text(links)
-    try:
-        p.feed(raw)
-    except Exception:  # noqa: BLE001
-        pass
-    text = re.sub(r"[ \t\r\f\v]+", " ", "".join(p.out))
-    text = re.sub(r"\n\s*\n+", "\n\n", text).strip()
-    return " ".join(p.title.split()), html.unescape(text)
+    def run(main: bool, scope: str):
+        p = _Text(links, main=main, scope=scope)
+        try:
+            p.feed(raw)
+        except Exception:  # noqa: BLE001
+            pass
+        t = re.sub(r"[ \t\r\f\v]+", " ", "".join(p.out))
+        return p.title, re.sub(r"\n\s*\n+", "\n\n", t).strip()
+    if web_main_text_on() and not links:
+        scope = _main_scope(raw)
+        title, text = run(True, scope)
+        if scope and len(text) < 200:                # a thin scoped part: the whole page, clutter dropped
+            title, text = run(True, "")
+        text = _drop_clutter_lines(html.unescape(text))
+        return " ".join(title.split()), text
+    title, text = run(False, "")
+    return " ".join(title.split()), html.unescape(text)
 
 
 def _public(host: str) -> bool:
@@ -790,6 +1071,7 @@ class _NoRedirectToPrivate(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+_PAGE_TITLES: dict = {}                         # url -> the HTML <title> of the last fetch (read once by web_read_doc)
 _GB_SEEN: set = set()                           # Gutenberg numbers a search page showed this turn
 
 
@@ -816,7 +1098,13 @@ def _fetch(url: str) -> str:
     if not u.isascii():                          # cut 10: a dash or an accent in an address ("If—") is sent percent-encoded
         u = urllib.parse.quote(u, safe=":/?&=#%+,;@~!*()'[]$")
         pr = urllib.parse.urlparse(u)
-    gb = re.fullmatch(r"/ebooks/(\d+)(?:\.txt(?:\.utf-8)?|\.html\.images)?/?", pr.path or "") if pr.hostname.endswith("gutenberg.org") else None
+    # (b30 12-17) every address form of a Gutenberg book carries its number: /ebooks/N, /cache/epub/N/pgN.txt, /files/N/...
+    # (his 09:14 reading: she guessed /cache/epub/13996/pg13996.txt, 'The Divine Fire', for Anna Karenina = 1399; the guard
+    # only knew /ebooks/N). Kill: EAR_BRIDGE_GUTENBERG_GUARD_ALL_FORMS=0 (the /ebooks/N form only, as before).
+    _gb_all = os.environ.get("EAR_BRIDGE_GUTENBERG_GUARD_ALL_FORMS", "1") != "0"
+    gb = (re.fullmatch(r"/ebooks/(\d+)(?:\.txt(?:\.utf-8)?|\.html\.images)?/?", pr.path or "")
+          or (_gb_all and (re.fullmatch(r"/cache/epub/(\d+)/pg\1(?:-images)?\.(?:txt|html)(?:\.utf-8)?", pr.path or "")
+                           or re.fullmatch(r"/files/(\d+)/.*", pr.path or "")))) if pr.hostname.endswith("gutenberg.org") else None
     if gb and os.environ.get("EAR_BRIDGE_GUTENBERG_GUARD", "1") != "0":     # cut 10: the model guessed numbers from memory (135, 1342, 12345) and read the wrong book; only a number a search page showed this turn is read
         if not _GB_SEEN:
             return ("NOT DONE: do not guess a book number. Search the title first: "
@@ -849,6 +1137,7 @@ def _fetch(url: str) -> str:
     if "html" in ctype or s.lstrip()[:15].lower().startswith(("<!doctype", "<html")):
         results = _results_page(u)        # a results page: keep each link's address (cut 9: the model guessed Gutenberg numbers because the search page showed none)
         title, text = _html_text(s, links=results)
+        _PAGE_TITLES[(url or "").strip()] = title      # (b30 12-17) the page's OWN title, for the reading pick
         if results and "gutenberg.org" in u:
             ids = re.findall(r"\[/ebooks/(\d+)\]", text)
             _GB_SEEN.update(ids)
@@ -881,12 +1170,149 @@ def _results_page(u: str) -> bool:
     return any(k.lower() in _RESULT_KEYS for k, _v in urllib.parse.parse_qsl(pr.query, keep_blank_values=True))
 
 
+# A READING STARTS AT ITS CHAPTER'S OWN HEADING, NOT THE CONTENTS (b30, his 12-16 16:01 'Great Expectations, chapter 1'
+# from gutenberg.org: the book's text opens '[Illustration] Great Expectations ... Contents Chapter I. Chapter II. ...
+# Chapter LIX.' and the ask's 'CHAPTER 1' was not found (the book numbers its chapters I, II, ...), so the whole top was
+# read: her first 753 characters were the contents list, 83 s of letters). CRISSA_READING_SKIP_CONTENTS, default 1: a
+# chapter asked for is found by its heading at a line's start in any form (1, I, i, One, the First; any case), and the
+# heading taken is the one followed by its prose (40 words and more before the next chapter heading), never an entry of a
+# contents run (the next heading close after it, or the one before it close and numbered one less); a Gutenberg book read
+# from its top starts at its first chapter the same way, and its '[Illustration]' lines are dropped. Nothing found that
+# way: today's road ('find' as written, then the old contents step). 0 = today, byte for byte.
+READING_SKIP_CONTENTS_ENV = "CRISSA_READING_SKIP_CONTENTS"
+_CH_PROSE_WORDS = 40
+_CH_CLOSE_CHARS = 200
+_CH_ONES = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen "
+            "seventeen eighteen nineteen").split()
+_CH_TENS = "_ _ twenty thirty forty fifty sixty seventy eighty ninety".split()
+_CH_ORD = ("zeroth first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth "
+           "fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth").split()
+_CH_ROMAN = re.compile(r"(?=[MDCLXVI])M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})", re.I)
+_CH_HEAD_LINE = re.compile(r"(?im)^[ \t]*chapter[ \t]+(the[ \t]+[a-z]+|[a-z]+(?:[- ][a-z]+)?|\d+)")
+_CH_HEAD_LOOSE = re.compile(r"\b(?:Chapter|CHAPTER)[ \t]+(the[ \t]+[A-Za-z]+|[A-Za-z]+(?:-[A-Za-z]+)?|\d+)(?=[.:\s]|$)")
+_CH_HEAD_ALL = re.compile(r"(?i)\bchapter[ \t]+(the[ \t]+[a-z]+|[a-z]+(?:-[a-z]+)?|\d+)(?=[.:,;\s]|$)")
+_ILLUSTRATION = re.compile(r"(?m)^[ \t]*\[Illustration(?::[^\]]*)?\][ \t]*(?:\n|$)")
+
+
+def reading_skip_contents_on(env=None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get(READING_SKIP_CONTENTS_ENV, "1")).strip().lower() not in ("0", "off", "false", "no", "")
+
+
+def _ch_word(n: int) -> str:
+    if n < 20:
+        return _CH_ONES[n]
+    t, o = divmod(n, 10)
+    return _CH_TENS[t] + ("-" + _CH_ONES[o] if o else "") if n < 100 else str(n)
+
+
+def _ch_roman_value(tok: str) -> int | None:
+    t = (tok or "").upper()
+    if not t or not _CH_ROMAN.fullmatch(t):
+        return None
+    vals = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500, "M": 1000}
+    total, prev = 0, 0
+    for ch in reversed(t):
+        v = vals[ch]
+        total += -v if v < prev else v
+        prev = max(prev, v)
+    return total
+
+
+def _ch_number(tok: str) -> int | None:
+    """A heading's number as written: '14', 'XIV', 'xiv', 'Fourteen', 'twenty-one', 'the First'; None when it is none."""
+    w = " ".join((tok or "").lower().replace("-", " ").split())
+    if not w:
+        return None
+    if w.isdigit():
+        return int(w)
+    if w.startswith("the "):
+        w = w[4:]
+        return _CH_ORD.index(w) if w in _CH_ORD else None
+    r = _ch_roman_value(w)
+    if r is not None:
+        return r
+    parts = w.split()
+    if len(parts) == 1 and parts[0] in _CH_ONES:
+        return _CH_ONES.index(parts[0])
+    if parts[0] in _CH_TENS[2:] and len(parts) <= 2:
+        n = _CH_TENS.index(parts[0]) * 10
+        if len(parts) == 2:
+            if parts[1] not in _CH_ONES[1:10]:
+                return None
+            n += _CH_ONES.index(parts[1])
+        return n
+    return None
+
+
+def _ch_heads(body: str, loose: bool = False) -> list[tuple[int, int, int | None]]:
+    """Chapter headings of the text: (start, end, number). loose=False: at a line's start (none of those: 'Chapter
+    <number>' with a capital anywhere, a text whose lines were joined); loose=True: every 'chapter <number>' anywhere,
+    any case (the neighbours that tell a contents run from a chapter)."""
+    def num(g: str) -> int | None:
+        v = _ch_number(g)
+        return v if v is not None else _ch_number(re.split(r"[ \t]", g.strip())[0])    # 'I The Beginning'
+
+    pats = (_CH_HEAD_ALL,) if loose else (_CH_HEAD_LINE, _CH_HEAD_LOOSE)
+    for pat in pats:
+        heads = [h for h in ((m.start(), m.end(), num(m.group(1))) for m in pat.finditer(body)) if h[2] is not None]
+        if heads:
+            return heads
+    return []
+
+
+def chapter_at(body: str, n: int) -> int | None:
+    """Where chapter n's own heading starts (the one followed by its prose, not a contents entry); None when not found."""
+    if not body or not n:
+        return None
+    every = _ch_heads(body, loose=True)
+    for s, e, num in _ch_heads(body):
+        if num != n:
+            continue
+        nxt = next((h[0] for h in every if h[0] >= e), len(body))
+        if len(body[e:nxt].split()) < _CH_PROSE_WORDS or nxt - e < _CH_CLOSE_CHARS:
+            continue                                  # the next heading comes at once: a contents entry
+        prev = [h for h in every if h[1] <= s]
+        if prev and prev[-1][2] == n - 1 and s - prev[-1][1] < _CH_CLOSE_CHARS:
+            continue                                  # the one before is chapter n-1 and close: the contents run's last
+        line = body.rfind("\n", 0, s) + 1
+        return line if not body[line:s].strip() else s
+    return None
+
+
+def _drop_illustrations(body: str) -> str:
+    return _ILLUSTRATION.sub("", body)
+
+
+def _chapter_find(find: str) -> int | None:
+    m = re.fullmatch(r"(?i)\s*chapter\s+(\d+)\s*", find or "")
+    return int(m.group(1)) if m else None
+
+
+def _chapter_body(body: str, find: str, gbfile: bool) -> str | None:
+    """(CRISSA_READING_SKIP_CONTENTS) the text from the asked chapter's own heading, or None for today's road."""
+    if not reading_skip_contents_on():
+        return None
+    n = _chapter_find(find)
+    if not n:
+        return None
+    if gbfile:
+        body = _drop_illustrations(body)
+    at = chapter_at(body, n)
+    return body[at:].strip() if at is not None else None
+
+
 def _gb_open(body: str) -> str:
     """A Gutenberg plain text from where the book begins: after the licence header, past a contents list."""
     m0 = re.search(r"\*\*\* ?START OF (?:THE|THIS) PROJECT GUTENBERG EBOOK[^*]*\*\*\*", body)
     if not m0:
         return body
     body = body[m0.end():].strip()
+    if reading_skip_contents_on():
+        body = _drop_illustrations(body)
+        at = chapter_at(body, 1)
+        if at is not None and re.search(r"contents", body[:at], re.I):
+            return body[at:].strip()                  # (b30) past the contents list, at chapter one's own heading
     flat = " ".join(body.split())
     if re.search(r"contents", flat[:500], re.I):
         hs = [m.start() for m in re.finditer(r"\b(?:CHAPTER|BOOK|PART)\s+(?:1|I|ONE)\b\.?", flat)]
@@ -943,9 +1369,12 @@ def thin(text: str) -> bool:
     return bool(t) and t[:1] not in "{[" and prose_chars(t) < THIN_PROSE_CHARS
 
 
-def _from_find(body: str, find: str) -> str | None:
-    """The page's text from where `find` appears (whitespace joined), None when it is not on the page."""
+def _from_find(body: str, find: str, keep_breaks: bool = False) -> str | None:
+    """The page's text from where `find` appears (whitespace joined), None when it is not on the page. keep_breaks (the
+    sheet's text, b30: a flattened card has no paragraphs to turn the page by): the text from there as the page has it,
+    line breaks kept; the place found is the same."""
     f = " ".join((find or "").split())
+    toks = [(m.start(), len(m.group(0))) for m in re.finditer(r"\S+", body)] if keep_breaks else []
     flat = " ".join(body.split())                # read from where the text appears; a first one in the page's top
     low = flat.lower()                           # 15 % with another after it is a contents line (a book's chapter
     pat = re.escape(f.lower()) + (r"(?!\d)" if f[-1:].isdigit() else "")   # title is listed first, then begins)
@@ -954,6 +1383,12 @@ def _from_find(body: str, find: str) -> str | None:
     if not hits:
         return None
     at = hits[1] if len(hits) > 1 and hits[0] < 0.15 * len(flat) else hits[0]
+    if keep_breaks and toks:
+        pos = 0
+        for start, n in toks:                    # the token of `body` that holds flat's offset `at`
+            if at < pos + n + 1:
+                return body[start + max(0, at - pos):]
+            pos += n + 1
     return flat[at:]
 
 
@@ -961,7 +1396,10 @@ def _page_out(got: str, find: str, gbfile: bool) -> str:
     """A page's text from where `find` appears (or a Gutenberg book from its start), at most READ_CHARS."""
     body = got.strip()
     f = " ".join((find or "").split())
-    if f:
+    ch = _chapter_body(body, f, gbfile) if f else None
+    if ch is not None:                           # (b30, CRISSA_READING_SKIP_CONTENTS) at the chapter's own heading
+        body = ch
+    elif f:
         body = _from_find(body, f)
         if body is None:
             return "NOT DONE: '%s' is not on that page" % f[:80]

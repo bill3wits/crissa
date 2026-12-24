@@ -200,6 +200,7 @@ def test_his_1407_case_is_filled_by_silent_clips_not_p2(monkeypatch, tmp_path):
 
 def test_a_15s_wait_chains_two_different_clips_each_ending_on_the_anchor(monkeypatch, tmp_path):
     monkeypatch.setenv("HOUSE_SPEAK_INREPLY_SILENT_FILL", "1")
+    monkeypatch.setenv("HOUSE_SPEAK_SENTENCE_START_CLIP", "0")           # (12-19) the in-reply chain's own two; the shipped default: the case below
     _his_1407(tmp_path)
     w = World(monkeypatch, hold=15.0)
     w.wait()
@@ -215,6 +216,23 @@ def test_a_15s_wait_chains_two_different_clips_each_ending_on_the_anchor(monkeyp
     assert not [c for c in w.calls if c[0] == "stall" and c[1] in ("plan", "plate", "play")]   # no spoken program
 
 
+def test_a_15s_wait_under_the_sentence_start_clip_chains_up_to_the_modes_three(monkeypatch, tmp_path):
+    """(12-19 SENTENCE START CLIP, the shipped default; his 'we can run up to three in a row') after the in-reply chain's two the
+    wait is still on: one more silent clip, a different one, from the last one's anchor; never more than three; her sound after."""
+    monkeypatch.setenv("HOUSE_SPEAK_INREPLY_SILENT_FILL", "1")
+    _his_1407(tmp_path)
+    w = World(monkeypatch, hold=15.0)
+    w.wait()
+    released = w.t
+    clips = hs._LINE["inreply_fill"]
+    keys = [c["clip"] for c in clips]
+    assert 2 <= len(keys) <= 3 and len(set(keys)) == len(keys), keys
+    for a, b in zip(clips, clips[1:]):
+        assert b["at"] >= a["lands_at"] - 1e-6                           # each from the one before's anchor
+    assert released >= clips[-1]["lands_at"] - 1e-6 and released >= w.t0 + 15.0 - 1e-6
+    assert w.said() == []                                                # silent
+
+
 def test_a_second_clip_only_when_the_buffer_is_short(monkeypatch, tmp_path):
     monkeypatch.setenv("HOUSE_SPEAK_INREPLY_SILENT_FILL", "1")
     _his_1407(tmp_path)
@@ -226,6 +244,7 @@ def test_a_second_clip_only_when_the_buffer_is_short(monkeypatch, tmp_path):
 
 
 def test_silent_a_25s_wait_gives_two_clips_never_a_third_and_no_words(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOUSE_SPEAK_SENTENCE_START_CLIP", "0")           # (12-19) pins the in-reply chain's own cap of two; the mode's three: the 15 s case under the sentence start clip
     monkeypatch.setenv("HOUSE_SPEAK_INREPLY_SILENT_FILL", "1")
     _his_1407(tmp_path)
     w = World(monkeypatch, hold=25.0)

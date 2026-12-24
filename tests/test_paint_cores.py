@@ -30,9 +30,14 @@ def _topo(tmp_path, n_cores, smt=2):
 
 def test_sixteen_cores_reserve_two_the_highest(tmp_path):
     cores = _topo(tmp_path, 16)
-    p = paint_cores.plan({"HOUSE_PAINT_CORES": "auto"}, cores)
+    p = paint_cores.plan({"HOUSE_PAINT_CORES": "auto", "HOUSE_PAINT_CORES_FILM_LANE": "0"}, cores)
     assert p["reserved"] == 2 and p["player"] == {14, 30} and p["wall"] == {15, 31}
     assert p["rest"] == set(range(32)) - {14, 30, 15, 31}
+    # (b30 HOUSE_PAINT_CORES_FILM_LANE=1; default off since 12-16) a third: the Wall's film process, the next core down
+    assert paint_cores.plan({"HOUSE_PAINT_CORES": "auto"}, cores)["reserved"] == 2
+    p = paint_cores.plan({"HOUSE_PAINT_CORES": "auto", "HOUSE_PAINT_CORES_FILM_LANE": "1"}, cores)
+    assert p["reserved"] == 3 and p["player"] == {14, 30} and p["wall"] == {15, 31} and p["film"] == {13, 29}
+    assert p["rest"] == set(range(32)) - {13, 29, 14, 30, 15, 31}
 
 
 def test_eight_cores_reserve_two_since_round_23(tmp_path):
@@ -40,7 +45,7 @@ def test_eight_cores_reserve_two_since_round_23(tmp_path):
     cores = _topo(tmp_path, 8)
     p = paint_cores.plan({"HOUSE_PAINT_CORES": "auto"}, cores)
     assert p["reserved"] == 2 and p["player"] == {6, 14} and p["wall"] == {7, 15}
-    assert len(p["rest"]) == 12
+    assert len(p["rest"]) == 12 and "film" not in p          # under 12 physical cores: no film lane
 
 
 def test_six_cores_reserve_one_for_the_player(tmp_path):
@@ -95,7 +100,7 @@ def test_pin_thread_moves_only_the_calling_thread(monkeypatch):
     if len(every) < 4:
         pytest.skip("too few CPUs to reserve one")
     mine = set(sorted(every)[-1:])
-    monkeypatch.setattr(paint_cores, "plan", lambda env=None: {"player": mine, "wall": None, "rest": every - mine,
+    monkeypatch.setattr(paint_cores, "plan", lambda env=None, cores=None, lane=None: {"player": mine, "wall": None, "rest": every - mine,
                                                                "reserved": 1})
     seen = {}
 

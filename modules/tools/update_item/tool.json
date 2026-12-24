@@ -32,6 +32,7 @@
       "values": [
         "update"
       ]
-    }
+    },
+    "export_face": "with_document"
   }
 }

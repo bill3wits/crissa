@@ -1377,6 +1377,18 @@ def is_ft_fade_dest(graph: Graph, key: str) -> bool:
     return key in (rest,) or key in WORK_GLANCE_ALIASES
 
 
+# (b29, 12-16) A READING DOES NOT DRIFT, AND A PAUSE CLIP IS NEVER AN IDLE FIDGET UNDER A VOICE (his 12-16 04:53 reading: the head bowed on
+# v2-work-down for ~20 s under paragraphs 3-6 and a whole pause clip ran under the voice at four paragraph ends). With the voice on air, or
+# within READING_GAP_S of it (the 0.5-0.8 s between a reading's pieces; the house's SPEECH_TAIL_HOLD_S is 0 on his Wall): (1) the core
+# rotation to the library's WORK set does not turn (a paused wall has no conversation, so every wrap sent her from her listen loop to a
+# work loop, a quarter of the time the bowed v2-work-down); (2) the bag does not deal the library's pause-role clips (roles stall and
+# pause_short: the pause ladder's own clips, played only as a planned wait through the stall / valve). A planned pause is not touched (it
+# is inserted by the stall, not dealt). Two switches, each 0 = as before: HOUSE_READING_NO_WORK_DRIFT (1), HOUSE_PAUSE_CLIPS_NOT_IDLE (2).
+READING_NO_WORK_DRIFT = os.environ.get("HOUSE_READING_NO_WORK_DRIFT", "1").strip().lower() not in ("0", "false", "no", "off")
+KNEES_RECOVERY_WAY_DOWN = os.environ.get("CRISSA_KNEES_RECOVERY_WAY_DOWN", "1").strip().lower() not in ("0", "false", "no", "off", "")
+PAUSE_CLIPS_NOT_IDLE = os.environ.get("HOUSE_PAUSE_CLIPS_NOT_IDLE", "1").strip().lower() not in ("0", "false", "no", "off")
+READING_GAP_S = 2.0
+PAUSE_ROLES = ("stall", "pause_short")
 KNEES_GAP_S = 2.0   # (12-14) seconds after a line's last sound that still count as 'speaking' for the hug-knees pose's leave decision
 
 
@@ -2135,6 +2147,29 @@ class Sequencer:
         except Exception:  # noqa: BLE001
             return False
 
+    def knees_recovery_state(self, key: str) -> dict | None:
+        """(12-16, CRISSA_KNEES_RECOVERY_WAY_DOWN; his ruling: 'a compute recover must not be sip water until a return to forward transition plays')
+        where the glass is for a compute-recovery pause: {"state": "pose" | "down" | "up" | "pending", "desk": the desk loop, "down": the way-down film,
+        "up": the way-up film} or None (the rule is off / not in the pose or a move of it). pending = a way down is decided AND armed, not yet on the glass."""
+        try:
+            k = self._knees()
+            if k is None:
+                return None
+            st = None
+            if k.in_pose(key):
+                st = "pose"
+            elif key == k.keys["down"]:
+                st = "down"
+            elif key == k.keys["up"]:
+                st = "up"
+            if st is None:
+                return None
+            if st == "pose" and k.move == "down" and k.armed:
+                st = "pending"
+            return {"state": st, "desk": self.knees_desk(), "down": k.keys["down"], "up": k.keys["up"]}
+        except Exception:  # noqa: BLE001
+            return None
+
     def knees_in_pose(self, key: str) -> bool:
         """(12-14) `key` is a loop of the hug-knees pose (or its way-up film): the working-film move (tool_work_down) waits until she is out of it."""
         try:
@@ -2442,6 +2477,20 @@ class Sequencer:
             return True
         return FLOURISH_SPEECH and (self.graph.row(key) or {}).get("speech") is not False and not speech_held(key)
 
+    def in_reading(self, now: float | None = None) -> bool:
+        """(b29, 12-16) the voice is on air, or was within READING_GAP_S (the gap between a reading's pieces)."""
+        if self.hold_flourishes:
+            return True
+        t = time.time() if now is None else float(now)
+        return (t - float(getattr(self, "_air_last_at", 0.0) or 0.0)) < READING_GAP_S
+
+    def pause_role_keys(self) -> set[str]:
+        """The pause ladder's own clips: the library's stall and pause_short roles."""
+        out: set[str] = set()
+        for r in PAUSE_ROLES:
+            out.update(self.graph.role_pool(r))
+        return out
+
     def pool(self) -> list[str]:
         """What the bag may deal WHERE SHE IS STANDING, narrowed to the register.
 
@@ -2473,6 +2522,12 @@ class Sequencer:
                     rolls.append(k)
         if self.hold_flourishes:
             rolls = [k for k in rolls if self.speech_ok(k)]
+        if PAUSE_CLIPS_NOT_IDLE and self.in_reading():
+            pk = self.pause_role_keys()
+            rolls = [k for k in rolls if k not in pk]        # a pause clip is a planned wait, never an idle fidget under a voice
+        if KNEES_RECOVERY_WAY_DOWN and self.knees_recovery_state(self.now):
+            pk = self.pause_role_keys()
+            rolls = [k for k in rolls if k not in pk]        # (12-16) never a desk pause clip dealt in the pose, nor under its way down / way up
         ceil = REGISTERS.get(self.register, REGISTERS[DEFAULT_REGISTER])
         held = [k for k in rolls if self.graph.within(k, ceil)]
         return held or rolls
@@ -2537,7 +2592,7 @@ class Sequencer:
     def core_pick(self) -> str | None:
         """A random core loop of the set that fits now (listen in a conversation, work when paused), another than the one
         playing when the set has more; it becomes the hub's rest (Graph.core_now). None = no sets / switched off."""
-        if not core_rotate_on() or self.camp:
+        if not core_rotate_on() or self.camp or (READING_NO_WORK_DRIFT and self.in_reading()):
             return None
         cores = self.graph.core_set(self.here, working=not self.conversation)
         if not cores:
@@ -2561,6 +2616,8 @@ class Sequencer:
         change of core on CORE_ROTATE_P of the turns, the rest go to the flourish roll."""
         if not core_rotate_on() or self.hold_flourishes or not self.now or self.graph.role(self.now) != "loop":
             return None
+        if READING_NO_WORK_DRIFT and self.in_reading():
+            return None                                       # (b29, 12-16, HOUSE_READING_NO_WORK_DRIFT) no core turn to the work set between a reading's pieces
         if self.ready_active() and self.now == getattr(self, "ready_key", None):
             return None                                       # (build 29 part I-4) the ready window: she stays on her multitasking loop
         cores = self.graph.core_set(self.here, working=not self.conversation)

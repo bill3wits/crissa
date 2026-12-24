@@ -72,9 +72,14 @@ function draw(){
   if(lastNote){ st.appendChild(el("span","sub",lastNote)); }
   var r=rows.filter(function(x){return x.path===pt;})[0]; if(!r) return;
   if(r.in_use){ st.appendChild(el("span","pill","on port "+K.port)); return; }
-  if(!r.present&&r.repo){ var pb=el("button","key","Pull"); pb.type="button"; pb.title="The first press installs the Hugging Face library if this computer does not have it, then downloads "+r.repo+" into this user's hub. The lane is not started.";
+  if(!r.present&&r.repo){ var pb=el("button","key","Pull"); pb.type="button"; pb.title="The first press installs the Hugging Face library if this computer does not have it, then downloads "+r.repo+" into this user's hub. The lane is not started."+(r.source?" From: "+r.source+(K.source_tool?" The library: "+K.source_tool:""):"");
     pb.onclick=function(){ post({pull:r.repo}); }; st.appendChild(pb);
-    st.appendChild(el("span","sub",r.why||"not on this computer yet")); return; }
+    st.appendChild(el("span","sub",r.why||"not on this computer yet"));
+    if(r.source){ var fr=el("div","sub"); fr.setAttribute("data-source","1"); fr.style.cssText="flex-basis:100%;word-break:break-all;user-select:text"; fr.appendChild(document.createTextNode("From: "));
+      var fa=el("a",null,r.source); fa.href=r.source; fa.target="_blank"; fa.rel="noopener"; fr.appendChild(fa);
+      if(K.source_tool){ fr.appendChild(document.createTextNode(" (the first press also installs ")); var ft=el("a",null,K.source_tool); ft.href=K.source_tool; ft.target="_blank"; ft.rel="noopener"; fr.appendChild(ft); fr.appendChild(document.createTextNode(")")); }
+      st.appendChild(fr); }
+    return; }
   if(r.dim){ var d=el("span","pill",r.swap&&r.swap.text||"dim"); d.title=r.why||""; st.appendChild(d); st.appendChild(el("span","sub",r.why||"")); return; }
   var sw=el("button","key","use"); sw.type="button"; sw.title=r.swap&&r.swap.hover||"";
   sw.onclick=function(){ ask("Use "+r.label+" on port "+K.port+"? "+((r.swap&&r.swap.text)||"")+". The lane is not restarted.",function(){ post({use:r.path}); }); };

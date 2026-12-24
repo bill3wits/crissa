@@ -1,0 +1,32 @@
+{
+  "schema": "crissa-tool/v1",
+  "id": "job_status",
+  "title": "Say where a background job is: its checklist and results",
+  "version": "1.0.30",
+  "provides": [
+    "job_status"
+  ],
+  "kind": "tool",
+  "needs": {
+    "wall": [],
+    "hardware": [],
+    "services": [],
+    "env": []
+  },
+  "switch": {
+    "env": "CRISSA_JOB_QUEUE",
+    "default": "off"
+  },
+  "test": "tests/ear/bridge/test_job_queue_20261216.py::test_job_status_without_an_id_lists_recent_jobs",
+  "licence": "Apache-2.0",
+  "permissions": {
+    "reads_local": false,
+    "writes_local": false,
+    "calls_out": false,
+    "calls_local_service": false,
+    "shows": false,
+    "spends": false,
+    "office": "allowed",
+    "export_face": "none"
+  }
+}

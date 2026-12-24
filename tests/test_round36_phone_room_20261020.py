@@ -124,7 +124,8 @@ def test_the_player_and_the_wall_key_are_wired():
     assert 'if head in ("/phone-card", "/phone-card/") and not IS_HOUSE and crissa_phone_room.card_on():' in src
     assert "threading.Thread(target=_phone_room_loop, args=(phone_home,)" in src     # round 37: never the first-boot clip
     assert src.index("    phone_home = rest\n") < src.index("k0 = crissa_init.boot_host_loop()")
-    assert 'room.step(crissa_phone_room.active(path), _phone_paused(), crissa_init.needed())' in src
+    assert 'want_phone = phone_on and crissa_phone_room.active(path)' in src          # (b30 D8) the day's end rides the same room
+    assert 'room.step(want_phone or want_day, _phone_paused(), crissa_init.needed())' in src
     assert 'return not bool(crissa_init.mic_state().get("on"))' in src         # a pack's pause: her microphone off
     loop = src.split("def _phone_room_loop(", 1)[1].split("\ndef face_beside_card(", 1)[0]
     # the trial cut: the line came after her ~45 s entrance, so .101's grep (and the acceptance) never saw the walk-in

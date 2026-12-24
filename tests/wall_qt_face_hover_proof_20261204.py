@@ -221,7 +221,7 @@ os.environ["HOUSE_WALL_QT_FACE_ANCHOR"] = "0"
 check("the switch at 0: the keys share the window's width as before", B.face_layout(pref, 400)[-1][4] == 400 and B.face_layout(pref, 400)[0][4] == 80)
 os.environ.pop("HOUSE_WALL_QT_FACE_ANCHOR")
 n_before = len(ui.clicks)
-click_key("wall_off")
+click_key("wallface")
 check("WALL goes home and is no record click", host.state == "home" and len(ui.clicks) == n_before and not panel.isVisible())
 check("leaving FACE drops her window's picture from the Wall's layer", "ft" not in win.layers)
 

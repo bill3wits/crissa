@@ -1,0 +1,9 @@
+{
+  "_about": "Her helpers (build 30, CRISSA_HELPERS): fresh chats of her own brain that each read one document. How many at once is ONE number, the job queue's helpers_max (config/job-queue.json; the T0 card bench 12-16 set 3; never more than 4). Heat lines in C: a helper is not started over them. Every helper chat waits for her pause first (CRISSA_HELPERS_FACE_FIRST).",
+  "seconds_per_helper": 180,
+  "max_chars_per_part": 48000,
+  "max_parts": 6,
+  "heat": {"cpu": 85, "half": 90, "card": 90},
+  "heat_wait_s": 120,
+  "face_first_max_wait_s": 600
+}

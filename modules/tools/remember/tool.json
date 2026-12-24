@@ -26,6 +26,7 @@
     "calls_local_service": false,
     "shows": false,
     "spends": false,
-    "office": "needs_yes"
+    "office": "needs_yes",
+    "export_face": "none"
   }
 }

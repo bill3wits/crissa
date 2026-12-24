@@ -1,0 +1,8 @@
+{
+  "_about": "The share watcher (build 30, D7; switch CRISSA_SHARE_WATCH, default off): a new file or folder in the folders she may read documents from is OFFERED once it stops growing. poll_s = how often it looks; settle_s = how long nothing may change before it counts as arrived; offer_minutes = how long the offer stays in her turns; say_names = speak the names aloud (off: someone else may be in the room; the screen shows them); max_entries = the most files counted inside one new folder. She never reads a file to offer it.",
+  "poll_s": 5,
+  "settle_s": 4,
+  "offer_minutes": 30,
+  "say_names": false,
+  "max_entries": 2000
+}

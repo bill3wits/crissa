@@ -38,7 +38,7 @@ DIALS = {"CRISSA_KNEES_LONG_READ_S": 30.0,     # continuous speech that counts a
          # when it is up she comes down at the next loop end even if the reading goes on. It ends early at a tool call, at a NEW TURN of the person's
          # (their listening is over: the exit comes once it is dispatched), or when the reading goes quiet (1 to 3 reading passes, random per quiet;
          # an explicitly SET CRISSA_KNEES_PAUSE_LOOPS pins it exactly; an explicitly set MAX_STAY_S with no STAY_MIN_S pins the stay exactly).
-         "CRISSA_KNEES_PAUSE_LOOPS_MIN": 1.0, "CRISSA_KNEES_PAUSE_LOOPS_MAX": 3.0, "CRISSA_KNEES_STAY_MIN_S": 45.0,
+         "CRISSA_KNEES_PAUSE_LOOPS_MIN": 1.0, "CRISSA_KNEES_PAUSE_LOOPS_MAX": 3.0, "CRISSA_KNEES_STAY_MIN_S": 120.0,
          "CRISSA_KNEES_MOVE_WAIT_S": 60.0}      # a pending move nobody armed (a voice that never asks the lift-hold) is done between lines after this
 # THE REPOSE AS ONE MORE FLOURISH (12-14, his words: "it is really meant as a long flourish during or not during talking no different than a back
 # stretch. Just a natural repose position she occasionally enjoys during casual times"). On (default, with the rule on): the entry is the flourish
@@ -54,9 +54,25 @@ def _flag(name: str, default: str, env: dict | None = None) -> bool:
     return str(e.get(name, default)).strip().lower() not in ("0", "false", "no", "off", "")
 
 
+def new_turn_exit(env: dict | None = None) -> bool:
+    """CRISSA_KNEES_NEW_TURN_EXIT (default 0, his ruling 12-16 / 12-23: the pose is a stay of a few minutes and the agent answers FROM it; a new turn
+    is NOT a way down). 1 = a new turn of the person's ends the pose, as build 29 had it (0ef39d022). Every other exit is untouched."""
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_KNEES_NEW_TURN_EXIT", "0")).strip().lower() not in ("0", "false", "no", "off", "")
+
+
 def move_at_piece(env: dict | None = None) -> bool:
     """CRISSA_KNEES_MOVE_AT_PIECE (default on): the way up / way down under her voice is done at a piece start, never mid-line. Off = at a loop end as before."""
     return _flag("CRISSA_KNEES_MOVE_AT_PIECE", "1", env)
+
+
+ARMED_UNDER_VOICE = "CRISSA_KNEES_ARMED_MOVE_UNDER_VOICE"
+
+
+def armed_move_under_voice_on(env: dict | None = None) -> bool:
+    """(12-18) CRISSA_KNEES_ARMED_MOVE_UNDER_VOICE, default on: an armed way down is taken at once even while she speaks (a recovery's or a job's move has
+    no leave reason of the rule's own). 0 = as before (taken only with a leave reason, or once she is quiet)."""
+    return _flag(ARMED_UNDER_VOICE, "1", env)
 
 
 def as_flourish(env: dict | None = None) -> bool:
@@ -371,6 +387,11 @@ class KneesPose:
                     why = self.move_why
             elif why is None and self.move == "down" and not speaking:
                 why = self.move_why or "voice over"     # the reading ended before a piece start: the quiet exit
+            elif why is None and self.move == "down" and self.armed and armed_move_under_voice_on(env):
+                # (12-18 17:57, his 'weird face') a way down decided by someone else (the compute recovery, a document job, a desk-drawn piece) and ARMED
+                # (a line waits for it) has no leave reason of the rule's own: it is taken now, speaking or not. Before, it was answered 'pose: speaking'
+                # and the glass stayed in the pose while house-speak drew every later piece for the desk (refused there: a closed mouth under her voice)
+                why = self.move_why or "armed"
             if why is not None:
                 self.left_at, self.why = now, why
                 self.move, self.armed = None, False
@@ -492,7 +513,7 @@ class KneesPose:
             return "Secure or Casual clips dropped"
         if self.entered_at is not None and self.last_tool > self.entered_at:
             return "first tool call"
-        if self.entered_at is not None and self.heard_at > max(self.entered_at, self.absorbed_at) and not self.listening:
+        if new_turn_exit(env) and self.entered_at is not None and self.heard_at > max(self.entered_at, self.absorbed_at) and not self.listening:
             return "new turn"
         cap = self.stay_cap if self.stay_cap is not None else min(STAY_CEILING_S, dial("CRISSA_KNEES_MAX_STAY_S", env))
         if self.entered_at is not None and now - self.entered_at >= cap:

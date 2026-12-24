@@ -116,6 +116,7 @@ class Service:
             self.log("knowledge: first refresh: %s: %s" % (type(e).__name__, e))
         while not self.stop.wait(1.0):
             try:
+                self.headline_tick()
                 if packs.on():
                     packs.build_due(self.home, log=self.log)
                 self.refresh(None)
@@ -123,6 +124,14 @@ class Service:
                 self.log("knowledge: refresh: %s: %s" % (type(e).__name__, e))
             if self.stop.wait(TICK_S):
                 break
+
+    def headline_tick(self) -> None:
+        """The news line on the Wall (b30 12-23): the lane's own minute tick drives it (no new service, no cron, no timer).
+        It reads a news site only while the Headline key is on, about once an hour; off, it takes its line down."""
+        try:
+            shared("crissa_headline").tick(self.home, self.pack)
+        except Exception as e:  # noqa: BLE001
+            self.log("knowledge: headline: %s: %s" % (type(e).__name__, e))
 
     def sources_view(self) -> dict:
         st = refresh.state(self.home)

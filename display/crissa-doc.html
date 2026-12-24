@@ -96,6 +96,95 @@ body.chrome .doc-close, body:hover .doc-close{
 .doc-close:hover,.doc-close:focus-visible{
   border-color:var(--ember);color:var(--ember-2);outline:none;
 }
+/* THE PAGE TURNS WITH THE READING (b30, CRISSA_DOC_FOLLOW). Only when the page server says `follow`; without it none of
+   this exists and the page is as it was. The place is a soft bar and a faint tint in the sheet's own ember. */
+.body.follow [data-b]{padding-left:.5em;margin-left:-.5em;transition:background .35s ease,box-shadow .35s ease}
+.body.follow li::before{left:-.8em}
+.body.follow [data-b].cur{background:rgba(217,160,91,.07);box-shadow:inset .14em 0 0 var(--ember-deep)}
+.nav{
+  position:fixed;right:.7em;bottom:.7em;z-index:3;display:flex;gap:.3em;align-items:center;
+  font-family:var(--mono);font-size:.62em;opacity:.55;transition:opacity .25s ease;
+}
+.nav[hidden]{display:none}
+.nav:hover,.nav.hold{opacity:1}
+.nav button{
+  min-width:2.4em;height:2.4em;padding:0 .6em;cursor:pointer;line-height:1;
+  font:inherit;color:var(--ink-2);background:rgba(16,19,26,.78);
+  border:1px solid var(--hair);border-radius:2px;
+}
+.nav button:hover,.nav button:focus-visible{border-color:var(--ember);color:var(--ember-2);outline:none}
+.rf{
+  position:fixed;z-index:3;display:none;font:inherit;font-family:var(--mono);font-size:.5em;letter-spacing:.06em;
+  padding:.35em .8em;cursor:pointer;color:var(--ink-2);background:rgba(16,19,26,.9);
+  border:1px solid var(--hair);border-radius:2px;
+}
+.rf.on{display:block}
+.rf:hover,.rf:focus-visible{border-color:var(--ember);color:var(--ember-2);outline:none}
+.toc{
+  position:fixed;right:.7em;bottom:3.6em;z-index:3;width:20em;max-width:70vw;max-height:55vh;overflow-y:auto;
+  background:rgba(16,19,26,.96);border:1px solid var(--hair);border-radius:2px;padding:.4em;
+  font-family:var(--mono);font-size:.55em;scrollbar-width:thin;scrollbar-color:var(--ink-3) transparent;
+}
+.toc[hidden]{display:none}
+.toc .row{display:flex;gap:.3em;align-items:stretch;margin:0 0 .2em}
+.toc .go{flex:1 1 auto;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.toc button{
+  font:inherit;color:var(--ink-2);background:transparent;border:1px solid var(--hair);border-radius:2px;
+  padding:.4em .6em;cursor:pointer;
+}
+.toc button:hover,.toc button:focus-visible{border-color:var(--ember);color:var(--ember-2);outline:none}
+.nav .back{display:none;letter-spacing:.08em}
+.nav.hold .back{display:block;border-color:var(--ember-deep);color:var(--ember-2)}
+/* READER PAGE SHAPE (b30 G2.2, CRISSA_PAGE_SHAPES=1): landscape two-column text across half the Wall
+   with a dedicated margin column for summary and block-anchored comments. All doc_follow features
+   (follow highlight, Back to live, Read from here, Contents) stay active inside .reader-grid. */
+.reader-grid{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
+.margin{display:none}
+body.reader{--u:clamp(13px,1.05vw,17px)}
+.sheet.reader{padding:1.5em 1.9em 1.2em}
+.sheet.reader .head{padding-bottom:.65em}
+.sheet.reader .reader-grid{
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(240px,28%);gap:1.6em;
+  margin-top:1em;overflow:hidden;
+}
+.sheet.reader .body{
+  margin-top:0;column-count:2;column-gap:2em;column-rule:1px solid var(--hair);
+  overflow-y:auto;overflow-x:hidden;padding-right:.4em;
+}
+.sheet.reader .body h1,.sheet.reader .body h2{break-after:avoid}
+.sheet.reader .body p,.sheet.reader .body li{break-inside:avoid}
+.sheet.reader .margin{
+  display:flex;flex-direction:column;gap:.85em;min-height:0;overflow-y:auto;
+  border-left:1px solid var(--ember-deep);padding-left:1.15em;
+  scrollbar-width:thin;scrollbar-color:var(--ink-3) transparent;
+}
+.sheet.reader .margin[hidden]{display:none}
+.sheet.reader.no-margin .reader-grid{grid-template-columns:minmax(0,1fr)}
+.m-sec-k{
+  font-size:.58em;letter-spacing:.22em;text-transform:uppercase;color:var(--ember);
+  margin:0 0 .45em;
+}
+.sum-card{
+  background:var(--ground-2);border:1px solid var(--ember-deep);border-radius:3px;
+  padding:.75em .9em;font-family:var(--serif);font-size:.82em;line-height:1.5;color:var(--ink);
+}
+.cm-list{display:flex;flex-direction:column;gap:.6em}
+.cm-card{
+  background:var(--ground-2);border:1px solid var(--hair);border-left:3px solid var(--ember);
+  border-radius:3px;padding:.6em .75em;font-size:.7em;line-height:1.45;color:var(--ink);
+  cursor:pointer;transition:border-color .2s ease,background .2s ease;text-align:left;width:100%;font-family:var(--mono);
+}
+.cm-card:hover{border-color:var(--ember-2);background:rgba(217,160,91,.07)}
+.cm-card.kind-flag{border-left-color:#E07A5F}
+.cm-card.kind-question{border-left-color:#7AA2F7}
+.cm-top{display:flex;justify-content:space-between;align-items:center;gap:.5em;margin-bottom:.3em;font-size:.82em;color:var(--ink-2)}
+.cm-kind{text-transform:uppercase;letter-spacing:.12em;color:var(--ember-2)}
+.cm-card.kind-flag .cm-kind{color:#E07A5F}
+.cm-card.kind-question .cm-kind{color:#7AA2F7}
+.cm-quote{font-family:var(--serif);font-style:italic;color:var(--ink-2);margin:0 0 .35em;font-size:.95em}
+.cm-note{color:var(--ink)}
+.body [data-b].has-note{box-shadow:inset -.16em 0 0 rgba(217,160,91,.55);padding-right:.45em}
+.body [data-b].cm-flash{background:rgba(217,160,91,.18);transition:background .6s ease}
 </style>
 </head>
 <body>
@@ -138,10 +227,21 @@ body.chrome .doc-close, body:hover .doc-close{
     <div class="kicker" id="kicker">Document</div>
     <div class="title" id="title"></div>
   </div>
-  <div class="body" id="body"></div>
+  <div class="reader-grid" id="readerGrid">
+    <div class="body" id="body"></div>
+    <aside class="margin" id="margin" hidden></aside>
+  </div>
   <div class="foot"><span id="footL">Crissa</span><span id="footR"></span></div>
 </div>
 <div class="empty" id="empty" hidden>no document</div>
+<button type="button" class="rf" id="rf" title="Ask for the reading to start at this paragraph">Read from here</button>
+<div class="toc" id="toc" hidden></div>
+<div class="nav" id="nav" hidden>
+  <button type="button" id="navToc" title="Contents" hidden>Contents</button>
+  <button type="button" id="navUp" title="Up a page" aria-label="Up a page">&#9650;</button>
+  <button type="button" id="navDown" title="Down a page" aria-label="Down a page">&#9660;</button>
+  <button type="button" class="back" id="navBack" title="Go back to the place being read now">Back to live</button>
+</div>
 
 <script>
 "use strict";
@@ -171,9 +271,10 @@ function inline(parent, text){
 function mdlite(src){
   var frag=document.createDocumentFragment();
   var lines=String(src||"").replace(/\r/g,"").split("\n");
-  var list=null, para=null;
+  var list=null, para=null, bi=0;
+  function num(el){ el.setAttribute("data-b", String(bi++)); }
 
-  function endPara(){ if(para){ frag.appendChild(para); para=null; } }
+  function endPara(){ if(para){ num(para); frag.appendChild(para); para=null; } }
   function endList(){ if(list){ frag.appendChild(list); list=null; } }
 
   for(var i=0;i<lines.length;i++){
@@ -187,13 +288,13 @@ function mdlite(src){
     if(h){
       endPara(); endList();
       var el=document.createElement(h[1].length===1?"h1":"h2");
-      inline(el, h[2]); frag.appendChild(el); continue;
+      inline(el, h[2]); num(el); frag.appendChild(el); continue;
     }
     var b=/^[-*+]\s+(.*)$/.exec(t);
     if(b){
       endPara();
       if(!list) list=document.createElement("ul");
-      var li=document.createElement("li"); inline(li, b[1]); list.appendChild(li); continue;
+      var li=document.createElement("li"); inline(li, b[1]); num(li); list.appendChild(li); continue;
     }
     endList();
     if(!para) para=document.createElement("p");
@@ -206,13 +307,203 @@ function mdlite(src){
 
 var lastRev=null, missCount=0;
 
+/* FOLLOW. d.reading = {block, block_end} while the voice is reading this text, else null (the server's word; absent =
+   the feature is off and nothing below runs). The User's own scroll or arrow HOLDS the page where it is until
+   "Back to live" or until the reading is over. Browsing sends nothing anywhere and this page never asks for focus. */
+var F={on:false, paused:false, curIdx:-1, quiet:0, seen:false};
+function $(id){ return document.getElementById(id); }
+function navSync(){
+  var nav=$("nav"); nav.hidden=!F.on;
+  // "Back to live" shows only while the view is held AND the place being read is out of view
+  var el=F.curIdx>=0?blockEl(F.curIdx):null, off=false;
+  if(el){ var b=$("body").getBoundingClientRect(), r=el.getBoundingClientRect(); off=r.bottom<b.top||r.top>b.bottom; }
+  nav.classList.toggle("hold", F.on && F.paused && F.seen && (off || !el));
+}
+function blockEl(i){ return $("body").querySelector('[data-b="'+i+'"]'); }
+function markBlocks(a,b){
+  var body=$("body");
+  body.querySelectorAll("[data-b].cur").forEach(function(e){ e.classList.remove("cur"); });
+  if(a<0) return;
+  for(var i=a;i<=b && i<a+6;i++){ var e=blockEl(i); if(e) e.classList.add("cur"); }
+}
+function turnTo(el){
+  var body=$("body"), br=body.getBoundingClientRect(), er=el.getBoundingClientRect();
+  var top=body.scrollTop+(er.top-br.top)-body.clientHeight*0.1;
+  body.scrollTo({top:Math.max(0,top), behavior:"smooth"});
+}
+/* READ FROM HERE and CONTENTS (CRISSA_DOC_READ_FROM_CLICK). The page sends a block number or a contents number, never
+   words: the server makes the request from the shown text and the typed-turn rules apply to it as to a typed line. */
+function say(t){
+  var f=$("footL"); f.textContent=t; clearTimeout(say.t);
+  say.t=setTimeout(function(){ f.textContent="Crissa"; }, 3500);
+}
+function ask(payload){
+  fetch("/v1/doc-read",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)})
+    .then(function(r){ return r.json(); })
+    .then(function(d){ say(d&&d.ok ? "Asked to read from here" : ((d&&d.note)||(d&&d.error)||"Not sent")); })
+    .catch(function(){ say("Not sent"); });
+}
+function paintContents(list){
+  var key=JSON.stringify(list||[]);
+  if(F.tocKey===key) return; F.tocKey=key;
+  var box=$("toc"); box.textContent="";
+  $("navToc").hidden=!(list&&list.length);
+  if(!(list&&list.length)){ box.hidden=true; return; }
+  list.forEach(function(h){
+    var row=document.createElement("div"); row.className="row";
+    var go=document.createElement("button"); go.type="button"; go.className="go"; go.textContent=h.text;
+    go.title="Go to this place (the view stays where you put it)";
+    go.addEventListener("click", function(){ hold(); var el=blockEl(h.block); if(el) turnTo(el); });
+    var rd=document.createElement("button"); rd.type="button"; rd.textContent="Read"; rd.title="Ask for the reading to start here";
+    rd.addEventListener("click", function(){ ask({heading:h.i}); });
+    [go,rd].forEach(function(b){ b.addEventListener("mousedown", function(e){ e.preventDefault(); }); });
+    row.appendChild(go); if(F.readClick) row.appendChild(rd); box.appendChild(row);
+  });
+}
+(function(){
+  var rf=$("rf"), cur=-1, t=null;
+  function hide(){ rf.classList.remove("on"); }
+  $("body").addEventListener("mouseover", function(e){
+    if(!F.on||!F.readClick) return;
+    var el=e.target.closest?e.target.closest("[data-b]"):null; if(!el) return;
+    clearTimeout(t); cur=+el.getAttribute("data-b");
+    var br=$("body").getBoundingClientRect(), er=el.getBoundingClientRect();
+    var rightEdge=Math.min(br.right, er.right);
+    rf.style.top=Math.max(br.top,er.top)+"px"; rf.style.left=Math.max(br.left+8, rightEdge-rf.offsetWidth-12)+"px"; rf.classList.add("on");
+    rf.style.left=Math.max(br.left+8, rightEdge-rf.offsetWidth-12)+"px";
+  }, {passive:true});
+  $("body").addEventListener("mouseleave", function(){ t=setTimeout(hide, 600); }, {passive:true});
+  $("body").addEventListener("scroll", hide, {passive:true});
+  rf.addEventListener("mouseenter", function(){ clearTimeout(t); });
+  rf.addEventListener("mouseleave", function(){ t=setTimeout(hide, 300); });
+  rf.addEventListener("mousedown", function(e){ e.preventDefault(); });
+  rf.addEventListener("click", function(){ if(cur>=0) ask({block:cur}); hide(); });
+  $("navToc").addEventListener("mousedown", function(e){ e.preventDefault(); });
+  $("navToc").addEventListener("click", function(){ var b=$("toc"); b.hidden=!b.hidden; });
+})();
+function follow(d){
+  F.on=!!d.follow; F.readClick=!!d.read_click;
+  paintContents(F.on?d.contents:[]);
+  if(!F.on){ navSync(); return; }
+  var r=d.reading;
+  if(r && typeof r.block==="number"){
+    F.quiet=0; F.seen=true;
+    if(r.block!==F.curIdx){
+      F.curIdx=r.block; markBlocks(r.block, typeof r.block_end==="number"?r.block_end:r.block);
+      var el=blockEl(r.block), body=$("body");
+      if(el && !F.paused){
+        var br=body.getBoundingClientRect(), er=el.getBoundingClientRect();
+        var low=er.bottom>br.top+body.clientHeight*0.8, high=er.top<br.top;
+        if(low||high) turnTo(el);        // a page at a time: only when the place nears the bottom (or has left the top)
+      }
+    }
+  } else if(F.curIdx>=0 && ++F.quiet>=4){   // the voice has been silent for ~6 s: the reading is over
+    F.curIdx=-1; F.paused=false; F.seen=false; markBlocks(-1,-1);
+  }
+  navSync();
+}
+function hold(){ if(F.on){ F.paused=true; navSync(); } }
+function page(dir){
+  var body=$("body");
+  hold();
+  body.scrollTo({top:body.scrollTop+dir*body.clientHeight*0.85, behavior:"smooth"});
+}
+(function(){
+  var body=$("body");
+  ["wheel","touchmove"].forEach(function(n){ body.addEventListener(n, hold, {passive:true}); });
+  body.addEventListener("pointerdown", function(e){        // the scroll bar (right of the text), not a click in the text
+    if(e.offsetX>body.clientWidth || e.offsetY>body.clientHeight) hold();
+  }, {passive:true});
+  addEventListener("keydown", function(e){
+    if(["PageUp","PageDown","ArrowUp","ArrowDown","Home","End"," "].indexOf(e.key)>=0) hold();
+  });
+  body.addEventListener("scroll", navSync, {passive:true});
+  $("navUp").addEventListener("click", function(){ page(-1); });
+  $("navDown").addEventListener("click", function(){ page(1); });
+  $("navBack").addEventListener("click", function(){
+    F.paused=false; navSync();
+    var el=F.curIdx>=0?blockEl(F.curIdx):null; if(el) turnTo(el);
+  });
+  // a press on a key never takes focus from the User's other windows, nor leaves it on the key
+  ["navUp","navDown","navBack"].forEach(function(id){ $(id).addEventListener("mousedown", function(e){ e.preventDefault(); }); });
+})();
+
+function paintMargin(d){
+  var sheet=$("sheet"), margin=$("margin"), body=$("body"), kicker=$("kicker");
+  var isReader = d && d.shape === "reader";
+  document.body.classList.toggle("reader", isReader);
+  sheet.classList.toggle("reader", isReader);
+  kicker.textContent = isReader ? "Reader" : "Document";
+  margin.textContent = "";
+  body.querySelectorAll("[data-b].has-note").forEach(function(e){ e.classList.remove("has-note"); });
+  if(!isReader){
+    margin.hidden = true;
+    sheet.classList.remove("no-margin");
+    return;
+  }
+  var hasSum = !!(d.summary && String(d.summary).trim());
+  var cms = Array.isArray(d.comments) ? d.comments : [];
+  if(!hasSum && !cms.length){
+    margin.hidden = true;
+    sheet.classList.add("no-margin");
+    return;
+  }
+  margin.hidden = false;
+  sheet.classList.remove("no-margin");
+  if(hasSum){
+    var sk = document.createElement("div"); sk.className = "m-sec-k"; sk.textContent = "Summary";
+    var sc = document.createElement("div"); sc.className = "sum-card"; sc.textContent = String(d.summary);
+    margin.appendChild(sk); margin.appendChild(sc);
+  }
+  if(cms.length){
+    var ck = document.createElement("div"); ck.className = "m-sec-k"; ck.textContent = "Margin Notes (" + cms.length + ")";
+    var list = document.createElement("div"); list.className = "cm-list";
+    cms.forEach(function(c){
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "cm-card kind-" + (c.kind || "note");
+      btn.title = "Jump to this passage";
+      btn.addEventListener("mousedown", function(e){ e.preventDefault(); });
+      var top = document.createElement("div"); top.className = "cm-top";
+      var kd = document.createElement("span"); kd.className = "cm-kind"; kd.textContent = String(c.kind || "note");
+      var loc = document.createElement("span");
+      loc.textContent = (typeof c.block === "number") ? ("§" + (c.block + 1)) : "general";
+      top.appendChild(kd); top.appendChild(loc);
+      btn.appendChild(top);
+      if(c.quote){
+        var q = document.createElement("div"); q.className = "cm-quote"; q.textContent = "\u201c" + String(c.quote) + "\u201d";
+        btn.appendChild(q);
+      }
+      if(c.note){
+        var nt = document.createElement("div"); nt.className = "cm-note"; nt.textContent = String(c.note);
+        btn.appendChild(nt);
+      }
+      if(typeof c.block === "number"){
+        var tgt = blockEl(c.block);
+        if(tgt) tgt.classList.add("has-note");
+        btn.addEventListener("click", function(){
+          hold();
+          var el = blockEl(c.block);
+          if(el){
+            turnTo(el);
+            el.classList.add("cm-flash");
+            setTimeout(function(){ el.classList.remove("cm-flash"); }, 1400);
+          }
+        });
+      }
+      list.appendChild(btn);
+    });
+    margin.appendChild(ck); margin.appendChild(list);
+  }
+}
+
 function paint(d){
   var has = !!(d && d.doc);
   document.getElementById("sheet").hidden = !has;
   document.getElementById("empty").hidden = has;
   if(!has) return;
   if(d.rev===lastRev) return;          // nothing new; don't rebuild mid-scroll
-  lastRev=d.rev;
+  lastRev=d.rev; F.curIdx=-1; F.paused=false; F.quiet=0; navSync();
   document.getElementById("title").textContent = d.doc_title || "Document";
   var body=document.getElementById("body");
   body.textContent="";
@@ -245,6 +536,8 @@ function paint(d){
     body.appendChild(fig);
   }
   body.appendChild(mdlite(d.doc));
+  body.classList.toggle("follow", !!d.follow);
+  paintMargin(d);
   document.getElementById("footR").textContent =
     new Date().toLocaleTimeString([], {hour:"numeric", minute:"2-digit"});
 }
@@ -260,6 +553,7 @@ function tick(){
         if(++missCount>=2){ window.close(); return; }
       } else { missCount=0; }
       paint(d);
+      if(d && d.doc) follow(d);
     })
     .catch(function(){ /* server blip: hold what's on the sheet */ });
 }

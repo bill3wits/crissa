@@ -92,6 +92,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
+import crissa_procgroup as _PG  # noqa: E402  the one place a process group is signalled (b30 12-18)
 import crissa_home  # the state directory, resolved once (2026-09-26)
 # ONE DEFAULT, TWO INSTALLS (2026-10-04): the house's own install keeps every default it always had; a pack
 # (the exporter drops `state_home`, so is_house() is False) gets its own. An env var still wins over both.
@@ -183,6 +184,7 @@ import crissa_page_audio  # her voice in the Wall page (CRISSA_AUDIO_AT=page); O
 import crissa_ports  # the loopback port table (2026-10-05)
 import crissa_speechq  # one speech lane: talk preempts, queued talk waits, announcements queue (2026-10-06)
 import crissa_screen  # the card a helper puts beside her: GET/POST /v1/screen (2026-10-06)
+import crissa_doc_follow  # b30: the sheet follows the reading, Read from here, contents (CRISSA_DOC_FOLLOW)
 import crissa_rails  # the services she may sit beside, through the player: /v1/ear, /v1/rail/<name>/ (2026-10-06)
 import crissa_layout  # where her render sits while a card is up: config/crissa-wall-layout.json (2026-10-06)
 import crissa_talk  # how she talks, waits and listens: config/crissa-talk.json + <home>/talk.json (2026-10-06)
@@ -313,7 +315,9 @@ import paint_cores  # noqa: E402   her paint on cores of its own (2026-10-14)
 import crissa_face  # noqa: E402   face only (2026-10-16)
 import crissa_work_steps  # noqa: E402   work seen on screen (build 29 part P): the step buffer, dark behind CRISSA_WORK_ON_SCREEN
 import crissa_display  # noqa: E402   her display tool: a document or a page in the letter on the right (2026-10-16)
+import crissa_blackboard  # noqa: E402   interactive Blackboard canvas on the Black Wall (build 30, dark behind CRISSA_BLACKBOARD)
 import crissa_phone_room  # noqa: E402   her room empty while she is on the phone (round 36, 2026-10-20)
+import crissa_day_end  # noqa: E402   (b30 D8) she leaves at the day's end on the same road
 import crissa_phone_card  # noqa: E402   the menu's Your phone as a QR card (round 36, 2026-10-20)
 import crissa_phone_firewall  # noqa: E402   the card's "Allow my phone on this Wi-Fi" key (2026-10-26)
 from kit_labels import WHAT_THEY_ARE  # noqa: E402   clip data; the brain is optional (_make_brain)
@@ -681,13 +685,7 @@ def reap_wedged_speakers() -> int:
         born = _SPEAK_AT.get(proc.pid)
         if born is None or (now - born) < SPEAK_WEDGE_S:
             continue
-        try:
-            os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
-        except (ProcessLookupError, PermissionError, OSError):
-            try:
-                proc.terminate()
-            except OSError:
-                pass
+        _PG.stop_now(proc)       # b30 12-18: its group only when it leads its own, else the one process
         _SPEAK_AT.pop(proc.pid, None)
         n += 1
         action("say", "killed a wedged speaker (%.0f s on the lock)" % (now - born), "wedge-watchdog")
@@ -714,11 +712,8 @@ def say_stop_all() -> int:
     n = 0
     for p in list(_SPEAKERS):
         if p.poll() is None:
-            try:
-                os.killpg(p.pid, signal.SIGTERM)
+            if _PG.stop_now(p) != "none":
                 n += 1
-            except (ProcessLookupError, PermissionError, OSError):
-                pass
     try:
         clip_audio.stop()
     except Exception:  # noqa: BLE001
@@ -1147,9 +1142,85 @@ def display_card(body: dict) -> tuple:
 SHEET_STATE: dict = {"at": None, "ok": None}      # did her sheet window open for the card now up (one copy of her page)
 
 
+_LETTER_FOLLOW = crissa_doc_follow.Follower(plain=True)
+
+
+def screen_follow(v: dict) -> dict:
+    """b30 CRISSA_DOC_FOLLOW: the letter sheet's text card also says where her voice is in it (reading), the blocks the sheet
+    cuts its text by, a contents list and whether a block may ask for the reading to start there. Off = v as it was."""
+    doc = str(v.get("doc") or "") if v.get("up") else ""
+    if not (crissa_doc_follow.on() and doc):
+        return v
+    rev = v.get("at")
+    try:
+        v["follow"] = True
+        v["read_click"] = crissa_doc_follow.click_on()
+        v["blocks"] = _LETTER_FOLLOW.spans(doc, rev)
+        v["contents"] = _LETTER_FOLLOW.contents(doc, rev)
+        v["reading"] = _LETTER_FOLLOW.reading(doc, rev)
+        if v["reading"]:                         # the span in the page's own (UTF-16) offsets, for a mark smaller than a block
+            a16, b16 = crissa_doc_follow.utf16(doc, [(v["reading"]["start"], v["reading"]["end"])])[0]
+            v["reading"] = dict(v["reading"], start16=a16, end16=b16)
+    except Exception:  # noqa: BLE001 - the sheet never fails for a place it could not find
+        v["follow"] = False
+    return v
+
+
+def doc_read_ask(body: dict):
+    """b30 CRISSA_DOC_READ_FROM_CLICK: {block: n} or {heading: i} on the sheet's document -> the typed turn 'Read from here: "..."'
+    built HERE from the shown text (a page sends a number, never words); returns the /v1/ask body for the caller to run through
+    its own /v1/ask handling as the say bar's turn (by=glass), or (code, error) when there is nothing to ask."""
+    if not crissa_doc_follow.click_on():
+        return 404, "not found"
+    v = screen_room(SCREEN.view())                 # b30: a hidden document is never read from a click
+    doc = str(v.get("doc") or "") if v.get("up") else ""
+    block = body.get("block")
+    if "heading" in body:
+        heads = _LETTER_FOLLOW.contents(doc, v.get("at"))
+        k = body.get("heading")
+        block = heads[k]["block"] if isinstance(k, int) and not isinstance(k, bool) and 0 <= k < len(heads) else None
+    if not doc or not isinstance(block, int) or isinstance(block, bool):
+        return 400, "no such place on the page"
+    text = crissa_doc_follow.read_request(doc, str(v.get("doc_title") or v.get("title") or ""), block, plain=True)
+    if not text:
+        return 400, "no such place on the page"
+    return {"text": text, "by": "glass"}
+
+
+_ROOM_WATCH = None
+
+
+def screen_room(v: dict) -> dict:
+    """b30 RULE 1 (lib/crissa_secure_room.py, CRISSA_SECURE_ROOM_DOCS): one of the User's own documents shows its text only while the
+    room is Secure (the lamp is sage; Double Secure included). One log row per change; report = the text stays."""
+    global _ROOM_WATCH
+    try:
+        import crissa_secure_room as SR
+        if SR.mode() == "off":
+            return v
+        if not SR.is_secure_card(v):
+            return v
+        room = str(STATE.get("visit_lamp") or "amber") == "sage"
+        office = SR.rule_on()                       # Home: never hidden (an Office rule)
+        if _ROOM_WATCH is None:
+            _ROOM_WATCH = SR.Watch()
+        would = SR.would_hide(v, room, office)
+        if _ROOM_WATCH.changed(would):
+            action("secure_room", "%s (%s)" % ("hidden" if would else "shown", SR.mode()), "room")
+        return SR.hidden(v, room, office=office)
+    except Exception:  # noqa: BLE001 - a fault here never takes the card down; with the switch on, the text is withheld
+        try:
+            import crissa_secure_room as SR
+            if SR.mode() == "on" and SR.is_secure_card(v):
+                return SR.hidden(v, False)
+        except Exception:  # noqa: BLE001
+            pass
+        return v
+
+
 def screen_view_marked() -> dict:
     """SCREEN.view(), plus sheet_open False when her sheet window did not open for this very card."""
-    v = SCREEN.view()
+    v = screen_room(SCREEN.view())
     if v.get("up") and SHEET_STATE.get("ok") is False and SHEET_STATE.get("at") == v.get("at"):
         v["sheet_open"] = False
     return v
@@ -1162,9 +1233,17 @@ def display_tool(name: str, args: dict) -> str:
     import crissa_window
 
     def open_sheet(u):
-        got = crissa_window.show_sheet("http://127.0.0.1:%d" % PORT, u,
-                                       crissa_window.letter_rect(crissa_window.screen_size()))
-        SHEET_STATE.update(at=SCREEN.view().get("at"), ok=bool(got.get("ok")))
+        cur_view = SCREEN.view()
+        shape = str(cur_view.get("shape") or "letter").strip().lower() if crissa_display.page_shapes_on() else "letter"
+        bounds = (crissa_window.shape_rect(shape, crissa_window.screen_size())
+                  if crissa_display.page_shapes_on()
+                  else crissa_window.letter_rect(crissa_window.screen_size()))
+        if crissa_display.page_shapes_on() and crissa_window.by_columns_on() and shape != "slide":   # a slide keeps slide_rect
+            # b30 12-17: the window opens at the width of the page's columns (the last press, else the shape's own), top to bottom
+            bounds = crissa_window.columns_rect(SHEET_STATE.get("cols") or (2 if shape == "reader" else 1), crissa_window.screen_size())
+        need_resize = crissa_display.page_shapes_on() and (shape != SHEET_STATE.get("shape"))
+        got = crissa_window.show_sheet("http://127.0.0.1:%d" % PORT, u, bounds, resize=need_resize)
+        SHEET_STATE.update(at=cur_view.get("at"), ok=bool(got.get("ok")), shape=shape)
         if got.get("ok"):
             face_beside_card(True)                   # round 33: her face window comes beside the sheet, in view
         return got
@@ -1232,10 +1311,99 @@ def _phone_paused() -> bool:
         return False
 
 
+def _day_end_wants_out(day_st: dict, now: float, out: bool = False) -> tuple:
+    """(b30 D8) (out?, day, hour): she should be out of the room for the day's end. Her own air marks the room busy every
+    tick (one local check); after hours the ear is asked every ASK_EVERY_S whether someone spoke within the quiet."""
+    try:
+        if _render_on_air():
+            day_st["active"] = now
+    except Exception:  # noqa: BLE001
+        pass
+    _poke = globals().get("DAY_POKE") or {}
+    if float(_poke.get("at") or 0.0) > float(day_st.get("active") or 0.0):
+        day_st["active"] = float(_poke["at"])     # (b30 D8 poke) her wake word or a typed turn: as good as the ear's word
+    hour = time.localtime(now).tm_hour
+    try:
+        import house_wall_prefs
+        day = house_wall_prefs.work_day()
+    except Exception:  # noqa: BLE001 - no day read = she stays
+        return False, {}, hour
+    if not crissa_day_end.outside(day, hour):
+        return False, day, hour
+    if out and crissa_day_end.back_by() == "wake":
+        return crissa_day_end.away(day, hour, now - day_st.get("active", 0.0)), day, hour   # (b30 12-18) out: only the poke
+    if now - day_st.get("asked", 0.0) >= crissa_day_end.ASK_EVERY_S:
+        day_st["asked"] = now
+        if _mic_busy(min(crissa_day_end.quiet_s(), now - day_st.get("active", 0.0)) or 0.001):
+            day_st["active"] = now
+    return crissa_day_end.away(day, hour, now - day_st.get("active", 0.0)), day, hour
+
+
+# (b30 D8 tie 1, his 12-17 'must tie into init values'): what main() decided about her first picture (see _day_start_away)
+DAY_START: dict = {"away": False, "would": "", "day": {}}
+DAY_POKE: dict = {"at": 0.0, "by": ""}       # (b30 D8 poke) the bridge heard someone while she is away: walk in now
+
+
+def _day_start_away(clips: dict, seq) -> str:
+    """(b30 D8 tie 1) Her stack starts OUTSIDE her working day with leaving on: the empty office (her walk-in's first frame,
+    crissa_init.boot_office_key) is the first picture, held, and the room loop starts OUT. '' = she starts as before (inside
+    the day, leaving off, Setup or a first boot, D8 off, no office film; or CRISSA_DAY_END_START_AWAY report / 0)."""
+    try:
+        if not crissa_day_end.on() or crissa_init.needed():
+            return ""
+        import house_wall_prefs
+        day, hour = house_wall_prefs.work_day(), time.localtime().tm_hour
+        if not crissa_day_end.outside(day, hour):
+            return ""
+        mode = crissa_day_end.start_mode()
+        if mode == "off":
+            return ""
+        k = crissa_init.boot_office_key(clips, resolve=seq.graph.resolve)
+        DAY_START["day"] = day
+        if mode != "on" or not k:
+            DAY_START["would"] = ("would start away: outside her day %s-%s at %02d h (%s)"
+                                  % (day.get("start"), day.get("end"), hour, k or "no office film"))
+            print("[conductor] day end: %s" % DAY_START["would"], flush=True)
+            return ""
+        DAY_START["away"] = True
+        print("[conductor] day end: starting away (outside her day %s-%s at %02d h): her empty office %s held"
+              % (day.get("start"), day.get("end"), hour, k), flush=True)
+        return k
+    except Exception as e:  # noqa: BLE001 - never costs the player its boot
+        print("[conductor] day end start: %s" % e, flush=True)
+        return ""
+
+
+def _day_state(room, day_st: dict, day: dict, walking: str = "", now: float | None = None) -> None:
+    """(b30 D8 tie 2) the one away flag (lib/crissa_day_end.write_state), from the room as it is now."""
+    t = time.time() if now is None else now
+    if room.out and not day_st.get("since"):
+        day_st["since"] = t
+    if not room.out and not walking:
+        day_st["since"] = 0.0
+    day_st["wrote"] = t
+    crissa_day_end.write_state(room.out or walking == "in", why=day_st.get("why") or "day", walking=walking, day=day,
+                               since=day_st.get("since") or None, now=t)
+
+
 def _phone_room_loop(home_key: str) -> None:
     room = crissa_phone_room.Room()
     path = crissa_phone_room.session_path()
     leaving = {"key": "", "last": -1}
+    day_st = {"active": time.time(), "asked": 0.0, "why": ""}      # (b30 D8) the player's start counts as busy: no walk-out at boot
+    phone_on, day_on = crissa_phone_room.on(), crissa_day_end.on()
+    try:
+        _day0 = DAY_START.get("day") or {}
+        if DAY_START.get("away"):                 # (b30 D8 tie 1) main() held her empty office: the room starts OUT
+            room.out, room.how = True, "started away"
+            day_st.update(active=0.0, why="day")
+            action("day", "the day's end: started away (outside her day %s-%s; the empty office held, no walk-in)"
+                   % (_day0.get("start"), _day0.get("end")), "day")
+        elif DAY_START.get("would"):
+            action("day", "report: " + str(DAY_START["would"]), "day")
+        _day_state(room, day_st, _day0)           # (b30 D8 tie 2) a fresh flag at every start (a stale one never lingers)
+    except Exception as e:  # noqa: BLE001
+        print("[conductor] day start state: %s" % e, flush=True)
     while True:
         # while she walks out, 0.1 s: the walk-off's last frames are 125 ms, and camped she may loop it (cut 6's walk)
         time.sleep(0.1 if leaving["key"] else crissa_phone_room.TICK_S)
@@ -1254,11 +1422,23 @@ def _phone_room_loop(home_key: str) -> None:
                     leaving.update(key="", last=-1)
                 elif on_it:
                     leaving["last"] = int(fc[1])
-            act = room.step(crissa_phone_room.active(path), _phone_paused(), crissa_init.needed())
+            want_phone = phone_on and crissa_phone_room.active(path)
+            want_day, day, hour = (_day_end_wants_out(day_st, time.time(), room.out and day_st.get("why") == "day") if day_on else (False, {}, 0))
+            act = room.step(want_phone or want_day, _phone_paused(), crissa_init.needed())
             if act is None:
+                if room.out and time.time() - day_st.get("wrote", 0.0) >= crissa_day_end.REFRESH_S:
+                    _day_state(room, day_st, day)          # (b30 D8 tie 2) still away: the flag stays fresh
                 continue
             office = _phone_office_key(ph)
-            action("phone", crissa_phone_room.line(act), "phone")   # the decision, before the walk (it takes ~45 s)
+            if act[0] == "out":
+                day_st["why"] = "phone" if want_phone else "day"
+            if day_st["why"] == "day":
+                action("day", crissa_day_end.line(act, hour, day), "day")    # (b30 D8) the day's end / start
+            else:
+                action("phone", crissa_phone_room.line(act), "phone")   # the decision, before the walk (it takes ~45 s)
+            _day_state(room, day_st, day, walking="out" if act[0] == "out" else "in")   # (b30 D8 tie 2) the flag first
+            if act[0] == "back":
+                day_st["why"] = ""
             if act[0] == "out":
                 clips = getattr(ph.lib, "rows", None) or {}
                 walk_off = _phone_role_key(ph, crissa_phone_room.WALK_OFF)     # the worn library's walk-out
@@ -1289,6 +1469,7 @@ def _phone_room_loop(home_key: str) -> None:
                         if on_it:
                             last_f = int(fc[1])
                         time.sleep(0.1)
+                _day_state(room, day_st, day)              # (b30 D8 tie 2) she is in: the flag says here
                 if home_key:
                     ph.seq.camp = home_key
                     ph.play(home_key, force=True, audio=False, deliberate=True)
@@ -4881,15 +5062,12 @@ def autotune_stop(who: str = "composer") -> None:
     global PLAY_RATE
     p = AUTOTUNE.get("proc")
     if p is not None and p.poll() is None:
-        try:
-            os.killpg(p.pid, signal.SIGTERM)
-        except Exception:  # noqa: BLE001
-            pass
+        _PG.stop_now(p)
         try:
             p.wait(timeout=4.0)      # the optimizer's SIGTERM handler puts the dials back in here
         except Exception:  # noqa: BLE001
             try:
-                os.killpg(p.pid, signal.SIGKILL)
+                _PG.stop_now(p, signal.SIGKILL)
                 p.wait(timeout=1.0)
             except Exception:  # noqa: BLE001
                 pass
@@ -6389,10 +6567,7 @@ def drill_stop(why: str = "") -> dict:
         clip_audio.stop()      # the film's track never outlives its pass
     p = DRILL.get("proc")
     if p is not None and p.poll() is None:
-        try:
-            os.killpg(p.pid, signal.SIGTERM)
-        except Exception:  # noqa: BLE001
-            pass
+        _PG.stop_now(p)
     try:
         ph = STATE.get("playhead")
         if ph is not None and ph.seq.camp == DRILL.get("key"):
@@ -7818,7 +7993,7 @@ _ANNOUNCE_ROUTE = "/v1/flashhead/announce"
 
 def _flashhead_announce(body) -> tuple:
     """(e4 2026-11-28, contract row 6) POST /v1/flashhead/announce {"line": NAME, "t0": <the t0 house-speak posts in
-    /line/schedule>, "end": <t0 + her sound's length, once made>, "state": "scheduled" | "cancelled"}: the drawn head's slot opens the line from its announcement (rows 7-9,
+    /line/schedule>, "end": <t0 + her sound's length, once made>, "state": "scheduled" | "cancelled" | "coming"}: the drawn head's slot opens the line from its announcement (rows 7-9,
     lib/flashhead_live.Live.announce). 404 unless HOUSE_FLASHHEAD_ANNOUNCE=1 and the mouth is FlashHead (off = as any unknown
     page). Not an authoring route: his Wall runs with authoring off and must take it. (code, json)."""
     if os.environ.get("HOUSE_FLASHHEAD_ANNOUNCE", "0") != "1" or W2L_MODE != "flashhead":
@@ -7827,6 +8002,13 @@ def _flashhead_announce(body) -> tuple:
     if live is None or not hasattr(live, "announce"):
         return 409, {"ok": False, "error": "no drawn head here now"}
     b = body if isinstance(body, dict) else {}
+    if str(b.get("state") or "") == "coming":
+        # (b30, CRISSA_FLASHHEAD_PREFETCH) her pictures are drawn, her pad not yet played: the slot fetches them ahead. Not a
+        # first sound: no rise, no pose rule; an older slot without it answers 409 and her voice does not wait
+        if not hasattr(live, "coming"):
+            return 409, {"ok": False, "error": "this slot does not fetch ahead"}
+        out = live.coming(b.get("line"))
+        return (200 if out.get("ok") else 409), out
     if work_return_beat.on() and str(b.get("state") or "scheduled") != "cancelled":
         _work_rise_early(STATE.get("playhead"), "announce")        # (build 29) her first sound is about to come: up before it
     try:                                                      # (12-14 wake fault) the pose is never dealt under a line that is announced
@@ -17498,6 +17680,15 @@ class Playhead:
                             _dbg["branch"] = "speech: film (bow guard held the drawn head; no tile on a bowed frame)"
                             self._branch_dbg = _dbg
                             return self._film_shown(base)                # (b29 A2) the guard's refusal is final: not the stored tile
+                        _fl_mod = sys.modules.get("flashhead_live")
+                        if (_fl_mod is not None and _fl_mod.film_not_silent_tiles_on()
+                                and _fl_mod.speaking_tiles(pl) is False):
+                            # (12-18 17:57, his 'never that tile'): this film has no speaking tile (every class a silent guess: the knees loops), so
+                            # where the drawn head does not paint, her film shows; the stored closed-lip tile pasted under her voice was the weird face
+                            self.skip = "flashhead: no speaking tile on this film -> film (%s)" % str(self.skip or "")[11:40]
+                            _dbg["branch"] = "speech: film (no speaking tile on this film; the drawn head missed)"
+                            self._branch_dbg = _dbg
+                            return self._film_shown(base)
                     here = _roll_of(str(pl.get("file", "")).replace(".mp4", ""), self.i)
                     there = _tile_roll(rel)
                     d = (here - there) if (here is not None and there is not None) else 0.0
@@ -18642,6 +18833,15 @@ class Handler(BaseHTTPRequestHandler):
         if head == "/letter" and crissa_display.on():
             # THE LETTER (2026-10-16, lib/crissa_display): the document her display tool shows, 8.5 x 11 on the right
             return self._page("crissa-letter.html", "text/html; charset=utf-8")
+        if head == "/blackboard" and crissa_blackboard.on():
+            # INTERACTIVE BLACKBOARD (build 30, dark behind CRISSA_BLACKBOARD): spatial dark canvas on the open Black Wall
+            return self._page("crissa-blackboard.html", "text/html; charset=utf-8")
+        if head == "/v1/blackboard":
+            if not connect_origin_ok(self.headers):
+                return self._json(403, {"ok": False, "error": "only this machine's pages may do that"})
+            if not crissa_blackboard.on():
+                return self._json(404, {"ok": False, "on": False, "error": "blackboard is off here"})
+            return self._json(200, {"ok": True, "board": crissa_blackboard.load()})
         if head in ("/face", "/v1/face-point") and crissa_face.on():
             # FACE ONLY (the User 2026-10-15/16; lib/crissa_face): her face in a 9:16 window of its own, and where her
             # face is on the picture now (the playhead's frame, the head track's nose)
@@ -18692,9 +18892,16 @@ class Handler(BaseHTTPRequestHandler):
                                     "offers": crissa_agent.probe_offers(crissa_agent.offers())})
         if head == "/v1/announce":
             return self._json(200, dict(LANE.status(), ok=True))
+        if head == "/v1/reader-notes":
+            if not crissa_doc_follow.notes_on():
+                return self._json(404, {"ok": False, "error": "not found"})
+            v = screen_room(SCREEN.view())
+            doc = str(v.get("doc") or "") if v.get("up") else ""
+            t = str(v.get("doc_title") or v.get("title") or "")
+            return self._json(200, {"ok": True, "notes": crissa_doc_follow.notes_load(doc, t)["notes"] if doc else []})
         if head == "/v1/screen":
             # what a helper put beside her, read back so it can report the glass (lib/crissa_screen.py)
-            return self._json(200, {"ok": True, "screen": screen_view_marked()})
+            return self._json(200, {"ok": True, "screen": screen_follow(screen_view_marked())})
         if head == "/v1/layout":
             # where her render sits now: on the Oracle live tile while a card is up, home otherwise (2026-10-06)
             # round 36: the card's stamp too, so a Wall whose tile the User sent home knows the next card from this one
@@ -19354,6 +19561,13 @@ class Handler(BaseHTTPRequestHandler):
         ph: Playhead = STATE["playhead"]
         # the load record's `by` for anything this request seats (an HTTP thread is otherwise nameless); the transport route names its verb itself
         LOAD_BY.who = "POST %s (%s)" % (head, str(body.get("who") or self.headers.get("X-House-Who") or "?")[:40]) if isinstance(body, dict) else "POST " + head
+        if head.rstrip("/") == "/v1/day/poke":
+            # (b30 D8 poke) the bridge heard her name or a turn while the away flag says the day's end: she walks in on the
+            # room loop's next tick (lib/crissa_day_end, CRISSA_DAY_END_POKE is the bridge's). This machine only.
+            if not _peer_is_loopback(self.client_address):
+                return self._json(403, {"ok": False, "error": "only this machine may call her in"})
+            DAY_POKE.update(at=time.time(), by=str(body.get("by") or "")[:40])
+            return self._json(200, {"ok": True, "poked": True})
         if head.rstrip("/") in ("/v1/phone/allow", "/v1/phone/remove") and not IS_HOUSE and crissa_phone_room.card_on():
             # LET THE PHONE IN, ONE KEY, AND TAKE IT OUT WITH ANOTHER (the User 2026-10-26 / 10-28,
             # lib/crissa_phone_firewall): one ufw rule on the measured home network through pkexec. This machine only:
@@ -19666,6 +19880,56 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(404, {"ok": False, "error": "the display tool is off here"})
             args = body.get("arguments") if isinstance(body.get("arguments"), dict) else {}
             return self._json(200, {"ok": True, "result": display_tool(str(body.get("name") or ""), args)})
+        if head == "/v1/blackboard/drag":
+            if not connect_origin_ok(self.headers):
+                return self._json(403, {"ok": False, "error": "only this machine's pages may do that"})
+            if not crissa_blackboard.on():
+                return self._json(404, {"ok": False, "error": "blackboard is off here"})
+            st = crissa_blackboard.user_drag(str(body.get("id") or ""), body.get("x", 0), body.get("y", 0))
+            return self._json(200, {"ok": True, "board": st})
+        if head == "/v1/blackboard/point":
+            if not connect_origin_ok(self.headers):
+                return self._json(403, {"ok": False, "error": "only this machine's pages may do that"})
+            if not crissa_blackboard.on():
+                return self._json(404, {"ok": False, "error": "blackboard is off here"})
+            st = crissa_blackboard.user_point(str(body.get("id") or ""))
+            return self._json(200, {"ok": True, "board": st})
+        if head == "/v1/blackboard/clear":
+            if not connect_origin_ok(self.headers):
+                return self._json(403, {"ok": False, "error": "only this machine's pages may do that"})
+            if not crissa_blackboard.on():
+                return self._json(404, {"ok": False, "error": "blackboard is off here"})
+            crissa_blackboard.clear()
+            return self._json(200, {"ok": True, "board": crissa_blackboard.load()})
+        if head == "/v1/blackboard/open":
+            if not connect_origin_ok(self.headers):
+                return self._json(403, {"ok": False, "error": "only this machine's pages may do that"})
+            if not crissa_blackboard.on():
+                return self._json(404, {"ok": False, "error": "blackboard is off here"})
+            import crissa_window
+            u = "http://127.0.0.1:%d/blackboard" % PORT
+            _bb_mode = str((crissa_blackboard.load() or {}).get("mode") or "blackboard")
+            _bb_bounds = (crissa_window.slide_rect(crissa_window.screen_size())
+                          if (crissa_display.page_shapes_on() and _bb_mode == "slide")
+                          else crissa_window.board_rect(crissa_window.screen_size()))
+            got = crissa_window.show_sheet("http://127.0.0.1:%d" % PORT, u, _bb_bounds, resize=True)
+            if got.get("ok"):
+                face_beside_card(True)
+            return self._json(200, {"ok": bool(got.get("ok")), "window": got})
+        if head == "/v1/blackboard/slide":
+            if not connect_origin_ok(self.headers):
+                return self._json(403, {"ok": False, "error": "only this machine's pages may do that"})
+            if not crissa_blackboard.on() or not crissa_display.page_shapes_on():
+                return self._json(404, {"ok": False, "error": "slide mode is off here"})
+            st = crissa_blackboard.user_switch_slide(int(body.get("index", 0)))
+            return self._json(200, {"ok": True, "board": st})
+        if head == "/v1/blackboard/export":
+            if not connect_origin_ok(self.headers):
+                return self._json(403, {"ok": False, "error": "only this machine's pages may do that"})
+            if not crissa_blackboard.on() or not crissa_display.page_shapes_on():
+                return self._json(404, {"ok": False, "error": "slide export is off here"})
+            exp = crissa_blackboard.export_deck(filename=str(body.get("filename") or ""))
+            return self._json(200, {"ok": True, "export": exp})
         if head == "/v1/ear/open":
             # keep the ear open: forwarded to the voice module's turns service; this machine only (2026-10-06)
             if not connect_origin_ok(self.headers):
@@ -19807,6 +20071,38 @@ class Handler(BaseHTTPRequestHandler):
             if got.get("added"):
                 reload_debounced(ph)
             return self._json(200, dict(got, ok=got.get("state") in ("ok", "not linked")))
+        if head == "/v1/sheet/columns":
+            # b30 12-17: the page's 1 / 2 columns key asks for the window's default width (a default on each press only)
+            if not connect_origin_ok(self.headers):
+                return self._json(403, {"ok": False, "error": "only this machine's pages may do that"})
+            import crissa_window
+            if not (crissa_window.by_columns_on() and crissa_display.page_shapes_on()):
+                return self._json(404, {"ok": False, "error": "not found"})
+            cols = body.get("columns") if isinstance(body, dict) else None
+            if cols not in (1, 2) or isinstance(cols, bool):
+                return self._json(400, {"ok": False, "error": "columns is 1 or 2"})
+            SHEET_STATE["cols"] = cols
+            got = crissa_window.sheet_resize(crissa_window.columns_rect(cols, crissa_window.screen_size()))
+            action("sheet", "columns %d -> %s" % (cols, "moved" if got.get("ok") else got.get("why")), "page")
+            return self._json(200, dict(got, columns=cols))
+        if head == "/v1/reader-notes":
+            if not connect_origin_ok(self.headers):
+                return self._json(403, {"ok": False, "error": "only this machine's pages may do that"})
+            if not crissa_doc_follow.notes_on():
+                return self._json(404, {"ok": False, "error": "not found"})
+            v = screen_room(SCREEN.view())
+            doc = str(v.get("doc") or "") if v.get("up") else ""
+            return self._json(200, crissa_doc_follow.notes_apply(doc, str(v.get("doc_title") or v.get("title") or ""),
+                                                                 body if isinstance(body, dict) else {}))
+        if head == "/v1/doc-read":
+            # READ FROM HERE (b30): becomes the say bar's typed turn and goes down the /v1/ask road below, whole (its origin rule,
+            # its security like a typed line, its refusals); nothing but the built request is sent on
+            if not connect_origin_ok(self.headers):
+                return self._json(403, {"ok": False, "error": "only this machine's pages may do that"})
+            made = doc_read_ask(body if isinstance(body, dict) else {})
+            if isinstance(made, tuple):
+                return self._json(made[0], {"ok": False, "error": made[1]})
+            head, body = "/v1/ask", made
         if head in ("/v1/agent", "/v1/agent/test", "/v1/agent/models", "/v1/ask") and crissa_agent.enabled():
             if not connect_origin_ok(self.headers):
                 return self._json(403, {"ok": False, "error": "only this machine's pages may do that"})
@@ -20641,10 +20937,7 @@ class Handler(BaseHTTPRequestHandler):
                     autotune_stop(str(body.get("who") or "composer"))
                     return self._json(200, {"ok": True, "autotune": autotune_state()})
                 if p is not None and p.poll() is None:
-                    try:
-                        os.killpg(p.pid, signal.SIGTERM)
-                    except Exception:  # noqa: BLE001
-                        pass
+                    _PG.stop_now(p)
                 drill_stop("autotune stopped")
                 if AUTOTUNE.get("rate_was") is not None:
                     PLAY_RATE = float(AUTOTUNE["rate_was"])
@@ -20854,13 +21147,7 @@ class Handler(BaseHTTPRequestHandler):
                 if p is None or p.poll() is not None:
                     return self._json(409, {"ok": False, "error": "no repin is running", "repin": repin_state()})
                 REPIN["stopped"] = True
-                try:
-                    os.killpg(os.getpgid(p.pid), signal.SIGTERM)
-                except (OSError, ProcessLookupError):
-                    try:
-                        p.terminate()
-                    except OSError:
-                        pass
+                _PG.stop_now(p)
                 action("repin", "stopped %s" % REPIN.get("stem"),
                        str(body.get("who") or self.headers.get("X-House-Who") or "composer"))
                 return self._json(200, {"ok": True, "repin": repin_state()})
@@ -23635,6 +23922,11 @@ def main() -> None:
                     INIT_HOLD["key"] = k1
         except Exception as e:  # noqa: BLE001  never costs the player its boot
             print("[conductor] first boot on Lila: %s" % e, flush=True)
+        if rest == phone_home:                    # (b30 D8 tie 1) not a first boot: outside her day she starts away
+            k2 = _day_start_away(clips, seq)
+            if k2:
+                rest = boot_camp = k2
+                INIT_HOLD["key"] = k2
     lib.frames(rest)
     ph.play(rest, force=True)
     if boot_camp:
@@ -23712,7 +24004,7 @@ def main() -> None:
 
     if not IS_BENCH:
         threading.Thread(target=_user_talk_loop, daemon=True, name="user-talk").start()
-    if not IS_BENCH and not IS_HOUSE and crissa_phone_room.on():
+    if not IS_BENCH and not IS_HOUSE and (crissa_phone_room.on() or crissa_day_end.on()):
         threading.Thread(target=_phone_room_loop, args=(phone_home,), daemon=True, name="phone-room").start()
     # SHE COMPOSES BY DEFAULT. the User turned the brain on, I restarted the service
     # for an unrelated fix, and it came back off without saying so — the wall

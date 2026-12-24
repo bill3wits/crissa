@@ -28,6 +28,7 @@
     "spends": false,
     "opens_document": true,
     "opens_when": "path",
-    "office": "paused_with_document"
+    "office": "paused_with_document",
+    "export_face": "with_document"
   }
 }

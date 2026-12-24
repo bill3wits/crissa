@@ -111,7 +111,11 @@ def test_rehearsal_fixtures_all_formats_and_traps(monkeypatch, tmp_path):
     scan_path = str(FIXTURES / "04_scanned_roof_inspection_notice_invented.pdf")
     assert "1 page(s)" in local_docs.run("read_document", {"path": scan_path, "list_only": True})
     scan = local_docs.run("read_document", {"path": scan_path})
-    assert "(no extractable text found)" in scan
+    import shutil as _sh                                 # (12-18) with a scan reader installed (tesseract) the page is read; without it, said plainly
+    if _sh.which("tesseract"):
+        assert "(no extractable text found)" not in scan and len(scan.strip()) > 40
+    else:
+        assert "(no extractable text found)" in scan
 
     # 5. CSV comps
     csv_path = str(FIXTURES / "05_sales_comps_pacific_palms_invented.csv")

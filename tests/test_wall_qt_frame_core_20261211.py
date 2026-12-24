@@ -13,9 +13,14 @@ import paint_cores  # noqa: E402
 import wall_qt_glass  # noqa: E402
 
 
-def test_split_frames_core_defaults_off():
-    assert wall_qt_glass.split_frames_core_on({}) is False
-    assert wall_qt_glass._pin_frames_sibling_core(env={}) == ""
+def test_split_frames_core_defaults_on_since_b30():
+    assert wall_qt_glass.split_frames_core_on({}) is True
+
+
+def test_split_frames_core_turns_off_with_zero():
+    off = {"HOUSE_WALL_QT_SPLIT_FRAMES": "0"}
+    assert wall_qt_glass.split_frames_core_on(off) is False
+    assert wall_qt_glass._pin_frames_sibling_core(env=off) == ""
 
 
 def test_split_frames_core_moves_off_current_wall_core(monkeypatch):

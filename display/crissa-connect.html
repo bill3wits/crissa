@@ -126,6 +126,7 @@ footer { grid-column: 1 / -1; font-size: 12px; color: var(--muted); text-align: 
         <label>Her voice <small>&mdash; installed for this machine when Crissa starts (no terminal needed).</small></label>
         <div class="msg" id="voice-state" role="status" aria-live="polite"></div>
         <div class="msg" id="voice-lines"></div>
+        <div class="msg" id="voice-from" data-source="voice"></div>
         <div class="row"><button id="voice-retry" type="button">Retry voice install</button></div>
       </div>
       <div id="mouths-box" hidden>
@@ -135,6 +136,7 @@ footer { grid-column: 1 / -1; font-size: 12px; color: var(--muted); text-align: 
           first time; then about 0.2 s and 0.65 GB of memory per line, no GPU. Off: her mouth follows the
           letters of each word.</small></label>
         <div class="msg" id="mouths-state" aria-live="polite"></div>
+        <div class="msg" id="mouths-from" data-source="mouths"></div>
       </div>
       <div id="library-box" hidden>
         <hr>
@@ -468,6 +470,16 @@ function voiceText(v) {
   if (v.main === "text") return "No voice this machine can run: she answers in text.";
   return v.label ? "Her voice: " + v.label + "." : "";
 }
+// THE ADDRESSES AN INSTALL FETCHES FROM (CRISSA_PULL_SOURCE_LINE): "From: <address>, <address>", selectable and links; text only, nothing here fetches them.
+function fromLine(box, list) {
+  box.textContent = ""; if (!list || !list.length) return "";
+  box.appendChild(document.createTextNode("From: "));
+  list.forEach((u, i) => {
+    if (i) box.appendChild(document.createTextNode(", "));
+    const a = document.createElement("a"); a.textContent = u; a.href = u; a.target = "_blank"; a.rel = "noopener"; box.appendChild(a);
+  });
+  return " From: " + list.join(", ");
+}
 async function loadVoice() {
   let v = null;
   try { const r = await fetch("/v1/voice-install", { cache: "no-store" }); if (r.ok) v = await r.json(); } catch (e) {}
@@ -475,8 +487,10 @@ async function loadVoice() {
   $("voice-box").hidden = false;
   say($("voice-state"), voiceText(v), v.state === "failed" ? "bad" : (v.state === "done" ? "good" : ""));
   $("voice-lines").textContent = v.state === "installing" ? (v.lines || []).slice(-3).join("\n") : "";
+  $("voice-retry").title = "Installs this voice's files. Nothing is downloaded until you press it." + fromLine($("voice-from"), v.sources);
   $("voice-retry").disabled = !v.on || v.state === "installing";
   $("voice-retry").hidden = !v.on || !(v.state === "failed" || v.main === "text" || v.installed === false);
+  $("voice-from").hidden = $("voice-retry").hidden;      // the address is shown where the key is
   clearTimeout(voiceTimer);
   if (v.state === "installing") voiceTimer = setTimeout(loadVoice, 1500);
 }
@@ -494,6 +508,7 @@ async function loadMouths() {
   $("mouths-box").hidden = false;
   $("mouths").checked = !!m.better;
   say($("mouths-state"), mouthsText(m), m.error ? "bad" : "");
+  $("mouths").title = "Downloads the word aligner when ticked. Nothing is downloaded until you tick it." + fromLine($("mouths-from"), m.sources);
   clearTimeout(mouthsTimer);
   if (m.installing || (m.better && !m.running && !m.error)) mouthsTimer = setTimeout(loadMouths, 2000);
 }

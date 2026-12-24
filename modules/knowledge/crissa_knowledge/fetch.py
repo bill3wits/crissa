@@ -33,6 +33,9 @@ def get(url: str, what: str, *, timeout: float = 30.0, max_bytes: int = MAX_PAGE
         E.check(url, what)
     except OSError as e:                      # kill-search is on: said to the source, never raised past it
         raise Refused(str(e)) from None
+    ok, why = E.may_reach(url, what)          # b30: offline mode is on = refused (a press still reads: no `repeating` here)
+    if not ok:
+        raise Refused(why)
     req = urllib.request.Request(url, headers=dict({"User-Agent": UA, "Accept": "*/*"}, **(headers or {})))
     try:
         with E.urlopen(req, timeout, what) as r:

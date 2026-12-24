@@ -58,6 +58,46 @@ if [ "${QT:-1}" = 1 ] && [ "$(uname -s)" = Linux ] && command -v ldconfig >/dev/
   fi
 fi
 # END xcb-cursor check
+# BEGIN pdf-ocr check
+# Reading PDF documents uses poppler-utils (pdftotext / pdftoppm) or pypdf; reading scanned PDFs uses tesseract (Apache-2.0,
+# never ocrmypdf). This check only LOOKS and offers the command for the User to run; it never installs a system package.
+_HAS_PDF=0
+if command -v pdftotext >/dev/null 2>&1; then
+  _HAS_PDF=1
+elif [ -x .venv/bin/python ] && .venv/bin/python -c "import pypdf" >/dev/null 2>&1; then
+  _HAS_PDF=1
+fi
+_HAS_OCR=0
+if command -v tesseract >/dev/null 2>&1 && command -v pdftoppm >/dev/null 2>&1; then
+  _HAS_OCR=1
+fi
+if [ "$_HAS_PDF" = 0 ] || [ "$_HAS_OCR" = 0 ]; then
+  echo
+  if [ "$_HAS_PDF" = 0 ]; then
+    echo "Note: no PDF reader (pdftotext from poppler-utils, or pypdf) was found on this computer."
+    echo "Without one, Crissa cannot read PDF documents."
+  fi
+  if [ "$_HAS_OCR" = 0 ]; then
+    echo "Note: local OCR (tesseract + pdftoppm) was not found on this computer."
+    echo "Without tesseract (Apache-2.0), scanned image-only PDF pages cannot be read."
+  fi
+  if [ "$(uname -s)" = Darwin ]; then
+    echo "If you want PDF reading and local OCR, run:"
+    echo "    brew install poppler tesseract"
+  else
+    echo "If you want PDF reading and local OCR on Debian or Ubuntu, run:"
+    if [ "$_HAS_PDF" = 0 ] && [ "$_HAS_OCR" = 0 ]; then
+      echo "    sudo apt install poppler-utils tesseract-ocr"
+    elif [ "$_HAS_PDF" = 0 ]; then
+      echo "    sudo apt install poppler-utils"
+    else
+      echo "    sudo apt install tesseract-ocr"
+    fi
+  fi
+  echo "The install goes on without them."
+  echo
+fi
+# END pdf-ocr check
 for s in modules/oracle/scripts/crissa-oracle.py modules/presence/scripts/crissa-presence.py modules/id/scripts/crissa-id.py \
          modules/ear/scripts/crissa-stt.py modules/voice/scripts/crissa-asr.py modules/voice/scripts/crissa-tts.py \
          scripts/crissa-voice-tier.py modules/render/scripts/crissa-render.py; do
@@ -73,6 +113,27 @@ if [ -d phone-packs ]; then                       # the phone module's loops (th
   mkdir -p "$HOME/.crissa/phone/packs" && cp -a phone-packs/. "$HOME/.crissa/phone/packs/"
   echo "Your phone: her phone loops are in ~/.crissa/phone/packs (the menu's Your phone shows the code to scan)."
 fi
+# BEGIN card-fan offer
+# One optional root step for an NVIDIA card: a steeper fan curve and a power cap only while speech is drawn. This only SHOWS
+# the offer and the one command; it never runs sudo. CRISSA_CARD_FAN_OFFER=0 hides it.
+if [ "$(uname -s)" = Linux ] && [ -f lib/crissa_card_fan.py ]; then
+  .venv/bin/python lib/crissa_card_fan.py 2>/dev/null | sed 's/^/    /' || true
+fi
+# END card-fan offer
+# BEGIN heat-governor offer
+# One optional root step: the processor eases its top speed near its limit (starts report-only). This only SHOWS the offer and
+# the one command; it never runs sudo. CRISSA_HEAT_GOVERNOR_OFFER=0 hides it.
+if [ "$(uname -s)" = Linux ] && [ -f lib/crissa_install_offers.py ]; then
+  .venv/bin/python lib/crissa_install_offers.py heat 2>/dev/null | sed 's/^/    /' || true
+fi
+# END heat-governor offer
+# BEGIN night-review offer
+# One optional step in the person's own account (no password): a nightly review, report only. This only SHOWS the offer and the
+# command; it installs nothing. CRISSA_DREAM_OFFER=0 hides it.
+if [ "$(uname -s)" = Linux ] && [ -f lib/crissa_install_offers.py ]; then
+  .venv/bin/python lib/crissa_install_offers.py night 2>/dev/null | sed 's/^/    /' || true
+fi
+# END night-review offer
 echo
 echo "Crissa is installed. Start her (Setup runs on the first start):"
 echo "    .venv/bin/python scripts/crissa.py"

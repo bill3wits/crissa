@@ -47,7 +47,7 @@ TEMPLATE = ((38.2946, 51.6963), (73.5318, 51.5014), (56.0252, 71.7366), (41.5493
 
 _ENGINE_LOCK = threading.Lock()
 _ENGINE: "FaceEngine | None" = None
-_DEFAULT_THREADS = int(os.environ.get("RAIL_FACE_ORT_THREADS", "8"))
+_DEFAULT_THREADS = int(os.environ.get("RAIL_FACE_ORT_THREADS", "2"))
 
 
 def import_mediapipe():
@@ -164,6 +164,8 @@ class FaceEngine:
             so = ort.SessionOptions()
             so.intra_op_num_threads = self.threads
             so.inter_op_num_threads = 1
+            if os.environ.get("RAIL_FACE_ORT_SPIN", "0") != "1":     # idle workers sleep instead of spinning (RAIL_FACE_ORT_SPIN=1 = as before)
+                so.add_session_config_entry("session.intra_op.allow_spinning", "0")
             self._rec = ort.InferenceSession(str(AURAFACE), sess_options=so, providers=["CPUExecutionProvider"])
         except Exception as exc:  # noqa: BLE001
             self._why = "the recognition model did not load: %s: %s" % (type(exc).__name__, str(exc)[:160])
@@ -310,6 +312,39 @@ def _five_points(landmarks, w: int, h: int) -> list[tuple[float, float]]:
         (ax, ay), (bx, by) = px(a), px(b)
         return (ax + bx) / 2.0, (ay + by) / 2.0
     return [mid(*EYE_R), mid(*EYE_L), px(NOSE), px(MOUTH_R), px(MOUTH_L)]
+
+
+# FACING THE SCREEN (build 30, 12-22; the bridge's wind-down reads it: EAR_BRIDGE_WIND_DOWN_FACING). One face in the frame,
+# roughly frontal: both eyes and the nose tip are there and the nose tip sits in the middle third between the two eyes
+# horizontally. Read from the five points every Face already carries (_five_points: eye centres, nose tip, mouth corners).
+FACING_MIDDLE = (1.0 / 3.0, 2.0 / 3.0)
+
+
+def facing_from_kps(kps) -> bool | None:
+    """True when this one face is roughly frontal, False when turned, None when the points are not all there."""
+    try:
+        pts = [(float(x), float(y)) for x, y in list(kps)[:3]]
+        if len(pts) < 3:
+            return None
+        (ax, _ay), (bx, _by), (nx, _ny) = pts
+        span = bx - ax
+        if abs(span) < 1e-6:
+            return None
+        frac = (nx - ax) / span
+        return FACING_MIDDLE[0] <= frac <= FACING_MIDDLE[1]
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def facing_from_faces(faces) -> bool | None:
+    """The facing fact of one frame: exactly one face and it is frontal -> True; one turned face or several faces -> False;
+    no face -> None (no fact)."""
+    fl = list(faces or [])
+    if not fl:
+        return None
+    if len(fl) != 1:
+        return False
+    return facing_from_kps(getattr(fl[0], "kps", None))
 
 
 # THE DOOR IS LOOKED AT THE WAY THE HOUSE'S DETECTOR SAW IT (2026-10-30, the User's walk of 1.0.2: "Secure mode on with

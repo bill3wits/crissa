@@ -27,9 +27,29 @@ import numpy as np
 
 from . import audio as audio_mod
 from .config import Config
-from .vad import detect_speech_spans
+from .vad import detect_speech_spans, reset_stream as _reset_vad_stream
 from . import phone_mic as _phone_mic   # 2026-10-19: the phone as the second mic; CRISSA_EAR_PHONE_MIC=1
 from . import turn_end as _turn_end   # round 17: his turn ends sooner (turn_end.py); kill CRISSA_EAR_SPECULATE=0
+from . import mic_hold as _mic_hold   # build 30: a voice over her line holds her at its first frame; kill EAR_BRIDGE_MIC_HOLD=0
+
+
+def _mic_flag():
+    """Bare-metal mic-in-use flag module (lib/mic_in_use.py), or None if unavailable. Never raises."""
+    try:
+        from . import mic_in_use as M
+        return M
+    except ImportError:
+        pass
+    try:
+        import sys
+        from pathlib import Path
+        lib = str(Path(__file__).resolve().parents[3] / "lib")
+        if lib not in sys.path:
+            sys.path.insert(0, lib)
+        import mic_in_use as M
+        return M
+    except Exception:  # noqa: BLE001
+        return None
 
 
 
@@ -48,19 +68,14 @@ _AIR = {"t": 0.0, "on": False}
 
 
 def her_air_now(now: float | None = None) -> bool:
-    """Is one of her lines on the air (house-speak's gate, <home>/house-tts-gate.json), read at most twice a second."""
+    """Is one of her lines on the air (any gate file: air_gate, b30 2026-12-16), read at most twice a second."""
     now = time.time() if now is None else float(now)
     if now - _AIR["t"] < 0.5:
         return bool(_AIR["on"])
-    on = False
     try:
-        import json as _json
+        from . import air_gate as _air_gate
 
-        from .home import HOME as _H
-
-        g = _json.loads((_H / "house-tts-gate.json").read_text(encoding="utf-8"))
-        at, until = float(g.get("air_at") or 0.0), float(g.get("air_until") or 0.0)
-        on = bool(at and at - 0.3 <= now and (now <= until + 0.6 if until else bool(g.get("speaking"))))
+        on = bool(_air_gate.air_now(now))
     except Exception:  # noqa: BLE001 - no gate, no air
         on = False
     _AIR.update(t=now, on=on)
@@ -110,20 +125,56 @@ def decode_meta() -> dict:
 # a clip that the ASR turned into text in a silent room) stays a count of 2 speech frames; while one of her lines is on
 # the air they may be 2 of the last 3 (CRISSA_EAR_ON_AIR_OPEN_K / _N). Off the air, and for the paused wake rule, nothing
 # changes. Kill: CRISSA_EAR_ON_AIR_OPEN=0 (the old 2 of 2, byte for byte).
-def _tell_heard_over(look: str) -> None:
+def _held_echo_filter_on() -> bool:
+    """b30 12-19: drop her_words / no_words / hallucination / below-floor echo on held_no_open heard_over.
+    Kill: CRISSA_EAR_HELD_ECHO_FILTER=0."""
+    return os.environ.get("CRISSA_EAR_HELD_ECHO_FILTER", "1").strip().lower() not in ("0", "off", "false", "no")
+
+
+def _tell_heard_over(look: str, *, frames: int = 0, strength: int | None = None, echo: bool = False) -> None:
     """12-15: his words over her that opened no turn go to the bridge for the Wall's log and her next turn's context
     (visibility only: the open rule is unchanged). One short POST on its own thread; a refusal or no answer is nothing."""
     look = " ".join(str(look or "").split())
     if not look or os.environ.get("CRISSA_EAR_HELD_TELL", "1").strip().lower() in ("0", "off", "false", "no"):
         return
+    if echo and _held_echo_filter_on():
+        return
+    body: dict[str, Any] = {"phase": "heard_over", "text": look[:200]}
+    if frames > 0:
+        body["frames"] = int(frames)
+    if strength is not None:
+        body["strength"] = int(strength)
 
     def _go() -> None:
         try:
             from . import barge as _b
-            _b.tell_bridge({"phase": "heard_over", "text": look[:200]}, timeout=1.0)
+            _b.tell_bridge(body, timeout=1.0)
         except Exception:  # noqa: BLE001 - never takes the ear down
             pass
     threading.Thread(target=_go, name="ear-heard-over", daemon=True).start()
+
+
+def _maybe_tell_heard_over(probe, eid, fallback_look: str, held: int) -> None:
+    """b30 12-19: send held_no_open words to the bridge only when the ear's own look judge heard someone else
+    (never her_words / hallucination / below-floor echo on a lone frame)."""
+    if not _held_echo_filter_on():
+        _tell_heard_over(fallback_look)
+        return
+    if not eid or not hasattr(probe, "last_heard_over"):
+        return
+    text, lv = probe.last_heard_over(eid)
+    if not text or lv.get("echo"):
+        return
+    if int(held or 0) <= 1 and hasattr(probe, "gate_db"):
+        try:
+            pk = probe.gate_db(eid, None)
+            if pk is not None:
+                v = _mic_hold.METER.verdict(pk)
+                if v.get("basis") == "learned" and v.get("echo"):
+                    return
+        except Exception:  # noqa: BLE001
+            pass
+    _tell_heard_over(text, frames=int(held or 0), strength=lv.get("strength"))
 
 
 def _tell_held_long(held_s: float, eid, words: int = 2, text: str = "") -> None:
@@ -136,6 +187,65 @@ def _tell_held_long(held_s: float, eid, words: int = 2, text: str = "") -> None:
         except Exception:  # noqa: BLE001
             pass
     threading.Thread(target=_go, name="ear-held-long", daemon=True).start()
+
+
+def _tell_mic_on(probe, eid, onset_ts, db, gate: str | None = None) -> None:
+    """Build 30 (mic_hold.py): the first speech frame of an episode over her line, told to the bridge on its own thread.
+    When the bridge holds her line the episode becomes the one that cut her (Probe.hold). No answer = nothing changes.
+    gate="words" (b30 12-18, the look gate ON): sent late, when a look heard words; the onset is still the first frame's."""
+    try:
+        body = _mic_hold.body(eid, onset_ts, _mic_hold.METER.verdict(db))
+        if gate:
+            body["gate"] = gate
+    except Exception:  # noqa: BLE001
+        return
+
+    def _go() -> None:
+        try:
+            from . import barge as _b
+            ans = probe.mic_on(body, timeout=0.5)
+            held = bool(ans and ans.get("held"))
+            _b.record({"event": "mic_on", **{k: v for k, v in body.items() if k != "phase"}, "held": held,
+                       "bridge": (ans or {}).get("why") if ans is not None else "no answer",
+                       "answer_ms": round((time.time() - float(body.get("sent_at") or time.time())) * 1000.0, 1)})
+            if held:
+                probe.hold(eid, "mic_hold", onset_ts=body.get("onset_ts"))
+        except Exception:  # noqa: BLE001 - never takes the ear down
+            pass
+    threading.Thread(target=_go, name="ear-mic-on", daemon=True).start()
+
+
+def _mic_episode_end(probe, eid) -> None:
+    """Build 30: an episode over her line ends; when its looks found only her words its speech frames are her residue."""
+    try:
+        _mic_hold.METER.episode_end(eid, bool(probe.hers_only(eid)))
+        _mic_hold.LEARN.episode_done(eid, probe.someone_heard(eid))   # (b30) someone's words / a cut: not her echo
+    except Exception:  # noqa: BLE001 - a meter never takes the ear down
+        pass
+
+
+def _own_learn(turn, eid) -> None:
+    """b30 12-22 (own_verdict.py): ONE REPAIR. The echo-level learner dropped the frames of any episode a look called 'someone',
+    so a leak the recogniser garbles into words was never learned: the meter was blind to the loudest leaks. An episode the
+    verdict calls NOBODY (a low print AND the echo level) is her residue: mode 1 gives its frames to the learner; in report mode
+    one `own_learn_would` row says what would change and nothing does. Never raises."""
+    try:
+        if not eid or not isinstance(turn, dict):
+            return
+        own = (turn.get("ear_facts") or {}).get("own") if isinstance(turn.get("ear_facts"), dict) else None
+        if not isinstance(own, dict) or own.get("class") != "NOBODY":
+            return
+        from . import barge as _b
+        from . import own_verdict as _own_v
+
+        m = _own_v.mode()
+        if m == "0":
+            return
+        r = _mic_hold.LEARN.nobody(eid, apply=(m == "1"))
+        _b.record({"event": "own_learn" if m == "1" else "own_learn_would", "id": str(eid), **r,
+                   "text": str(own.get("text") or "")[:80]})
+    except Exception:  # noqa: BLE001 - a record never stops a decode
+        pass
 
 
 def _held_no_open_row_on() -> bool:
@@ -391,6 +501,13 @@ class EarLoop:
         with self._hear_lock:
             return bool(self._hear.get("barge"))
 
+    def tag_episode(self, eid, why: str = "wind_down", onset_ts=None) -> dict:
+        """b30 12-22: the bridge's one tell (POST /v1/ear/hold) that it paused her line for this episode (barge.Probe.tag)."""
+        probe = self._probe
+        if probe is None:
+            return {"ok": False, "how": "unknown", "why": "no probe"}
+        return probe.tag(str(eid or ""), str(why or "wind_down"), onset_ts=onset_ts)
+
     def _barge_probe(self, cfg: Config):
         if self._probe is None:
             from .barge import Probe
@@ -399,7 +516,7 @@ class EarLoop:
         return self._probe
 
     def _barge_frame(self, probe, bp: dict, frames, action: str, frame: float, sr: int, t_cap: float,
-                     seq: int = 0) -> None:
+                     seq: int = 0, *, db: float | None = None, speech_t0: float | None = None) -> None:
         """One frame of an episode: a look at its newest audio while she is on the air; an episode that never opened
         an utterance ends at the next idle frame."""
         from . import barge
@@ -414,7 +531,7 @@ class EarLoop:
                     bp["pend"] = None
                     _look = (probe.last_text(pend.get("eid")) if pend.get("eid") else None) or pend["look"]
                     _drop_log.note("held_no_open", frames=pend["held"], look=_look)
-                    _tell_heard_over(_look)
+                    _maybe_tell_heard_over(probe, pend.get("eid"), _look, pend["held"])
             else:
                 bp["pend"] = None
                 bp["carry"] = int(pend["held"]) if action == "hold" else 0
@@ -424,6 +541,23 @@ class EarLoop:
                     return
                 bp.update(id=probe.begin(t_cap), start=seq - barge.LEAD_FRAMES, onset=t_cap - frame,
                           held=int(bp.pop("carry", 0) or 0))
+                if _mic_hold.on():
+                    # build 30: the quickest signal of a voice over her line (this first speech frame) goes to the
+                    # bridge now, with the ear's own evidence about her echo; the bridge decides whether she holds
+                    _on_t = speech_t0 if speech_t0 is not None else t_cap - frame
+                    if barge.hold_gate_mode() == "on" and hasattr(probe, "gate_start"):
+                        # b30 12-18 (the look gate ON): the same notice, sent only when a look hears words not hers
+                        _eid, _db = bp["id"], db
+                        try:
+                            _fl = _mic_hold.METER.verdict(db).get("floor_db")      # b30 12-18 R2: her learned echo level
+                        except Exception:  # noqa: BLE001
+                            _fl = None
+                        probe.gate_start(_eid, _on_t, lambda: _tell_mic_on(probe, _eid, _on_t, probe.gate_db(_eid, _db), gate="words"),
+                                         floor_db=_fl)
+                    else:
+                        _tell_mic_on(probe, bp["id"], _on_t, db)
+            if db is not None and hasattr(probe, "note_level"):
+                probe.note_level(bp.get("id"), db)      # b30 12-18 R2: the episode's loudest frame so far
             if action == "hold":
                 bp["held"] = int(bp.get("held") or 0) + 1
                 if (not bp.get("long_sent") and her_air_now() and int(bp["held"]) * float(frame) >= 2.5
@@ -435,12 +569,14 @@ class EarLoop:
                         _t = ""
                     _tell_held_long(int(bp["held"]) * float(frame), bp.get("id"), len(_t.split()), _t)
             # Mic OFF (the Control Panel's voice lock): no ASR at all, looks included
-            if probe.wants(bp["id"]) and self._barge_armed() and not self._voice_locked_off():
+            if (probe.wants(bp["id"]) and (self._barge_armed() or getattr(probe, "shadowing", lambda e: False)(bp["id"]))
+                    and not self._voice_locked_off()):    # b30 12-17: a held episode's report looks go on after her line stops
                 wav, t0, t1 = barge.window(frames, int(bp["start"]), frame)
                 if len(wav):
                     probe.offer(bp["id"], wav, sr, t0, t1, bp.get("onset"))
         elif action == "idle" and bp.get("id") is not None:
             eid = bp["id"]
+            _mic_episode_end(probe, eid)
             held = int(bp.get("held") or 0)
             last_look = False
             if held and _last_look_on() and probe.wants(eid) and self._barge_armed() and not self._voice_locked_off():
@@ -457,14 +593,15 @@ class EarLoop:
                 # A14: an episode that held frames and never opened is on record (a lost interrupt is never silent)
                 try:
                     last = (getattr(probe, "stats", None) or {}).get("last") or {}
-                    row = {"held": held, "look": str(last.get("text") or "")[:80],
+                    _own = probe.last_text(eid) if hasattr(probe, "last_text") else None
+                    row = {"held": held, "eid": eid,
+                           "look": str(_own if _own is not None else (last.get("text") or ""))[:80],
                            "left": int(bp.get("win") or 2) - 2}
                     if last_look:
-                        row["eid"] = eid
                         row["left"] = max(row["left"], 1)         # the row waits for the last look's text
                     if row["left"] <= 0:
                         _drop_log.note("held_no_open", frames=held, look=row["look"])
-                        _tell_heard_over(row["look"])
+                        _maybe_tell_heard_over(probe, eid, row["look"], held)
                     else:
                         bp["pend"] = row
                 except Exception:  # noqa: BLE001 - logging only
@@ -478,6 +615,7 @@ class EarLoop:
         bp.update(id=None, start=0.0, onset=None)
         if probe is None or eid is None:
             return mic_meta
+        _mic_episode_end(probe, eid)
         probe.end(eid, "decode")
         return {**(mic_meta or {}), "barge_episode": eid}
 
@@ -511,13 +649,15 @@ class EarLoop:
         s["hangover_sec"] = self._hangover_sec_now()
         s["open_frames"] = self._open_frames_now()
         try:
-            from .vad import silero_threshold, vad_engine
+            from .vad import silero_stateful, silero_threshold, vad_engine
 
             s["vad"] = vad_engine()
             s["silero_thr"] = silero_threshold()
+            s["silero_stateful"] = silero_stateful()
         except Exception:
             s["vad"] = None
             s["silero_thr"] = None
+            s["silero_stateful"] = None
         s.update(_turn_end.state())               # round 17: speech_at, for the bridge's rule for her mouth
         return s
 
@@ -674,61 +814,102 @@ class EarLoop:
             wav, sr, dur, process_chunk = item[:4]
             meta = item[4] if len(item) > 4 and isinstance(item[4], dict) else {}
             voice_fut = item[5] if len(item) > 5 else None
-            _eid = meta.get("barge_episode")
-            if _eid and self._probe is not None:
-                self._probe.settle(_eid)           # round 17: its last look has answered; did it cut her?
-                if self._probe.fired(_eid):
-                    meta["barge_id"] = _eid        # the ring row carries it (server.py): the turn that cut her
-                    from .barge import TRIM_LEAD_S, trim_on
-
-                    _hf, _s0 = self._probe.heard_from(_eid), meta.get("speech_start_ts")
-                    if trim_on() and _hf and _s0 and _hf - TRIM_LEAD_S > float(_s0):
-                        # from where someone was first heard: her echo before it is not decoded with their words
-                        _cut = int((_hf - TRIM_LEAD_S - float(_s0)) * int(sr))
-                        if 0 < _cut < len(wav) - int(0.3 * int(sr)):
-                            wav = wav[_cut:]
-                            meta["speech_start_ts"] = round(float(_s0) + _cut / float(sr), 3)
-                            meta["barge_trimmed_s"] = round(_cut / float(sr), 2)
-                else:
-                    from .barge import skip_echo_on
-
-                    if skip_echo_on() and self._probe.hers_through(_eid, meta.get("speech_end_ts")):
-                        # her own line heard back, every word of it looked at already (barge.skip_echo_on)
-                        with self._lock:
-                            self._state["barge_echo_skipped"] = int(self._state.get("barge_echo_skipped") or 0) + 1
-                        self._apply_turn({"reason": "barge_echo_skip"}, float(dur))
-                        continue
-            _DECODE_META.meta = meta
             try:
+                _eid = meta.get("barge_episode")
+                _open_ts = meta.get("speech_start_ts")
+                if _eid and self._probe is not None:
+                    if hasattr(self._probe, "mark_decoding"):
+                        self._probe.mark_decoding(_eid)    # b30 12-22: a wind-down tell after this point cannot tag it
+                    self._probe.settle(_eid)           # round 17: its last look has answered; did it cut her?
+                    if self._probe.fired(_eid):
+                        meta["barge_id"] = _eid        # the ring row carries it (server.py): the turn that cut her
+                        from .barge import TRIM_LEAD_S, trim_on
+
+                        _hf, _s0 = self._probe.heard_from(_eid), meta.get("speech_start_ts")
+                        if trim_on() and _hf and _s0 and _hf - TRIM_LEAD_S > float(_s0):
+                            # from where someone was first heard: her echo before it is not decoded with their words
+                            _cut = int((_hf - TRIM_LEAD_S - float(_s0)) * int(sr))
+                            if 0 < _cut < len(wav) - int(0.3 * int(sr)):
+                                wav = wav[_cut:]
+                                meta["speech_start_ts"] = round(float(_s0) + _cut / float(sr), 3)
+                                meta["barge_trimmed_s"] = round(_cut / float(sr), 2)
+                    else:
+                        from .barge import skip_echo_on
+
+                        if skip_echo_on() and self._probe.hers_through(_eid, meta.get("speech_end_ts")):
+                            # her own line heard back, every word of it looked at already (barge.skip_echo_on)
+                            with self._lock:
+                                self._state["barge_echo_skipped"] = int(self._state.get("barge_echo_skipped") or 0) + 1
+                            self._apply_turn({"reason": "barge_echo_skip"}, float(dur))
+                            continue
+                if _eid and self._probe is not None and hasattr(self._probe, "turn_facts"):
+                    from .barge import turn_facts_on
+
+                    if turn_facts_on():
+                        # b30 12-18: the turn keeps what the ear knew (barge.turn_facts_on): opened, trimmed, the looks' words
+                        try:
+                            meta["ear_facts"] = {"open_ts": _open_ts, "trimmed_s": meta.get("barge_trimmed_s", 0.0),
+                                                 **self._probe.turn_facts(_eid)}
+                        except Exception:  # noqa: BLE001 - a record never stops a decode
+                            pass
+                        try:
+                            # b30 12-22 (own_verdict.py, EAR_OWN_VERDICT report | 1 | 0): the level of this episode at the turn's
+                            # close travels to the decode, where the voice scores are known and the verdict is made
+                            from . import own_verdict as _own_v
+
+                            if _own_v.mode() != "0" and isinstance(meta.get("ear_facts"), dict):
+                                _oi = _own_v.inputs_for_episode(self._probe, _eid)
+                                if _oi is not None:
+                                    _oi["on_air"] = True               # an episode begins only while a line is on the air
+                                    _oi["air_now"] = her_air_now()
+                                    meta["own_in"] = _oi
+                        except Exception:  # noqa: BLE001 - data only
+                            pass
+                _DECODE_META.meta = meta
                 try:
-                    turn = process_chunk(wav, sr, voice_fut=voice_fut)
-                except TypeError:
-                    turn = process_chunk(wav, sr)
-                if isinstance(turn, dict):
-                    for _k in ("speech_start_ts", "speech_end_ts"):
-                        if meta.get(_k) is not None and turn.get(_k) is None:
-                            turn[_k] = meta[_k]
-                if isinstance(turn, dict) and meta.get("mic"):
-                    st = turn.get("stamp") if isinstance(turn.get("stamp"), dict) else None
-                    if st is not None:
-                        st["mic"] = meta.get("mic")
-                        st["mic_why"] = meta.get("why")
-                        st["mic_near_db"] = meta.get("near_db")
-                        st["mic_room_db"] = meta.get("room_db")
-                    turn["mic"] = meta.get("mic")
-                if isinstance(turn, dict) and meta.get("phone_mic"):
-                    turn["phone_mic"] = meta["phone_mic"]        # the two mics' scores and the pick (phone_mic.py)
-            except Exception as e:
-                with self._lock:
-                    self._state["last_error"] = f"decode: {e}"[:200]
-                    self._state["chunks"] = int(self._state.get("chunks") or 0) + 1
-                    self._state["last_duration_s"] = round(float(dur), 2)
-                turn = {}
+                    try:
+                        turn = process_chunk(wav, sr, voice_fut=voice_fut)
+                    except TypeError:
+                        turn = process_chunk(wav, sr)
+                    if isinstance(turn, dict):
+                        for _k in ("speech_start_ts", "speech_end_ts"):
+                            if meta.get(_k) is not None and turn.get(_k) is None:
+                                turn[_k] = meta[_k]
+                    if _eid and getattr(self, "_ola_tape", None) is not None:
+                        # b30 12-18 (over_line_audio): a turn said over her line is kept for the bench (Home only; never raises)
+                        from .over_line_audio import keep_episode
+
+                        keep_episode(self._ola_tape, meta, turn, sr)
+                    if isinstance(turn, dict) and meta.get("mic"):
+                        st = turn.get("stamp") if isinstance(turn.get("stamp"), dict) else None
+                        if st is not None:
+                            st["mic"] = meta.get("mic")
+                            st["mic_why"] = meta.get("why")
+                            st["mic_near_db"] = meta.get("near_db")
+                            st["mic_room_db"] = meta.get("room_db")
+                        turn["mic"] = meta.get("mic")
+                    if isinstance(turn, dict) and meta.get("phone_mic"):
+                        turn["phone_mic"] = meta["phone_mic"]        # the two mics' scores and the pick (phone_mic.py)
+                except Exception as e:
+                    with self._lock:
+                        self._state["last_error"] = f"decode: {e}"[:200]
+                        self._state["chunks"] = int(self._state.get("chunks") or 0) + 1
+                        self._state["last_duration_s"] = round(float(dur), 2)
+                    turn = {}
+                finally:
+                    _DECODE_META.meta = None
+                _own_learn(turn, _eid)
+                if meta.get("barge_id") and self._probe is not None:
+                    self._probe.tell_end(str(meta["barge_id"]), turn if isinstance(turn, dict) else {})
+                self._apply_turn(turn if isinstance(turn, dict) else {}, float(dur))
             finally:
-                _DECODE_META.meta = None
-            if meta.get("barge_id") and self._probe is not None:
-                self._probe.tell_end(str(meta["barge_id"]), turn if isinstance(turn, dict) else {})
-            self._apply_turn(turn if isinstance(turn, dict) else {}, float(dur))
+                if meta.get("_mic_flag_human"):
+                    try:
+                        _mf = _mic_flag()
+                        if _mf is not None:
+                            _mf.TRACKER.decode_done(True)
+                    except Exception:  # noqa: BLE001
+                        pass
 
     def _capture_frame(
         self,
@@ -956,6 +1137,12 @@ class EarLoop:
             meta["speech_start_ts"] = round(_now - float(dur), 3)
         except Exception:  # noqa: BLE001 - timing is a hint; the decode never waits on it
             pass
+        try:
+            _mf = _mic_flag()
+            if _mf is not None:
+                meta["_mic_flag_human"] = bool(_mf.TRACKER.flush())
+        except Exception:  # noqa: BLE001
+            pass
         self._decode_q.put(
             (
                 wav,
@@ -1037,6 +1224,14 @@ class EarLoop:
             probe = self._barge_probe(cfg) if _barge.on() else None
             bp: dict[str, Any] = {"id": None, "start": 0.0, "onset": None}
             recent: deque = deque(maxlen=int(_barge.WINDOW_S / frame) + 3)
+            from . import over_line_audio as _ola
+
+            # b30 12-18 (over_line_audio, off by default): the last 30 s of the ear's own frames, for the ring of over-line turns
+            self._ola_tape = _ola.Tape(frame) if (_ola.on() and probe is not None) else None
+            try:
+                _ola.apply_switch()          # b30 12-18 R8: the ring off deletes its clips; on drops those past 24 h
+            except Exception:  # noqa: BLE001 - a housekeeping never stops the ear
+                pass
             fseq = 0
             preroll_n = max(1, int(os.environ.get("RAIL_STT_EAR_PREROLL_FRAMES", "4")))
             onset = OnsetHold(
@@ -1047,7 +1242,10 @@ class EarLoop:
             impulse_sent = False
             impulse_need = max(2, int(os.environ.get("RAIL_STT_LOOK_SPEECH_FRAMES", "2")))
             held_mic: str | None = None
+            prev_mic: str | None = None
             mic_meta: dict[str, Any] = {}
+            _reset_vad_stream("ear")
+            _reset_vad_stream("phone")
             close_dev = None
             try:
                 from .mic_select import close_device
@@ -1113,16 +1311,22 @@ class EarLoop:
                     held=held_mic,
                 )
                 mic_meta = pick
-                if pick.get("mic") != ROOM and near_wav is not None:
+                cur_mic = pick.get("mic")
+                if prev_mic is not None and cur_mic != prev_mic:
+                    _reset_vad_stream("ear")
+                prev_mic = cur_mic
+                if cur_mic != ROOM and near_wav is not None:
                     wav = near_wav
                 with self._lock:
-                    self._state["mic"] = pick.get("mic")
+                    self._state["mic"] = cur_mic
                     self._state["mic_why"] = pick.get("why")
                     self._state["mic_near_db"] = pick.get("near_db")
                     self._state["mic_room_db"] = pick.get("room_db")
                 t_cap = time.time()
                 fseq += 1
                 recent.append((fseq, t_cap, wav))
+                if self._ola_tape is not None:
+                    self._ola_tape.push(t_cap, wav)
 
                 spans = detect_speech_spans(
                     wav,
@@ -1131,6 +1335,7 @@ class EarLoop:
                     min_speech_s=0.10,
                     pad_s=0.05,
                     energy_floor_db=energy_floor,
+                    stream="ear",
                 )
                 has_speech = bool(spans)
                 # THE PHONE AS THE SECOND MIC (2026-10-19, phone_mic.py; CRISSA_EAR_PHONE_MIC=1): its copy of this
@@ -1142,13 +1347,17 @@ class EarLoop:
                         if _ph is not None:
                             has_speech = _pm.heard(_ph, bool(detect_speech_spans(
                                 _ph, sr, aggressiveness=2, min_speech_s=0.10, pad_s=0.05,
-                                energy_floor_db=energy_floor))) or has_speech
+                                energy_floor_db=energy_floor, stream="phone"))) or has_speech
                         _pm.score(t_cap, wav, _ph, has_speech)
                     except Exception as e:  # noqa: BLE001 - the desk hears as before
                         with self._lock:
                             self._state["last_error"] = f"phone_mic: {e}"[:200]
                 try:
-                    _margin_meter.frame(rms_db(wav), has_speech, her_air_now())     # A14: the person's level (advice only)
+                    _fdb = rms_db(wav)
+                except Exception:  # noqa: BLE001
+                    _fdb = None
+                try:
+                    _margin_meter.frame(_fdb, has_speech, her_air_now())     # A14: the person's level (advice only)
                 except Exception:  # noqa: BLE001
                     pass
                 onset.open_frames = self._open_frames_now()
@@ -1158,7 +1367,22 @@ class EarLoop:
                 with self._lock:
                     self._state["in_utterance"] = bool(onset.heard)
                 if probe is not None:
-                    self._barge_frame(probe, bp, recent, action, frame, sr, t_cap, fseq)
+                    try:
+                        _t0 = t_cap - frame + float(getattr(spans[0], "start", 0.0)) if spans else None
+                    except (TypeError, ValueError):
+                        _t0 = None
+                    self._barge_frame(probe, bp, recent, action, frame, sr, t_cap, fseq, db=_fdb, speech_t0=_t0)
+                try:
+                    # build 30 (mic_hold.py): the episode's speech frames, her residue if its looks find only her
+                    _mic_hold.METER.frame(_fdb, has_speech, her_air_now(), bp.get("id"))
+                    _mic_hold.LEARN.frame(_fdb, her_air_now(), bp.get("id"))    # (b30) her echo level, every line
+                    _turn_end.note_voice(has_speech, _fdb, her_air_now(), _mic_hold.LEARN.level(), _mic_hold.MARGIN_DB)   # b30: live mic voice
+                    _mf = _mic_flag()
+                    if _mf is not None:
+                        _mf.TRACKER.frame(has_speech, _fdb, her_air_now(), _mic_hold.LEARN.level(),
+                                          in_utterance=bool(onset.heard), margin_db=_mic_hold.MARGIN_DB, now=t_cap)
+                except Exception:  # noqa: BLE001 - a meter never takes the ear down
+                    pass
                 # an utterance that cut her line is the person's turn from then on: no on-air cap, no on-air hangover
                 barged = probe is not None and probe.fired(bp.get("id"))
 
@@ -1252,6 +1476,14 @@ class EarLoop:
                     self.close(reason="idle_timeout")
                     return
         finally:
+            _reset_vad_stream("ear")
+            _reset_vad_stream("phone")
+            try:
+                _mf = _mic_flag()
+                if _mf is not None:
+                    _mf.TRACKER.clear()
+            except Exception:  # noqa: BLE001
+                pass
             try:
                 audio_mod.close_frame_recorders()        # the one recorder ends with the loop (12-05; none when off)
             except Exception:

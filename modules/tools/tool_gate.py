@@ -16,6 +16,19 @@ decide(tool, mode, document_open, who, args, perms) -> Decision(action, sentence
  - Office with no document open: allow a declared tool.
  - Office with a document open: by the tool's `office` value, for the arguments `office_args` names; a guest is refused any tool
    that reads local files.
+FRESH FACE FOR EXPORTS (b30 12-17, his rulings ~09:0x-09:5x, two rules: "speech and display are types of exports that need
+secure room" = RULE 1, the bridge's (the Secure room); "a document or file leaving the machine needs a fresh face, the room
+ignored" = RULE 2, here; "her ordinary talk, tools and desktop control are free"; "the normal cases of exports need the FF each
+export or list of approvals maybe good too if many"):
+    export_face       what a call needs before it runs: fresh | with_document | none
+                      (DERIVED from the rest by derive_export_face(); a test holds that the written value equals the derived one)
+                        fresh          sends a file off this machine (sends_file): ALWAYS a fresh face (no tool does yet)
+                        with_document  calls out: a fresh face while a local document is open (its words could leave with the call)
+                        none           nothing of his leaves this machine (writes, deletes, desktop control: free)
+    sends_file        (optional) the call sends a file or a document off this machine (an email, an upload, a send)
+    export_face_args  (optional) like office_args; when absent, office_args (if any) narrows the check the same way
+decide_export(tool, perms, args, document_open, fresh_face, listed) -> Decision(allow | needs_face, sentence, why). Secure, Double
+Secure and grace never count; `listed` = this very call is on a list one fresh face approved (EXPORT LISTS, tool_gate_call).
 Pure: no files, no network, no bridge import. The bridge's adapter (crissa_bridge/tool_gate_call.py) reads the mode and the manifests.
 A local / added tool is declared in the tools pack's local settings under `tool_permissions` (merge_local; manifests first, never loosened, `office` derived).
 The places (Vault / Share / matter folder) and who holds the yes are read from the tools pack's local settings by the bridge's adapter
@@ -25,14 +38,21 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 from typing import NamedTuple
 
 PERMISSION_KEYS = ("reads_local", "writes_local", "calls_out", "calls_local_service", "shows", "spends")
 OFFICE_VALUES = ("allowed", "paused_with_document", "needs_yes", "refused")
-GATE_ENV = "CRISSA_TOOL_GATE"            # report | enforce | off ; kit default report
-GATE_MODES = ("report", "enforce", "off")
+GATE_ENV = "CRISSA_TOOL_GATE"            # report | undeclared | enforce | off ; kit default report
+GATE_MODES = ("report", "undeclared", "enforce", "off")
+# (b30 T9) `undeclared`: in Office, ONLY a tool with no valid declaration is refused and not offered (fail closed); every other decision
+# (pause, needs a yes, a guest reading files) stays report-only. The narrow step between report and enforce.
+UNDECLARED_WHY = ("undeclared: add it to the tools settings",)
 ALLOW, PAUSE, NEEDS_YES, REFUSE = "allow", "pause", "needs_yes", "refuse"
+NEEDS_FACE = "needs_face"
+EXPORT_FACE_VALUES = ("fresh", "with_document", "none")
+EXPORT_ENV = "CRISSA_EXPORT_FRESH_FACE"   # report (default) | 1 | 0
 
 
 class Decision(NamedTuple):
@@ -60,6 +80,127 @@ def derive_office(p: dict) -> str:
     return "allowed"
 
 
+def derive_export_face(p: dict) -> str:
+    """What a call needs before it runs, from the declaration alone (see the module's FRESH FACE FOR EXPORTS)."""
+    if p.get("delegates"):
+        return "none"
+    if p.get("sends_file"):
+        return "fresh"
+    if p.get("calls_out"):
+        return "with_document"
+    return "none"
+
+
+def export_mode(env=None) -> str:
+    e = os.environ if env is None else env
+    v = str(e.get(EXPORT_ENV, "report")).strip().lower()
+    return "on" if v in ("1", "true", "yes", "on") else "off" if v in ("0", "false", "no", "off", "") else "report"
+
+
+LOCAL_SHOW_ENV = "CRISSA_EXPORT_LOCAL_SHOW"   # 1 (default) | 0: showing what is made or held on this machine, on the User's own screen, is no export
+
+
+def local_show_on(env=None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get(LOCAL_SHOW_ENV, "1")).strip().lower() not in ("0", "false", "no", "off")
+
+
+_OUT_TAG = re.compile(r"<\s*(?:iframe|object|embed|applet|base|link|script|frame|frameset|form)\b", re.I)
+_OUT_META = re.compile(r"<\s*meta\b[^>]*http-equiv\s*=\s*[\"']?refresh", re.I)
+_OUT_IMPORT = re.compile(r"@import\b", re.I)
+_OUT_SCHEME = re.compile(r"(?:https?|ftp|wss?)\s*:\s*//\s*([^\s/\"'<>)?#]*)", re.I)
+_OUT_PROTO_REL = re.compile(r"""(?:\b(?:src|href|action|poster|srcset|data|formaction|xlink:href)\s*=|url\(|@import)\s*["']?\s*//""", re.I)
+_LOCAL_HOSTS = ("127.0.0.1", "localhost", "[::1]", "::1")
+
+
+def _local_host(host: str) -> bool:
+    h = str(host or "").strip().lower()
+    if "@" in h:
+        h = h.rsplit("@", 1)[1]
+    if h.startswith("[") and "]" in h:
+        h = h[:h.index("]") + 1]
+    elif h.count(":") == 1:
+        h = h.split(":", 1)[0]
+    return h in _LOCAL_HOSTS
+
+
+def html_points_outside(html) -> bool:
+    """True when the page could load or link anything outside this computer. Unreadable or unsure = True (the check stays)."""
+    if not isinstance(html, str) or not html.strip():
+        return True
+    if _OUT_TAG.search(html) or _OUT_META.search(html) or _OUT_IMPORT.search(html) or _OUT_PROTO_REL.search(html):
+        return True
+    for m in _OUT_SCHEME.finditer(html):
+        if not _local_host(m.group(1)):
+            return True
+    return False
+
+
+def local_address(url, home=None, kit=None) -> bool:
+    """True for an address that is this machine: 127.0.0.1, localhost, ::1, or a file under the User's home or the kit's own pages."""
+    u = str(url or "").strip()
+    if not u:
+        return False
+    try:
+        from urllib.parse import urlparse, unquote
+        pr = urlparse(u)
+        if pr.scheme.lower() in ("http", "https"):
+            return _local_host(pr.netloc)
+        if pr.scheme.lower() == "file":
+            if pr.netloc and pr.netloc.lower() != "localhost":
+                return False
+            roots = [os.path.realpath(r) for r in (home or os.path.expanduser("~"), kit) if r]
+            path = os.path.realpath(unquote(pr.path))
+            return any(path == r or path.startswith(r.rstrip("/") + "/") for r in roots)
+    except Exception:  # noqa: BLE001
+        return False
+    return False
+
+
+def local_show(tool: str, args, env=None, kit=None) -> bool:
+    """A display call that only puts something made or held on this machine on the User's own screen: what=artifact with html that
+    points nowhere outside, or what=page at a local address. what=lookup (a search) never. Switch off / unsure = False."""
+    if str(tool or "") != "display" or not local_show_on(env) or not isinstance(args, dict):
+        return False
+    what = str(args.get("what") or "").strip().lower()
+    if not what:
+        for k, inferred in (("html", "artifact"), ("url", "page"), ("query", "lookup")):
+            if str(args.get(k) or "").strip():
+                what = inferred
+                break
+    if what == "artifact":
+        return not html_points_outside(args.get("html"))
+    if what == "page":
+        return local_address(args.get("url"), kit=kit)
+    return False
+
+
+def _export_args_match(p: dict, args) -> bool:
+    ea = p.get("export_face_args") or p.get("office_args")
+    return _arg_matches({"office_args": ea}, args) if ea else True
+
+
+def decide_export(tool: str, perms, args=None, document_open: bool = False, fresh_face: bool = False,
+                  listed: bool = False) -> Decision:
+    """The export decision for one call. `fresh_face` = a LIVE face lock of the User newer than the off-camera hold (never grace,
+    never a look in flight, never Secure: document exports ignore the room). `listed` = on an approved export list."""
+    name = str(tool or "")
+    if not isinstance(perms, dict):
+        return Decision(ALLOW, "", "undeclared (the Office gate decides)")
+    need = perms.get("export_face") or derive_export_face(perms)
+    if need == "none" or not _export_args_match(perms, args):
+        return Decision(ALLOW, "", "no export")
+    if need == "with_document" and not document_open:
+        return Decision(ALLOW, "", "calls out, no document open")
+    if fresh_face:
+        return Decision(ALLOW, "", "fresh face")
+    if listed:
+        return Decision(ALLOW, "", "on an approved list")
+    return Decision(NEEDS_FACE, "NOT DONE: %s needs a fresh look at the User's face first (a document or file leaving this computer "
+                    "does, every time). The camera is turning to the User now: ask the User to look at it, then ask again." % name,
+                    "export: " + need)
+
+
 def valid(p) -> str:
     """'' when the block is well formed, else the reason."""
     if not isinstance(p, dict):
@@ -74,6 +215,12 @@ def valid(p) -> str:
     oa = p.get("office_args")
     if oa is not None and not (isinstance(oa, dict) and isinstance(oa.get("arg"), str) and isinstance(oa.get("values"), list)):
         return "permissions.office_args must be {arg, values[, infer]}"
+    ef = p.get("export_face")
+    if ef is not None and ef != derive_export_face(p):
+        return "permissions.export_face is %r but the declaration derives %r" % (ef, derive_export_face(p))
+    ea = p.get("export_face_args")
+    if ea is not None and not (isinstance(ea, dict) and isinstance(ea.get("arg"), str) and isinstance(ea.get("values"), list)):
+        return "permissions.export_face_args must be {arg, values[, infer]}"
     return ""
 
 
@@ -140,6 +287,7 @@ def merge_local(manifests: dict, local) -> dict:
             out[n] = None
             continue
         q["office"] = derive_office(q)
+        q["export_face"] = derive_export_face(q)
         out[n] = q if not valid(q) else None
     return out
 

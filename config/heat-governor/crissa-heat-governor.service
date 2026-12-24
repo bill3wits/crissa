@@ -1,0 +1,17 @@
+[Unit]
+Description=Crissa heat governor: lowers a hot processor die's top speed at a threshold temperature, gives it back when cool (build 30; undo: heat-governor-install.sh undo)
+
+[Service]
+Type=simple
+# report-only until `heat-governor-install.sh live` adds the drop-in that sets REPORT_ONLY=0
+Environment=CRISSA_HEAT_GOVERNOR=on
+Environment=CRISSA_HEAT_GOVERNOR_REPORT_ONLY=1
+ExecStart=/usr/bin/python3 -I /usr/local/lib/crissa-heat-governor/crissa-heat-governor.py
+ExecStopPost=-/usr/bin/python3 -I /usr/local/lib/crissa-heat-governor/crissa-heat-governor.py --restore
+KillSignal=SIGTERM
+TimeoutStopSec=10
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -31,6 +31,8 @@ import ipaddress
 import json
 import os
 import sys
+import tempfile
+import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -191,6 +193,130 @@ def ws_opts(url: str, what: str = "", home: Path | None = None) -> dict:
     check(url, what, home)
     h = host_of(url)
     return {"http_no_proxy": [h]} if h else {}
+
+
+# ---- repeating outside reads: a stored permission (b30, 2026-12-23; audit D1 to D3) -------------------------------------
+# Two reads repeated by themselves (the weather glance for the saved town, the daily release read and the monthly camera
+# pages). A saved town is not a permission to keep reading, and an installed lane is not one either: they run only while
+# `<state home>/outside-reads.json` holds the name switched on by a press of its key. A press that names one read
+# (Check for updates, a weather question in a turn) is one-off and permitted by that press.
+ENV_READS = "CRISSA_OUTSIDE_READS"
+OUTSIDE_READS = ("weather", "release_news", "headline", "mail_watch", "mail_round")      # the names the store can hold; mail_watch and mail_round are pressed on the Mail row
+READS_FILE = "outside-reads.json"
+_REPORTED: dict = {}
+_REPORT_EVERY_S = 3600.0
+
+
+def reads_mode(env: dict | None = None) -> str:
+    """"1" (acting, the default), "report" (as before, one line logged) or "0" (as before, nothing stored or read)."""
+    e = os.environ if env is None else env
+    v = str(e.get(ENV_READS) or "").strip().lower()
+    if v in _OFF:
+        return "0"
+    return "report" if v == "report" else "1"
+
+
+def _state_home(home: Path | None = None) -> Path:
+    if home:
+        return Path(home)
+    got = str(os.environ.get("CRISSA_HOME") or "").strip()
+    if got:
+        return Path(got).expanduser()
+    try:
+        import crissa_home
+        return Path(crissa_home.HOME)
+    except Exception:  # noqa: BLE001
+        return Path.home() / ".crissa"
+
+
+def reads_path(home: Path | None = None) -> Path:
+    return _state_home(home) / READS_FILE
+
+
+def _say(text: str) -> None:
+    print(text, file=sys.stderr, flush=True)
+
+
+def _stored(name: str, home: Path | None = None) -> bool:
+    try:
+        d = json.loads(reads_path(home).read_text(encoding="utf-8"))
+        row = d.get(name) if isinstance(d, dict) else None
+        return isinstance(row, dict) and row.get("on") is True
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def stored_read(name: str, home: Path | None = None) -> bool:
+    """Only the stored yes, whatever the mode says (a read that must never run by the mode alone, such as a mailbox look)."""
+    return name in OUTSIDE_READS and _stored(name, home)
+
+
+def read_permitted(name: str, home: Path | None = None, env: dict | None = None) -> bool:
+    """May this repeating read run by itself? Only a stored yes says so; a missing file, a missing name or a file that cannot
+    be read is no. An unknown name is never permitted. Mode 0 and the old house: as before (allowed, nothing read)."""
+    if name not in OUTSIDE_READS:
+        return False
+    mode = reads_mode(env)
+    if mode == "0":
+        return True
+    try:
+        import crissa_home
+        if crissa_home.is_house():
+            return True
+    except Exception:  # noqa: BLE001
+        pass
+    yes = _stored(name, home)
+    if mode == "report":
+        if not yes:
+            now = time.time()
+            if now - _REPORTED.get(name, 0.0) >= _REPORT_EVERY_S:
+                _REPORTED[name] = now
+                _say("outside read would wait for permission: %s" % name)
+        return True
+    return yes
+
+
+def permit_read(name: str, on: bool, by: str, home: Path | None = None) -> dict:
+    """Store the User's yes (or its revoke) for one read. Atomic, 0600. Returns the whole store."""
+    if name not in OUTSIDE_READS:
+        raise ValueError("no such outside read: %s" % name)
+    p = reads_path(home)
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+        d = d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        d = {}
+    d[name] = {"on": bool(on), "by": str(by or "")[:40], "at": float(time.time())}
+    p.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix=".outside-reads-")
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(d, f, indent=1, sort_keys=True)
+        os.replace(tmp, p)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    return d
+
+
+def may_reach(url: str, what: str = "", *, repeating: str = "", home: Path | None = None,
+              env: dict | None = None) -> tuple:
+    """ONE question for a road: (ok, why). An address on this network is always ok. Else no when offline mode is on, no when
+    kill-search or the Office lock refuses it (allowed), no when `repeating` names a read that is not permitted."""
+    e = os.environ if env is None else env
+    if reads_mode(e) == "0" or crissa_net.is_lan(host_of(url), home=home, resolve=False):
+        return True, ""              # mode 0: today's roads, each with its own refusal (urlopen's kill-search check)
+    if str(e.get("CRISSA_OFFLINE") or "").strip().lower() in _ON:
+        return False, "offline mode is on: %s would reach %s" % (what or "this call", host_of(url) or "an address")
+    if str(e.get(ENV_KILL) or "").strip().lower() in _ON or not allowed(url, home):
+        return False, _refusal(url, what)
+    if repeating and not read_permitted(repeating, home, e):
+        return False, "%s is not switched on (Control Panel, outside reads)" % repeating
+    return True, ""
 
 
 def _is_ip(h: str) -> bool:

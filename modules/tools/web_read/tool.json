@@ -28,6 +28,7 @@
     "calls_local_service": false,
     "shows": false,
     "spends": false,
-    "office": "paused_with_document"
+    "office": "paused_with_document",
+    "export_face": "with_document"
   }
 }

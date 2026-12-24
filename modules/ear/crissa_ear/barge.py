@@ -76,6 +76,16 @@ def on(env=None) -> bool:
     return str(e.get("CRISSA_BARGE_FROM_ASR", "1")).strip().lower() not in ("0", "false", "no", "off")
 
 
+def turn_facts_on(env=None) -> bool:
+    """b30 12-18 THE EAR'S TURN KEEPS WHAT THE EAR KNEW (CRISSA_EAR_TURN_FACTS, on): a turn that came over her line carries
+    `ear_facts` (when the ear opened, the episode's onset, the seconds trimmed off its front, each look's words and verdict),
+    so a reader after the ear can see what was heard before the final words (12-18 08:46: a line said to someone else, opening with
+    that person's name, reached the bridge without the name; nothing kept said where it went). Data only:
+    nothing she hears or does changes. Kill: CRISSA_EAR_TURN_FACTS=0."""
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_EAR_TURN_FACTS", "1")).strip().lower() not in ("0", "false", "no", "off")
+
+
 def skip_echo_on(env=None) -> bool:
     """SKIP_ECHO: an utterance over her line whose looks covered all of it and heard only her own words is not decoded
     again whole (measured 2026-10-13, ASR on one core: those decodes of her echo kept the core at 100 % while she spoke,
@@ -384,6 +394,113 @@ def near_name(words: list[str], names, hset=frozenset()) -> str | None:
     return None
 
 
+# HER NAME COUNTED PER SENTENCE (b30 12-17, the foreman's read of his 07:55:48 'Thanks, Chris. So you can take it half.':
+# the name counts only first or last in the WHOLE heard text, or after a greeting, and the words drop punctuation, so a
+# name ending his first sentence with more after it was side talk; 6 such lines over her answer since 12-05 in his
+# bridge.log, every one of them to her: "That's good, Chris. Thank you.", "Okay. Thanks, Kissa. That's great."). The same
+# places are also tried in EACH sentence of the raw text (split after . ? ! ...), never while she is saying the name.
+# CRISSA_NAME_BY_SENTENCE: report (the default: today's verdict, and the look's row carries name_by_sentence = what it
+# would have been) | 1 (it cuts, why "named", by "sentence") | 0 (today, no row). An ear change: the talk-over bench and
+# his ear before 1.
+_SENTENCE_END = re.compile(r"(?<=[.!?\u2026])\s+")
+
+
+def name_by_sentence_mode() -> str:
+    v = str(os.environ.get("CRISSA_NAME_BY_SENTENCE", "report")).strip().lower()
+    return "on" if v in ("1", "true", "yes", "on") else "off" if v in ("0", "false", "no", "off", "") else "report"
+
+
+def sentences(heard: str) -> list[str]:
+    """The heard text's sentences, as the ASR punctuated them (one item when it has one)."""
+    return [x for x in (y.strip() for y in _SENTENCE_END.split(str(heard or ""))) if x]
+
+
+def name_in_a_sentence(heard: str, names, hset=frozenset()) -> tuple[str, list[str]] | None:
+    """('named' | 'named_near', own) when her name stands in a vocative place of one sentence of `heard` (first or last
+    in it, or after a greeting) and she is not saying it, else None. Only for text of two or more sentences: one
+    sentence is today's rule."""
+    parts = sentences(heard)
+    if len(parts) < 2 or not names:
+        return None
+    rx = _names_re(tuple(names))
+    for part in parts:
+        ws = _norm_words(part)
+        if not ws:
+            continue
+        if rx.search(" ".join(ws)):
+            own = [w for w in ws if w in names or w in GREETING_ONLY_NAMES]
+            if not any(w in hset for w in own if w not in GREETINGS):
+                return "named", own
+        near = near_name(ws, names, hset)
+        if near:
+            return "named_near", [near]
+    return None
+
+
+# HER NAME IN PASSING (b30 12-17, the foreman's order after the 12-17 talk-over bench: the ear cut 16 to 21 of 30 control
+# clips such as "I told Chris about it.", said about her and not to her, because a look window that ENDS at her name ("I told
+# Chris.") counts it as a call, and a later window that slid past "I told" STARTS with it ("Chris about it.") and counts
+# again). A look whose only cue is her name LAST in the window, with no comma and no sentence end just before it, is a
+# MENTION: it holds the on-air cap like a prefix (strength 1, never a cut by itself, never a confirming look) and the whole
+# turn decides (the bridge's turn-level rule, where a name last in all he said is a call). In the same stretch of speech, a
+# later window that STARTS with her name is that same mention when the window has slid (it starts after the stretch's first
+# window did). As before: a comma or a sentence end before the name ("Thanks, Chris."), a greeting before it, a stop word,
+# her name first in a window that has not slid, the near-name and per-sentence rules. Only the probe's looks use this; the
+# whole-turn judge (the bridge's _barge_turn_words) is unchanged.
+# CRISSA_BARGE_NAME_MENTION: report (the default: today's verdict; the look's row carries name_mention = would=hold |
+# would=same) | 1 (it holds / lets pass) | 0 (today, no row). An ear change: the bench (share
+# RESULT-20261217-b30-name-mention-bench.md) and his ear before 1.
+def name_mention_mode() -> str:
+    v = str(os.environ.get("CRISSA_BARGE_NAME_MENTION", "report")).strip().lower()
+    return "on" if v in ("1", "true", "yes", "on") else "off" if v in ("0", "false", "no", "off", "") else "report"
+
+
+def name_place(norm: str, names) -> str:
+    """Where her name stood in a look the name rule cut on: "greet" (after a greeting), "first", else "last"."""
+    alt = "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True))
+    if re.search(r"\b(?:%s)\s+(?:%s|%s)\b" % ("|".join(GREETINGS), alt, "|".join(GREETING_ONLY_NAMES)), norm):
+        return "greet"
+    return "first" if re.match(r"(?:%s)\b" % alt, norm) else "last"
+
+
+_BREAK = ",;:.!?\u2026\u2014"
+
+
+def name_after_a_break(heard: str) -> bool:
+    """Does the raw heard text have a comma or a sentence end just before its last word ("Thanks, Chris.", "Good. Chris.")?"""
+    toks = str(heard or "").split()
+    return len(toks) >= 2 and toks[-2].rstrip("\"'\u201d)")[-1:] in _BREAK
+
+
+# HIS SUBJECT / OBJECT RULE IN THE EAR (b30 12-17, his words: 'This is subject/object. If [about her] then no interrupt'). Under
+# CRISSA_BARGE_NAME_MENTION, a look that STARTS with her name and goes straight on, with no comma, into a word that tells
+# something ABOUT her ('Chris called me', 'Crissa is reading', 'Crissa reads well') is a mention too (kind "about"): it holds
+# the on-air cap and never cuts by itself; the whole turn decides at the bridge (reading_keep.name_role). A comma after the
+# name, a question word, a stop word, 'can you' / 'could you', or anything not in the list below keeps today's cut.
+_ABOUT_NEXT = frozenset("""is was has had does did will would said says told tells called calls likes liked loves loved knows
+knew thinks thought wants wanted gets got seems seemed sounds sounded looks looked reads keeps kept made makes went goes gave
+gives isn't wasn't hasn't doesn't didn't won't wouldn't can't couldn't is's always never just also really still already
+herself sent sends""".split())
+_NOT_ABOUT_S = frozenset(("thanks", "please", "yes", "guess", "this", "stops", "pause", "pass", "less", "unless", "miss",
+                          "kiss", "us", "yours", "plus", "whereas", "focus", "class", "process", "address", "access"))
+
+
+def name_first_about(heard: str, names) -> bool:
+    """Her name first in the raw look text, then (no break between) a word that tells about her."""
+    toks = str(heard or "").split()
+    if len(toks) < 2:
+        return False
+    first = re.sub(r"[^a-z']", "", toks[0].lower())
+    if first not in names or toks[0].rstrip("\"'\u201d)")[-1:] in _BREAK:
+        return False
+    nxt = re.sub(r"[^a-z']", "", toks[1].lower())
+    if not nxt:
+        return False
+    if nxt in _ABOUT_NEXT:
+        return True
+    return len(nxt) > 3 and nxt.endswith("s") and not nxt.endswith("ss") and nxt not in _NOT_ABOUT_S
+
+
 def judge_interrupt(words: list[str], heard: str, her: list[str], flags: list[bool] | None,
                     out: dict) -> dict[str, Any]:
     """Round 18's verdict on a look: 2 (cut) for an interrupt word or her name she is not saying, 1 ("prefix") for the
@@ -399,10 +516,17 @@ def judge_interrupt(words: list[str], heard: str, her: list[str], flags: list[bo
         if names and _names_re(names).search(norm):
             own = [w for w in words if w in names or w in GREETING_ONLY_NAMES]
             if not any(w in hset for w in own if w not in GREETINGS):
-                return {**out, "strength": 2, "why": "named", "own": own}
+                return {**out, "strength": 2, "why": "named", "own": own, "place": name_place(norm, names)}
         near = near_name(words, names, hset) if names else None
         if near:
             return {**out, "strength": 2, "why": "named_near", "own": [near]}
+        _nbs = name_by_sentence_mode()
+        if _nbs != "off":
+            got = name_in_a_sentence(heard, names, hset)
+            if got and _nbs == "on":
+                return {**out, "strength": 2, "why": "named", "own": got[1], "by": "sentence"}
+            if got:
+                out = {**out, "name_by_sentence": got[0]}     # report: today's verdict below, the row says what it would be
     padded = " %s " % norm
     for heard_as, listed in interrupt_words(cfg):
         if " %s " % heard_as not in padded or " %s " % heard_as in hers_padded:
@@ -635,6 +759,71 @@ def tell_bridge(body: dict, timeout: float = TELL_TIMEOUT_S) -> dict | None:
         return None
 
 
+# b30 12-17 THE HOLD'S LOOK GATE (his 14:10 and 14:24 cuts on no words; the foreman's dial: pause at onset, cut only when a
+# look hears words). The mic hold takes her line on an episode's first speech frame; with this the looks GO ON after the hold
+# (a shadow: never a cut, never a refusal, never a tell) until one hears words that are not hers - the gate would CUT (row
+# hold_gate would=cut, since_onset_s = the end of that look's audio after the onset) - or HOLD_GATE_S of audio after the onset /
+# the episode's end with none: a blip, she would go on (would=keep). REPORT: what she does is not changed.
+# ON (b30 12-18, the foreman after the 12-18 review: 5 of the 6 live holds since 12-17 stopped her on no words, 3-6 s of
+# silence each): the first speech frame no longer holds her. The episode's own looks go on; the first one within HOLD_GATE_S
+# of audio that hears words not hers sends the ear's first-frame notice (mic_on, its onset and echo evidence as at the first
+# frame) and the bridge holds her then, by its own rules. No words by HOLD_GATE_S, or the episode ends: nothing is sent and her
+# line never stopped (row hold_gate decided=keep). A look that cuts by itself (her name, a stop word) cuts as before.
+# There is no pause-in-place in her voice road (mic_hold.py, bridge side), so ON trades the stop at the first frame for a
+# stop at the first worded look (bench: median 0.49 s after the onset; all 31 recorded blips kept; 55 of 66 speech cut).
+# CRISSA_MIC_HOLD_LOOK_GATE: report (the code's default) | 1 (on) | 0 (off, no rows). Bench: share TOOLS/HOLD-LOOK-GATE-BENCH-20261217.
+HOLD_GATE_S = _f("CRISSA_MIC_HOLD_GATE_S", 1.2)
+_GATE_NOT_WORDS = ("no_words", "her_words", "hallucination")
+
+
+def hold_gate_mode(env=None) -> str:
+    e = os.environ if env is None else env
+    v = str(e.get("CRISSA_MIC_HOLD_LOOK_GATE", "report")).strip().lower()
+    return "off" if v in ("0", "false", "no", "off", "") else "on" if v in ("1", "on", "true", "yes") else "report"
+
+
+# b30 12-18 R2 (the Fable review; 10:00:03 'To trans.' was her own echo read as one word): the turn's LEVEL over the learned floor
+# (her echo level, learned on this machine) is evidence in the gate's decision. His speech over her line measured -24 to -33 dB,
+# her echo leftover -47 to -62 dB, the floor about -52.8 (bench: share TOOLS/MIC-HOLD-KEEPS-WORK-BENCH-20261218). With the
+# level ON a worded look whose episode peak is under GATE_LEVEL_MARGIN_DB over the floor does not hold her (words alone do not),
+# and the notice carries the episode's PEAK level, not the first (quietest) frame's. CRISSA_MIC_HOLD_GATE_LEVEL: report (the
+# code's default: the hold_gate row says what the level would have done) | 1 | 0 (no level in the row). No floor learned = no
+# evidence. CRISSA_MIC_HOLD_GATE_LEVEL_MARGIN_DB (11).
+GATE_LEVEL_MARGIN_DB = _f("CRISSA_MIC_HOLD_GATE_LEVEL_MARGIN_DB", 11.0)
+
+
+def gate_level_mode(env=None) -> str:
+    e = os.environ if env is None else env
+    v = str(e.get("CRISSA_MIC_HOLD_GATE_LEVEL", "report")).strip().lower()
+    return "off" if v in ("0", "false", "no", "off", "") else "on" if v in ("1", "on", "true", "yes") else "report"
+
+
+_GATE_LISTENER_PHRASES = ("i see", "got it", "gotcha", "thank you", "thanks", "all right", "alright", "uh huh", "mm hmm", "i know",
+                          "of course", "makes sense", "sounds good", "cool", "nice", "great", "good", "exactly", "wow", "true")
+
+
+def gate_listener_only(text: str) -> bool:
+    """(12-18, his 08:4x 'yeah interrupted her on weather') a look that heard ONLY a listener's word ('Yeah.', 'Okay', 'I see',
+    'mm-hmm') is not an interruption: the gate keeps her going. CRISSA_GATE_LISTENER_KEEP=0 restores 'any word holds'."""
+    if str(os.environ.get("CRISSA_GATE_LISTENER_KEEP", "1")).strip().lower() in ("0", "false", "no", "off"):
+        return False
+    t = " ".join(_norm_words(text))
+    if not t:
+        return False
+    for ph in sorted(_GATE_LISTENER_PHRASES, key=len, reverse=True):
+        t = (" " + t + " ").replace(" " + ph + " ", " ").strip()
+    words = t.split()
+    return all(w in _BACKCHANNEL for w in words)
+
+
+def gate_heard(v: dict, text: str = "") -> bool:
+    """Did this look's verdict hear words that are not hers (a stop, her name, side talk, a prefix, anything worded)? A look of
+    listener's words only ('Yeah.', 'I see') is not: see gate_listener_only."""
+    if text and int(v.get("strength") or 0) < 2 and gate_listener_only(text):
+        return False
+    return str(v.get("why") or "") not in _GATE_NOT_WORDS + ("",) or int(v.get("strength") or 0) >= 1 or int(v.get("alien") or 0) > 0
+
+
 def log_looks_on(env=None) -> bool:
     """(build 26, fault b) every look that does not cut writes a "look" row. CRISSA_BARGE_LOG_LOOKS (default on)."""
     e = os.environ if env is None else env
@@ -666,11 +855,14 @@ class Probe:
     decode loop, after settle(): turn or no turn), or here when the episode never opened an utterance."""
 
     def __init__(self, asr_url: str = "", *, look: Callable | None = None, judge: Callable | None = None,
-                 tell: Callable | None = None):
+                 tell: Callable | None = None, mic: Callable | None = None):
         self._asr = asr_url
         self._look = look or (lambda pcm, sr: asr_look(self._asr, pcm, sr))
         self._judge = judge or words_over_her
         self._tell = tell or tell_bridge
+        # build 30 (mic_hold.py): the first-frame notice goes to the bridge; a probe built with a stand-in bridge and no
+        # stand-in for this sends it nowhere (a test never reaches a live bridge)
+        self._mic = mic if mic is not None else (tell_bridge if tell is None else (lambda body, timeout=None: None))
         self._cv = threading.Condition()
         self._slot: tuple | None = None
         self._eid: str | None = None              # the episode being heard now
@@ -678,11 +870,17 @@ class Probe:
         self._refused: deque = deque(maxlen=16)   # episodes the bridge would not cut for (out of scope)
         self._ended: dict[str, str] = {}          # episode -> "decode" | "idle"
         self._told: deque = deque(maxlen=16)      # episodes whose end the bridge has heard
+        self._decoding: deque = deque(maxlen=32)  # episodes whose decode has passed its fired() check (b30 12-22 wind-down tag)
         self._busy: str | None = None
         self._cut_why: dict[str, str] = {}        # episode -> what the cutting look heard (stop, named, words, ...)
         self._prev: dict[str, tuple] = {}         # the last look's strength and window end, for its episode
         self._cover: dict[str, dict] = {}         # episode -> what its looks covered and found (hers_through)
         self._last_text: dict[str, str] = {}      # episode -> what its newest look read (the held_no_open row, A14 part 2)
+        self._last_verdict: dict[str, dict] = {}  # b30 12-19: newest look verdict per episode (filters her_words/hallucination on heard_over)
+        self._mention: dict[str, bool] = {}       # episodes in which a look heard her name in passing (name_mention)
+        self._shadow: dict[str, dict] = {}        # b30 12-17: held episodes whose looks go on for the gate's report
+        self._gate: dict[str, dict] = {}          # b30 12-18: (gate ON) episodes whose hold waits for a worded look
+        self._peak: dict[str, float] = {}         # b30 12-18 R2: the loudest frame of each episode so far (dB)
         self._n = 0
         self.stats: dict[str, Any] = {"looks": 0, "cuts": 0, "refused": 0, "look_ms_last": None, "last": None}
         self._thread = threading.Thread(target=self._run, name="ear-barge-probe", daemon=True)
@@ -700,6 +898,12 @@ class Probe:
         utterance: when it cut her, the bridge hears now that no turn will come)."""
         if eid is None:
             return
+        s = self._shadow.get(eid)
+        if s and not s["done"]:
+            self._gate_row(eid, "keep", "the episode ended with no words (%s)" % how, None)
+        g = self._gate.get(eid)
+        if g and not g["done"]:
+            self._gate_decide(eid, "keep", "the episode ended with no words (%s)" % how, None)
         with self._cv:
             if self._eid == eid:
                 self._eid = None
@@ -716,12 +920,178 @@ class Probe:
         """What this episode's newest look read, or None."""
         return self._last_text.get(eid) if eid else None
 
+    def last_heard_over(self, eid: str | None) -> tuple[str, dict]:
+        """(text, verdict) for an episode that never opened an utterance. Empty text + echo=True when the newest look
+        judged the audio as her own words, no words, or an ASR hallucination (prevents 1-frame typing/echo leaks)."""
+        if not eid:
+            return "", {}
+        lv = self._last_verdict.get(eid)
+        if not lv:
+            return "", {}
+        why = str(lv.get("why") or "")
+        strength = int(lv.get("strength") or 0)
+        alien = int(lv.get("alien") or 0)
+        if why in _GATE_NOT_WORDS + ("",) or (strength == 0 and alien == 0):
+            return "", {**lv, "echo": True}
+        return str(lv.get("text") or ""), dict(lv)
+
     def fired(self, eid: str | None) -> bool:
         return eid is not None and eid in self._fired
 
+    def mic_on(self, body: dict, timeout: float = 0.5) -> dict | None:
+        """Build 30: tell the bridge of a voice's first frame over her line; its answer (None = no answer). Under pytest
+        the real bridge is never told unless CRISSA_BARGE_URL names one (a test must not hold a live line)."""
+        if self._mic is tell_bridge and os.environ.get("PYTEST_CURRENT_TEST") and not os.environ.get("CRISSA_BARGE_URL"):
+            return None
+        try:
+            return self._mic(body, timeout=timeout)
+        except TypeError:
+            return self._mic(body)
+
+    def note_level(self, eid: str | None, db: float | None) -> None:
+        """b30 12-18 R2: one frame's level of this episode; its loudest so far is the gate's level evidence."""
+        if eid is None or db is None:
+            return
+        with self._cv:
+            self._peak[eid] = max(float(db), self._peak.get(eid, -200.0))
+            while len(self._peak) > 32:
+                self._peak.pop(next(iter(self._peak)))
+
+    def peak_db(self, eid: str | None) -> float | None:
+        """b30 12-22 (own_verdict.py): the loudest frame of this episode so far (dB), or None. Reads only."""
+        if eid is None:
+            return None
+        with self._cv:
+            return self._peak.get(eid)
+
+    def gate_db(self, eid: str | None, first_db: float | None) -> float | None:
+        """The level the first-frame notice carries: the episode's peak with the level evidence ON, else the first frame's."""
+        if gate_level_mode() == "on" and eid is not None and eid in self._peak:
+            return self._peak[eid]
+        return first_db
+
+    def gate_start(self, eid: str | None, onset_ts: float | None, send: Callable[[], None],
+                   floor_db: float | None = None) -> bool:
+        """b30 12-18 (the hold's look gate ON): this episode's first speech frame over her line. Nothing is told now; `send`
+        (the ear's first-frame notice to the bridge) runs only when a look within HOLD_GATE_S hears words not hers."""
+        if eid is None:
+            return False
+        with self._cv:
+            self._gate[eid] = {"onset": float(onset_ts) if onset_ts else time.time(), "looks": 0, "done": False,
+                               "send": send, "floor": floor_db}
+            while len(self._gate) > 16:
+                self._gate.pop(next(iter(self._gate)))
+        record({"event": "hold_gate_wait", "id": eid, "gate_s": HOLD_GATE_S, "mode": "on"})
+        return True
+
+    def gate_open(self, eid: str | None) -> bool:
+        """b30 12-18: is this episode's hold still waiting for its gate (gate ON)?"""
+        g = self._gate.get(eid) if eid else None
+        return bool(g and not g["done"])
+
+    def _gate_decide(self, eid: str, decided: str, why: str, since: float | None, text: str = "") -> None:
+        """b30 12-18 (gate ON): once per episode. "hold" sends the first-frame notice now (the bridge holds her by its own
+        rules); "keep" sends nothing (her line never stopped); "cut" = the look cut her by itself (her name, a stop word)."""
+        with self._cv:
+            g = self._gate.get(eid)
+            if not g or g["done"]:
+                return
+            g["done"] = True
+            send = g.get("send")
+            looks = g["looks"]
+            floor = g.get("floor")
+            peak = self._peak.get(eid)
+        lv: dict = {}
+        lmode = gate_level_mode()
+        if decided == "hold" and lmode != "off":     # b30 12-18 R2: the level over the learned floor, as evidence
+            over = None if (peak is None or floor is None) else round(float(peak) - float(floor), 1)
+            lv = {"level_mode": lmode, "peak_db": None if peak is None else round(float(peak), 1),
+                  "floor_db": None if floor is None else round(float(floor), 1), "over_floor_db": over}
+            if over is not None:
+                lv["level_would"] = "keep" if over < GATE_LEVEL_MARGIN_DB else "hold"
+                if lmode == "on" and over < GATE_LEVEL_MARGIN_DB:
+                    decided, why = "keep", "level %.1f dB over the floor, under %.0f: words alone do not hold" % (
+                        over, GATE_LEVEL_MARGIN_DB)
+        record({"event": "hold_gate", "id": eid, "decided": decided, "why": why, "looks": looks,
+                "since_onset_s": None if since is None else round(since, 2), "text": text[:80], "mode": "on", **lv})
+        if decided == "hold" and send is not None:
+            try:
+                send()
+            except Exception:  # noqa: BLE001 - a notice never takes the ear down
+                pass
+
+    def shadowing(self, eid: str | None) -> bool:
+        """b30 12-17 (the hold's look gate, report): is this held episode still being looked at for the report?"""
+        s = self._shadow.get(eid) if eid else None
+        return bool(s and not s["done"] and eid == self._eid)
+
+    def _gate_row(self, eid: str, would: str, why: str, since: float | None, text: str = "") -> None:
+        s = self._shadow.get(eid)
+        if not s or s["done"]:
+            return
+        s["done"] = True
+        record({"event": "hold_gate", "id": eid, "would": would, "why": why, "looks": s["looks"],
+                "since_onset_s": None if since is None else round(since, 2), "text": text[:80], "mode": "report"})
+
+    def hold(self, eid: str | None, why: str = "mic_hold", onset_ts: float | None = None) -> bool:
+        """Build 30 (mic_hold.py): the bridge held her line on this episode's first speech frame. The episode is from
+        now on the one that cut her (no more looks; no on-air cap or hangover; its decode carries barge_id; its end is
+        told once). An episode that already went idle is told now that no turn comes (she goes on). True when taken."""
+        if eid is None:
+            return False
+        with self._cv:
+            if eid in self._fired:
+                return False
+            self._fired.append(eid)
+            self._cut_why[eid] = str(why)
+            while len(self._cut_why) > 16:
+                self._cut_why.pop(next(iter(self._cut_why)))
+            self.stats["holds"] = int(self.stats.get("holds") or 0) + 1
+            tell = self._ended.get(eid) == "idle" and eid not in self._told
+            if tell:
+                self._told.append(eid)
+        record({"event": "mic_hold", "id": eid, "why": why})
+        if hold_gate_mode() == "report":
+            with self._cv:
+                self._shadow[eid] = {"onset": float(onset_ts) if onset_ts else time.time(), "looks": 0, "done": False}
+                while len(self._shadow) > 16:
+                    self._shadow.pop(next(iter(self._shadow)))
+        if tell:
+            self.tell_end(eid, {}, why="no_utterance")
+        return True
+
+    def mark_decoding(self, eid: str | None) -> None:
+        """The decode of this episode's utterance has reached its fired() check: a hold told after this can no longer make the
+        decode carry barge_id (see tag)."""
+        if eid is not None:
+            with self._cv:
+                self._decoding.append(eid)
+
+    def tag(self, eid: str | None, why: str = "wind_down", onset_ts: float | None = None) -> dict:
+        """b30 12-22 (the wind-down's tell): the BRIDGE paused her line for a voice that was already going and names its
+        episode. From now on it is the one that cut her, exactly as hold() makes it for a first-frame notice (no more looks, the
+        decode carries barge_id, one end is told; an episode that already went idle is told \"no utterance\" at once).
+        {ok, how}: how = fired already | idle (end told now) | live (its decode will carry barge_id).
+        ok False = nothing was done and the bridge must let her line go on: unknown (no such episode here), decode_passed
+        (its utterance is already past the check that adds barge_id, so no end would ever come)."""
+        if not eid:
+            return {"ok": False, "how": "unknown", "why": "no id"}
+        with self._cv:
+            known = eid == self._eid or eid in self._ended or eid in self._fired
+            if not known:
+                return {"ok": False, "how": "unknown", "why": "no such episode"}
+            if eid in self._fired:
+                return {"ok": True, "how": "fired already"}
+            if eid in self._decoding:
+                return {"ok": False, "how": "decode_passed", "why": "its decode went by before the tell"}
+            idle = self._ended.get(eid) == "idle"
+        self.hold(eid, why, onset_ts=onset_ts)
+        return {"ok": True, "how": "idle" if idle else "live"}
+
     def wants(self, eid: str | None) -> bool:
         """Still looking in this episode (the one being heard, not cut, not refused by the bridge)."""
-        return eid is not None and eid == self._eid and eid not in self._fired and eid not in self._refused
+        return eid is not None and eid == self._eid and (eid not in self._fired and eid not in self._refused
+                                                          or self.shadowing(eid))
 
     def offer(self, eid: str, wav: np.ndarray, sr: int, t0: float, t1: float, onset_ts: float | None = None) -> bool:
         """The newest window of the episode; replaces one not yet looked at."""
@@ -742,6 +1112,38 @@ class Probe:
         if not c or not c["looks"] or c["gap"] or c["someone"]:
             return False
         return speech_end is None or c["until"] >= float(speech_end) - 0.05
+
+    def hers_only(self, eid: str | None) -> bool:
+        """Build 30 (mic_hold.py): did this episode's looks (one or more) find only her words: no word of anyone's, no
+        failed look, never a cut, a hold or a refusal? Its frames are then her residue after the canceller."""
+        if eid is None or eid in self._fired or eid in self._refused:
+            return False
+        c = self._cover.get(eid)
+        return bool(c and c["looks"] and not c["someone"])
+
+    def someone_heard(self, eid: str | None) -> bool:
+        """(b30 learned first) did a look of this episode hear a word that was not hers, or did it cut or hold her line?
+        Its frames are then not her echo."""
+        if eid is None:
+            return False
+        if eid in self._fired:
+            return True
+        c = self._cover.get(eid)
+        return bool(c and c.get("someone"))
+
+    def turn_facts(self, eid: str | None) -> dict:
+        """b30 12-18 (turn_facts_on): what this episode's looks knew: its onset, where someone was first heard, whether it
+        cut her, and each look's words with its window. Empty when the episode is unknown."""
+        if not eid:
+            return {}
+        with self._cv:
+            c = dict(self._cover.get(eid) or {})
+            g = self._gate.get(eid) or self._shadow.get(eid) or {}
+        out = {"episode": eid, "looks": list(c.get("seen") or []), "heard_from": c.get("heard_from"),
+               "fired": eid in self._fired}
+        if g.get("onset"):
+            out["onset_ts"] = round(float(g["onset"]), 3)
+        return out
 
     def heard_from(self, eid: str | None) -> float | None:
         """The start of the first window of this episode in which a look heard a word that was not hers."""
@@ -770,7 +1172,7 @@ class Probe:
 
     def settle(self, eid: str | None, timeout: float = LOOK_TIMEOUT_S + TELL_TIMEOUT_S) -> None:
         """Wait until no look of this episode is waiting or running (the decode reads fired() after this)."""
-        if eid is None:
+        if eid is None or eid in self._shadow:     # b30 12-17: a held episode is decided; its report looks never delay a turn
             return
         end = time.time() + timeout
         with self._cv:
@@ -811,7 +1213,56 @@ class Probe:
                     self._busy = None
                     self._cv.notify_all()
 
+    def _name_mention(self, eid, v: dict, text: str, t0: float) -> dict:
+        """CRISSA_BARGE_NAME_MENTION on a look's verdict (the block above name_mention_mode)."""
+        if v.get("why") != "named" or int(v.get("strength") or 0) < 2 or v.get("by") == "sentence":
+            return v
+        mode = name_mention_mode()
+        if mode == "off":
+            return v
+        c = self._cover.get(eid)
+        slid = c is not None and float(t0) > float(c["from"]) + 0.05
+        kind = None
+        if v.get("place") == "last" and not name_after_a_break(text):
+            kind = "hold"
+            self._mention[eid] = True
+            while len(self._mention) > 16:
+                self._mention.pop(next(iter(self._mention)))
+        elif v.get("place") == "first" and slid and self._mention.get(eid):
+            kind = "same"
+        elif v.get("place") == "first" and name_first_about(text, her_names(barge_settings())):
+            kind = "hold"                                  # his subject / object rule: 'Chris called me', 'Crissa is reading'
+            self._mention[eid] = True
+        if kind is None:
+            return v
+        if mode == "on":
+            return {**v, "strength": 1 if kind == "hold" else 0, "why": "name_mention" if kind == "hold" else "same_mention",
+                    "name_mention": kind}
+        return {**v, "name_mention": "would=" + kind}
+
+    def _shadow_look(self, eid, wav, sr, t0, t1) -> None:
+        """b30 12-17 (the hold's look gate, report): one look of a held episode; a row, never a cut."""
+        s = self._shadow[eid]
+        pcm = (np.clip(np.asarray(wav, dtype=np.float32), -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
+        got = self._look(pcm, sr) or {}
+        self.stats["looks"] += 1
+        text = str(got.get("text") or "")
+        v = self._judge(text, t0, t1)
+        s["looks"] += 1
+        since = float(t1) - float(s["onset"])
+        record({"event": "hold_gate_look", "id": eid, "text": text[:120], "why": v.get("why"),
+                "strength": int(v.get("strength", 0) or 0), "since_onset_s": round(since, 2), "look_ms": got.get("ms")})
+        if got.get("error"):
+            return
+        if gate_heard(v, text):
+            self._gate_row(eid, "cut", str(v.get("why") or "words"), since, text)
+        elif since >= HOLD_GATE_S:
+            self._gate_row(eid, "keep", "no words in %.1f s" % HOLD_GATE_S, since)
+
     def _one(self, eid, wav, sr, t0, t1, onset_ts, offered) -> None:
+        if eid in self._shadow and not self._shadow[eid]["done"]:
+            self._shadow_look(eid, wav, sr, t0, t1)
+            return
         if eid in self._fired or eid in self._refused:
             return
         pcm = (np.clip(np.asarray(wav, dtype=np.float32), -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
@@ -823,7 +1274,12 @@ class Probe:
         while len(self._last_text) > 32:
             self._last_text.pop(next(iter(self._last_text)))
         v = self._judge(text, t0, t1)
+        v = self._name_mention(eid, v, text, t0)
         strength = int(v.get("strength", 2 if v.get("cut") else 0))
+        self._last_verdict[eid] = {"text": text[:80], "why": str(v.get("why") or ""), "strength": strength,
+                                   "alien": int(v.get("alien") or 0)}
+        while len(self._last_verdict) > 32:
+            self._last_verdict.pop(next(iter(self._last_verdict)))
         own = frozenset(v.get("own") or ())
         n_words = len(v.get("words") or ())
         prev = self._prev.get(eid)
@@ -838,18 +1294,34 @@ class Probe:
             if heard and c["heard_from"] is None:
                 c["heard_from"] = t0
             c["looks"] += 1
+            seen = c.setdefault("seen", [])
+            if len(seen) < 8:          # b30 12-18 (turn_facts_on): each look's words, for the turn's own record
+                seen.append({"t0": round(float(t0), 3), "t1": round(float(t1), 3), "text": text[:80],
+                             "why": v.get("why"), "strength": strength})
             while len(self._cover) > 16:
                 self._cover.pop(next(iter(self._cover)))
         # one word of someone's cuts only when the look before it (CONFIRM_S) was someone's too and this one has more to
         # it (a word that one did not have, or more words): a person goes on talking, a bend of her echo decoded twice
         # says the same thing
         # round 18: a "prefix" (the first word of "hold on", a greeting) only holds the on-air cap; never a cut by itself
-        cut = strength >= 2 or (strength == 1 and v.get("why") != "prefix" and prev is not None and prev[0] >= 1
+        cut = strength >= 2 or (strength == 1 and v.get("why") not in ("prefix", "name_mention") and prev is not None and prev[0] >= 1
                                 and t1 - prev[1] <= CONFIRM_S + 1e-6 and (bool(own - prev[2]) or n_words > prev[3]))
         self.stats["last"] = {"text": text[:80], "strength": strength, "cut": cut, "why": v.get("why")}
+        g = self._gate.get(eid)
+        if g and not g["done"] and not got.get("error"):
+            g["looks"] += 1
+            since = float(t1) - float(g["onset"])
+            if cut:
+                self._gate_decide(eid, "cut", str(v.get("why") or "words"), since, text)
+            elif gate_heard(v, text):
+                self._gate_decide(eid, "hold", str(v.get("why") or "words"), since, text)
+            elif since >= HOLD_GATE_S:
+                self._gate_decide(eid, "keep", "no words in %.1f s" % HOLD_GATE_S, since)
         if not cut and log_looks_on():          # fault (b) 12-05: a look that did not cut is on record too
             record({"event": "look", "id": eid, "text": text[:120], "strength": strength, "why": v.get("why"),
-                    "look_ms": got.get("ms"), "window_s": round(t1 - t0, 2)})
+                    "look_ms": got.get("ms"), "window_s": round(t1 - t0, 2),
+                    **({"name_by_sentence": "would=" + str(v["name_by_sentence"])} if v.get("name_by_sentence") else {}),
+                    **({"name_mention": v["name_mention"]} if v.get("name_mention") else {})})
         if not cut or eid in self._fired or eid in self._refused:
             return
         heard_at = time.time()
@@ -873,6 +1345,7 @@ class Probe:
                 self._refused.append(eid)          # out of the bridge's scope, or no bridge: no more looks this time
                 self.stats["refused"] += 1
         record({"event": "cut" if cut else "not_cut", "id": eid, "text": text[:120], "why": v.get("why"),
+                **({"name_mention": v["name_mention"]} if v.get("name_mention") else {}),
                 "bridge": (ans or {}).get("why") if ans is not None else "no answer", "look_ms": got.get("ms"),
                 "window_s": round(t1 - t0, 2), "since_onset_s": round(heard_at - onset_ts, 3) if onset_ts else None})
         if tell:

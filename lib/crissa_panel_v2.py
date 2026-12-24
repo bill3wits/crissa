@@ -106,6 +106,15 @@ def short_name(unit: str) -> str:
     return b
 
 
+def shown_name(station: dict, short: str, sorted_: bool = True) -> tuple:
+    """(the plain name a row shows, a hover line of its own or ''). ONE table: a unit's entry in the station's `unit_names`,
+    else the station's `shown`. A row no station claims keeps its raw name (its hover says it is not on the map yet)."""
+    if not sorted_:
+        return short, ""
+    own = (station.get("unit_names") or {}).get(short) or {}
+    return own.get("shown") or station.get("shown") or short, own.get("sentence") or ""
+
+
 def claims(station: dict, row: dict) -> bool:
     name = _bare(row.get("unit") or "")
     for g in station.get("units") or []:
@@ -148,6 +157,7 @@ def _item(cfg, row, unit_dirs, root, lookup=None):
               "sentence": str(row.get("why") or row.get("note") or "Not on the map yet: it runs here, but no station claims it.")}
     unit = str(row.get("unit") or "")
     short = short_name(unit)
+    shown, unit_sentence = shown_name(s, short, sorted_)
     unit_file = (unit + ".service") if unit and ":" not in unit and unit not in ("launcher",) else ""
     fil = exec_file(unit, unit_dirs, root) or (lookup(row) if lookup and unit_file else "") or s.get("file") or ""
     health = row.get("health") or ""
@@ -159,13 +169,17 @@ def _item(cfg, row, unit_dirs, root, lookup=None):
     # Kill CRISSA_PANEL_PARKED_GREY=0.
     parked = (bool(row.get("parked")) and health == "warn"
               and os.environ.get("CRISSA_PANEL_PARKED_GREY", "1").strip().lower() not in ("0", "false", "no", "off"))
-    quiet = quiet or parked
+    # 12-18 (UI review S4): a lane held in standby (installed, not running, on purpose) reads health ok; a green lamp would say it runs
+    standby = health == "ok" and (str(row.get("active") or "") == "standby" or bool(row.get("standby")))
+    quiet = quiet or parked or standby
     why_off = str(row.get("attn_why") or row.get("note") or "").strip() if quiet else ""
-    return {"kind": "service", "unit": unit, "short": short, "label": row.get("label") or short,
+    if standby and not why_off:
+        why_off = "it is on standby, installed and started when it is needed"
+    return {"kind": "service", "unit": unit, "short": short, "shown": shown, "label": row.get("label") or short,
             "icon": s.get("icon") or "dot", "station": s["id"], "col": s.get("col") or ("keep" if s.get("path") == "support" else ""), "tab": s["tab"], "sorted": sorted_,
             "health": "off" if quiet else health, "active": row.get("active") or "", "port": row.get("port"),
-            "hover": {"name": s.get("full") or short,
-                      "sentence": s["sentence"] + ((" Off now, nothing failed: %s." % why_off) if why_off else ""),
+            "hover": {"name": s.get("full") or short, "internal": short,
+                      "sentence": (unit_sentence or s["sentence"]) + ((" Off now, nothing failed: %s." % why_off) if why_off else ""),
                       "file": fil, "unit_file": unit_file}}
 
 
@@ -214,7 +228,8 @@ _BRAIN_SERVICES = ("ops", "crew")
 
 # Where Crew's model is written, newest first: the Krew pack's own engine unit (its model box and the Core tab's
 # drop-in), then the older crew unit's drop-in.
-_CREW_DROPINS = (("krew-engine@%s.service.d" % "crew", "60-brain.conf", "CREW_MODEL="),
+import crissa_krew_door as _krew_door  # noqa: E402  (b30 D1: the one door core -> Krew)
+_CREW_DROPINS = ((_krew_door.DROPIN_DIR, _krew_door.DROPIN_NAME, _krew_door.MODEL_ENV + "="),
                  ("crew.service.d", "60-brain.conf", "CREW_UNSLOTH_MODEL="))
 
 
@@ -416,6 +431,7 @@ def view(cfg: dict, rows: list, *, unit_dirs=(), root: str = "", settings=None, 
             svc = brain_service_of(it.get("unit") or "") if it.get("kind") == "service" else ""
             if svc and roles.get(svc):
                 it["hover"]["name"] = "Ops" if svc == "ops" else "Crew"
+                it["shown"] = "Ops brain" if svc == "ops" else "Crew brain"
                 it["hover"]["sentence"] = roles[svc]
     held = 0
     for a in areas or []:
@@ -460,17 +476,21 @@ def view(cfg: dict, rows: list, *, unit_dirs=(), root: str = "", settings=None, 
                     except Exception:
                         repo = ""
                 repo = repo or str(d.get("repo_name") or "")
-                pinned, why = True, ""
+                pinned, why, source = True, "", ""
                 try:
                     import crissa_pack_download as _dl
-                    pinned = bool(_dl.pin_for(str(d["id"]), root=root or None))
+                    pin = _dl.pin_for(str(d["id"]), root=root or None)
+                    pinned = bool(pin)
                     if not pinned:
                         why = "This kit has no pinned %s release; nothing was downloaded." % (d.get("title") or d["id"])
+                    elif "/" in repo and str((env if env is not None else os.environ).get("CRISSA_PULL_SOURCE_LINE", "1")).strip().lower() \
+                            not in ("0", "off", "false", "no"):
+                        source = "https://github.com/%s/releases/tag/%s" % (repo.strip("/"), pin["tag"])   # b30: the page of the pinned release
                 except Exception:
                     pass
                 if repo:
                     downs.append({"id": d["id"], "title": d.get("title") or d["id"], "repo": repo, "pinned": pinned,
-                                  "reason": why, "sentence": d.get("sentence") or ""})
+                                  "reason": why, "sentence": d.get("sentence") or "", **({"source": source} if source else {})})
         row = {"id": t["id"], "title": t["title"], "icon": t.get("icon", ""), "sentence": t["sentence"],
                "state": state, "items": items, "depends": deps, "downloads": downs}
         page = str(t.get("page") or "")
@@ -522,6 +542,6 @@ def broken_flow(cfg: dict) -> list:
 
 def undescribed(cfg: dict) -> list:
     """Station and tool ids with a missing title, icon or sentence (a test fails on any)."""
-    bad = [s["id"] for s in cfg.get("stations") or [] if not (s.get("title") or s.get("hardware")) or not s.get("sentence") or not s.get("icon") or not s.get("full")]
+    bad = [s["id"] for s in cfg.get("stations") or [] if not (s.get("title") or s.get("hardware")) or not s.get("sentence") or not s.get("icon") or not s.get("full") or not s.get("shown")]
     bad += [t["id"] for t in cfg.get("tools") or [] if not t.get("sentence") or not t.get("icon") or not t.get("full")]
     return bad

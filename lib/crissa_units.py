@@ -166,14 +166,86 @@ def show(scope: str, units, run: Runner = default_run, props=SHOW_PROPS) -> dict
 
 def reachable(scope: str, run: Runner = default_run) -> "tuple[bool, str]":
     """Can systemctl answer in this scope? (False, why) for a session with no user manager."""
-    rc, out, err = run(sc(scope) + ["list-unit-files", "--no-legend", "--plain", "--no-pager", "--type=timer"], 15.0)
+    if quiet_poll_on():          # a manager property answers the same question without reading any unit file
+        rc, out, err = run(sc(scope) + ["show", "-p", "Version", "--value"], 15.0)
+    else:
+        rc, out, err = run(sc(scope) + ["list-unit-files", "--no-legend", "--plain", "--no-pager", "--type=timer"], 15.0)
     if rc == 0:
         return True, ""
     msg = (err or out).strip().splitlines()
     return False, (msg[-1] if msg else f"systemctl rc {rc}")[:200]
 
 
+# THE QUIET POLL (b30 M1, his yes 12-16 'only asks for the full list when one has [changed]'): `list-unit-files` and
+# `show` on every unit make the user manager read every unit file again; with the Control Panel open that was 26 % of
+# a core on his box (the 30 s registry check + the 60 s Off plan). Which units are this install's depends only on the
+# unit files (ExecStart, FragmentPath, User, the name), so while no unit file, drop-in or enable link has changed
+# (a stat of the manager's own UnitPath folders), the names are reused and `show` asks only for the units that
+# matched last time. Any change in those folders = the full read, as before. Kill: CRISSA_UNITS_QUIET_POLL=0.
+_QUIET: dict = {}
+_UNIT_PATHS: dict = {}
+_FP_SKIP = (".scope", ".slice")          # transient scopes (systemd-run --scope, terminals) are never listed
+
+
+def quiet_poll_on(env: dict | None = None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_UNITS_QUIET_POLL", "1")).strip().lower() not in ("0", "off", "false", "no")
+
+
+def unit_paths(scope: str, run: Runner = default_run) -> list:
+    """The manager's own unit search path (asked once per process; a manager property, no unit file is read)."""
+    if scope not in _UNIT_PATHS:
+        rc, txt, _ = run(sc(scope) + ["show", "-p", "UnitPath", "--value"], 15.0)
+        paths = [x for x in txt.split() if x.startswith("/")] if rc == 0 else []
+        if not paths:
+            return []                    # not cached: asked again next time
+        _UNIT_PATHS[scope] = paths
+    return _UNIT_PATHS[scope]
+
+
+def unit_dirs_fingerprint(scope: str, run: Runner = default_run) -> str:
+    """A stamp of every unit file, drop-in and enable link in the search path ('' = cannot tell: do the full read)."""
+    paths = unit_paths(scope, run)
+    if not paths:
+        return ""
+    rows, seen_dir = [], False
+    for d in paths:
+        try:
+            it = list(os.scandir(d))
+        except OSError:
+            rows.append((d, "-"))
+            continue
+        seen_dir = True
+        for ent in it:
+            if ent.name.endswith(_FP_SKIP):
+                continue
+            try:
+                st = ent.stat(follow_symlinks=False)
+                rows.append((ent.path, st.st_mtime_ns, st.st_size))
+                if ent.is_dir(follow_symlinks=False):
+                    for sub in os.scandir(ent.path):
+                        sst = sub.stat(follow_symlinks=False)
+                        rows.append((sub.path, sst.st_mtime_ns, sst.st_size))
+            except OSError:
+                rows.append((ent.path, "?"))
+    if not seen_dir:
+        return ""                        # no folder could be read: never trust a stamp of nothing
+    rows.sort(key=repr)
+    return repr(hash(tuple(rows)))
+
+
+def _quiet_hit(scope: str, fp: str, key: str = "names") -> Optional[list]:
+    q = _QUIET.get(scope) or {}
+    if fp and q.get("fp") == fp and key in q:
+        return list(q[key])
+    return None
+
+
 def unit_file_names(scope: str, run: Runner = default_run) -> list:
+    fp = unit_dirs_fingerprint(scope, run) if quiet_poll_on() else ""
+    hit = _quiet_hit(scope, fp)
+    if hit is not None:
+        return hit
     rc, txt, _ = run(sc(scope) + ["list-unit-files", "--no-legend", "--plain", "--no-pager",
                                   "--type=service,timer,path,socket"], 30.0)
     names = []
@@ -181,7 +253,10 @@ def unit_file_names(scope: str, run: Runner = default_run) -> list:
         parts = ln.split()
         if parts and parts[0].endswith(KINDS) and "@." not in parts[0]:
             names.append(parts[0])
-    return sorted(set(names))
+    names = sorted(set(names))
+    if fp and rc == 0:
+        _QUIET[scope] = {"fp": fp, "names": names}           # a new stamp drops the old matched list
+    return names
 
 
 # A PROGRAM THE PERSON LAUNCHED IS NOT A SERVICE (the User 2026-10-26, the crissatest walk of 1.0.1: the Control Panel's
@@ -353,13 +428,23 @@ def discover(run: Runner = default_run, notes: dict | None = None, rules: Rules 
         noted = [n for n, v in nd.items() if (v.get("scope") or "user") == scope and n not in names]
         noted += [pat for pat, _ in rules.addon_units if scope == "user" and not any(c in pat for c in "*?[")
                   and pat not in names and pat not in noted]
-        props = show(scope, names + noted, run)
-        whys = {n: install_reason(scope, n, props.get(n) or {}, nd, rules) for n in names + noted}
+        # the quiet poll: same unit files, same rules, same notes -> ask only for last time's matches
+        fp = (_QUIET.get(scope) or {}).get("fp", "") if quiet_poll_on() else ""
+        mkey = "matched:" + repr((json.dumps(rules.describe(), sort_keys=True, default=str), sorted(nd), noted))
+        asked = names + noted
+        prev = _quiet_hit(scope, fp, mkey) if fp and fp == unit_dirs_fingerprint(scope, run) else None
+        if prev is not None:
+            asked = [n for n in names + noted if n in set(prev)]
+        props = show(scope, asked, run)
+        whys = {n: (install_reason(scope, n, props.get(n) or {}, nd, rules) if n in props or prev is None else "")
+                for n in names + noted}
         for n in names:
             if not whys[n] and n.endswith((".timer", ".path", ".socket")):
                 hit = [t for t in (props.get(n) or {}).get("Triggers", "").split() if whys.get(t)]
                 if hit:
                     whys[n] = f"starts {hit[0]}"
+        if fp and prev is None and scope in _QUIET and _QUIET[scope].get("fp") == fp:
+            _QUIET[scope][mkey] = [n for n in names + noted if whys[n]]
         for n in names + noted:
             p = props.get(n) or {}
             why = whys[n]

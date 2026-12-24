@@ -342,6 +342,42 @@ def decide_first_piece(points, bank_s: float, rho: float, *, known: bool, para_s
     return d
 
 
+def sip_on(env=None) -> bool:
+    """(12-15, his: 'try start with a pause like sip water. Makes sense before a reading') CRISSA_READING_SIP, default 0 until his eye: the desk's reading
+    opens on ONE pause clip (the break clips: a sip, a look), so the drawing is ahead of the voice from the first word."""
+    return str((os.environ if env is None else env).get("CRISSA_READING_SIP", "0")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def sip_dials(env=None) -> tuple:
+    """(pause seconds, shortest reading in seconds of speech that earns one)."""
+    e = os.environ if env is None else env
+    try:
+        a = float(e.get("CRISSA_READING_SIP_S", "2.0"))
+    except ValueError:
+        a = 2.0
+    try:
+        b = float(e.get("CRISSA_READING_SIP_MIN_S", "8.0"))
+    except ValueError:
+        b = 8.0
+    return max(0.5, min(a, max_s(env))), max(1.0, b)
+
+
+def decide_sip(est_s: float, bank_s: float, env=None) -> dict:
+    """(12-15) the sip before a reading: ONE pause clip of the sip dial, played by the breath-clips road (rule 'trigger-need', rounded up to the clip),
+    for a first piece whose speech is at least the dial's length. Nothing when the drawing already has the bank in hand. Never a spoken line."""
+    sip, mn = sip_dials(env)
+    if float(est_s) < mn:
+        return {"act": "none", "why": "a %.1f s piece is under the %.1f s a reading needs for a sip" % (float(est_s), mn)}
+    if float(bank_s) >= sip:
+        return {"act": "none", "why": "the drawing already holds %.1f s ahead" % float(bank_s)}
+    h = sip                                     # the pause is the dial's length: a sip is a gesture, not a sum
+    if h < loop_max_s(env):
+        return {"act": "none", "why": "a %.2f s sip is under her loop's length" % h}
+    return {"act": "hold", "at": "anywhere", "how": "predicted", "rule": "trigger-need", "trigger_need": True, "first_piece": True, "sip": True,
+            "hold_s": round(h, 3), "target_bank_s": round(float(bank_s) + h, 3), "speech_s": round(float(est_s), 3), "bank_s": round(float(bank_s), 3),
+            "why": "the sip before a reading: one pause of %.1f s, then the line (a %.1f s piece)" % (h, float(est_s))}
+
+
 def _decide_load(points, bank_s: float, rho: float, *, floor: float, cap_bank_s: float, max_hold_s: float,
                  piece_s: float | None, para_s: float | None, env=None) -> dict:
     """(b26 PERIODS UNDER LOAD, 12-06; his eye: "she has had periods to pause though ... use periods to catch up") the one

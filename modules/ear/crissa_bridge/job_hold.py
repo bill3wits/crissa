@@ -24,7 +24,7 @@ import threading
 import time
 
 SWITCH_ENV = "EAR_BRIDGE_JOB_HOLD"
-JOB_TOOLS = ("list_documents", "read_document", "fill_template", "calculate", "review_deliverable")
+JOB_TOOLS = ("list_documents", "read_document", "fill_template", "calculate", "review_deliverable", "ask_helpers")
 DOC_TOOLS = ("list_documents", "read_document", "fill_template", "review_deliverable")      # a DOCUMENT job touches a document: a lone calculate is not one (14 Dec)
 JOB_ROUNDS = 8                     # (kept for readers; the live limit is job_rounds()) item 6: tool rounds for a turn in which a document tool has run (switch on only)
 GRACE_S = 2.0                      # a job still counts this long after its turn ends
@@ -51,10 +51,28 @@ def on(env=None) -> bool:
     return str(e.get(SWITCH_ENV, "0")).strip().lower() in ("1", "true", "yes", "on")
 
 
+def keeps_turn_on(env=None) -> bool:
+    """(b30 12-18, EAR_BRIDGE_JOB_HOLD_KEEPS_TURN, default 1; kill =0) Words the hold queued behind a job are the NEXT turn,
+    as this module says: they never end the job turn's stream nor make it asked again. Before, the bridge's continuation
+    rule saw them waiting at her first clause and threw the job's stream away (12-16 14:13:08, 393 characters; 12-18
+    11:23:01, 1,430 characters: the walkthrough after fill_template), asking the job again with his words added."""
+    e = os.environ if env is None else env
+    return str(e.get("EAR_BRIDGE_JOB_HOLD_KEEPS_TURN", "1")).strip().lower() not in ("0", "false", "no", "off")
+
+
 def reset() -> None:
     with _LOCK:
         _JOB.update(open=False, turn_ran=False, ended=0.0, streamed=False)
         _REC.update(items=[], ts=0.0, fill=None, review=None)
+    _facts_clear()
+
+
+def _facts_clear() -> None:
+    try:
+        from . import job_facts
+        job_facts.clear()                                   # the working-facts store goes with the job (every way a job ends)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def is_job_call(c: dict) -> bool:
@@ -113,6 +131,11 @@ def note_ran(ran: list, *, is_user: bool, now: float | None = None) -> bool:
         return False
     now = time.time() if now is None else now
     hit = False
+    try:
+        from . import job_facts
+        job_facts.note_ran(ran, now)                        # the documents' text, kept for the job's working-facts block
+    except Exception:  # noqa: BLE001
+        pass
     with _LOCK:
         if _REC["items"] and now - _REC["ts"] > RECORD_S:
             _REC.update(items=[], fill=None, review=None)
@@ -198,14 +221,32 @@ def job_ask(text: str) -> bool:
 
 
 def fill_push_due(all_ran: list) -> bool:
-    """(EAR_BRIDGE_JOB_FILL_PUSH, default 1) At the round cap of a job turn: documents were read (or the template inspected) and NO
-    real fill ran (a fill's result starts 'Wrote'): the bridge gives ONE more round that can only fill."""
+    """(EAR_BRIDGE_JOB_FILL_PUSH, default 1) True when documents were read (or a template inspected) in this turn and NO real fill ran
+    (a fill's result starts 'Wrote'). It does NOT look at the round cap: push_decision() adds that (12-21), so a turn that merely
+    read and showed a document is not pushed to fill."""
     if not on() or not _flag("EAR_BRIDGE_JOB_FILL_PUSH"):
         return False
     names = [str(c.get("name") or "") for c in all_ran or []]
     if any(n == "fill_template" and str(c.get("result") or "").startswith("Wrote") for n, c in zip(names, all_ran)):
         return False
     return any(n in ("read_document", "fill_template") for n in names)
+
+
+def at_cap(rounds: int, limit: int) -> bool:
+    """The turn's tool rounds have passed its limit: the same test that turns `again` false in ear_bridge._display_round
+    (`rounds <= job_hold.rounds_limit(OWN_TOOL_ROUNDS)`)."""
+    return int(rounds) > int(limit)
+
+
+def push_decision(all_ran: list, *, rounds: int, limit: int) -> str:
+    """(EAR_BRIDGE_JOB_FILL_PUSH_AT_CAP_ONLY, default 1; 0 = the 12-14 rule: push whenever fill_push_due)
+    'push' = give the one fill-only round; 'skip' = it was due by the old rule but the round cap did not cut the turn
+    (a log row is written by the caller); 'no' = not due."""
+    if not fill_push_due(all_ran):
+        return "no"
+    if _flag("EAR_BRIDGE_JOB_FILL_PUSH_AT_CAP_ONLY") and not at_cap(rounds, limit):
+        return "skip"
+    return "push"
 
 
 def push_payload(second: dict, fill_tools: list) -> dict:
@@ -281,6 +322,7 @@ def clear(why: str = "") -> bool:
         had = bool(_REC["items"] or _JOB["open"] or _REC.get("fill") or _REC.get("review"))
         _REC.update(items=[], ts=0.0, fill=None, review=None)
         _JOB.update(open=False, turn_ran=False, ended=0.0)
+        _facts_clear()
         if why in ("session_end", "privacy_close"):
             _EPOCH["n"] += 1
         if why == "session_end":
@@ -331,7 +373,8 @@ def note_review(detail: dict) -> None:
         _REC["review"] = {"file": str(detail.get("checked_file") or detail.get("deliverable") or ""),
                           "ok": detail.get("verdict") == "CHECKED", "n": int(detail.get("traced") or 0),
                           "flags": len(detail.get("flags") or []), "draft": str(detail.get("deliverable") or ""),
-                          "at": time.time(), "n_checks": int(detail.get("review_n") or 0)}
+                          "at": time.time(), "n_checks": int(detail.get("review_n") or 0),
+                          "spoken": str(detail.get("spoken") or "")}
 
 
 RECHECK_ENV = "EAR_BRIDGE_JOB_END_RECHECK"
@@ -376,6 +419,8 @@ def take_done_line() -> str:
         if rv["ok"]:
             return "Done. The file %s is checked: %d figure%s traced to the documents." % (
                 speakable_name(rv["file"]), rv["n"], "" if rv["n"] == 1 else "s")
+        if rv.get("spoken"):                                   # the check's own sentence: it names the first flag
+            return rv["spoken"]
         return "The check found %d problem%s in %s, so it stays a draft." % (
             rv["flags"], "" if rv["flags"] == 1 else "s", speakable_name(rv["file"]))
     if not f or not f.get("file"):

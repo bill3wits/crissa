@@ -49,14 +49,14 @@ def pack(monkeypatch, tmp_path):
 
 # ---- the default -----------------------------------------------------------------------------------------------------
 
-def test_the_kit_ships_the_quiet_wait_at_the_dials_floor():
+def test_the_kit_ships_the_quiet_wait_at_his_walls_2s_above_the_dials_floor():   # no gap, 12-18: 2.0 shipped, 1.0 is still the floor
     d = crissa_talk.DIALS["quiet_wait"]
     assert (d["section"], d["key"]) == ("turn", "final_s")
     assert d["min"] == 1.0 and d["max"] == 3.0
     shipped = json.loads((ROOT / "config" / "crissa-talk.json").read_text(encoding="utf-8"))["turn"]["final_s"]
-    assert shipped == d["min"] == crissa_talk.FALLBACK["turn"]["final_s"]
-    assert speculate.DEFAULTS["final_s"] == turn_end.DEFAULTS["final_s"] == d["min"] == speculate.FINAL_S_FLOOR
-    assert crissa_talk.load(home=Path("/nonexistent-home"), env={})["turn"]["final_s"] == 1.0
+    assert shipped == crissa_talk.FALLBACK["turn"]["final_s"] == speculate.DEFAULTS["final_s"] == turn_end.DEFAULTS["final_s"] == 2.0
+    assert d["min"] == speculate.FINAL_S_FLOOR == 1.0
+    assert crissa_talk.load(home=Path("/nonexistent-home"), env={})["turn"]["final_s"] == 2.0
 
 
 def test_the_wall_defaults_do_not_pin_the_quiet_wait():
@@ -84,7 +84,7 @@ def test_the_dial_refuses_outside_its_range(tmp_path):
 def test_the_dial_persists_in_talk_json_and_survives_a_restart(tmp_path):
     (tmp_path / "talk.json").write_text(json.dumps({"reply": {"max_tokens": 4096}}), encoding="utf-8")
     v = crissa_talk.dial_set("quiet_wait", 1.7, tmp_path)["quiet_wait"]
-    assert v["value"] == 1.7 and v["set_by"] == "you" and v["shipped"] == 1.0
+    assert v["value"] == 1.7 and v["set_by"] == "you" and v["shipped"] == 2.0
     on_disk = json.loads((tmp_path / "talk.json").read_text(encoding="utf-8"))
     assert on_disk["turn"] == {"final_s": 1.7} and on_disk["reply"] == {"max_tokens": 4096}   # nothing else touched
     assert crissa_talk.load(home=tmp_path, env={})["turn"]["final_s"] == 1.7                  # a fresh read: a restart
@@ -106,7 +106,7 @@ def test_dials_to_min_and_the_at_min_switch(tmp_path):
 
 def test_the_bridge_reads_the_dial_live(pack, monkeypatch):
     home = pack
-    assert speculate.on() is True and speculate.final_s() == 1.0                # the shipped floor
+    assert speculate.on() is True and speculate.final_s() == 2.0                # the shipped default (his Wall's 2.0)
     crissa_talk.dial_set("quiet_wait", 2.4, home)
     assert speculate.final_s() == 2.4                                          # re-read on the file's change, no restart
     st = {"in_utterance": False, "decoding": False, "speech_at": time.time() - 1.5}
@@ -132,7 +132,7 @@ def test_the_gate_logs_the_end_of_the_quiet_wait(pack, monkeypatch):
     q = [e for e in logged if e.get("event") == "quiet_wait"]
     assert len(q) == 1
     e = q[0]
-    assert e["final_s"] == 1.0 and e["gap_s"] == 0.3 and e["speculate"] is True
+    assert e["final_s"] == 2.0 and e["gap_s"] == 0.3 and e["speculate"] is True
     assert e["t_open"] >= e["t_call"] and e["speech_at"] > 0 and 2.5 <= e["forced_s"] <= 4.0
     monkeypatch.setattr(eb, "QUIET_WAIT_LOG", False)
     speculate.finished()
@@ -158,7 +158,7 @@ def test_the_panel_route_shows_sets_and_refuses(tmp_path, monkeypatch):
         monkeypatch.delenv(k, raising=False)
     P = _panel(tmp_path)
     v = P.quiet_wait_view()
-    assert v["ok"] and v["value"] == 1.0 and v["min"] == 1.0 and v["max"] == 3.0 and v["set_by"] == "shipped"
+    assert v["ok"] and v["value"] == 2.0 and v["min"] == 1.0 and v["max"] == 3.0 and v["set_by"] == "shipped"
     assert "after you stop talking" in v["help"] and "still thinking" in v["help"]
     code, out = P.quiet_wait_set({"value": 2.2})
     assert code == 200 and out["ok"] and out["value"] == 2.2 and out["set_by"] == "you"

@@ -1,0 +1,13 @@
+[Unit]
+Description=Crissa nightly review of the day (build 30; report only until CRISSA_DREAM=on; undo: dream-install.sh undo)
+
+[Service]
+Type=oneshot
+# report = writes only <home>/memory/dream/<date>/; a drop-in zz-on.conf with CRISSA_DREAM=on is his yes, later
+Environment=CRISSA_DREAM=report
+Nice=19
+IOSchedulingClass=idle
+CPUQuota=100%
+TimeoutStartSec=4h
+# %h = the person's home; the kit copies scripts/ under its own root and dream-install.sh rewrites KIT_ROOT
+ExecStart=/usr/bin/python3 -I @KIT_ROOT@/scripts/crissa-dream.py --night

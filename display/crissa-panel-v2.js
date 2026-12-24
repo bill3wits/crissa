@@ -51,6 +51,7 @@ document.head.appendChild(css);
 var tip=el("div"); tip.id="v2tip"; document.body.appendChild(tip);
 function showTip(it,ev){ if(!it||!it.hover){tip.style.display="none";return;} tip.textContent="";
   tip.appendChild(el("b",null,it.hover.name)); tip.appendChild(el("div",null,it.hover.sentence));
+  if(it.hover.internal) tip.appendChild(el("div",null,"Internal name: "+it.hover.internal));
   if(it.hover.also&&it.hover.also.length) tip.appendChild(el("div",null,"also: "+it.hover.also.join(", ")));
   [it.hover.file,it.hover.unit_file].forEach(function(f){ if(f){var c=el("div"); c.appendChild(el("code",null,f)); tip.appendChild(c);} });
   tip.style.display="block"; tip.style.left=Math.min(window.innerWidth-420,ev.clientX+14)+"px"; tip.style.top=(ev.clientY+14)+"px"; }
@@ -163,7 +164,7 @@ function packDownloads(root,T){
   var bar=el("div");
   list.forEach(function(d){
     var st=dlState[d.id]||(dlState[d.id]={busy:false,text:d.pinned===false?(d.reason||""):""});
-    var b=el("button","v2tab v2dl","Download "+d.title); b.type="button"; b.title=d.sentence||d.repo; b.setAttribute("data-download",d.id);
+    var b=el("button","v2tab v2dl","Download "+d.title); b.type="button"; b.title=(d.sentence||d.repo)+(d.source?" From: "+d.source:""); b.setAttribute("data-download",d.id);
     b.disabled=!!st.busy;
     var line=el("div","v2dline",st.text||""); line.setAttribute("data-download-line",d.id);
     b.onclick=function(){
@@ -181,6 +182,8 @@ function packDownloads(root,T){
       });
     };
     bar.appendChild(b); bar.appendChild(line);
+    if(d.source){ var fr=el("div","v2dline"); fr.setAttribute("data-source",d.id); fr.appendChild(document.createTextNode("From: "));   /* CRISSA_PULL_SOURCE_LINE */
+      var fa=el("a",null,d.source); fa.href=d.source; fa.target="_blank"; fa.rel="noopener"; fr.appendChild(fa); bar.appendChild(fr); }
   });
   root.appendChild(bar);
 }
@@ -315,7 +318,7 @@ function miniHome(mm){ var h=document.querySelector(".panel.deck header.crown")|
 var atHome=false; var userClosed=false;   /* userClosed: the person pressed the box's X; nothing re-opens a box by itself until a press opens one */   /* the home view was opened by itself: on a narrow window it goes away rather than float over the list */
 function homeBox(){ if(userClosed||!two()||host!=="page"||!wideNow()||shown()||!V.layout.home||!V.layout.home.station) return; var h=V.layout.home, inf=stInfo()[h.station]; openBox((inf&&inf.item&&inf.item.unit)?inf.item.unit:"st:"+h.station,h.view||"diagram"); atHome=true; }
 function addRow(root,it){ var r=el("div","v2row"+(sel===(it.unit||("tool:"+it.station))?" sel":"")+(it.dark?" dark":"")); r.setAttribute("data-unit",it.unit||("tool:"+it.station)); r.setAttribute("data-kind",it.kind);
-  r.appendChild(el("span","v2lamp "+lampOf(it))); r.appendChild(icon(it.icon,18)); r.appendChild(el("span","v2nm",it.short));
+  r.appendChild(el("span","v2lamp "+lampOf(it))); r.appendChild(icon(it.icon,18)); r.appendChild(el("span","v2nm",it.shown||it.short));
   if(it.shared&&it.shared.length) r.appendChild(el("span","v2sh","shared"));
   if(it.kind==="service"){ r.appendChild(ibtn("more","logs, script, restart, diagram",function(e){e.stopPropagation();sel=it.unit;openBox(it.unit,"logs");},"v2go")); }
   else if(it.kind==="tool"){ r.appendChild(ibtn("more","what it is, its calls in the log, the service it runs in",function(e){e.stopPropagation();sel="tool:"+it.station;openTool(it);render();},"v2go")); }

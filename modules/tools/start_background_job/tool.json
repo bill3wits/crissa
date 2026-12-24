@@ -1,0 +1,33 @@
+{
+  "schema": "crissa-tool/v1",
+  "id": "start_background_job",
+  "title": "Start a job that runs in the background (its checklist on her board) while she goes on talking",
+  "version": "1.0.30",
+  "provides": [
+    "start_background_job"
+  ],
+  "kind": "tool",
+  "needs": {
+    "wall": [],
+    "hardware": [],
+    "services": [],
+    "env": []
+  },
+  "switch": {
+    "env": "CRISSA_JOB_QUEUE",
+    "default": "off"
+  },
+  "test": "tests/ear/bridge/test_job_queue_20261216.py::test_tools_start_status_cancel_for_the_identified_user_only",
+  "licence": "Apache-2.0",
+  "permissions": {
+    "reads_local": false,
+    "writes_local": true,
+    "calls_out": false,
+    "calls_local_service": true,
+    "shows": true,
+    "spends": false,
+    "writes_confined": true,
+    "office": "allowed",
+    "export_face": "none"
+  }
+}

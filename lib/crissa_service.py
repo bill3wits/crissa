@@ -486,6 +486,26 @@ LOGIN_WHY = ("off unless you choose it: Crissa starts when you start her (python
              "icon); on, she starts when this computer turns on (her window opens when you log in)")
 
 
+# (b30 M3; his 12-16 'make any system like mine have same experience at boot by default'): SETUP'S BOX STARTS TICKED. When Setup
+# reaches its last step and the person has not chosen, the choice it records is ON (power-on start, as his own box runs since 11-09);
+# the box is on the page and unticking it is the 10-10 choice, kept. A service installed by hand outside Setup (--service install)
+# still follows LOGIN_DEFAULT (off). CRISSA_LOGIN_PRESET=0: the box starts unticked and nothing is recorded (as 29).
+PRESET_ENV = "CRISSA_LOGIN_PRESET"
+
+
+def login_preset(env=None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get(PRESET_ENV, "1")).strip().lower() not in ("0", "off", "false", "no")
+
+
+def login_chosen(home: Path | None = None, env=None) -> bool:
+    """True when the person (or CRISSA_LOGIN) has made the choice; False = nothing recorded yet."""
+    e = os.environ if env is None else env
+    if str(e.get("CRISSA_LOGIN") or "").strip().lower() in ("1", "on", "true", "yes", "0", "off", "false", "no"):
+        return True
+    return "on" in _read(Path(home or HOME) / LOGIN_FILE)
+
+
 def login_wanted(home: Path | None = None, env=None) -> bool:
     e = os.environ if env is None else env
     raw = str(e.get("CRISSA_LOGIN") or "").strip().lower()

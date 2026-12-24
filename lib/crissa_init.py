@@ -2191,6 +2191,46 @@ def vid_wait_bg_on() -> bool:
 
 
 _EAR_LINE_CACHE: dict[str, Any] = {"at": 0.0, "text": ""}
+_WEB_LINE_CACHE: dict[str, Any] = {"at": 0.0, "text": ""}
+
+
+# SETUP SAYS WHETHER WEB SEARCH IS SET UP (b30 M6: SearXNG and Firecrawl are not installed by the kit; a person who never
+# read Configuration did not know her web search was off). This computer's summary carries one line from the bridge's own
+# /health 'web' answer (which tools have an address; the addresses are never shown). Nothing is installed or fetched here:
+# both stay the User's to run on their own computer. '' when the bridge does not answer (never a guess). Read at most every
+# 5 s. Kill CRISSA_SETUP_WEB_LINE=0.
+WEB_LINES = {
+    (True, True): "Web search and deep page reading on (your own SearXNG and Firecrawl)",
+    (True, False): "Web search on (your own SearXNG) \u00b7 deep page reading not set up (optional: Firecrawl, CRISSA_FIRECRAWL_URL)",
+    (False, True): "Deep page reading on (your own Firecrawl) \u00b7 web search not set up (optional: SearXNG, CRISSA_SEARCH_URL)",
+    (False, False): ("Web search not set up: optional, run SearXNG on this computer and set CRISSA_SEARCH_URL "
+                     "(Firecrawl, CRISSA_FIRECRAWL_URL, for pages built by scripts); see Configuration"),
+}
+
+
+def web_line_on() -> bool:
+    return os.environ.get("CRISSA_SETUP_WEB_LINE", "1").strip().lower() not in ("0", "off", "false", "no", "")
+
+
+def web_tools_line(health=None) -> str:
+    """This computer's web line from the bridge's /health 'web' ({"search": bool, "deep": bool}); '' off or unanswered."""
+    if not web_line_on():
+        return ""
+    if health is None:
+        if time.time() - _WEB_LINE_CACHE["at"] < 5.0:
+            return str(_WEB_LINE_CACHE["text"])
+        try:
+            with crissa_egress.urlopen(crissa_ports.url("bridge") + "/health", 1.0, "Setup: which web tools are set up") as r:
+                health = json.loads(r.read().decode("utf-8") or "{}")
+        except Exception:  # noqa: BLE001 - the bridge not answering: no line, never a guess
+            health = None
+        text = web_tools_line(health) if isinstance(health, dict) else ""
+        _WEB_LINE_CACHE.update(at=time.time(), text=text)
+        return text
+    web = health.get("web") if isinstance(health, dict) else None
+    if not isinstance(web, dict):
+        return ""                                  # an older bridge: it does not say
+    return WEB_LINES[(bool(web.get("search")), bool(web.get("deep")))]
 
 
 def ear_voice_line(health=None) -> str:
@@ -2227,6 +2267,10 @@ def one_page_sections(st: dict[str, Any]) -> dict[str, Any]:
     perm = str(m.get("permission") or "")
     out["pc"] = {"done": "machine" in sd, "summary": {"skip": "Skipped: Crissa picks from the hardware alone"}.get(
         perm, "Allowed · Crissa checks it in the background") if "machine" in sd else ""}
+    if out["pc"]["done"]:
+        web = web_tools_line()
+        if web:
+            out["pc"]["web"] = web                 # (b30 M6) the page adds it after the summary
     g = _GLASS
     counted = sid == "voice_id" and str(g.get("stage") or "") == "face"
     vid = "voice_id" in sd or counted
@@ -2806,7 +2850,10 @@ def login_view() -> dict[str, Any]:
         if crissa_service.manager() != "systemd":
             label = "Start Crissa when I log in"
         rec = crissa_service._read(_home() / crissa_service.LOGIN_FILE)
-        return {"on": bool(crissa_service.login_wanted(_home())), "why": crissa_service.LOGIN_WHY, "label": label,
+        on = crissa_service.login_wanted(_home())
+        if not crissa_service.login_chosen(_home()) and getattr(crissa_service, "login_preset", lambda: False)():
+            on = True                                     # (b30 M3) the box starts ticked until the person chooses
+        return {"on": bool(on), "why": crissa_service.LOGIN_WHY, "label": label,
                 "linger": bool(rec.get("linger_by_crissa") or rec.get("linger_was"))}
     except Exception as e:  # noqa: BLE001
         return {"on": False, "why": "", "label": label, "error": type(e).__name__}
@@ -3437,7 +3484,22 @@ def page_served(query: str = "") -> bool:
     return (_up.parse_qs(str(query or "")).get("voice_id") or [""])[0] == "1"
 
 
-def install_service(env: dict | None = None, install=None) -> dict[str, Any]:
+def _record_login_preset(env, set_login=None) -> str:
+    """(b30 M3) Setup ends with nothing chosen and the preset on: record ON (by 'setup-preset') before the service is installed, so
+    the install enables it at login. Returns what was done ('' = nothing). Never raises."""
+    try:
+        import crissa_service
+        if not getattr(crissa_service, "login_preset", lambda env=None: False)(env):
+            return ""
+        if crissa_service.login_chosen(_home(), env):
+            return ""
+        (set_login or crissa_service.set_login)(True, home=_home(), by="setup-preset")
+        return "start at login: on (Setup's box was left ticked)"
+    except Exception as e:  # noqa: BLE001
+        return "start at login not recorded: %s" % type(e).__name__
+
+
+def install_service(env: dict | None = None, install=None, set_login=None) -> dict[str, Any]:
     """The launcher as a service of the login (lib/crissa_service). Only under the launcher (CRISSA_LAUNCHER_ARGS);
     started now unless this process already holds the desk (CRISSA_DESK_HELD=1) or already runs as the service."""
     env = os.environ if env is None else env
@@ -3450,11 +3512,15 @@ def install_service(env: dict | None = None, install=None) -> dict[str, Any]:
         return {"ok": True, "skipped": "the launcher already runs as its service (%s)" % env.get("CRISSA_SERVICE")}
     try:
         args = json.loads(raw)
+        import crissa_service
         if install is None:
-            import crissa_service
             install = crissa_service.install
         start_now = str(env.get("CRISSA_DESK_HELD") or "").strip() != "1"
+        # an injected installer with no injected set_login (a test's fake) never reaches the real login / linger settings
+        preset_note = _record_login_preset(env, set_login) if (set_login is not None or install is crissa_service.install) else ""
         got = install([str(x) for x in args or []], home=_home(), start=start_now)
+        if preset_note:
+            got = dict(got, note=(str(got.get("note") or "") + "; " + preset_note).lstrip("; "))
     except Exception as e:  # noqa: BLE001  a failed install must not fail the first boot; it is reported
         got = {"ok": False, "note": "the launcher's service was not installed: %s: %s" % (type(e).__name__, e)}
     return {k: got.get(k) for k in ("ok", "manager", "file", "started", "note") if k in got}
@@ -6882,7 +6948,7 @@ def weather_view(m: dict[str, Any]) -> dict[str, Any]:
     state = str(m.get("weather_state") or ("saved" if saved else "ask"))
     return {"on": True, "state": state, "place": str(m.get("weather_place") or saved), "text": str(m.get("weather_text") or ""),
             "error": str(m.get("weather_error") or ""),
-            "ask": "Where is the weather for? Type your town or a postcode. Skip leaves the Wall's outdoor row empty."}
+            "ask": "Where is the weather for? Type your town or a postcode. Saving looks it up once at wttr.in. Skip leaves the Wall's outdoor row empty."}
 
 
 def room_cfg() -> dict[str, Any]:

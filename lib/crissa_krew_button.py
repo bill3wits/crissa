@@ -33,7 +33,8 @@ import urllib.request
 from pathlib import Path
 
 ACTION = "krew_open"
-REFUSED = ("krew-engine@*", "rail-camera*", "audio8-asr*", "*gateway*")   # no framework name in a kit file (house words)
+import crissa_krew_door as _krew_door  # noqa: E402  (b30 D1: the one door core -> Krew)
+REFUSED = (_krew_door.UNITS_GLOB, "rail-camera*", "audio8-asr*", "*gateway*")   # no framework name in a kit file (house words)
 WAIT_S = 20.0
 _LOCK = threading.Lock()
 

@@ -141,6 +141,10 @@ def fetch_text(url: str, timeout: float = 5.0) -> str | None:
     """An outbound read (the weather), through the one egress switch (lib/crissa_egress: kill-search)."""
     try:
         import crissa_egress
+        ok, _why = ((True, "") if IS_HOUSE else
+                    crissa_egress.may_reach(url, "the weather glance", repeating="weather", home=crissa_home.HOME))
+        if not ok:
+            return None
         req = urllib.request.Request(
             url, headers={"User-Agent": ("house" if IS_HOUSE else "crissa") + "-face-shell/1.0"})
         with crissa_egress.urlopen(req, timeout, "the weather glance") as r:
@@ -168,6 +172,15 @@ def weather_location() -> str | None:
     return None
 
 
+def _weather_read_permitted() -> bool:
+    """The weather repeats on a timer, so it runs only on the User's stored yes (lib/crissa_egress.read_permitted)."""
+    try:
+        import crissa_egress
+        return bool(crissa_egress.read_permitted("weather", crissa_home.HOME))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def weather_glance() -> dict:
     """Muted outdoor line for the surface facts strip. Never blocks the shell."""
     loc = weather_location()
@@ -175,6 +188,10 @@ def weather_glance() -> dict:
         MARKS["weather"] = "no location set (Setup or <state home>/weather.json)"
         return {"ok": False, "text": "", "age_s": 0, "mark": MARKS["weather"]}
     MARKS.pop("weather", None)
+    if not _weather_read_permitted():           # b30: a saved town is not a permission to keep reading (Control Panel, outside reads)
+        _weather_cache.update(ts=0.0, text="", ok=False)
+        MARKS["weather"] = "weather off (Control Panel, outside reads)"
+        return {"ok": False, "text": "", "age_s": 0, "mark": MARKS["weather"]}
     now = time.time()
     if _weather_cache["ts"] and (now - _weather_cache["ts"]) < _WEATHER_TTL_S:
         return {
@@ -182,8 +199,8 @@ def weather_glance() -> dict:
             "text": _weather_cache["text"],
             "age_s": int(now - _weather_cache["ts"]),
         }
-    from urllib.parse import quote
-    raw = fetch_text("https://wttr.in/%s?format=%%C+%%t" % quote(loc), timeout=4.0) or ""
+    import crissa_outside_reads
+    raw = fetch_text(crissa_outside_reads.weather_url(loc), timeout=4.0) or ""
     # collapse whitespace; drop leading + on temps
     text = " ".join(raw.split()).replace("+", "") if raw else ""
     _weather_cache["ts"] = now
@@ -555,6 +572,21 @@ def _heard_over_rows() -> list[dict]:
         return []
 
 
+def _drawing_rows() -> list[dict]:
+    """12-15 (the size rungs, HOUSE_FLASHHEAD_SIZE_RUNGS on the drawing service): one quiet note row per step of the drawn head's size, 'drawing: Med'
+    / 'low' / 'full', in the same quiet style as the held-over notes. The service answers nothing when the rungs are off or it is not running."""
+    if os.environ.get("CRISSA_DRAWING_LOG_LINE", "1").strip().lower() in ("0", "off", "false", "no"):
+        return []
+    try:
+        got = fetch(crissa_ports.url("flashhead") + "/size/log", timeout=0.4) or {}
+        # (the chat dedups by who + text: a step's own time keeps a second 'drawing: Med' a line of its own)
+        return [{"who": "crissa", "text": "%s \u00b7 %s" % (r.get("text"), time.strftime("%H:%M:%S", time.localtime(float(r.get("ts") or 0)))),
+                 "ts": float(r.get("ts") or 0), "note": True, "kind": "drawing"}
+                for r in (got.get("rows") or []) if isinstance(r, dict) and r.get("text")]
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def recent_chat(n: int = 24) -> list[dict]:
     """Spoken words for the surface wisp (the User, a guest, Crissa, …).
 
@@ -691,6 +723,7 @@ def recent_chat(n: int = 24) -> list[dict]:
         lines.append(mouth)
 
     lines.extend(_heard_over_rows())      # 12-15: his words over her that took no turn, as quiet note rows
+    lines.extend(_drawing_rows())         # 12-15: the drawn head's size steps, as quiet note rows
     lines.sort(key=lambda r: r.get("ts") or 0)
     # Global who|text dedup (keep earliest ts) — adjacent-only left clones when
     # ring + disk + ear_last interleaved the same utterance.

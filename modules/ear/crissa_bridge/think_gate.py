@@ -54,3 +54,49 @@ def done(*, home: Path | None = None) -> None:
             path(home).unlink()
     except OSError:
         pass
+
+
+# 12-19 (the Wall's globe, TOOLS state): a tool call really in flight.  <home>/run/tool-round.json {"since", "token", "name"}
+# is written (temp file + rename) the moment a tool round's functions start to run and removed the moment they return, and
+# again when the turn ends or is cancelled. The Wall ignores a mark older than 90 s. Default on (EAR_BRIDGE_TOOL_ROUND_MARK=0 = never written).
+def tool_mark_on() -> bool:
+    return str(os.environ.get("EAR_BRIDGE_TOOL_ROUND_MARK", "1")).strip().lower() not in ("0", "false", "no", "off")
+
+
+def tool_path(home: Path | None = None) -> Path:
+    return Path(home or HOME) / "run" / "tool-round.json"
+
+
+def tool_begin(token: int, name: str = "", *, home: Path | None = None, now: float | None = None) -> None:
+    if not tool_mark_on():
+        return
+    p = tool_path(home)
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_name(p.name + ".%d.tmp" % os.getpid())
+        tmp.write_text(json.dumps({"since": round(time.time() if now is None else float(now), 3), "token": int(token or 0),
+                                   "name": str(name)[:80]}) + "\n", encoding="utf-8")
+        with _LOCK:
+            os.replace(tmp, p)
+    except Exception:  # noqa: BLE001 - a mark for the Wall never costs a tool round
+        pass
+
+
+def tool_end(*, home: Path | None = None, now: float | None = None) -> None:
+    """12-20: the mark is not deleted (the Wall reads at 5 Hz and a round of 80 ms would be missed): it is rewritten with
+    "ended". A mark already ended is left alone. Never raises."""
+    try:
+        p = tool_path(home)
+        with _LOCK:
+            try:
+                d = json.loads(p.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return
+            if not isinstance(d, dict) or d.get("ended"):
+                return
+            d["ended"] = round(time.time() if now is None else float(now), 3)
+            tmp = p.with_name(p.name + ".%d.tmp" % os.getpid())
+            tmp.write_text(json.dumps(d) + "\n", encoding="utf-8")
+            os.replace(tmp, p)
+    except Exception:  # noqa: BLE001 - a mark for the Wall never costs a tool round
+        pass

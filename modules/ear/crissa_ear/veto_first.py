@@ -33,7 +33,7 @@ are in the TTS bank). Kill: RAIL_STT_ANNOUNCER_DUMP=0.
 Her own line in a pack (round 13, 2026-10-12, .101): the bench and the announcer are the house's scope; in a pack her
 replies come back through the room speakers and every piece was decoded - 6 of 11 turns between 08:29 and 08:32 on
 .101, the 13.2 s Moby-Dick reading at 5.4 s and ~7 cores - which starved her own mouth. The player writes her air window
-(<home>/house-tts-gate.json: air_at / air_until, house-speak's mark_tts_gate); an utterance that overlaps it, at least
+(<home>/house-tts-gate.json, and since b30 every gate file: air_at / air_until, house-speak's mark_tts_gate); an utterance that overlaps it, at least
 MIN_SEC long, skips the decode unless the best ENROLLED person scores at or above NEAR_USER. Measured on .101's 690
 turns: every turn of the User's that overlapped her air scored 0.43-0.68; her own echo has a median of 0.16. The guard
 is the best enrolled person, not the roster name "user", which a pack never enrols (its person is named at Init, so the
@@ -76,9 +76,32 @@ def read_speak_gate() -> dict[str, Any]:
         return {}
 
 
+def speak_gates() -> list[dict[str, Any]]:
+    """Every gate that may hold her air window (b30 2026-12-16, air_gate): on a live Wall the voice the bridge starts
+    writes the bridge's tts-gate.json, so house-tts-gate.json alone was stale on every line. CRISSA_SPEAK_GATE pins one
+    file; CRISSA_EAR_AIR_GATE_BOTH=0 is the single file as before."""
+    if os.environ.get("CRISSA_SPEAK_GATE"):
+        g = read_speak_gate()
+        return [g] if g else []
+    try:
+        from . import air_gate
+
+        if air_gate.both_on():
+            return air_gate.read_gates()
+    except Exception:  # noqa: BLE001 - the single file, as before
+        pass
+    g = read_speak_gate()
+    return [g] if g else []
+
+
 def her_on_air(dur: float, now: float, gate: dict[str, Any] | None = None) -> bool:
     """Did her own line (not the announcer, not a bench) overlap this utterance, which ended now and lasted `dur`?"""
-    g = read_speak_gate() if gate is None else gate
+    if gate is None:
+        return any(_her_on_air_one(dur, now, g) for g in speak_gates())
+    return _her_on_air_one(dur, now, gate)
+
+
+def _her_on_air_one(dur: float, now: float, g: dict[str, Any]) -> bool:
     if not g:
         return False
     who = str(g.get("who") or "").strip().lower()

@@ -1,0 +1,1917 @@
+{
+ "summary": {
+  "episodes": 97,
+  "speech": 66,
+  "blips": 31,
+  "speech_stopped": 55,
+  "blips_stopped": 0,
+  "gate_s": 1.2,
+  "made": "2026-12-18 08:25",
+  "source": "his barge.jsonl / bridge.log, 12-16 15:00 on; shape only, no text"
+ },
+ "episodes": [
+  {
+   "truth": "speech",
+   "held_live": true,
+   "looks": [
+    [
+     0.2,
+     "her_words",
+     0
+    ]
+   ],
+   "want_stopped": false
+  },
+  {
+   "truth": "blip",
+   "held_live": true,
+   "looks": [
+    [
+     0.2,
+     "no_words",
+     0
+    ]
+   ],
+   "want_stopped": false
+  },
+  {
+   "truth": "blip",
+   "held_live": false,
+   "looks": [
+    [
+     0.2,
+     "no_words",
+     0
+    ],
+    [
+     0.5,
+     "no_words",
+     0
+    ]
+   ],
+   "want_stopped": false
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.2,
+     "her_words",
+     0
+    ],
+    [
+     0.5,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.21,
+     "side_talk",
+     0
+    ],
+    [
+     0.5,
+     "side_talk",
+     0
+    ],
+    [
+     0.85,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.2,
+     "side_talk",
+     0
+    ],
+    [
+     0.51,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.3,
+     "no_words",
+     0
+    ],
+    [
+     0.6,
+     "no_words",
+     0
+    ]
+   ],
+   "want_stopped": false
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.3,
+     "side_talk",
+     0
+    ],
+    [
+     0.61,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.3,
+     "side_talk",
+     0
+    ],
+    [
+     0.6,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.21,
+     "stop",
+     2
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "blip",
+   "held_live": false,
+   "looks": [
+    [
+     0.2,
+     "no_words",
+     0
+    ],
+    [
+     0.5,
+     "no_words",
+     0
+    ]
+   ],
+   "want_stopped": false
+  },
+  {
+   "truth": "blip",
+   "held_live": false,
+   "looks": [
+    [
+     0.2,
+     "no_words",
+     0
+    ],
+    [
+     0.51,
+     "no_words",
+     0
+    ]
+   ],
+   "want_stopped": false
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.2,
+     "side_talk",
+     0
+    ],
+    [
+     0.5,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.3,
+     "side_talk",
+     0
+    ],
+    [
+     0.62,
+     "no_words",
+     0
+    ],
+    [
+     0.91,
+     "side_talk",
+     0
+    ],
+    [
+     1.3,
+     "side_talk",
+     0
+    ],
+    [
+     1.63,
+     "her_words",
+     0
+    ],
+    [
+     1.94,
+     "her_words",
+     0
+    ],
+    [
+     2.26,
+     "side_talk",
+     0
+    ],
+    [
+     2.72,
+     "prefix",
+     1
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "blip",
+   "held_live": false,
+   "looks": [
+    [
+     0.3,
+     "no_words",
+     0
+    ],
+    [
+     0.61,
+     "no_words",
+     0
+    ]
+   ],
+   "want_stopped": false
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.3,
+     "side_talk",
+     0
+    ],
+    [
+     0.6,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.2,
+     "side_talk",
+     0
+    ],
+    [
+     0.55,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.55,
+     "side_talk",
+     0
+    ],
+    [
+     0.81,
+     "no_words",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.2,
+     "side_talk",
+     0
+    ],
+    [
+     0.5,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.3,
+     "side_talk",
+     0
+    ],
+    [
+     0.61,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.3,
+     "side_talk",
+     0
+    ],
+    [
+     0.6,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.3,
+     "side_talk",
+     0
+    ],
+    [
+     0.6,
+     "side_talk",
+     0
+    ],
+    [
+     0.9,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.2,
+     "side_talk",
+     0
+    ],
+    [
+     0.51,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.2,
+     "side_talk",
+     0
+    ],
+    [
+     0.5,
+     "no_words",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.21,
+     "side_talk",
+     0
+    ],
+    [
+     0.51,
+     "named",
+     2
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.3,
+     "her_words",
+     0
+    ],
+    [
+     0.6,
+     "her_words",
+     0
+    ]
+   ],
+   "want_stopped": false
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.2,
+     "prefix",
+     1
+    ],
+    [
+     0.5,
+     "named",
+     2
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.3,
+     "side_talk",
+     0
+    ],
+    [
+     0.6,
+     "side_talk",
+     0
+    ],
+    [
+     1.22,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.31,
+     "side_talk",
+     0
+    ],
+    [
+     0.6,
+     "side_talk",
+     0
+    ],
+    [
+     0.91,
+     "side_talk",
+     0
+    ],
+    [
+     1.24,
+     "prefix",
+     1
+    ],
+    [
+     1.58,
+     "prefix",
+     1
+    ],
+    [
+     1.86,
+     "side_talk",
+     0
+    ],
+    [
+     2.2,
+     "prefix",
+     1
+    ],
+    [
+     2.56,
+     "side_talk",
+     0
+    ],
+    [
+     2.89,
+     "side_talk",
+     0
+    ],
+    [
+     3.25,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "blip",
+   "held_live": false,
+   "looks": [
+    [
+     0.3,
+     "her_words",
+     0
+    ],
+    [
+     0.6,
+     "her_words",
+     0
+    ]
+   ],
+   "want_stopped": false
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.2,
+     "no_words",
+     0
+    ],
+    [
+     0.51,
+     "no_words",
+     0
+    ]
+   ],
+   "want_stopped": false
+  },
+  {
+   "truth": "blip",
+   "held_live": false,
+   "looks": [
+    [
+     0.3,
+     "no_words",
+     0
+    ],
+    [
+     0.6,
+     "no_words",
+     0
+    ]
+   ],
+   "want_stopped": false
+  },
+  {
+   "truth": "blip",
+   "held_live": false,
+   "looks": [
+    [
+     0.2,
+     "no_words",
+     0
+    ],
+    [
+     0.5,
+     "no_words",
+     0
+    ]
+   ],
+   "want_stopped": false
+  },
+  {
+   "truth": "blip",
+   "held_live": false,
+   "looks": [
+    [
+     0.21,
+     "no_words",
+     0
+    ],
+    [
+     0.51,
+     "no_words",
+     0
+    ]
+   ],
+   "want_stopped": false
+  },
+  {
+   "truth": "blip",
+   "held_live": false,
+   "looks": [
+    [
+     0.3,
+     "no_words",
+     0
+    ],
+    [
+     0.6,
+     "no_words",
+     0
+    ]
+   ],
+   "want_stopped": false
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.3,
+     "side_talk",
+     0
+    ],
+    [
+     0.6,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.3,
+     "side_talk",
+     0
+    ],
+    [
+     0.6,
+     "side_talk",
+     0
+    ],
+    [
+     1.0,
+     "side_talk",
+     0
+    ],
+    [
+     1.38,
+     "side_talk",
+     0
+    ],
+    [
+     1.8,
+     "side_talk",
+     0
+    ],
+    [
+     2.17,
+     "side_talk",
+     0
+    ],
+    [
+     2.55,
+     "side_talk",
+     0
+    ],
+    [
+     3.05,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.31,
+     "side_talk",
+     0
+    ],
+    [
+     0.82,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.3,
+     "side_talk",
+     0
+    ],
+    [
+     0.6,
+     "her_words",
+     0
+    ],
+    [
+     0.91,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "blip",
+   "held_live": false,
+   "looks": [
+    [
+     0.31,
+     "no_words",
+     0
+    ],
+    [
+     0.6,
+     "no_words",
+     0
+    ]
+   ],
+   "want_stopped": false
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.3,
+     "no_words",
+     0
+    ],
+    [
+     0.6,
+     "her_words",
+     0
+    ]
+   ],
+   "want_stopped": false
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.2,
+     "her_words",
+     0
+    ],
+    [
+     0.5,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "blip",
+   "held_live": false,
+   "looks": [
+    [
+     0.2,
+     "no_words",
+     0
+    ],
+    [
+     0.5,
+     "no_words",
+     0
+    ]
+   ],
+   "want_stopped": false
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.31,
+     "her_words",
+     0
+    ],
+    [
+     0.6,
+     "no_words",
+     0
+    ]
+   ],
+   "want_stopped": false
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.2,
+     "side_talk",
+     0
+    ],
+    [
+     0.52,
+     "her_words",
+     0
+    ],
+    [
+     0.81,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.31,
+     "named",
+     2
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.3,
+     "side_talk",
+     0
+    ],
+    [
+     0.6,
+     "side_talk",
+     0
+    ],
+    [
+     0.9,
+     "side_talk",
+     0
+    ],
+    [
+     1.29,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.2,
+     "side_talk",
+     0
+    ],
+    [
+     0.5,
+     "side_talk",
+     0
+    ],
+    [
+     0.8,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.3,
+     "side_talk",
+     0
+    ],
+    [
+     0.61,
+     "side_talk",
+     0
+    ],
+    [
+     0.91,
+     "side_talk",
+     0
+    ],
+    [
+     1.5,
+     "side_talk",
+     0
+    ],
+    [
+     1.81,
+     "side_talk",
+     0
+    ],
+    [
+     2.12,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "blip",
+   "held_live": false,
+   "looks": [
+    [
+     0.2,
+     "no_words",
+     0
+    ],
+    [
+     0.5,
+     "no_words",
+     0
+    ]
+   ],
+   "want_stopped": false
+  },
+  {
+   "truth": "blip",
+   "held_live": false,
+   "looks": [
+    [
+     0.2,
+     "no_words",
+     0
+    ],
+    [
+     0.51,
+     "no_words",
+     0
+    ]
+   ],
+   "want_stopped": false
+  },
+  {
+   "truth": "blip",
+   "held_live": false,
+   "looks": [
+    [
+     0.2,
+     "no_words",
+     0
+    ],
+    [
+     0.5,
+     "no_words",
+     0
+    ]
+   ],
+   "want_stopped": false
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.3,
+     "prefix",
+     1
+    ],
+    [
+     0.6,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.3,
+     "side_talk",
+     0
+    ],
+    [
+     0.6,
+     "side_talk",
+     0
+    ],
+    [
+     0.9,
+     "side_talk",
+     0
+    ],
+    [
+     1.25,
+     "side_talk",
+     0
+    ],
+    [
+     1.66,
+     "side_talk",
+     0
+    ],
+    [
+     2.01,
+     "side_talk",
+     0
+    ],
+    [
+     2.28,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "blip",
+   "held_live": false,
+   "looks": [
+    [
+     0.2,
+     "no_words",
+     0
+    ],
+    [
+     0.52,
+     "no_words",
+     0
+    ]
+   ],
+   "want_stopped": false
+  },
+  {
+   "truth": "blip",
+   "held_live": false,
+   "looks": [
+    [
+     0.2,
+     "no_words",
+     0
+    ],
+    [
+     0.5,
+     "no_words",
+     0
+    ]
+   ],
+   "want_stopped": false
+  },
+  {
+   "truth": "blip",
+   "held_live": false,
+   "looks": [
+    [
+     0.2,
+     "no_words",
+     0
+    ],
+    [
+     0.5,
+     "no_words",
+     0
+    ]
+   ],
+   "want_stopped": false
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.3,
+     "side_talk",
+     0
+    ],
+    [
+     0.63,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "blip",
+   "held_live": false,
+   "looks": [
+    [
+     0.3,
+     "no_words",
+     0
+    ],
+    [
+     0.6,
+     "no_words",
+     0
+    ]
+   ],
+   "want_stopped": false
+  },
+  {
+   "truth": "blip",
+   "held_live": false,
+   "looks": [
+    [
+     0.3,
+     "no_words",
+     0
+    ],
+    [
+     0.61,
+     "no_words",
+     0
+    ]
+   ],
+   "want_stopped": false
+  },
+  {
+   "truth": "blip",
+   "held_live": false,
+   "looks": [
+    [
+     0.3,
+     "no_words",
+     0
+    ],
+    [
+     0.6,
+     "no_words",
+     0
+    ]
+   ],
+   "want_stopped": false
+  },
+  {
+   "truth": "blip",
+   "held_live": false,
+   "looks": [
+    [
+     0.3,
+     "no_words",
+     0
+    ],
+    [
+     0.6,
+     "no_words",
+     0
+    ]
+   ],
+   "want_stopped": false
+  },
+  {
+   "truth": "blip",
+   "held_live": false,
+   "looks": [
+    [
+     0.2,
+     "no_words",
+     0
+    ],
+    [
+     0.5,
+     "no_words",
+     0
+    ]
+   ],
+   "want_stopped": false
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.2,
+     "her_words",
+     0
+    ],
+    [
+     0.5,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "blip",
+   "held_live": false,
+   "looks": [
+    [
+     0.2,
+     "no_words",
+     0
+    ],
+    [
+     0.5,
+     "no_words",
+     0
+    ]
+   ],
+   "want_stopped": false
+  },
+  {
+   "truth": "blip",
+   "held_live": false,
+   "looks": [
+    [
+     0.3,
+     "no_words",
+     0
+    ],
+    [
+     0.61,
+     "no_words",
+     0
+    ]
+   ],
+   "want_stopped": false
+  },
+  {
+   "truth": "blip",
+   "held_live": false,
+   "looks": [
+    [
+     0.2,
+     "no_words",
+     0
+    ],
+    [
+     0.5,
+     "no_words",
+     0
+    ]
+   ],
+   "want_stopped": false
+  },
+  {
+   "truth": "blip",
+   "held_live": false,
+   "looks": [
+    [
+     0.2,
+     "her_words",
+     0
+    ],
+    [
+     0.5,
+     "no_words",
+     0
+    ]
+   ],
+   "want_stopped": false
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.2,
+     "her_words",
+     0
+    ],
+    [
+     0.5,
+     "no_words",
+     0
+    ]
+   ],
+   "want_stopped": false
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.3,
+     "side_talk",
+     0
+    ],
+    [
+     0.6,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "blip",
+   "held_live": false,
+   "looks": [
+    [
+     0.2,
+     "no_words",
+     0
+    ],
+    [
+     0.5,
+     "no_words",
+     0
+    ]
+   ],
+   "want_stopped": false
+  },
+  {
+   "truth": "blip",
+   "held_live": false,
+   "looks": [
+    [
+     0.2,
+     "no_words",
+     0
+    ],
+    [
+     0.51,
+     "no_words",
+     0
+    ]
+   ],
+   "want_stopped": false
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.3,
+     "her_words",
+     0
+    ],
+    [
+     0.6,
+     "side_talk",
+     0
+    ],
+    [
+     0.9,
+     "side_talk",
+     0
+    ],
+    [
+     1.5,
+     "side_talk",
+     0
+    ],
+    [
+     1.81,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.3,
+     "side_talk",
+     0
+    ],
+    [
+     0.6,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.3,
+     "side_talk",
+     0
+    ],
+    [
+     0.6,
+     "side_talk",
+     0
+    ],
+    [
+     0.91,
+     "side_talk",
+     0
+    ],
+    [
+     1.2,
+     "side_talk",
+     0
+    ],
+    [
+     1.6,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.2,
+     "no_words",
+     0
+    ],
+    [
+     0.5,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.2,
+     "no_words",
+     0
+    ],
+    [
+     0.5,
+     "her_words",
+     0
+    ]
+   ],
+   "want_stopped": false
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.3,
+     "side_talk",
+     0
+    ],
+    [
+     0.6,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.2,
+     "prefix",
+     1
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.2,
+     "no_words",
+     0
+    ],
+    [
+     0.5,
+     "no_words",
+     0
+    ]
+   ],
+   "want_stopped": false
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.2,
+     "side_talk",
+     0
+    ],
+    [
+     0.51,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.2,
+     "side_talk",
+     0
+    ],
+    [
+     0.5,
+     "side_talk",
+     0
+    ],
+    [
+     0.8,
+     "named",
+     2
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "blip",
+   "held_live": false,
+   "looks": [
+    [
+     0.3,
+     "no_words",
+     0
+    ],
+    [
+     0.6,
+     "no_words",
+     0
+    ]
+   ],
+   "want_stopped": false
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.3,
+     "side_talk",
+     0
+    ],
+    [
+     0.62,
+     "side_talk",
+     0
+    ],
+    [
+     0.92,
+     "side_talk",
+     0
+    ],
+    [
+     1.26,
+     "side_talk",
+     0
+    ],
+    [
+     1.55,
+     "side_talk",
+     0
+    ],
+    [
+     1.84,
+     "side_talk",
+     0
+    ],
+    [
+     2.15,
+     "side_talk",
+     0
+    ],
+    [
+     2.42,
+     "side_talk",
+     0
+    ],
+    [
+     2.72,
+     "side_talk",
+     0
+    ],
+    [
+     3.1,
+     "side_talk",
+     0
+    ],
+    [
+     3.41,
+     "side_talk",
+     0
+    ],
+    [
+     3.79,
+     "side_talk",
+     0
+    ],
+    [
+     4.21,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.3,
+     "side_talk",
+     0
+    ],
+    [
+     0.6,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.21,
+     "side_talk",
+     0
+    ],
+    [
+     0.51,
+     "side_talk",
+     0
+    ],
+    [
+     0.82,
+     "side_talk",
+     0
+    ],
+    [
+     1.4,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.2,
+     "side_talk",
+     0
+    ],
+    [
+     0.5,
+     "no_words",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.3,
+     "side_talk",
+     0
+    ],
+    [
+     0.6,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.3,
+     "no_words",
+     0
+    ],
+    [
+     0.6,
+     "side_talk",
+     0
+    ],
+    [
+     0.91,
+     "side_talk",
+     0
+    ],
+    [
+     1.36,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.2,
+     "side_talk",
+     0
+    ],
+    [
+     0.5,
+     "side_talk",
+     0
+    ],
+    [
+     1.11,
+     "side_talk",
+     0
+    ],
+    [
+     1.49,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": false,
+   "looks": [
+    [
+     0.2,
+     "her_words",
+     0
+    ],
+    [
+     0.5,
+     "side_talk",
+     0
+    ],
+    [
+     0.8,
+     "side_talk",
+     0
+    ],
+    [
+     1.12,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "blip",
+   "held_live": true,
+   "looks": [
+    [
+     0.21,
+     "no_words",
+     0
+    ]
+   ],
+   "want_stopped": false
+  },
+  {
+   "truth": "speech",
+   "held_live": true,
+   "looks": [
+    [
+     0.2,
+     "no_words",
+     0
+    ]
+   ],
+   "want_stopped": false
+  },
+  {
+   "truth": "speech",
+   "held_live": true,
+   "looks": [
+    [
+     0.2,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": true,
+   "looks": [
+    [
+     0.3,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  },
+  {
+   "truth": "speech",
+   "held_live": true,
+   "looks": [],
+   "want_stopped": false
+  },
+  {
+   "truth": "speech",
+   "held_live": true,
+   "looks": [
+    [
+     0.2,
+     "side_talk",
+     0
+    ]
+   ],
+   "want_stopped": true
+  }
+ ]
+}

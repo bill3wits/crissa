@@ -31,7 +31,8 @@ from pathlib import Path
 
 GB = 1e9
 MIB = 1024 * 1024
-PORT_DEFAULT = 8005
+import crissa_krew_door as _krew_door  # noqa: E402  (b30 D1: the one door core -> Krew)
+PORT_DEFAULT = _krew_door.PORT
 LM_ENDS = ("ForCausalLM", "ForConditionalGeneration")
 REPO_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}/[A-Za-z0-9][A-Za-z0-9._-]{0,120}$")
 SKIP_TOP = {".locks", "blobs", ".cache"}
@@ -474,9 +475,15 @@ def view(home=None, *, roots=None, run=None, port_n: int | None = None, proc_roo
     rows.sort(key=lambda r: (0 if r["in_use"] else 1 if r["fit"] else 2, r["label"].lower()))
     rows = _with_presets(rows)
     rows, hidden_small = _only_big(rows, home, min_gb())
+    show_source = str(os.environ.get("CRISSA_PULL_SOURCE_LINE", "1")).strip().lower() not in ("0", "off", "false", "no")
+    if show_source:                    # b30: the page a Pull fetches from (text only; nothing here reads it)
+        for r in rows:
+            if r.get("repo") and not r.get("present"):
+                r["source"] = "https://huggingface.co/" + str(r["repo"]).strip("/")
+
     def gb(n):
         return None if n is None else round(n / GB, 1)
-    return {"ok": True, "port": port_n,
+    return {"ok": True, "port": port_n, **({"source_tool": "https://pypi.org/project/huggingface-hub/"} if show_source else {}),
             "gpu": {"read": mem["read"], "total_gb": gb(mem["total"]), "used_gb": gb(mem["used"]),
                     "free_gb": gb(mem["free"]),
                     "hover": "Read from this computer's card just now." if mem["read"]
@@ -546,9 +553,9 @@ def _under_hub(path: Path, roots: list[Path]) -> bool:
 
 # What the Krew pack's own engine unit reads (krew engines/start-engine.sh: `v MODEL` = <NAME>_MODEL from the unit's
 # environment; the unit is the krew-engine template's crew instance). The Core tab reads the same drop-in (crissa_panel_v2.crew_assigned).
-KREW_UNIT = "krew-engine@%s.service" % "crew"     # template + instance (a whole name reads as an address to the word gate)
-KREW_MODEL_ENV = "CREW_MODEL"
-DROPIN_NAME = "60-brain.conf"
+KREW_UNIT = _krew_door.UNIT                       # (b30 D1) from the one door
+KREW_MODEL_ENV = _krew_door.MODEL_ENV
+DROPIN_NAME = _krew_door.DROPIN_NAME
 
 
 def unit_dropin_dir(env=None, unit_dir=None) -> Path:

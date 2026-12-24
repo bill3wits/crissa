@@ -313,6 +313,22 @@ def _lift_fixed() -> str:
     return "" if not raw else ("on" if raw in ("1", "true", "yes", "on") else "off")
 
 
+_FACE_NOW = [0.0, None]
+
+
+def _face_now_read():
+    """The size the drawn head is drawing now (its /health "size_now"), for a browser Wall; None = no answer or the switch
+    CRISSA_MENU_FACE_NOW is 0. A short timeout and a 3 s keep so the view never waits on the drawn head."""
+    if str(os.environ.get("CRISSA_MENU_FACE_NOW", "1")).strip().lower() in ("0", "off", "no", "false"):
+        return None
+    if time.time() - _FACE_NOW[0] < 3.0:
+        return _FACE_NOW[1]
+    import crissa_face_health
+    val = crissa_face_health.size_now(crissa_face_health.read(timeout=0.4))
+    _FACE_NOW[0], _FACE_NOW[1] = time.time(), val
+    return val
+
+
 def view(home=None) -> dict:
     """The block the glass and the pages read; {} when the switch is off."""
     if not on():
@@ -332,6 +348,7 @@ def view(home=None) -> dict:
             "day": {"start": s, "end": e, "full": not bool(raw.get("leaves_at_end", False))},
             "folders": bool(raw.get("folders", False)),
             "face": {"now": face, "sizes": list(FACE_SIZES), "tiles": True, "busy": face_busy(home),
+                     **({"face_now": fn} if (fn := _face_now_read()) is not None else {}),
                      "why": "" if face is not None else "There is no drawn face on this computer."},
             "priority": "tasks" if str(raw.get("priority", "speech")).strip().lower() == "tasks" else "speech",
             # (build 29 part I-3) Lift: Smooth | Fast; lift_fixed says an environment switch of the player's unit decides ("" = the row does)

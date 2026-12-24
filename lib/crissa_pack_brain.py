@@ -26,8 +26,9 @@ GB = 1e9
 
 # The ONE table of what today's installed pack does not yet say in its manifest (the pack's manifest writer gains the same
 # fields; a manifest that has them wins). Keyed by plug-in id; nothing else in the kit names a pack for this.
+import crissa_krew_door as _krew_door  # noqa: E402  (b30 D1: the one door core -> Krew)
 TABLE = {
-    "krew": {"unit": "krew-engine@%s.service" % "crew", "endpoint": "http://127.0.0.1:8005/v1", "model_env": "CREW_MODEL",
+    "krew": {"unit": _krew_door.UNIT, "endpoint": _krew_door.ENDPOINT, "model_env": _krew_door.MODEL_ENV,
              "hardware": ["nvidia"]},
 }
 

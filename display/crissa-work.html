@@ -284,7 +284,7 @@ button,select{font:inherit;color:inherit}
 <body>
 <div class="app">
   <header class="topbar">
-    <div class="brand" title="The recorded steps of the work, replayed at a calm pace inside this sheet">
+    <div class="brand" title="The recorded steps of the work, replayed inside this sheet. The work itself is never slowed; the Pace dial sets how long each step stays.">
       <span class="brand-dot" aria-hidden="true"></span>
       <span class="brand-title">Work on Screen</span>
       <span class="brand-sub" id="brandSub">Waiting for the first step</span>
@@ -296,8 +296,8 @@ button,select{font:inherit;color:inherit}
       <button id="btnReset" class="btn" type="button" title="Back to the first step (R)">Restart</button>
       <span class="ctrl-sep" aria-hidden="true"></span>
       <select id="selDwell" class="sel" aria-label="Step pace" title="How long to stay on each step during the walkthrough. The work itself is not slowed.">
-        <option value="1500">Pace: 1.5s Fast</option>
-        <option value="3000" selected>Pace: 3.0s Calm</option>
+        <option value="1500" selected>Pace: 1.5s Fast</option>
+        <option value="3000">Pace: 3.0s Calm</option>
         <option value="5000">Pace: 5.0s Slow</option>
         <option value="0">Pace: Manual</option>
       </select>
@@ -358,6 +358,16 @@ function summaryStep() {
   const disp = steps.filter(s => s.stage === "display");
   if (!fills.length && !disp.length) return null;
   return { seq: 0, round: 0, tool: "summary", stage: "finished", title: "Finished: the file and the items to look at", payload: {}, flag: "", highlight: "", source_ref: "" };
+}
+/* the file the Finished card names: the CHECKED copy when a review step carries one for the last fill's output (b30 12-21) */
+function finishedFile() {
+  const fills = steps.filter(s => s.stage === "template_fill");
+  if (!fills.length) return null;
+  const lp = fills[fills.length - 1].payload || {};
+  const base = x => String(x == null ? "" : x).split("/").pop();
+  const rv = steps.filter(s => s.stage === "review" && (s.payload || {}).checked_file && base((s.payload || {}).deliverable) === base(lp.output));
+  const ck = rv.length ? rv[rv.length - 1].payload.checked_file : "";
+  return { name: ck || lp.output, checked: !!ck, filled: lp.filled, found: lp.found };
 }
 function visible() {
   const l = steps.filter(s => showAll || (s.stage !== "meta"));
@@ -480,11 +490,13 @@ function renderStep(step) {
   } else if (step.stage === "template_fill") {
     cls += " fill"; badge = "TEMPLATE"; ptrTag = "Filling field";
     const f = p.fields || [];
-    if (p.banner) html += '<div class="flag-strip" style="margin-bottom:10px;text-align:center"><b>' + esc(p.banner) + "</b></div>";
+    if (p.banner) html += '<div class="flag-strip draft-mark" style="margin-bottom:10px;text-align:center"><b style="color:#c00000;font-size:17px;letter-spacing:.04em">' + esc(p.banner) + "</b></div>";
     html += '<div class="done-banner" style="margin-bottom:12px"><h3>Filled ' + esc(p.filled) + " of " + esc(p.found) + ' fields into <code>' + esc(p.output) + '</code></h3></div>';
     html += '<table class="sheet-table"><thead><tr><th style="width:26%">Template Field</th><th>Value Written</th><th style="width:24%">Where It Was Found</th></tr></thead><tbody>';
-    f.forEach((r, i) => { const ns = /^not stated$/i.test(String(r.value || "").trim()); html += '<tr class="clickable' + (ns ? " hl" : "") + '" data-field="' + esc(r.name) + '" title="Move the pointer to this field"' + (i === 0 ? ' data-ptr="1"' : "") + "><td><code>{{" + esc(r.name) + "}}</code></td><td>" + esc(r.value) + '</td><td><span class="src-pill ' + (ns ? "open" : (/^calculate/.test(r.source || "") ? "calc" : "")) + '">' + esc(r.source || (ns ? "Not stated" : "typed in the step")) + "</span></td></tr>"; });
+    f.forEach((r, i) => { const ns = /^not stated\*?$/i.test(String(r.shown || r.value || "").trim()); html += '<tr class="clickable' + (ns ? " hl" : "") + '" data-field="' + esc(r.name) + '" title="Move the pointer to this field"' + (i === 0 ? ' data-ptr="1"' : "") + "><td><code>{{" + esc(r.name) + "}}</code></td><td>" + esc(r.shown || r.value) + '</td><td><span class="src-pill ' + (ns ? "open" : (/^calculate/.test(r.source || "") ? "calc" : "")) + '">' + esc(r.source || (ns ? "Not stated" : "typed in the step")) + "</span></td></tr>"; });
     html += "</tbody></table>";
+    const notes = f.filter(r => r.footnote);
+    if (notes.length) html += '<div class="fill-notes" style="margin-top:12px;font-size:13px;line-height:1.5"><b>Notes</b>' + notes.map(r => '<p style="margin:4px 0 0">' + esc(r.footnote) + "</p>").join("") + "</div>";
     foot = "Output: " + (p.output || "");
   } else if (step.stage === "review") {
     const bad = p.verdict !== "CHECKED"; cls += bad ? " flag" : " fill"; badge = bad ? "REVIEW FAILED" : "CHECKED"; ptrTag = bad ? "Problems found" : "Every figure traced";
@@ -500,9 +512,9 @@ function renderStep(step) {
     foot = "Tool: display";
   } else if (step.stage === "finished") {
     cls += " calc"; badge = "DELIVERABLE"; ptrTag = "Done";
-    const fills = steps.filter(s => s.stage === "template_fill"), last = fills.length ? fills[fills.length - 1] : null, lp = last ? (last.payload || {}) : {};
+    const last = finishedFile();
     const fl = flagsAll();
-    html += '<div class="done-banner" data-ptr="1"><h3>' + (last ? "Finished file written" : "Finished") + "</h3>" + (last ? '<div class="path">' + esc(lp.output) + " &middot; " + esc(lp.filled) + " of " + esc(lp.found) + " fields filled</div>" : "") + "</div>";
+    html += '<div class="done-banner" data-ptr="1"><h3>' + (last ? "Finished file written" : "Finished") + "</h3>" + (last ? '<div class="path">' + esc(last.name) + (last.checked ? " &middot; checked" : "") + " &middot; " + esc(last.filled) + " of " + esc(last.found) + " fields filled</div>" : "") + "</div>";
     html += '<div class="calc-label" style="margin-bottom:8px">Flagged items (' + fl.length + ")</div>";
     html += fl.length ? '<div class="flags-list">' + fl.map(x => '<div class="flag-card" data-jump="' + x.seq + '" title="Go to the step that raised this"><h4><span>&#9888; ' + esc(x.label) + '</span><span class="src-pill flag">step #' + (visible().findIndex(s => s.seq === x.seq) + 1 || x.seq) + "</span></h4><p>" + esc(x.text) + '</p><div class="fsrc">' + esc(x.src) + "</div></div>").join("") + "</div>" : '<p class="pace-note" style="color:var(--paper-muted)">Nothing was flagged.</p>';
     const d = steps.filter(s => s.stage === "display").pop();
@@ -551,9 +563,13 @@ function syncAll() {
   if (idx < 0) idx = 0;
   if (l.length) { renderStep(l[idx]); try { sessionStorage.setItem("work_idx_" + job, String(idx)); } catch (e) {} }
   renderRail(); syncButtons();
-  $("brandSub").textContent = l.length ? "Local steps, replayed calmly" : (offMsg || "Waiting for the first step");
+  // 12-23 (the User: the tool finishes well before the walkthrough, "it could be confusing"): the sheet says whether the work
+  // is already done and this is only the replay, and where the replay stands
+  $("brandSub").textContent = l.length ? ((workDone() ? "The work is done. This is the replay: step " : "Replaying the steps so far: step ") + (idx + 1) + " of " + l.length) : (offMsg || "Waiting for the first step");
 }
 
+// the work is done when the last recorded step is its review or its wrap-up (nothing was recorded after it)
+function workDone() { const a = steps[steps.length - 1]; return !!a && (a.stage === "review" || a.stage === "display"); }
 function dwellMs() { return Number($("selDwell").value); }
 function stopPlay() { playing = false; if (timerId) { clearTimeout(timerId); timerId = null; } syncButtons(); }
 function schedule() {

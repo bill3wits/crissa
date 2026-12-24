@@ -172,9 +172,41 @@ _CUR = {"$": ("dollar", "dollars", "cent", "cents"), "€": ("euro", "euros", "c
         "£": ("pound", "pounds", "penny", "pence")}
 _SCALE_WORD = {"k": "thousand", "m": "million", "mm": "million", "b": "billion", "bn": "billion",
                "thousand": "thousand", "million": "million", "billion": "billion"}
+def figures_on() -> bool:
+    """(CRISSA_SPEAKABLE_FIGURES, default 1, 12-18) a spoken figure keeps its meaning: '%' is said 'percent', a spaced '=' '/' '+' '×'
+    between figures are said, '$6.235 million' is not split, a label colon before a new sentence is a stop. 0 = as before."""
+    return os.environ.get("CRISSA_SPEAKABLE_FIGURES", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def ratios_on() -> bool:
+    """(CRISSA_SPEAKABLE_RATIOS, default 1, 12-19) a figure with a unit letter is said whole: '1.199x' 'one point one nine nine times',
+    '5x' 'five times', '1.20×' 'one point two zero times', '250 bps' 'two hundred fifty basis points', '.5' 'point five',
+    '$1.5MM' 'one point five million dollars', 'trailing-12' 'trailing twelve', '16,000-token' 'sixteen thousand token'.
+    The screen keeps its figures. 0 = as before."""
+    return os.environ.get("CRISSA_SPEAKABLE_RATIOS", "1").strip().lower() not in ("0", "false", "no", "off", "")
+
+
+# 1.199x, 5x, 1.20×, 250 bps, .5: a figure glued to its unit. A letter or digit after the x (4x4, 0x1F) means it is not a ratio.
+_RE_RATIO = re.compile(r"(?<![\w.,])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(?:x|\s?\u00d7)(?!\w)(?!\s*[$(]?\d)")
+_RE_BPS = re.compile(r"(?<![\w.,])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?\s?(?:bps|bips)\b", re.I)
+_RE_LEAD_DOT = re.compile(r"(?<![\w.,])\.(\d+)(?!\w|\.\d)")
+# 'trailing-12' and '16,000-token': the hyphen beside a figure is a space (GPT-4 -> 'GPT 4')
+_RE_HYPH_NUM = re.compile(r"(?<=[A-Za-z])-(?=\d{1,6}(?![\w.,]))|(?<=\d)-(?=[A-Za-z])")
+
+
+def _ratio_say(m: Match[str]) -> str:
+    return _decimal_words(m.group(1) + (m.group(2) or "")) + " times"
+
+
 _RE_MONEY = re.compile(
     r"([$€£])\s?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?"
     r"(?:\s?(thousand|million|billion|bn|mm|[kKmMbB])\b)?"
+)
+_RE_MONEY_MM = re.compile(_RE_MONEY.pattern.replace("|mm|", "|mm|MM|"))   # '$1.5MM' (CRISSA_SPEAKABLE_RATIOS)
+# a figure of more than two decimals before a scale word ($6.235 million) is one amount, not '$6.23' and a stray 5
+_RE_MONEY_SCALED = re.compile(
+    r"([$€£])\s?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{3,}))"
+    r"(?:\s?(thousand|million|billion|bn|mm|[kKmMbB])\b)"
 )
 # US numeric dates with a year: 11/02/2026, 1/5/26. ISO: 2026-10-06.
 _RE_DATE_US = re.compile(r"(?<![\w/])(1[0-2]|0?[1-9])/(3[01]|[12]\d|0?[1-9])/(\d{4}|\d{2})(?![\w/])")
@@ -232,7 +264,7 @@ def _ph(i: int) -> str:
 _RE_PH = re.compile(r"zqxw([%s]+)wxqz" % _PH_DIGITS)
 
 
-def _lift_numbers(t: str) -> tuple[str, list[tuple[str, str]]]:
+def _lift_numbers(t: str, spoken: bool = True) -> tuple[str, list[tuple[str, str]]]:
     """Swap times, money and dates for placeholders. Returns (text, [(written, spoken)])."""
     held: list[tuple[str, str]] = []
 
@@ -242,7 +274,13 @@ def _lift_numbers(t: str) -> tuple[str, list[tuple[str, str]]]:
 
     t = _RE_DATE_ISO.sub(lambda m: keep(m.group(0), _say_date(int(m.group(2)), int(m.group(3)), m.group(1))), t)
     t = _RE_DATE_US.sub(lambda m: keep(m.group(0), _say_date(int(m.group(1)), int(m.group(2)), m.group(3))), t)
-    t = _RE_MONEY.sub(lambda m: keep(m.group(0), _say_money(m)), t)
+    if figures_on():
+        t = _RE_MONEY_SCALED.sub(lambda m: keep(m.group(0), _say_money(m)), t)
+    t = (_RE_MONEY_MM if (spoken and ratios_on()) else _RE_MONEY).sub(lambda m: keep(m.group(0), _say_money(m)), t)
+    if spoken and ratios_on():
+        t = _RE_BPS.sub(lambda m: keep(m.group(0), _decimal_words(m.group(1) + (m.group(2) or "")) + " basis points"), t)
+        t = _RE_RATIO.sub(lambda m: keep(m.group(0), _ratio_say(m)), t)
+        t = _RE_LEAD_DOT.sub(lambda m: keep(m.group(0), "point " + " ".join(_ONES[int(c)] for c in m.group(1))), t)
     t = _RE_TIME.sub(lambda m: keep(m.group(0), _say_time(m)), t)
     return t, held
 
@@ -267,6 +305,8 @@ def numbers_to_words(text: str) -> str:
     year. Digits glued to letters (GPT4, v2, x86) are left alone.
     """
     t, held = _lift_numbers(text or "")
+    if ratios_on():
+        t = _RE_HYPH_NUM.sub(" ", t)
 
     def plain(m: Match[str]) -> str:
         whole, frac, suf = m.group(1), m.group(2), m.group(3)
@@ -294,6 +334,221 @@ def _text_fix_on() -> bool:
     return os.environ.get("CRISSA_SPEAKABLE_TEXT_FIX", "0").strip().lower() in ("1", "true", "yes", "on")
 
 
+# SPOKEN FILE NAMES (b30, PLAN-20261216-build-30 clean-up 12: 'the spoken form drops file names and paths ("a file called a
+# file")'). CRISSA_SPOKEN_FILE_NAMES, default 1: SPOKEN, a file name is said by its own words and what it is ('deal-memo.docx'
+# -> 'deal memo document', a path ending in 'rent_roll.xlsx' -> 'rent roll spreadsheet'); a name that is mostly an ID is 'a data file'
+# and the like; a path that is not a file is 'a path', as before. The SCREEN (for_display) is unchanged. 0 = today ('a file',
+# 'a path') when spoken too.
+FILE_KINDS = {"docx": "document", "doc": "document", "odt": "document", "rtf": "document",
+              "xlsx": "spreadsheet", "xlsm": "spreadsheet", "xls": "spreadsheet", "ods": "spreadsheet", "csv": "spreadsheet",
+              "pdf": "PDF", "pptx": "slides", "ppt": "slides", "odp": "slides",
+              "txt": "text file", "md": "notes", "json": "data file", "jsonl": "data file",
+              "yaml": "settings file", "yml": "settings file", "toml": "settings file", "cfg": "settings file",
+              "conf": "settings file", "py": "script", "sh": "script", "log": "log", "wav": "recording",
+              "mp3": "recording", "html": "page", "png": "picture", "jpg": "picture", "jpeg": "picture", "mp4": "film"}
+_RE_FILE_ANY = re.compile(r"\b([\w][\w.-]*?)\.(" + "|".join(sorted(FILE_KINDS, key=len, reverse=True)) + r")\b", re.I)
+_RE_FILE_OLD = re.compile(r"\b[\w.-]+\.(?:md|json|jsonl|ya?ml|py|sh|txt|log|wav|html|toml|cfg|conf)\b", re.I)
+_RE_CAMEL = re.compile(r"(?<=[a-z])(?=[A-Z])")
+_FILE_WORDS_MAX = 8
+
+
+def spoken_file_names_on() -> bool:
+    return os.environ.get("CRISSA_SPOKEN_FILE_NAMES", "1").strip().lower() not in ("0", "off", "false", "no", "")
+
+
+def spoken_file_name(stem: str, ext: str) -> str:
+    """'deal-memo', 'docx' -> 'deal memo document'; a stem that reads as an ID -> 'a data file' / 'an ...'."""
+    kind = FILE_KINDS.get(ext.lower(), "file")
+    words = [w for w in re.split(r"[-_.\s]+", _RE_CAMEL.sub(" ", stem or "")) if w]
+    idish = (not words or len(words) > _FILE_WORDS_MAX
+             or any(re.fullmatch(r"[0-9a-fA-F]{8,}", w) and any(c.isdigit() for c in w) for w in words)
+             or any(re.fullmatch(r"\d{6,}", w) for w in words))
+    if idish:
+        return ("an " if kind[0].lower() in "aeiou" else "a ") + kind
+    return " ".join(words) + " " + kind
+
+
+def _spoken_file(m: Match[str]) -> str:
+    return " " + spoken_file_name(m.group(1), m.group(2)) + " "
+
+
+def _spoken_path(m: Match[str]) -> str:
+    whole = m.group(0)
+    lead = whole[0] if whole[0] in " \t\"'(" else ""
+    last = m.group(1).rstrip("/.").rsplit("/", 1)[-1]
+    f = _RE_FILE_ANY.fullmatch(last)
+    return lead + (spoken_file_name(f.group(1), f.group(2)) if f else "a path")
+
+
+# ROMAN NUMERALS READ AS NUMBERS (b30, his 12-16 16:03 reading of Great Expectations from the web: 'Chapter I' was read as
+# the letter / the word 'I', 'XLIX' as letters). CRISSA_ROMAN_NUMERALS, default 1, SPOKEN only (the voice and the mouth
+# read the same words; the screen keeps 'Chapter XIV'): a run of I V X L C D M that is a VALID numeral is read
+#   (1) after Chapter / Book / Part / Volume / Act / Scene / Psalm / Section / Canto / Article / Appendix (any case), and a
+#       few named series (World War, Phase, Stage, Type, Class, Tier, Title, Fund, Episode, Super Bowl), as the number:
+#       'Chapter XIV' -> 'Chapter Fourteen', 'Act iv, scene ii' -> 'Act Four, scene Two';
+#   (2) as a heading on its own ('XIV.' at a line's start, or between two sentences: 'the marshes. XIV. It was'), as the
+#       number: 'Fourteen.';
+#   (3) after a name (a title-cased word: 'Henry VIII', 'Louis XIV', 'Pope John XXIII', 'Thurston Howell III'), as
+#       'the Eighth'.
+# NEVER touched: the pronoun I in running text ('I said', 'Pip and I', 'the part I like', 'Tell George I said'), a single
+# V / X / L / C / D / M mid-sentence ('Vitamin C', 'Medicare Part D', 'Appendix C', 'Malcolm X', 'Model X'), words that
+# are not valid numerals (DID, CIVIL, LIVID, MILD) and capital acronyms after a name ('Washington DC', 'John Smith MD',
+# 'Studio MIX', 'Apple ML': a numeral with L C D M after a name is read only after a ruler's name or a royal title).
+# A single I after a keyword is a numeral only when what follows is not a lower-case word ('Chapter I.', 'Part I of',
+# 'Book I, Chapter II'); a single I after a name only after a royal title ('Queen Elizabeth I') or at a clause's end
+# ('the reign of Elizabeth I.'). 0 = today, byte for byte.
+_ROMAN_VALID = re.compile(r"(?=[MDCLXVI])M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})")
+_ROMAN_VAL = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500, "M": 1000}
+_ROMAN_TOKEN = r"(?<![\w'’-])([IVXLCDM]+|[ivxl]+)(?![\w-])(?!['’](?![sS]\b))"   # lower case: i v x l ('mix')
+_ROMAN_KEYWORDS = ("chapter", "book", "part", "volume", "vol", "act", "scene", "psalm", "section", "canto", "article",
+                   "appendix", "world war", "phase", "stage", "type", "class", "tier", "title", "fund", "episode",
+                   "super bowl")
+_ROMAN_L_OK = frozenset(("chapter", "psalm", "canto", "book", "volume", "vol", "super bowl"))   # 'Chapter L' = 50
+_ROMAN_SERIES = frozenset(("world war", "phase", "stage", "type", "class", "tier", "title", "fund", "episode", "super bowl"))
+_RE_ROMAN_KEY = re.compile(r"(?i:\b(" + "|".join(k.replace(" ", r"\s+") for k in sorted(_ROMAN_KEYWORDS, key=len, reverse=True))
+                           + r"))(\.?)([ \t]+)" + _ROMAN_TOKEN)        # the keyword in any case, the numeral as written
+_ROMAN_I_NEXT_OK = frozenset(("of", "and", "to", "through", "thru", "or", "in"))
+# a heading alone: at the text's or a line's start, or after a sentence end (mid-text: two letters and more)
+_RE_ROMAN_HEAD_LINE = re.compile(r"(?m)(^[ \t]*)([IVXL]+)(\.+|:|)(?=[ \t]*$|[ \t]+[A-Z\"“'‘])")
+_RE_ROMAN_HEAD_MID = re.compile(r"(?<=[.!?][ \t])([IVXL]+)(\.+)(?=[ \t]+[\"“'‘]?[A-Z])")
+_ROMAN_ABBREV = frozenset("mr mrs ms dr st jr sr prof gen capt col lt sgt rev hon no vol fig pp p ch sec art etc vs".split())
+_ROMAN_TITLES = frozenset("king queen pope emperor empress tsar czar tsarina czarina kaiser prince princess duke duchess "
+                          "pharaoh sultan shah saint st lord lady earl count countess archduke grand".split())
+_ROMAN_RULERS = frozenset((
+    "henry louis charles george edward william richard elizabeth mary james john paul pius leo gregory benedict innocent "
+    "clement alexander peter ivan nicholas frederick philip philippe ferdinand napoleon ramses rameses amenhotep thutmose "
+    "constantine justinian otto wilhelm friedrich ludwig gustav gustavus carl christian frederik olaf haakon harald "
+    "alfonso felipe sancho pedro manuel victor umberto rudolf franz joseph leopold maximilian sigismund casimir "
+    "vladimir basil michael andrew david robert kenneth duncan catherine isabella henri francis francois urban "
+    "boniface sixtus julius martin adrian hadrian celestine honorius callixtus stephen eugene anne victoria "
+    "mehmed suleiman selim murad bayezid ahmed mahmud rama amadeus ptolemy cleopatra antiochus seleucus darius "
+    "xerxes artaxerxes cyrus herod agrippa juan carlos sebastian john-paul").split())
+_ROMAN_NAME_STOP = frozenset("the a an in on at of and but or to for with by from as if so my our your his her its "
+                             "their this that these those all some every each no not chapter book part act scene".split())
+_RE_ROMAN_NAME = re.compile(r"(?<![\w'’-])((?:[A-Z][a-z]+\.?[ \t]+)?)([A-Z][a-z]+(?:['’-][A-Za-z]+)?)([ \t]+)"
+                            r"([IVXLCDM]+)(?![\w-])(?!['’](?![sS]\b))")
+
+
+def roman_numerals_on() -> bool:
+    return os.environ.get("CRISSA_ROMAN_NUMERALS", "1").strip().lower() not in ("0", "off", "false", "no", "")
+
+
+def roman_value(tok: str) -> int | None:
+    """'XIV' -> 14, 'xlix' -> 49; None when it is not a valid numeral ('DID', 'IIII', 'VX', 'MIL')."""
+    t = (tok or "").upper()
+    if not t or not _ROMAN_VALID.fullmatch(t):
+        return None
+    total, prev = 0, 0
+    for ch in reversed(t):
+        v = _ROMAN_VAL[ch]
+        total += -v if v < prev else v
+        prev = max(prev, v)
+    return total or None
+
+
+def _cap_words(w: str) -> str:
+    return " ".join(p[:1].upper() + p[1:] for p in w.split(" "))
+
+
+def _next_word(text: str, end: int) -> str:
+    """What follows a numeral: '' at the end / a line end / punctuation, else the next word."""
+    m = re.match(r"[ \t]*([A-Za-z]+)?", text[end:])
+    return (m.group(1) or "") if m else ""
+
+
+def _single_i_ok_after_key(text: str, end: int) -> bool:
+    w = _next_word(text, end)
+    return not w or w.lower() in _ROMAN_I_NEXT_OK or (w[:1].isupper() and w != "I")
+
+
+def spoken_roman_numerals(text: str) -> str:
+    """Chapter XIV -> Chapter Fourteen; 'XIV.' as a heading -> 'Fourteen.'; Henry VIII -> Henry the Eighth (the voice
+    only). Off (CRISSA_ROMAN_NUMERALS=0) or nothing to read: the text as it is."""
+    if not text or not roman_numerals_on() or not re.search(r"[IVXLCDMivxlcdm]", text):
+        return text
+
+    def key(m: Match[str]) -> str:
+        kw, dot, gap, tok = m.group(1), m.group(2), m.group(3), m.group(4)
+        k = " ".join(kw.lower().split())
+        if len(tok) == 1 and tok.islower() and k not in ("act", "scene", "canto", "psalm"):
+            return m.group(0)                                  # 'the book i read': a lower-case i is a pronoun
+        n = roman_value(tok)
+        if n is None:
+            return m.group(0)
+        up = tok.upper()
+        if len(up) == 1:
+            if up in "CDM" or (up == "L" and k not in _ROMAN_L_OK):
+                return m.group(0)                              # 'Vitamin C', 'Part D', 'Appendix C': a letter
+            if up == "I" and not _single_i_ok_after_key(text, m.end()) and not (k in _ROMAN_SERIES and kw[:1].isupper()):
+                return m.group(0)                              # 'the part I like': the pronoun ('Type I diabetes' reads)
+        return kw + dot + gap + _cap_words(num_words(n))
+
+    t = _RE_ROMAN_KEY.sub(key, text)
+
+    def head_line(m: Match[str]) -> str:
+        tok = m.group(2)
+        n = roman_value(tok)
+        if n is None or (len(tok) == 1 and tok == "L"):
+            return m.group(0)
+        if not m.group(3) and (len(tok) == 1 or re.match(r"[ \t]*\S", t[m.end():])):
+            return m.group(0)                                  # no full stop: two letters and more, alone on the line
+        if re.match(r"[ \t]+[A-Z]\.", t[m.end():]):            # 'V. S. Naipaul', 'I. M. Pei': initials
+            return m.group(0)
+        return m.group(1) + _cap_words(num_words(n)) + m.group(3)
+
+    t = _RE_ROMAN_HEAD_LINE.sub(head_line, t)
+
+    def head_mid(m: Match[str]) -> str:
+        tok = m.group(1)
+        n = roman_value(tok)
+        if n is None or (len(tok) == 1 and tok != "I"):
+            return m.group(0)                                  # 'Mr. V. Smith': a single V / X / L mid-text is a letter
+        if tok == "I" and t[m.start() - 2:m.start() - 1] != ".":
+            return m.group(0)                                  # 'Who did? I. Then': after a question it is the pronoun
+        before = re.search(r"([A-Za-z]+)\.+[ \t]$", t[max(0, m.start() - 12):m.start()])
+        if before and (before.group(1).lower() in _ROMAN_ABBREV or len(before.group(1)) == 1):
+            return m.group(0)                                  # 'Mr. I.', 'J. V.': an abbreviation or an initial before
+        if re.match(r"[ \t]+[A-Z]\.", t[m.end():]):
+            return m.group(0)
+        return _cap_words(num_words(n)) + m.group(2)
+
+    t = _RE_ROMAN_HEAD_MID.sub(head_mid, t)
+
+    def name(m: Match[str]) -> str:
+        title, nm, gap, tok = m.group(1), m.group(2), m.group(3), m.group(4)
+        n = roman_value(tok)
+        if n is None or nm.lower() in _ROMAN_NAME_STOP:
+            return m.group(0)
+        royal = bool(title) and title.strip().rstrip(".").lower() in _ROMAN_TITLES
+        ruler = royal or nm.lower() in _ROMAN_RULERS
+        if len(tok) == 1 or re.search(r"[LCDM]", tok):
+            if not ruler:
+                return m.group(0)                              # 'Malcolm X', 'Washington DC', 'Smith MD'
+            if tok == "I" and not royal and _next_word(t, m.end()):
+                return m.group(0)                              # 'Tell George I said': the pronoun
+        return title + nm + gap + "the " + _cap_words(ordinal_words(n))
+
+    return _RE_ROMAN_NAME.sub(name, t)
+
+
+_RE_LABEL_STOP = re.compile(r"(?<=[a-z])\s*:\s+(?=(?:The|A|An|This|These|Those|That|It|Its|We|I|There)\b)")
+
+
+def _figure_signs(t: str, spoken: bool) -> str:
+    """Signs that carry a figure's meaning. Spoken: '65%' -> '65 percent', and a spaced '=', '/', '+' or a '×' between figures is said
+    ('equals', 'divided by', 'plus', 'times'). The screen keeps its own signs."""
+    if not spoken:
+        return t
+    t = re.sub(r"%", " percent ", t)
+    L, R = r"((?:[\d)]|wxqz))", r"(?=\$?\(?\d|zqxw)"          # a figure (or a lifted amount) on both sides: a word pair is left alone
+    t = re.sub(L + r"\s*×\s*" + R, r"\1 times ", t)
+    t = re.sub(L + r"\s+=\s+" + R, r"\1 equals ", t)
+    t = re.sub(r"\s+=\s+(?=\$?\(?\d|zqxw)", " equals ", t)        # 'Debt service = $461,049'
+    t = re.sub(L + r"\s+/\s+" + R, r"\1 divided by ", t)
+    t = re.sub(L + r"\s+\+\s+" + R, r"\1 plus ", t)
+    return t
+
+
 def strip_unspeakable(text: str, *, spoken: bool = False) -> str:
     """Drop / rewrite structures a mouth cannot say cleanly.
 
@@ -303,7 +558,9 @@ def strip_unspeakable(text: str, *, spoken: bool = False) -> str:
     Times, money and dates survive: as written by default (display), as words
     when spoken=True (the mouth).
     """
-    t, held = _lift_numbers(text or "")
+    t, held = _lift_numbers(text or "", spoken)
+    if spoken and ratios_on():
+        t = _RE_HYPH_NUM.sub(" ", t)
     # fenced code, closed OR unclosed — never speakable
     t = re.sub(r"```[\s\S]*?(?:```|$)", " ", t)
     # markdown table rows and |---| separator lines
@@ -316,14 +573,16 @@ def strip_unspeakable(text: str, *, spoken: bool = False) -> str:
     # emails
     t = re.sub(_RE_EMAIL, "an email", t)
     # absolute paths
-    t = re.sub(_RE_PATH, lambda m: m.group(0)[0] + "a path" if m.group(0)[0] in " \t\"'(" else "a path", t)
+    _files = spoken_file_names_on()
+    if _files and spoken:
+        t = re.sub(_RE_PATH, _spoken_path, t)            # (b30) a path to a file is said as the file
+    else:
+        t = re.sub(_RE_PATH, lambda m: m.group(0)[0] + "a path" if m.group(0)[0] in " \t\"'(" else "a path", t)
     # bare filenames TTS spells (STEWARD-MS-REPORT.md, foo_bar.json)
-    t = re.sub(
-        r"\b[\w.-]+\.(?:md|json|jsonl|ya?ml|py|sh|txt|log|wav|html|toml|cfg|conf)\b",
-        " a file ",
-        t,
-        flags=re.I,
-    )
+    if _files and spoken:
+        t = _RE_FILE_ANY.sub(_spoken_file, t)            # (b30) said by its words and kind
+    else:
+        t = _RE_FILE_OLD.sub(" a file ", t)              # the screen and the switch off: as before
     # ports such as :5000 or :8080 — "port five thousand" is long; say "a port"
     t = re.sub(r":\d{2,5}\b", " a port ", t)
     # bare board card ids t_abc123…
@@ -365,16 +624,20 @@ def strip_unspeakable(text: str, *, spoken: bool = False) -> str:
     t = re.sub(r"(?:(?:an ID|task|card) ending in \w+[\s,]*){2,}", "an ID ", t, flags=re.I)
     t = re.sub(r"(?:an ID[\s-]*){2,}", "an ID ", t)
 
+    if figures_on():
+        t = _figure_signs(t, spoken)
     # leftover symbols a TTS engine spells letter-by-letter or reads aloud
     t = t.replace("|", " ")
     t = t.replace("\\", " ")
     t = re.sub(r"[{}\[\]<>]", " ", t)
-    t = re.sub(r"[@$%^&=+]+", " ", t)
+    t = re.sub(r"[@$%^&=+]+" if not figures_on() else r"[@$^&=+]+", " ", t)
     if _text_fix_on():
         # (rr) a curly apostrophe inside a word is an apostrophe ("God’s" -> "God's"), not a quote to strip
         t = _RE_CURLY_APOS_IN_WORD.sub("'", t)
     t = re.sub(r"[\"“”‘’]", " ", t)
     # colons as list glue ("Board: 34 tasks") → pause, not "colon"
+    if figures_on():
+        t = _RE_LABEL_STOP.sub(". ", t)               # 'Debt service: The term sheet' is two sentences, not 'Debt service, The term sheet'
     t = re.sub(r"\s*:\s*", ", ", t)
     # keep sentence punctuation . , ? ! ' -
     t = re.sub(r"[;]+", ",", t)
@@ -437,6 +700,231 @@ _RESTORE_NAMES = (
     (re.compile(r"\bZoh-ee\b", re.I), "Crissa"),
     (re.compile(r"\bZoh\b"), "Zoe"),
 )
+
+
+# CAPITAL WORDS SAID AS WORDS (b30, his 12-20 take: 'cheek - ed for checked'; the voice said the capital 'CHECKED' of a file name's
+# stamp as 'cheek-ed' and the lower-case 'checked' right). CRISSA_SPOKEN_CAPS_WORDS, default 1, SPOKEN only (the voice and the
+# mouth get the same words; the screen, logs and file names keep their capitals): a word written in ALL CAPITALS is handed to the
+# voice in lower case when it is (a) on the stamp list below, any length, or (b) five or more letters with a vowel (LEASE, EBITDA).
+# Left as written: four letters or fewer off the list (IC, NOI, DSCR, LTV, REIT, PDF), anything with a digit, single letters, 'I',
+# mixed case. 0 = today, byte for byte.
+_CAPS_STAMP_WORDS = frozenset(("CHECKED DRAFT FINAL REVIEWED APPROVED SIGNED EXECUTED REDLINE CLEAN COPY VOID PAID DONE SENT OPEN "
+                               "HOLD NOTE NOTES SUMMARY MEMO CONFIDENTIAL PRIVILEGED NOT STATED").split())
+_RE_CAPS_WORD = re.compile(r"(?<![\w'\u2019])[A-Z]{2,}(?![\w'\u2019])")
+
+
+def spoken_caps_words_on() -> bool:
+    return os.environ.get("CRISSA_SPOKEN_CAPS_WORDS", "1").strip().lower() not in ("0", "off", "false", "no", "")
+
+
+def _caps_word(m: Match[str]) -> str:
+    w = m.group(0)
+    if w in _CAPS_STAMP_WORDS or (len(w) >= 5 and any(c in "AEIOU" for c in w)):
+        return w.lower()
+    return w
+
+
+# a whole sentence in capitals (a run of three or more capital words, no digits) is lowered word by word when the run holds a
+# word the rule above lowers: three letters and more, and the small joining words; two-letter codes (IC) stay as written
+_CAPS_JOIN_WORDS = frozenset("OF TO IN ON AT BY OR AN AS IF IS IT NO SO UP WE BE DO HE ME MY".split())
+_RE_CAPS_RUN = re.compile(r"(?<![\w'\u2019])[A-Z]{2,}(?:[ \t]+[A-Z]{2,}(?![\w'\u2019])){2,}(?![\w'\u2019])")
+_RE_CAPS_RUN_WORD = re.compile(r"[A-Z]{2,}")
+
+
+def _caps_run(m: Match[str]) -> str:
+    run = m.group(0)
+    if not any(_caps_word(w) != w.group(0) for w in _RE_CAPS_RUN_WORD.finditer(run)):
+        return run
+    return _RE_CAPS_RUN_WORD.sub(lambda w: w.group(0).lower() if len(w.group(0)) >= 3 or w.group(0) in _CAPS_JOIN_WORDS else w.group(0), run)
+
+
+def spoken_caps_words(text: str) -> str:
+    """'checked.docx' stamp 'CHECKED' -> 'checked'; 'IC memo', 'DSCR', 'T12' stay (CRISSA_SPOKEN_CAPS_WORDS)."""
+    if not text or not spoken_caps_words_on():
+        return text
+    return _RE_CAPS_WORD.sub(_caps_word, _RE_CAPS_RUN.sub(_caps_run, text))
+
+
+# BUSINESS ACRONYMS SAID BY THEIR LETTERS (b30, his 12-20 take: 'missed the acronyms often'; the voice guessed a word for NOI, EGI,
+# IC, DSCR). CRISSA_SPOKEN_ACRONYMS: 'spaced' (default) = 'NOI' -> 'N O I'; 0 = the text as before, byte for byte. ('dots' is
+# accepted and means spaced: 'N.O.I.' is cut mid-sentence by the sentence cutters (crissa_speechq.Sentences, house_announce.pa_pieces),
+# which read the last dot plus a space as a sentence end.) The list is DATA: config/crissa-spoken-acronyms.json, with the person's own
+# <state home>/spoken-acronyms.local.json merged over it. SPOKEN only: the voice and the mouth sheet get the letters (so the mouth
+# shows letter shapes); the screen, logs and the kept reply do not. Runs BEFORE spoken_caps_words: that step lowers capital words of five
+# letters and more (EBITDA, CAPEX), which would hide them from this list.
+_ACR_CACHE: dict = {}
+_ACR_NUM_END = re.compile(r"(?:\d|\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|"
+                          r"sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|"
+                          r"thousand|million|billion))[ \t]*$", re.I)
+_ACR_QUOTED = re.compile(r"[\"\u201c]([^\"\u201c\u201d\n]{1,60})[\"\u201d]")
+
+
+def spoken_acronyms_mode(env=None) -> str:
+    v = str((os.environ if env is None else env).get("CRISSA_SPOKEN_ACRONYMS", "spaced")).strip().lower()
+    return "off" if v in ("0", "off", "false", "no", "") else "spaced"
+
+
+def _acr_files(env=None) -> tuple:
+    e = os.environ if env is None else env
+    from pathlib import Path  # noqa: PLC0415
+    shipped = e.get("CRISSA_SPOKEN_ACRONYMS_FILE") or str(Path(__file__).resolve().parent.parent / "config" / "crissa-spoken-acronyms.json")
+    local = e.get("CRISSA_SPOKEN_ACRONYMS_LOCAL")
+    if not local:
+        try:
+            try:
+                import crissa_home  # noqa: PLC0415
+            except ImportError:
+                from lib import crissa_home  # type: ignore  # noqa: PLC0415
+            local = str(Path(crissa_home.HOME) / "spoken-acronyms.local.json")
+        except Exception:  # noqa: BLE001
+            local = str(Path.home() / ".crissa" / "spoken-acronyms.local.json")
+    return shipped, local
+
+
+def _acr_read(path: str) -> tuple:
+    import json  # noqa: PLC0415
+    try:
+        mt = os.stat(path).st_mtime
+    except OSError:
+        return (None, {})
+    hit = _ACR_CACHE.get(path)
+    if hit and hit[0] == mt:
+        return hit
+    try:
+        d = json.loads(open(path, encoding="utf-8").read())
+        d = d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        d = {}
+    _ACR_CACHE[path] = (mt, d)
+    return _ACR_CACHE[path]
+
+
+def spoken_acronym_table(env=None) -> dict:
+    """{'letters': [...], 'words': {NAME: respelling}, 'lower_before': {NAME: [heads]}, 'after_number': [...], 'letter_names': {}}"""
+    shipped, local = _acr_files(env)
+    out = {"letters": [], "words": {}, "lower_before": {}, "after_number": [], "letter_names": {}, "leave": [], "leave_after_number": []}
+    for i, path in enumerate((shipped, local)):
+        d = _acr_read(path)[1]
+        up = lambda xs: [str(x).strip().upper() for x in (xs if isinstance(xs, list) else []) if str(x).strip()]  # noqa: E731
+        for n in up(d.get("letters")):
+            out["words"].pop(n, None)
+            if n in out["leave"]:
+                out["leave"].remove(n)
+            if n not in out["letters"]:
+                out["letters"].append(n)
+        for n in up(d.get("leave")):                  # a name said as written: it leaves 'letters' and 'words' too
+            if n in out["letters"]:
+                out["letters"].remove(n)
+            out["words"].pop(n, None)
+            if n not in out["leave"]:
+                out["leave"].append(n)
+        out["leave_after_number"] += [n for n in up(d.get("leave_after_number")) if n not in out["leave_after_number"]]
+        for k, v in (d.get("words") if isinstance(d.get("words"), dict) else {}).items():
+            k = str(k).strip().upper()
+            if k:
+                if k in out["letters"]:
+                    out["letters"].remove(k)
+                if k in out["leave"]:
+                    out["leave"].remove(k)
+                out["words"][k] = str(v or "")
+        for k, v in (d.get("lower_before") if isinstance(d.get("lower_before"), dict) else {}).items():
+            out["lower_before"].setdefault(str(k).strip().upper(), [])
+            out["lower_before"][str(k).strip().upper()] += [str(x).strip().lower() for x in (v if isinstance(v, list) else [])]
+        out["after_number"] += [n for n in up(d.get("after_number")) if n not in out["after_number"]]
+        for k, v in (d.get("letter_names") if isinstance(d.get("letter_names"), dict) else {}).items():
+            out["letter_names"][str(k).strip().upper()[:1]] = str(v)
+        if i == 1:
+            for n in up(d.get("remove")):
+                if n in out["letters"]:
+                    out["letters"].remove(n)
+                out["words"].pop(n, None)
+                out["lower_before"].pop(n, None)
+                if n in out["leave"]:
+                    out["leave"].remove(n)
+                if n in out["leave_after_number"]:
+                    out["leave_after_number"].remove(n)
+    return out
+
+
+def _acr_letters(name: str, names: dict) -> str:
+    ls = list(name)
+    return " ".join(names[c] if c in names and (len(ls) < 2 or i < len(ls) - 1) else c for i, c in enumerate(ls))
+
+
+def spoken_acronyms_general_on(env=None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_SPOKEN_ACRONYMS_GENERAL", "1")).strip().lower() not in ("0", "off", "false", "no", "")
+
+
+# THE GENERAL PASS (b30, his 12-22: 'pronouncing acronymns'; HBF, HBM, SSDs, GPU, FMS reached the voice as guessed words). After the
+# listed names, a whole token of 2 to 4 capital letters (optional s / 's, optional digits glued after: HBM4, DDR5) is said by its
+# letters through the same _acr_letters(). The lists are the EXCEPTIONS (data): 'words' (a respelling) and 'leave' /
+# 'leave_after_number' (said as written). Never: inside a word, a file name, an email, a path, after $ # @, a short quoted name,
+# a token of a run of three or more capital words (shouting), a stamp word (CHECKED, NOTE ...: the capital-words step lowers it),
+# a small joining word (IT, NO, SO ...), a name the list keeps for a context (SF, only after a number). CRISSA_SPOKEN_ACRONYMS_GENERAL
+# = 0: the 12-20 behaviour, byte for byte.
+_ACR_GENERAL = re.compile(r"(?<![\w'\u2019./@#$%])([A-Z]{2,4})(s|['\u2019]s|['\u2019])?(\d+)?(?![\w@])(?!\.\w)")
+# (a run's words: two capitals and more, or the one-letter words A and I; the single letters of a spelled-out name are not words)
+_ACR_SHOUT_RUN = re.compile(r"(?<![\w'\u2019])(?:[A-Z]{2,}\d*|[AI])(?:[ \t]+(?:[A-Z]{2,}\d*|[AI])(?![\w'\u2019])){2,}(?![\w'\u2019])")
+
+
+def _acr_general(t: str, tb: dict) -> str:
+    quoted = [m.span(1) for m in _ACR_QUOTED.finditer(t)
+              if len(m.group(1).split()) <= 5 and all(w[:1].isupper() for w in m.group(1).split())]
+    shout = [m.span() for m in _ACR_SHOUT_RUN.finditer(t)]
+    keep = set(tb["leave"]) | _CAPS_STAMP_WORDS | _CAPS_JOIN_WORDS | set(tb["after_number"]) | {n for n, v in tb["words"].items() if not v}
+
+    def gen(m: Match[str]) -> str:
+        name, suffix, digits = m.group(1), m.group(2) or "", m.group(3) or ""
+        if name in keep or any(a <= m.start(1) < b for a, b in quoted) or any(a <= m.start(1) < b for a, b in shout):
+            return m.group(0)
+        if name in tb["leave_after_number"] and _ACR_NUM_END.search(t[:m.start(1)]):
+            return m.group(0)
+        base = _acr_letters(name, tb["letter_names"])
+        return base + (" " + digits if digits else "") + ("'s" if suffix else "")
+
+    return _ACR_GENERAL.sub(gen, t)
+
+
+def spoken_acronyms(text: str, env=None) -> str:
+    """'the IC memo, NOI is' -> 'the I C memo, N O I is'; 'CAPEX' -> 'capex', 'REIT' -> 'reet'. Whole tokens only, never inside
+    a word or a file name, a short quoted name is left alone. CRISSA_SPOKEN_ACRONYMS=0: the text as it is."""
+    if not text or spoken_acronyms_mode(env) == "off" or not re.search(r"[A-Za-z]{2}", text):
+        return text
+    tb = spoken_acronym_table(env)
+    names = sorted(set(tb["letters"]) | set(tb["words"]), key=lambda n: (-len(n), n))
+    if not names:
+        return _acr_general(text, tb) if spoken_acronyms_general_on(env) else text
+    quoted = [m.span(1) for m in _ACR_QUOTED.finditer(text)
+              if len(m.group(1).split()) <= 5 and all(w[:1].isupper() for w in m.group(1).split())]
+
+    def say(name: str, suffix: str) -> str:
+        base = tb["words"][name] if name in tb["words"] else _acr_letters(name, tb["letter_names"])
+        if not base:
+            return name + suffix
+        return base + ("'s" if suffix else "")
+
+    pre = r"(?<![\w'\u2019./@#$%])"
+    post = r"(?![\w@])(?!\.\w)"
+    alt = "|".join(re.escape(n) for n in names)
+
+    def cap(m: Match[str]) -> str:
+        name, suffix = m.group(1), m.group(2) or ""
+        if any(a <= m.start(1) < b for a, b in quoted):
+            return m.group(0)
+        if name in tb["after_number"] and not _ACR_NUM_END.search(text[:m.start(1)]):
+            return m.group(0)
+        if name in tb["words"] and not tb["words"][name]:
+            return m.group(0)
+        return say(name, suffix)
+
+    t = re.sub(pre + "(" + alt + r")(s|['\u2019]s|['\u2019])?" + post, cap, text)
+    for name, heads in tb["lower_before"].items():
+        if heads and (name in tb["letters"] or tb["words"].get(name)):
+            hp = "|".join(re.escape(h) for h in sorted(set(heads), key=lambda h: (-len(h), h)))
+            t = re.sub(pre + "(" + re.escape(name.lower()) + r")(?=[ \t]+(?:" + hp + r")\b)",
+                       lambda m, n=name: say(n, ""), t)
+    return _acr_general(t, tb) if spoken_acronyms_general_on(env) else t
 
 
 def apply_name_phonetics(text: str) -> str:
@@ -526,6 +1014,8 @@ def _homo_pick(rule: dict, before: str, after: list, prev: list | None = None, a
         past = [x.lower() for x in rule.get("past_after") or []]
         if b in past or (tail and tail in past):
             return rule["past"]
+        if b and b in [x.lower() for x in rule.get("past_after_nouns") or []]:
+            return rule["past"]                                  # b30 F5: '3 documents read'
         # 12-14 round 2: a bare 'read' is past by a past-time word after it or a past verb in its clause, but only after a
         # subject (I, he, and ...), never after a word that asks for the bare verb (to, will, can, did, please, let ...)
         subj = [x.lower() for x in rule.get("past_subject_before") or []]
@@ -553,6 +1043,11 @@ def _homo_pick(rule: dict, before: str, after: list, prev: list | None = None, a
             return rule.get("verb")
     if "long" in rule:
         two = " ".join(nxt[:2])
+        # 12-23 (his ear: "CNBC's live market updates page"): right after a determiner or a possessive it is the
+        # describing word, whatever noun follows ('the live page', "Reuters's live blog"); 'let's' is no possessive
+        if b in [x.lower() for x in rule.get("long_after_determiners") or []] or (
+                rule.get("long_after_possessive") and tail == "'s" and b != "let's"):
+            return rule["long"]
         # round 3 (12-14): 'Is it live', 'are they live' (a be-verb, then a subject); a clause that STARTS 'Live from / at ...';
         # 'live or recorded'; 'live and recorded'
         be = [x.lower() for x in rule.get("be_verbs") or []]
@@ -647,6 +1142,8 @@ def apply_homographs(text: str, table: dict | None = None) -> str:
         before = ""
         if i > 0 and not text[toks[i - 1].end():m.start()].strip():
             before = toks[i - 1].group(0)
+        elif i > 0 and re.fullmatch(r"[^A-Za-z\d.!?]*\d[\d,]*(?:\.\d+)?[ \t]*", text[toks[i - 1].end():m.start()] or ""):
+            before = "#number"                                  # b30 F5: '3 read' (a digit group is no token)
         after, j, pos = [], i + 1, m.end()
         while j < len(toks) and len(after) < 2 and not text[pos:toks[j].start()].strip():
             after.append(toks[j].group(0))
@@ -777,7 +1274,9 @@ def for_turbo_tts(text: str, *, empty_fallback: str = "", max_chars: int | None 
     text = _less_sheet_tags(text)
     known, unknown = classify_bracket_tags(text or "")
     lifted, held = _lift_bracket_tags(text or "")
-    t = strip_unspeakable(strip_thinking(lifted), spoken=True)
+    t = strip_unspeakable(spoken_roman_numerals(strip_thinking(lifted)), spoken=True)   # (CRISSA_ROMAN_NUMERALS)
+    t = spoken_acronyms(t)                                    # (CRISSA_SPOKEN_ACRONYMS) NOI -> N O I, before the capital-words step
+    t = spoken_caps_words(t)                                  # (CRISSA_SPOKEN_CAPS_WORDS)
     t = _drop_bracket_tags(t, held)
     t = apply_name_phonetics(t)
     t = apply_homographs(t)                                   # (HOUSE_SPEAK_HOMOGRAPHS) read / live by their context
@@ -835,7 +1334,9 @@ def for_speech(
         t, _k, _u = for_turbo_tts(raw, empty_fallback=empty_fallback, max_chars=max_chars)
         return t
     clean, _k, _u = strip_bracket_tags(raw)
-    t = strip_unspeakable(strip_thinking(clean), spoken=True)
+    t = strip_unspeakable(spoken_roman_numerals(strip_thinking(clean)), spoken=True)    # (CRISSA_ROMAN_NUMERALS)
+    t = spoken_acronyms(t)                                    # (CRISSA_SPOKEN_ACRONYMS) NOI -> N O I, before the capital-words step
+    t = spoken_caps_words(t)                                  # (CRISSA_SPOKEN_CAPS_WORDS)
     t = apply_name_phonetics(t)
     t = apply_homographs(t)                                   # (HOUSE_SPEAK_HOMOGRAPHS) read / live by their context
     if not t and raw.strip():

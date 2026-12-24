@@ -196,7 +196,11 @@ def live_face_limit(buf: dict | None) -> float:
     """The freshness bar for this face block (see THE BAR FOLLOWS THIS MACHINE)."""
     b = buf if isinstance(buf, dict) else {}
     if b.get("fixed"):
-        return FIXED_FACE_AGE_S
+        try:
+            lw = float(b.get("light_window_s") or 0.0)        # light ID: one look per ~30 s stands for its window
+        except (TypeError, ValueError):
+            lw = 0.0
+        return max(FIXED_FACE_AGE_S, lw)
     if os.environ.get("HOUSE_FACE_AGE_FOLLOWS_PERIOD", "1").strip().lower() in ("0", "false", "no", "off"):
         return LIVE_FACE_AGE_S
     try:
@@ -362,6 +366,71 @@ def _off_camera_auth_hold(buf: dict, uid: str) -> tuple[bool, float | None]:
     return False, sim
 
 
+# FRESH FACE FOR EXPORTS (b30 12-17; the tools pack's tool_gate.decide_export): a FRESH face is a live lock of the User's face, or his
+# last lock no older than the off-camera hold (AUTH_OFF_CAMERA_S), with no other named face in view. Never a look in flight, never
+# grace, never Secure: an export always sees his face.
+def fresh_face(presence: dict | None, uid: str | None = None) -> tuple[bool, float | None]:
+    """(fresh, age of his last lock in seconds or None)."""
+    p = presence if isinstance(presence, dict) else {}
+    uid = str(uid or user_id_from_mode() or "").strip().lower()
+    if not uid:
+        return False, None
+    if isinstance(p.get("face"), dict) and p["face"].get("light_window_s") is not None:
+        p = dict(p, face={k: v for k, v in p["face"].items() if k != "light_window_s"})   # an export never takes light ID's window
+    live, _sim, live_fresh = _live_face_user(p, uid)
+    buf = p.get("face") if isinstance(p.get("face"), dict) else {}
+    try:
+        age = float(buf["last_user_lock_age_s"]) if buf.get("last_user_lock_age_s") is not None else None
+    except (TypeError, ValueError):
+        age = None
+    if isinstance(buf, dict) and buf and _other_face_in_fov(buf, uid):
+        return False, age
+    if live and live_fresh:
+        return True, 0.0 if age is None else age
+    return bool(age is not None and 0 <= age <= AUTH_OFF_CAMERA_S), age
+
+
+def room_secure(presence: dict | None) -> bool:
+    """The ROOM is Secure (or double-Secure): presence's Secure flag or the sage lamp. The room's word only; his auth is not read."""
+    p = presence if isinstance(presence, dict) else {}
+    user = p.get("user") if isinstance(p.get("user"), dict) else {}
+    return bool(user.get("secure")) or str(p.get("visit_lamp") or "").strip().lower() == "sage"
+
+
+# GRACE (b30 12-17, his ruling ~08:5x: "maybe give this some grace so as to not cause confusion. Except as we handle secure info
+# exporting"): within CRISSA_PRESENCE_GRACE_MIN minutes of a turn where his face AND his voice proved him, he still counts as
+# present when the camera has turned away (it goes back to the door by design; his 07:55:48 line was 'user_absent' 2 min after
+# the look): for talk, the over-line ask, and ordinary tools when this turn's voice is his. Never when another known voice says it,
+# another named face is in view, or the lights are out; exports still need a fresh face (fresh_face above). Values: report (the
+# default: today's verdict, ev['grace_would'] says what it would be) | N minutes | 0.
+GRACE_REPORT_MIN = 10.0
+_GRACE: dict = {}
+
+
+def grace_minutes(env=None) -> tuple[str, float]:
+    """(mode, minutes): ('report', 10) | ('on', N) | ('off', 0)."""
+    e = os.environ if env is None else env
+    v = str(e.get("CRISSA_PRESENCE_GRACE_MIN", "report")).strip().lower()
+    if v in ("0", "off", "false", "no", ""):
+        return "off", 0.0
+    try:
+        n = float(v)
+        return ("on", n) if n > 0 else ("off", 0.0)
+    except ValueError:
+        return "report", GRACE_REPORT_MIN
+
+
+def note_proven(uid: str, now: float | None = None) -> None:
+    """A turn proved him by face AND voice: his grace runs from here."""
+    if uid:
+        _GRACE[str(uid).strip().lower()] = time.time() if now is None else float(now)
+
+
+def grace_age_s(uid: str, now: float | None = None) -> float | None:
+    at = _GRACE.get(str(uid or "").strip().lower())
+    return None if at is None else max(0.0, (time.time() if now is None else float(now)) - at)
+
+
 def _secure_held(presence: dict | None, env: dict | None = None) -> bool:
     """Presence holds the User's auth under Secure (his password / keyboard hold, or the lamp sage): the house's own
     grant, as _face_authed_user reads it. Kill CRISSA_SECURE_IS_USER=0."""
@@ -441,6 +510,13 @@ def _not_user_voice_evidence(
         return True, sim_f, "is_user_block"
     if src in ("is_user_uncertain_sole",) or "is_user_uncertain" in src:
         return True, sim_f, "is_user_uncertain_sole"
+
+    # b30 12-22 (own_verdict.py, EAR_OWN_VERDICT=1 only): the UNSTAMPED TWIN of the low_user_sim rule below. That rule needs a
+    # stamp `source` (`and src`), and a pickup the ear stamped for nobody has none, so it never ran for exactly the turns it was
+    # written for. The bridge sets this flag only on a pickup that began over her playing line, whose voice print is clearly low
+    # against every person (EAR_OWN_LOW_SIM) and which is not a name or a stop word: not his voice, guest level, no tools.
+    if stamp.get("own_unknown_voice"):
+        return True, sim_f, "unstamped_low_sim"
 
     open_id = str(stamp.get("open_top_id") or stamp.get("top_id") or "").strip().lower()
     try:
@@ -673,6 +749,7 @@ def evaluate_turn(
 
     # A — face sticky / operator only. Unlock is not A (Phase I).
     face_ok, face_sim = _face_authed_user(presence, uid)
+    _face_real = bool(face_ok)          # b30 grace: his face itself, before a look in flight counts as one
     if not look_pending:
         look_pending = bool(
             presence.get("pending_look")
@@ -721,6 +798,20 @@ def evaluate_turn(
     )
     not_me, not_me_sim, not_me_why = _not_user_voice_evidence(stamp, uid)
 
+    # b30 GRACE: proven by face and voice now -> the grace starts again; not present now -> would grace hold him?
+    _g_mode, _g_min = grace_minutes()
+    _g_age = grace_age_s(uid)
+    if _g_mode != "off" and _face_real and voice_ok and not other_speaker and not not_me:
+        note_proven(uid)
+        _g_age = 0.0
+    _grace_would = bool(
+        _g_mode != "off" and not present_a and not lights_out and is_user_auth_only(mode)
+        and _g_age is not None and _g_age <= (_g_min if _g_mode == "on" else GRACE_REPORT_MIN) * 60.0
+        and not other_speaker and not not_me
+        and not (isinstance(presence.get("face"), dict) and _other_face_in_fov(presence["face"], uid))
+        and not (ublk.get("auth_reason") == "host_locked" or presence.get("user_auth_reason") == "host_locked"))
+    _grace_now = bool(_grace_would and _g_mode == "on")
+
     if lights_out:
         reason = "lights_out"
         level = "silent"
@@ -731,6 +822,12 @@ def evaluate_turn(
         reason = "house_mode"
         auth = present_a and voice_ok
         level = "legacy"
+    elif not present_a and _grace_now:
+        # b30 GRACE (on): his conversation still holds the room; chat and the over-line ask, tools only with this turn's voice
+        present_a = True
+        reason = "ok" if voice_ok else "grace"
+        auth = True
+        level = "bau"
     elif not present_a:
         # A = no. Lock guest is still this branch (one guest wire). Reason
         # host_locked tells the camera not to hunt until unlock.
@@ -833,6 +930,8 @@ def evaluate_turn(
         "bau": level == "bau",
         "tools_ok": tools_ok,
         "secure_held": secure_held,
+        **({"grace": True, "grace_age_s": round(_g_age or 0.0, 1)} if _grace_now else {}),
+        **({"grace_would": True, "grace_age_s": round(_g_age or 0.0, 1)} if (_grace_would and not _grace_now) else {}),
         "lights_out": lights_out,
         "session_held": session_held and not force_reprove,
         "strong_voice_age_s": strong_age,

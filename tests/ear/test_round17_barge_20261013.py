@@ -456,9 +456,10 @@ def test_a_false_cut_goes_on_by_itself_after_the_pause(bridge):
     got = eb.barge_from_ear({"phase": "end", "id": "b3", "turn": False, "why": "self_echo"})
     assert got["next"] == "resume"
     eb._dispatch_busy = False                                # her stopped answer has finished (the fixture restores it)
-    eb._barge_tick(t + BB.RESUME_S - 0.2)
+    wait = max(BB.RESUME_S, BB.NO_WORDS_WAIT_S)               # b30 12-17: a no-words end waits for his words (1.5 s)
+    eb._barge_tick(t + wait - 0.2)
     assert not bridge["sent"]
-    eb._barge_tick(t + BB.RESUME_S + 0.05)
+    eb._barge_tick(t + wait + 0.05)
     assert len(bridge["sent"]) == 1
     text, meta = bridge["sent"][0]
     assert text == BB.RESUME_TEXT and meta["barge_resume"] is True and meta["resume_level"] == "bau"

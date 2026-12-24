@@ -30,9 +30,9 @@ from .home import HOME
 
 PACK_ROOT = Path(__file__).resolve().parents[3]      # modules/ear/crissa_ear -> the pack (or the source tree)
 # what config/crissa-talk.json `turn` says when nothing can be read (lib/crissa_talk.FALLBACK holds the same)
-DEFAULTS = {"speculate": True, "end_s": 0.6, "final_s": 1.0, "gap_s": 0.3}
+DEFAULTS = {"speculate": True, "end_s": 0.6, "final_s": 2.0, "gap_s": 0.3}
 _CACHE: dict = {"key": None, "v": None}
-_LAST = {"speech_at": 0.0}
+_LAST = {"speech_at": 0.0, "voice_at": 0.0}
 _LOCK = threading.Lock()
 
 
@@ -160,8 +160,36 @@ def note_frame(has_speech: bool, now: float | None = None) -> None:
     _LAST["speech_at"] = now
 
 
+def mic_on() -> bool:
+    """b30 2026-12-17: the live mic stamp (`voice_at`) is on. Kill CRISSA_EAR_VOICE_AT=0."""
+    return os.environ.get("CRISSA_EAR_VOICE_AT", "1").strip().lower() not in ("0", "off", "false", "no")
+
+
+def note_voice(has_speech: bool, db, on_air: bool, echo_db, margin_db: float = 6.0, now: float | None = None) -> bool:
+    """One 0.3 s frame of the cancelled mic: `voice_at` = when HE was last heard at the microphone. Off the air every
+    speech frame counts. On the air a frame counts only when it is louder than her learned echo level by margin_db
+    (her own voice coming back is not his); with no learned level yet nothing counts on the air. True = stamped."""
+    if not has_speech or not mic_on():
+        return False
+    if on_air:
+        try:
+            if db is None or echo_db is None or float(db) < float(echo_db) + float(margin_db):
+                return False
+        except (TypeError, ValueError):
+            return False
+    _LAST["voice_at"] = time.time() if now is None else float(now)
+    return True
+
+
 def state() -> dict:
     """For the ear's status: {"speech_at", "speculate"} in a pack with speculation on, else {}."""
     if not on():
         return {}
-    return {"speech_at": round(float(_LAST["speech_at"]), 3), "speculate": True}
+    out = {"speech_at": round(float(_LAST["speech_at"]), 3), "speculate": True}
+    if mic_on():
+        va = float(_LAST["voice_at"])
+        now = time.time()
+        out["voice_at"] = round(va, 3)
+        out["quiet_for_s"] = round(now - va, 3) if va else None
+        out["voice_now"] = bool(va) and (now - va) < 0.6
+    return out

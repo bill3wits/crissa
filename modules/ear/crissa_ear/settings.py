@@ -124,7 +124,7 @@ TABLE = {
     "aec": ("CRISSA_EAR_AEC", "auto"),
     "ear_open_frames": ("RAIL_STT_EAR_OPEN_FRAMES", "2"),
     "ear_preroll_frames": ("RAIL_STT_EAR_PREROLL_FRAMES", "4"),
-    "vad": ("RAIL_STT_VAD", "ten"),
+    "vad": ("RAIL_STT_VAD", "silero"),
     "silero_thr": ("RAIL_STT_SILERO_THR", "0.35"),
     "hangover_sec": ("RAIL_STT_HANGOVER_SEC", "2.0"),
     "max_utter_sec": ("RAIL_STT_MAX_UTTER_SEC", "30"),

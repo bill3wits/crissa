@@ -27,6 +27,13 @@ from typing import Optional
 
 from . import settings
 
+try:
+    from . import crissa_procgroup as _PG        # the pack's vendored copy (the manifest's `vendor`)
+except ImportError:                              # the source tree keeps it in lib/
+    import sys as _sys0
+    _sys0.path.append(str(Path(__file__).resolve().parents[3] / "lib"))
+    import crissa_procgroup as _PG
+
 MODES = settings.MODES
 
 
@@ -313,17 +320,18 @@ def start_comfy(cfg: dict | None = None, *, highvram: bool | None = None) -> int
 
 
 def _kill_pid(pid: int) -> None:
+    """SIGKILL one Comfy. The pid came from live_comfy_pids, which keeps only a process whose command line is the
+    configured Comfy's own python (_is_our_comfy: the record). Its group is signalled only when it leads its OWN group
+    (crissa_procgroup: never pid 0 or 1, never this process's group); else the one process (b30 12-18)."""
     if pid <= 1:
         return
-    try:
-        os.killpg(pid, signal.SIGKILL)
-    except ProcessLookupError:
+    g = _PG.own_group(pid)
+    if g and _PG.signal_group(g, signal.SIGKILL):
         return
-    except (PermissionError, OSError):
-        try:
-            os.kill(pid, signal.SIGKILL)
-        except ProcessLookupError:
-            return
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except OSError:
+        return
 
 
 def stop_comfy(cfg: dict | None = None) -> bool:

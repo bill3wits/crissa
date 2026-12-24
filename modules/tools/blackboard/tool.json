@@ -1,0 +1,37 @@
+{
+  "schema": "crissa-tool/v1",
+  "id": "blackboard",
+  "title": "Spatial dark canvas on the Black Wall: zones, draggable cards/nodes, arrows, and Crissa's marker",
+  "version": "1.0.30",
+  "provides": [
+    "blackboard"
+  ],
+  "kind": "tool",
+  "needs": {
+    "wall": [
+      "display_window"
+    ],
+    "hardware": [],
+    "services": [],
+    "env": []
+  },
+  "switch": {
+    "env": "CRISSA_BLACKBOARD",
+    "default": "off"
+  },
+  "test": "tests/ear/bridge/test_artifacts_and_blackboard_20261216.py::test_blackboard_guest_refused",
+  "licence": "Apache-2.0",
+  "permissions": {
+    "reads_local": false,
+    "writes_local": true,
+    "calls_out": false,
+    "calls_local_service": true,
+    "shows": true,
+    "spends": false,
+    "writes_confined": true,
+    "office": "allowed",
+    "sends_file": true,
+    "export_face_args": {"arg": "action", "values": ["export_deck"]},
+    "export_face": "fresh"
+  }
+}

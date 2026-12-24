@@ -476,6 +476,16 @@ def _her_prints() -> dict:
         return {"n": None}
 
 
+def _mic_hold_echo() -> dict:
+    """(b30) the mic hold's learned echo level on this machine: level_db None = still learning (report-only)."""
+    try:
+        from . import mic_hold
+
+        return mic_hold.LEARN.state()
+    except Exception:  # noqa: BLE001
+        return {"level_db": None}
+
+
 def _interrupt_margin() -> dict:
     """A14: the agent's level against the person's at the microphone, in plain words (interrupt_margin.py)."""
     try:
@@ -769,6 +779,7 @@ def make_handler(cfg: Config):
                         "asr_warm": getattr(tr, "asr_warm", None),   # round 33: warming | warm | cold | None
                         "her_prints": _her_prints(),
                         "interrupt_margin": _interrupt_margin(),
+                        "mic_hold_echo": _mic_hold_echo(),
                         # round 19: what the trailing voice recognition came to (ID-only), and the prints it added
                         "id_trail": _id_trail_stats(),
                         "ear": get_ear_loop().status(),
@@ -836,6 +847,14 @@ def make_handler(cfg: Config):
                 return self._post_ear_open(raw)
             if path == "/v1/ear/close":
                 return self._json(200, get_ear_loop().close(reason="manual"))
+            if path == "/v1/ear/hold":       # b30 12-22: the bridge's wind-down pause names the episode it paused for
+                try:
+                    _hb = json.loads(raw.decode() or "{}") if raw else {}
+                except Exception:  # noqa: BLE001
+                    _hb = {}
+                _hb = _hb if isinstance(_hb, dict) else {}
+                return self._json(200, get_ear_loop().tag_episode(_hb.get("id"), str(_hb.get("why") or "wind_down"),
+                                                                  _hb.get("onset_ts")))
             # Security: cut a clip out of the rolling audio cache. Called by
             # rail-voice when it files an intrusion attempt -- the words are
             # only recognised as an attempt after decode, so the clip has to be
@@ -1234,6 +1253,19 @@ def make_handler(cfg: Config):
                     d["speech_start_ts"], d["speech_end_ts"] = _start, _end
                     if _m.get("barge_id"):
                         d["barge_id"] = _m["barge_id"]     # round 17: the utterance that cut her line (barge.py)
+                    if isinstance(_m.get("ear_facts"), dict):
+                        d["ear_facts"] = _m["ear_facts"]   # b30 12-18: what the ear knew of this turn (barge.turn_facts_on)
+                        from . import own_verdict as _own_v
+                        _own_v.attach(d, st, voice_emb, _m, text)   # b30 12-22: ONE own-voice verdict on the turn (data only)
+                    # b30 12-18: SPEECH EVIDENCE (speech_evidence.py): kept on the turn; a 'noise' turn is dropped only in mode 1
+                    from . import speech_evidence as _sev
+
+                    _ev = _sev.apply(d)
+                    if _ev and _ev.get("verdict") == "noise" and _sev.mode() == "on" and text:
+                        _drop_log.note("no_speech_evidence", _dur, text=text[:160], voiced_s=_ev.get("voiced_s"),
+                                       level_db=_ev.get("level_db"))
+                        return {"text": "", "reason": "no_speech_evidence", "duration_s": round(_dur, 2),
+                                "speech_evidence": _ev}
                     # round 14: her words are SUBTRACTED, never a whole chunk dropped for containing them; what is
                     # left is the person's turn, and no field of the turn keeps her words (they go to self-echo.jsonl)
                     _se = self_echo.subtract(text, float(_start), float(_end), stamp=st,

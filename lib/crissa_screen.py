@@ -25,7 +25,9 @@ from __future__ import annotations
 import threading
 import time
 
-FIELDS = ("title", "notes", "notes_title", "doc", "doc_title", "art", "art_label", "url", "html")
+FIELDS = ("title", "notes", "notes_title", "doc", "doc_title", "art", "art_label", "url", "html",
+          "shape", "summary", "comments",
+          "doc_secure")      # b30 12-17: one of the User's own documents (lib/crissa_secure_room.py hides it outside a Secure room)
 # News headline, its note, and the outdoor line. An older feature posted these
 # onto the glass; clear of the card must not take them down.
 OWNED = ("headline", "note", "weather")

@@ -87,7 +87,21 @@ def _skill_bits(root: Path) -> list:
 
 
 def _catalog_text(home: Path) -> str:
-    """The tools list and the skills found here, for the index Crissa's recall reads."""
+    """The tools list and the skills found here, for the index Crissa's recall reads.
+
+    ONE SOURCE (12-18): the list is the kit's own, built from the tool manifests (lib/crissa_manual.catalog_text), the same text
+    the manual writes to the same file; the five-tool line below is only the fallback when that library is not there."""
+    try:
+        import sys
+        lib = str(Path(__file__).resolve().parents[2] / "lib")
+        if lib not in sys.path:
+            sys.path.insert(0, lib)
+        import crissa_manual
+        text = crissa_manual.catalog_text(Path(__file__).resolve().parents[2], home)
+        if text.strip() and "Tools (" in text:
+            return text
+    except Exception:  # noqa: BLE001
+        pass
     mine = _skill_bits(home / "skills")
     have = {s.split(":", 1)[0] for s in mine}
     shipped = [s for s in _skill_bits(_SHIPPED_SKILLS) if s.split(":", 1)[0] not in have]

@@ -25,8 +25,14 @@ PIDFILE="${XDG_RUNTIME_DIR:-/tmp}/crissa-doc-window-$(id -u).pid"
 PROFILE="${STATE}/display-doc"
 
 # 8.5x11 at a size that reads across the room without swallowing the wall.
-WIDTH="${VO_DOC_W:-700}"
-HEIGHT=$(( WIDTH * 11 / 85 * 10 ))   # 8.5:11 portrait
+# When VO_DOC_SHAPE=reader (b30 G2.2 CRISSA_PAGE_SHAPES=1), open in landscape across half the Wall.
+if [ "${VO_DOC_SHAPE:-letter}" = "reader" ]; then
+  WIDTH="${VO_READER_W:-1440}"
+  HEIGHT="${VO_READER_H:-940}"
+else
+  WIDTH="${VO_DOC_W:-700}"
+  HEIGHT=$(( WIDTH * 11 / 85 * 10 ))   # 8.5:11 portrait
+fi
 
 find_brave() {
   # Any Chromium-family browser with --app: Brave first (the wall's own), then the common ones.

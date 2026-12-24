@@ -1,0 +1,49 @@
+"""field_labels as it stood before 12-23 (the equality test reads it); needs only re and the package's relative imports."""
+import re
+
+
+def field_labels(template: str, roots=None) -> dict:
+    """{placeholder: the words the template prints beside it}: the cell to its left (or above) in a workbook, the rest of its line or table
+    row in a document or text file. The placeholder's own name ('interest_rate_and_term') says less than the label ('Interest Rate / Amort /
+    Term'). {} on any trouble."""
+    out: dict = {}
+    try:
+        from . import local_docs, review_call, template_fill
+        src, err = local_docs.resolve_readable_file(template, roots=roots)
+        if err or src is None:
+            return {}
+        ph = re.compile(template_fill.PLACEHOLDER_RE)
+        if src.suffix.lower() == ".xlsx":
+            cells = {}
+            for place, text in review_call._xlsx_cells(src):
+                m = re.match(r"^(.+)!([A-Z]+)(\d+)$", place)
+                if m:
+                    cells[(m.group(1), m.group(2), int(m.group(3)))] = text
+            for (sh, col, row), text in cells.items():
+                for name in ph.findall(text):
+                    left = chr(ord(col[-1]) - 1) if len(col) == 1 and col > "A" else ""
+                    lab = cells.get((sh, left, row)) or cells.get((sh, col, row - 1)) or ""
+                    if lab and not ph.search(lab):
+                        out.setdefault(name, " ".join(lab.split())[:80])
+        else:
+            text, _m = local_docs.extract_document_text(src)
+            late: dict = {}                              # a line with several placeholders: the words just before each, used only if no line of its own labels it
+            for line in str(text).splitlines():
+                names = ph.findall(line)
+                if len(set(names)) > 1:
+                    pos = 0
+                    for m in ph.finditer(line):
+                        before = " ".join(re.sub(r"[|:]+", " ", line[pos:m.start()]).split())[-60:]
+                        if before:
+                            late.setdefault(m.group(1), before)
+                        pos = m.end()
+                elif names:
+                    lab = " ".join(re.sub(r"[|:]+", " ", ph.sub(" ", line)).split())[:80]
+                    for name in names:
+                        if lab:
+                            out.setdefault(name, lab)
+            for name, lab in late.items():
+                out.setdefault(name, lab)
+    except Exception:  # noqa: BLE001
+        return out
+    return out

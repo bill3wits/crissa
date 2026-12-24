@@ -74,7 +74,7 @@ def test_an_empty_room_forgets_who_it_saw():
 
 def test_presence_tells_the_gate_who_it_named_and_a_session_on_her_name_is_a_turn():
     src = (Path(__file__).resolve().parents[2] / "modules" / "presence" / "crissa_presence" / "service.py").read_text()
-    body = src[src.index("    def run_door_once(self)"):src.index("    def _idle_gate(self)")]
+    body = src[src.index("    def run_door_once(self"):src.index("    def _idle_gate(self)")]
     assert body.index("door_names = sorted(best.keys())") < body.index("self._idle_gate().who(door_names, door_unnamed)")
     f2f = src[src.index("    def set_f2f("):]
     f2f = f2f[:f2f.index("hour_i = None")]

@@ -59,8 +59,9 @@ def claim_dir(env=None) -> Path:
     return Path(run) / "paint-cores" if run else Path("/tmp") / ("paint-cores-%d" % os.getuid())
 
 
-def _claim(d: Path, core) -> bool:
-    """Take the machine-wide lock of one physical core (non-blocking). True = ours (now or already)."""
+def _claim(d: Path, core, share_parent: bool = False) -> bool:
+    """Take the machine-wide lock of one physical core (non-blocking). True = ours (now or already). share_parent: a core
+    our parent process holds counts as ours too (the Wall's film process on the Wall's core, b30 PLANNED)."""
     k = (str(d), min(core))
     if k in _CLAIMS:
         return True
@@ -71,8 +72,15 @@ def _claim(d: Path, core) -> bool:
         try:
             fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
+            held_by_parent = False
+            if share_parent:
+                try:
+                    f.seek(0)
+                    held_by_parent = int((f.read().split() or ["0"])[0]) == os.getppid()
+                except (OSError, ValueError):
+                    held_by_parent = False
             f.close()
-            return False
+            return held_by_parent
         f.seek(0)
         f.truncate()
         f.write("%d %s\n" % (os.getpid(), " ".join(str(c) for c in sorted(core))))
@@ -106,6 +114,68 @@ def _claimed_plan(cores: list, k: int, role: str, d: Path) -> dict | None:
     rest = every - player - (wall or set())
     return {"player": player, "wall": wall, "rest": rest, "reserved": len(reserved) if role != "bench" else 1,
             "claim": {"dir": str(d), "role": role}}
+
+
+def planned_on(env=None) -> bool:
+    """HOUSE_PAINT_CORES_PLANNED (b30, the foreman's ruling on his 12-16 fault: the glass's pinned pair 8,24 was shared with
+    every other unit). Before, EVERY process that asked the plan claimed two cores, the player's and the Wall's: the
+    launcher writing the units held 14,15 for its life, the drawn head held 12,13 asking for its cool half, so the conductor
+    ended on 10,11, the Wall on 8,9, its film process on 6,7, all inside the 'rest' the units carry (0-13,16-29 on his
+    box). With this on (default): asking (rest_cpus, unit_line, state, cool_half_cpus, preexec_rest) claims NOTHING and
+    answers the planned cores; pin_thread claims only ITS lane's planned core (the player's cores[-k], the Wall's
+    cores[-1]), and the Wall's film process shares its parent's core. So the cores the paint lanes pin to are exactly the
+    ones every unit's CPUAffinity= leaves out, on any machine, at every boot. A lane whose planned core is held by
+    another process still falls back below, as before, and says so. 0 = as 30 before."""
+    e = os.environ if env is None else env
+    return str(e.get("HOUSE_PAINT_CORES_PLANNED", "1")).strip().lower() not in ("0", "off", "false", "no")
+
+
+FILM_LANE_MIN_CORES = 12
+
+
+def film_lane_on(env=None) -> bool:
+    """HOUSE_PAINT_CORES_FILM_LANE (b30, his 12-16 rows after layer 6): with PLANNED on, the Wall's film process shared the
+    Wall's own physical core (15,31) with the glass's screen thread and every thread it starts, and its picture took ~34 ms
+    while she spoke (7-17 ms on its own core before). With this on, a machine of FILM_LANE_MIN_CORES physical cores
+    or more plans a THIRD reserved core for the film process (the next one down: 13,29 on a 16-core chip); every unit's
+    CPUAffinity= and the cool half leave it out like the other two. 0 = the film shares the Wall's core (layer 6).
+    DEFAULT OFF since 12-16 (FAILED ON HIS EYE: LAY8 15:19-16:11 'flashing angles'; with it on his glass's film step was
+    29.6 ms median against 0.6-5.9 ms without, and a back-to-back bench of the glass's own pieces, lane off vs on, idle and
+    under a speaking load, found no gain above 1.3 ms: share TOOLS/FILM-LANE-BENCH-B30-20261216/). 1 = the lane."""
+    e = os.environ if env is None else env
+    return str(e.get("HOUSE_PAINT_CORES_FILM_LANE", "0")).strip().lower() in ("1", "on", "true", "yes")
+
+
+def _film_core(cores: list, k: int, env=None):
+    """The film lane's planned core, or None (switch off, PLANNED off, fewer than two lanes, a small machine)."""
+    if k < 2 or len(cores) < FILM_LANE_MIN_CORES or len(cores) <= k + 2 or not planned_on(env) or not film_lane_on(env):
+        return None
+    return cores[-(k + 1)]
+
+
+def _lane_plan(cores: list, k: int, lane: str, d: Path, film=None) -> dict | None:
+    """(PLANNED) Claim only `lane`'s planned core ('player' | 'wall' | 'film'); a held core falls back to the next free one below
+    the reserved ones. The other lanes are reported as planned, unclaimed. `film`: the film lane's planned core, or None."""
+    every = set().union(*map(set, cores))
+    want_p = cores[-k]
+    want_w = cores[-1] if k >= 2 else None
+    pool = [c for c in reversed(cores) if c not in (want_p, want_w, film)]
+    want = want_w if lane == "wall" else (film if lane == "film" else want_p)
+    if want is None:
+        return None
+    got = want if _claim(d, want, share_parent=(lane == "wall")) else next((c for c in pool if _claim(d, c)), None)
+    if got is None:
+        return None
+    player = set(got) if lane == "player" else set(want_p)
+    wall = set(got) if lane == "wall" else (set(want_w) if want_w else None)
+    rest = every - set(want_p) - (set(want_w) if want_w else set()) - (set(film) if film else set())
+    out = {"player": player, "wall": wall, "rest": rest, "reserved": k + (1 if film else 0),
+           "claim": {"dir": str(d), "role": "wall", "lane": lane}}
+    if film:
+        out["film"] = set(got) if lane == "film" else set(film)
+    if got != want:
+        out["fallback"] = {"lane": lane, "planned": sorted(want), "got": sorted(got)}
+    return out
 
 
 def mode(env=None) -> str:
@@ -154,9 +224,10 @@ def _parse_list(s: str) -> set[int]:
     return out
 
 
-def plan(env=None, cores: list | None = None) -> dict | None:
+def plan(env=None, cores: list | None = None, lane: str | None = None) -> dict | None:
     """{"player": cpus, "wall": cpus | None, "rest": cpus, "reserved": n} on Linux, {"qos": True} on macOS when on,
-    else None (off, or a machine too small to give a core away)."""
+    else None (off, or a machine too small to give a core away). lane: the pin asking ('player' | 'wall'); None = a
+    question only, which claims nothing with HOUSE_PAINT_CORES_PLANNED on."""
     m = mode(env)
     if m == "off":
         return None
@@ -176,17 +247,36 @@ def plan(env=None, cores: list | None = None) -> dict | None:
     if claim_on(env) and len(cores) > k and (real or str(e.get("HOUSE_PAINT_CORES_CLAIM_DIR", "")).strip()):
         role = "bench" if str(e.get("HOUSE_CONDUCTOR_ROLE", "")).strip().lower() == "bench" else "wall"
         d = claim_dir(env)
+        if role != "bench" and planned_on(env):
+            film = _film_core(cores, k, env)
+            if lane == "film" and film is None:
+                lane = "wall"                   # no film lane: the film shares the Wall's core (layer 6)
+            if lane in ("player", "wall", "film"):
+                lk = ("planned", m, lane, film, tuple(tuple(c) for c in cores), str(d))
+                if lk not in _PLANS:
+                    _PLANS[lk] = _lane_plan(cores, k, lane, d, film=film)
+                got = _PLANS[lk]
+                return None if got is None else dict(got, player=set(got["player"]), rest=set(got["rest"]),
+                                                      wall=set(got["wall"]) if got["wall"] else None)
+            claim_off = True                    # a question: the planned cores, nothing claimed
+        else:
+            claim_off = False
         mk = (m, role, tuple(tuple(c) for c in cores), str(d))
-        if mk not in _PLANS:
-            _PLANS[mk] = _claimed_plan(cores, k, role, d)
-        got = _PLANS[mk]
-        return None if got is None else dict(got, player=set(got["player"]), rest=set(got["rest"]),
-                                              wall=set(got["wall"]) if got["wall"] else None)
+        if not claim_off:
+            if mk not in _PLANS:
+                _PLANS[mk] = _claimed_plan(cores, k, role, d)
+            got = _PLANS[mk]
+            return None if got is None else dict(got, player=set(got["player"]), rest=set(got["rest"]),
+                                                  wall=set(got["wall"]) if got["wall"] else None)
     every = set().union(*map(set, cores))
     player = set(cores[-k])
     wall = set(cores[-1]) if k >= 2 else None
-    rest = every - player - (wall or set())
-    return {"player": player, "wall": wall, "rest": rest, "reserved": k}
+    film = _film_core(cores, k, env) if not (str(e.get("HOUSE_CONDUCTOR_ROLE", "")).strip().lower() == "bench") else None
+    rest = every - player - (wall or set()) - (set(film) if film else set())
+    out = {"player": player, "wall": wall, "rest": rest, "reserved": k + (1 if film else 0)}
+    if film:
+        out["film"] = set(film)
+    return out
 
 
 def _fmt(cpus) -> str:
@@ -222,18 +312,21 @@ def pin_thread(role: str, log=print, env=None) -> str:
     """Move the CALLING thread onto its role's reserved core ('player' | 'wall'); macOS: user-interactive QoS. Returns
     what it did ('' = nothing). Threads this one starts afterwards inherit it. Never raises."""
     try:
-        p = plan(env)
+        p = plan(env, lane=role if role in ("player", "wall", "film") else None)
         if p is None:
             return ""
         if p.get("qos"):
             got = _qos_interactive()
             msg = "qos user-interactive" if got else ""
         else:
-            cpus = p.get(role)
+            cpus = p.get(role) or (p.get("wall") if role == "film" else None)   # no film lane: the Wall's core
             if not cpus:
                 return ""
             os.sched_setaffinity(0, cpus)
             msg = "cpus %s (reserved %d of %d physical cores)" % (_fmt(cpus), p["reserved"], len(physical_cores()))
+            fb = p.get("fallback")
+            if fb and fb.get("lane") == role:   # (PLANNED) its planned core is another process's: the units do not leave this one out
+                msg += "; planned cpus %s are held elsewhere" % _fmt(fb["planned"])
         if msg and log is not None and _DONE.get(role) != msg:
             _DONE[role] = msg
             log("[paint-cores] %s: %s" % (role, msg))
@@ -260,6 +353,8 @@ def state(env=None) -> dict:
         return {"mode": mode(env), "on": True, "qos": True}
     out = {"mode": mode(env), "on": True, "reserved": p["reserved"], "player": sorted(p["player"]),
            "wall": sorted(p["wall"]) if p["wall"] else None, "rest": len(p["rest"])}
+    if p.get("film"):
+        out["film"] = sorted(p["film"])
     if p.get("claim"):
         out["claim"] = dict(p["claim"])
     if not p["wall"] and (p.get("claim") or {}).get("role") == "bench":
@@ -343,6 +438,7 @@ def cool_half_cpus(env=None, root: Path | None = None, *, min_cores: int = 2) ->
     if p and "rest" in p:
         reserved_cpus |= set(p.get("player") or ())
         reserved_cpus |= set(p.get("wall") or ())
+        reserved_cpus |= set(p.get("film") or ())                  # (HOUSE_PAINT_CORES_FILM_LANE) the Wall's film process
     elif len(cores) >= 8:
         for c in cores[-2:]:
             reserved_cpus.update(c)

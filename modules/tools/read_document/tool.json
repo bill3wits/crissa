@@ -27,6 +27,7 @@
     "shows": false,
     "spends": false,
     "opens_document": true,
-    "office": "allowed"
+    "office": "allowed",
+    "export_face": "none"
   }
 }

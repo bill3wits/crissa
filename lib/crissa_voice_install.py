@@ -456,14 +456,43 @@ def launcher_start(home: Path | None = None):
 
 # ---- the Connect page's "Her voice" box (GET/POST /v1/voice-install on a pack's player) ------------------------------
 
+# THE ADDRESSES A VOICE INSTALL FETCHES FROM, by engine (build 30, CRISSA_PULL_SOURCE_LINE): read off each engine's installer
+# (modules/voice/crissa_voice/<engine>_setup.py and pyenv.py; tests/test_pull_source_line_20261223.py checks the names against
+# those files). Text only: nothing here fetches an address. The conda-forge channel's host is the channel's default one.
+_RUNTIME = ["https://github.com/mamba-org/micromamba-releases", "https://conda.anaconda.org/conda-forge", "https://pypi.org"]
+_TORCH = "https://download.pytorch.org/whl/cpu"
+_SOURCES = {
+    "pocket": ["https://huggingface.co/kyutai/pocket-tts-without-voice-cloning", _TORCH],
+    "kokoro": ["https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX", _TORCH,
+               "https://github.com/explosion/spacy-models"],
+    "audio8": ["https://github.com/Edge0-AI/Audio8_TTS", "https://huggingface.co/Edge0/Audio8-TTS-Preview-0.6B-ONNX-INT4"],
+    "turbo": ["https://huggingface.co/ResembleAI/chatterbox-turbo", "https://download.pytorch.org/whl"],
+    "multilingual": ["https://huggingface.co/ResembleAI/chatterbox"],
+}
+
+
+def source_addresses(engine: str) -> list[str]:
+    """Where a voice's install fetches from, for this engine only; [] for an engine with no installer (text, the Mac's own)."""
+    own = _SOURCES.get(str(engine or ""))
+    return (list(own) + list(_RUNTIME)) if own else []
+
+
+def source_on(env: dict | None = None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_PULL_SOURCE_LINE", "1")).strip().lower() not in ("0", "off", "false", "no")
+
+
 def view(home: Path | None = None) -> dict:
-    """What the Connect page shows: {"ok", "on", "state", "engine", "lines", "line", "main", "label"}. Never raises."""
+    """What the Connect page shows: {"ok", "on", "state", "engine", "lines", "line", "main", "label", "sources"}. Never raises."""
     rec = VT.read(home) or {}
     st = state(home)
     main = str(rec.get("main") or "")
-    return {"ok": True, "on": enabled(), "state": st.get("state") or "idle", "engine": st.get("engine") or "",
-            "lines": list(st.get("lines") or []), "line": st.get("line") or "", "main": main,
-            "label": label(main) if main else "", "installed": VT.installed(main) if main else None}
+    out = {"ok": True, "on": enabled(), "state": st.get("state") or "idle", "engine": st.get("engine") or "",
+           "lines": list(st.get("lines") or []), "line": st.get("line") or "", "main": main,
+           "label": label(main) if main else "", "installed": VT.installed(main) if main else None}
+    if source_on():
+        out["sources"] = source_addresses(main)
+    return out
 
 
 def retry(home: Path | None = None, log=print) -> dict:

@@ -71,7 +71,7 @@ def _quiet(age: float = 5.0) -> dict:
 
 def test_1_the_talk_file_and_every_copy_agree():
     shipped = json.loads((ROOT / "config" / "crissa-talk.json").read_text(encoding="utf-8"))["turn"]
-    want = {"speculate": True, "end_s": 0.6, "final_s": 1.0, "gap_s": 0.3}   # final_s: the quiet wait dial's floor (2026-11-30)
+    want = {"speculate": True, "end_s": 0.6, "final_s": 2.0, "gap_s": 0.3}   # final_s: his Wall's 2.0 ships (no gap, 2026-12-18; the dial's floor is 1.0)
     assert {k: shipped[k] for k in want} == want and "_doc" in shipped
     assert crissa_talk.FALLBACK["turn"] == want
     assert speculate.DEFAULTS == want and turn_end.DEFAULTS == want
@@ -94,7 +94,7 @@ def test_1_the_house_keeps_both_waits(monkeypatch):
 
 def test_1_a_pack_ends_his_turn_sooner_and_speaks_sooner(pack):
     assert turn_end.on() is True and turn_end.engaged_hangover(2.0) == 0.6
-    assert speculate.on() is True and speculate.gap(2.0) == 0.3 and speculate.final_s() == 1.0
+    assert speculate.on() is True and speculate.gap(2.0) == 0.3 and speculate.final_s() == 2.0
     assert speculate.flush(0.3) == 0.0                                  # dispatched as it lands
     assert speculate.flush(5.0, cut_mid_sentence=True) == 5.0           # a block cut at the cap still gathers
 
@@ -128,7 +128,12 @@ def test_2_speech_at_is_his_last_frame_never_hers(pack, monkeypatch):
     turn_end.note_frame(False, now=100.0)
     assert turn_end._LAST["speech_at"] == 0.0
     turn_end.note_frame(True, now=101.0)
-    assert turn_end.state() == {"speech_at": 101.0, "speculate": True}
+    st = turn_end.state()        # b30 12-17 (57c741381): the mic stamp's keys ride along (voice_at, quiet_for_s, voice_now)
+    assert {k: st[k] for k in ("speech_at", "speculate")} == {"speech_at": 101.0, "speculate": True}
+    assert set(st) <= {"speech_at", "speculate", "voice_at", "quiet_for_s", "voice_now"}
+    monkeypatch.setenv("CRISSA_EAR_VOICE_AT", "0")
+    assert turn_end.state() == {"speech_at": 101.0, "speculate": True}             # its kill: the round-17 status as it was
+    monkeypatch.delenv("CRISSA_EAR_VOICE_AT")
     monkeypatch.setattr(ear_loop, "her_air_now", lambda now=None: True)    # her own line coming back
     turn_end.note_frame(True, now=102.0)
     assert turn_end._LAST["speech_at"] == 101.0
@@ -191,8 +196,8 @@ def test_3_held_reads_the_ear(pack):
     now = time.time()
     assert speculate.held(now, {"in_utterance": True}) is True
     assert speculate.held(now, {"decoding": True}) is True
-    assert speculate.held(now, {"speech_at": now - 0.6}) is True       # heard 0.6 s ago: final_s is 1.0 (the dial's floor)
-    assert speculate.held(now, {"speech_at": now - 1.2}) is False
+    assert speculate.held(now, {"speech_at": now - 1.2}) is True       # heard 1.2 s ago: final_s is 2.0 (his Wall's, shipped)
+    assert speculate.held(now, {"speech_at": now - 2.2}) is False
     assert speculate.held(now, {}) is False                            # the ear's absence never holds her
 
 

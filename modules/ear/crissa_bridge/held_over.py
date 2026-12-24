@@ -197,6 +197,16 @@ def take_alone(text: str) -> str:
     return ""
 
 
+def take_fresh() -> list:
+    """(build 30, held_act) every held look judged TO her and not yet given, oldest first, marked given: the act at a reading's
+    sentence end answers them all as one turn."""
+    with _LOCK:
+        fresh = [r for r in _ROWS if not r["used"] and r["to_her"] is True]
+        for r in fresh:
+            r["used"] = True
+    return [r["text"] for r in fresh]
+
+
 def followup_pending(text: str) -> bool:
     with _LOCK:
         return any(r["text"] == text and not r["used"] and r["to_her"] is True for r in _ROWS)

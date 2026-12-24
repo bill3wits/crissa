@@ -606,7 +606,7 @@ def test_one_pair_switch_zero_is_today(tmp_path, monkeypatch):
     R, h = _tr(tmp_path, monkeypatch)
     monkeypatch.setenv("CRISSA_FILL_ONE_PAIR", "0")
     _fill(R, h)
-    assert "never overwritten" in _fill(R, h) and "summary-DRAFT-2.xlsx" in _fill(R, h)
+    assert "never overwritten" in _fill(R, h) and "summary-2-DRAFT.xlsx" in _fill(R, h)
 
 
 def test_the_done_line_comes_last_so_the_spoken_lead_in_stays_first(monkeypatch):

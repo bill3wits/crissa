@@ -62,7 +62,7 @@ FALLBACK = {
                  "quiet_hours": None, "voice": ""},
     "ear": {"wake": [], "variants": [], "gather_s": 1.2, "tail_s": 1.5, "follow_s": 20, "barge": True,
             "body_cues": True, "poll_s": 0.3, "wake_ready": ["Okay. What's up?"]},
-    "turn": {"speculate": True, "end_s": 0.6, "final_s": 1.0, "gap_s": 0.3},
+    "turn": {"speculate": True, "end_s": 0.6, "final_s": 2.0, "gap_s": 0.3},
     "barge": {"words_only": True, "words": ["stop", "wait", "hold on", "hang on", "one second", "one sec", "pause",
                                             "quiet", "enough", "cancel", "never mind", "excuse me"],
               "name": True, "names": [], "side_talk": True},

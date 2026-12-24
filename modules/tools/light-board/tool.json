@@ -31,6 +31,7 @@
     "shows": false,
     "spends": false,
     "delegates": true,
-    "office": "allowed"
+    "office": "allowed",
+    "export_face": "none"
   }
 }

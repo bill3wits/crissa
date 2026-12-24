@@ -653,6 +653,113 @@
     }
    ],
    "note": "krew's docs and profiles: only with krew installed (its index read live, its manifest folders)"
+  },
+  "manual": {
+   "source": "manual",
+   "filter": true,
+   "note": "the manual's pages: tool manifests by area, the skills, the workspace (lib/crissa_manual.py)",
+   "rows": [
+    {
+     "q": "Which tool does exact arithmetic for deal numbers like cap rate and IRR?",
+     "ref": "manual",
+     "answer": "calculate"
+    },
+    {
+     "q": "Which tool reads a PDF, Excel or Word file?",
+     "ref": "manual",
+     "answer": "read_document"
+    },
+    {
+     "q": "What tool fills a template into an output folder?",
+     "ref": "manual",
+     "answer": "fill_template"
+    },
+    {
+     "q": "How do I start a project folder with a plan?",
+     "ref": "manual",
+     "answer": "project"
+    },
+    {
+     "q": "Which tool starts a job in the background?",
+     "ref": "manual",
+     "answer": "start_background_job"
+    },
+    {
+     "q": "How do I stop a background job?",
+     "ref": "manual",
+     "answer": "cancel_job"
+    },
+    {
+     "q": "Which tool says where a background job is?",
+     "ref": "manual",
+     "answer": "job_status"
+    },
+    {
+     "q": "What tool keeps a note she was asked to remember?",
+     "ref": "manual",
+     "answer": "remember"
+    },
+    {
+     "q": "Which tool looks up the docs and memories?",
+     "ref": "manual",
+     "answer": "recall"
+    },
+    {
+     "q": "How do I put a document on the sheet?",
+     "ref": "manual",
+     "answer": "display"
+    },
+    {
+     "q": "Which tool searches the web?",
+     "ref": "manual",
+     "answer": "web_search"
+    },
+    {
+     "q": "Which tool reads a public web page?",
+     "ref": "manual",
+     "answer": "web_read"
+    },
+    {
+     "q": "Which tool checks a deliverable against its sources and stamps it DRAFT?",
+     "ref": "manual",
+     "answer": "review_deliverable"
+    },
+    {
+     "q": "What tool makes an invented practice deal?",
+     "ref": "manual",
+     "answer": "make_practice_deal"
+    },
+    {
+     "q": "Which tool drives LibreOffice Impress?",
+     "ref": "manual",
+     "answer": "impress_drive"
+    },
+    {
+     "q": "Which tool keeps her to-do list?",
+     "ref": "manual",
+     "answer": "todo"
+    },
+    {
+     "q": "How do I save a skill she wrote?",
+     "ref": "manual",
+     "answer": "skill"
+    },
+    {
+     "q": "Which skill writes a one-page brief of a document?",
+     "ref": "manual",
+     "answer": "file-brief"
+    },
+    {
+     "q": "Which skill starts work that takes several sittings?",
+     "ref": "manual",
+     "answer": "new-project"
+    },
+    {
+     "q": "Which skill reviews deal documents and fills a template?",
+     "ref": "manual",
+     "answer": "doc-to-deliverable"
+    }
+   ]
   }
  }
 }

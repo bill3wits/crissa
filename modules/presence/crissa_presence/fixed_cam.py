@@ -57,6 +57,25 @@ _LOOK: dict[str, Any] = {}
 _SEEN: dict[str, Any] = {}             # note_camera's last health (name, opened, kind) and the record it left
 
 
+_LIGHT: dict = {"at": 0.0, "v": None}
+
+
+def light_window(now: float | None = None) -> float | None:
+    """LIGHT ID (b30 12-18; lib/crissa_home.light_id_on): on a camera that does not turn in ID-only the oracle looks once
+    per CRISSA_LIGHT_ID_EVERY_S, so a look stands for this many seconds (CRISSA_LIGHT_ID_WINDOW_S, 45) for talk. None =
+    not on light ID (today's bars). Read at most every 3 s. Exports never use it: they ask for a look of their own."""
+    t = time.time() if now is None else now
+    if _LIGHT["v"] is not None and 0 <= t - _LIGHT["at"] < 3.0:
+        return _LIGHT["v"] or None
+    try:
+        H = _zh()
+        v = float(H.light_id_window_s()) if H.light_id_on() else 0.0
+    except Exception:  # noqa: BLE001
+        v = 0.0
+    _LIGHT.update(at=t, v=v)
+    return v or None
+
+
 def _off(v) -> bool:
     return str(v or "").strip().lower() in ("0", "off", "false", "no")
 
@@ -352,6 +371,10 @@ def sole(uid: str, *, min_sim: float = 0.60, now: float | None = None, max_age_s
     lk = look()
     t = time.time() if now is None else now
     age_cap = SOLE_MAX_AGE_S if max_age_s is None else max_age_s
+    if max_age_s is None:
+        lw = light_window(t)
+        if lw:
+            age_cap = max(age_cap, lw)                 # light ID: the last look stands for its window
     u = str(uid or "").strip().lower()
     if not lk or not u or t - float(lk.get("ts") or 0.0) > age_cap:
         return None

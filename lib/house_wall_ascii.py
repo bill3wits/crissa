@@ -1743,6 +1743,38 @@ def t_sound(st: State):
         time.sleep(0.2)
 
 
+def t_work(st: "State") -> None:
+    """The globe's own feed thread (its own, so a slow sound poll never lets the globe go dull). Both glasses start it."""
+    while not st.stop.is_set():
+        voice = None
+        try:
+            with st.lock:
+                z = st.sound_crissa if isinstance(st.sound_crissa, dict) else {}
+                # her voice on the sink: paplay holds it (the sound poll's mouth_sink, ~36 ms behind the audio, read at 5 Hz);
+                # a payload without the sink flag falls back to the state poll's on_air
+                voice = (z.get("mouth_sink") is True) if "mouth_sink" in z else bool(st.on_air)
+        except Exception:  # noqa: BLE001
+            voice = None
+        work_tick(voice=voice)
+        time.sleep(0.2)
+
+
+def work_tick(now: float | None = None, voice: bool | None = None) -> None:
+    """12-19: the globe's feed (CRISSA_WORKING_DOT), at the sound poll's 5 Hz. The sound poll runs under the Tk and the Qt
+    glass alike and does not depend on the dial being drawn or on HOUSE_WALL_THINKING_PULSE. Never raises."""
+    try:
+        if not R.working_dot_on():
+            return
+        try:
+            th = json.loads(THINKING_FILE.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            th = {}
+        R.feed_working(th if isinstance(th, dict) else {}, crissa_home.HOME, time.time() if now is None else now,
+                       voice=voice, log=log)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _think_tick(st: "State") -> None:
     """K, at the sound poll's 5 Hz: read the bridge's thinking file; while the pulse waits for her line and
     her mouth has gone live, kick the house poll so the line lands now instead of up to 2 s later."""
@@ -2678,7 +2710,7 @@ def run_glass(mode: str, fps: float, size: tuple[int, int] | None) -> int:
     photos = {}   # keep PhotoImage refs alive
 
     st = State()
-    for fn, args in ((t_frames, (st, fps)), (t_state, (st,)), (t_house, (st,)), (t_camera, (st,)), (t_sound, (st,)), (t_register, (st,)), (t_init, (st,)), (t_glass, (st,))):
+    for fn, args in ((t_frames, (st, fps)), (t_state, (st,)), (t_house, (st,)), (t_camera, (st,)), (t_sound, (st,)), (t_work, (st,)), (t_register, (st,)), (t_init, (st,)), (t_glass, (st,))):
         threading.Thread(target=fn, args=args, daemon=True).start()
     if REST_ON:
         threading.Thread(target=t_rest, args=(st,), daemon=True, name="wall-rest").start()
@@ -3715,6 +3747,7 @@ def run_glass(mode: str, fps: float, size: tuple[int, int] | None) -> int:
             with st.lock:
                 frame, frame_at, frame_stamp, frame_mouth = st.frame, st.frame_at, st.frame_stamp, st.frame_mouth
                 frame_clip, frame_head = st.frame_clip, st.frame_head
+                R.note_frame(frame_head is not None, time.time())   # 12-19: the globe's turn look follows the frame
                 quiet_now = not (st.on_air or st.zlevel > 0.02)
                 q_drop = 0
                 if queued and st.fifo:
@@ -3848,7 +3881,7 @@ def run_glass(mode: str, fps: float, size: tuple[int, int] | None) -> int:
                 # unless ft_bar (folded) or the wizard owns the glass.
                 if crissa is not None and not pref.get("ft_bar") and not ft_off:
                     t_ft = time.time()
-                    pkt["ft"] = R.render_ft(crissa, g, _big_prefs(pref, t0))
+                    pkt["ft"] = R.with_working_dot(R.render_ft(crissa, g, _big_prefs(pref, t0)), R.FT_SHADOW_M)
                     speed["ft"].append((time.time() - t_ft) * 1000)
                 elif pref.get("ft_bar") or ft_off:
                     pkt["ft_hide"] = True

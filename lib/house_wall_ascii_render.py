@@ -50,6 +50,7 @@ INK3 = (0x4A, 0x51, 0x63)
 # THE OUTDOOR ROW WITH NO PLACE (the User 2026-12-04): the weather glance's own mark says no location is set; the row then
 # reads this in the dim ink instead of a dash. Setup's room step asks the place. Kill HOUSE_WALL_WEATHER_UNSET=0.
 WEATHER_UNSET_WORDS = "set your town in Setup"
+WEATHER_OFF_WORDS = "weather off: Control Panel"     # b30: the weather read is switched off (Control Panel, outside reads); same kill
 
 
 def weather_unset_on() -> bool:
@@ -1503,6 +1504,481 @@ def draw_think_pulse(im, c: float, S: float, phase: float) -> None:
     im.alpha_composite(glow, (int(round(c - glow.size[0] / 2)),) * 2)
 
 
+# THE WORKING DOT ON HER PICTURE (12-19, his words in a live test, Face only: "she needs a little working dot on her
+# bottom so we know"). K's pulse (above) is drawn on the Wall's dial only, so in Face only (the dial is not on the
+# glass) a quiet face while she works read as stuck. The SAME state now rides her picture: the lobe worker publishes
+# the pulse's start (note_working: one rule, thinking_pulse(), so it stops when her line is on the roll = her voice
+# is on air, and at THINK_MAX_S), and every picture of her (the Wall's tile, Face only, Face only against a page)
+# gets one small orb (his 12-19 design: gold, dull at rest, breathing while she works), bottom centre, inside her frame, on K's own breath. CRISSA_WORKING_DOT=0 = no dot (the
+# picture is then the very object it was). Never moves or resizes the picture: it is drawn on a copy, inside it.
+WORKING_DOT_FRESH_S = 0.8   # the lobe worker re-publishes at 5 Hz; a publisher gone quiet means no dot
+_WORKING: dict = {"since": None, "at": 0.0}
+FT_SHADOW_M = 60            # the Wall tile's shadow margin around her picture (render_ft's M)
+
+
+def working_dot_on(env=None) -> bool:
+    import os
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_WORKING_DOT", "0")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def note_working(th: dict | None, pulse: float | None, now: float) -> None:
+    """The lobe worker's tick: `pulse` is thinking_pulse()'s answer for this file (None = not working)."""
+    if pulse is None:
+        _WORKING["since"] = None
+        return
+    try:
+        _WORKING["since"] = float((th or {}).get("since") or 0.0) or None
+    except (TypeError, ValueError):
+        _WORKING["since"] = None
+    _WORKING["at"] = float(now)
+    _WORKING["max"] = THINK_MAX_S
+
+
+# 12-19 (his "Globe not firing"): THE GLOBE'S OWN RULE. The Wall dial's pulse (thinking_pulse) stops when her line is on
+# the roll, and the bridge switches its file off at the turn's end, so a fill job (30 to 70 s, after her spoken "On it")
+# left the globe dull. The globe now breathes while ANY work is in flight, her voice on air or not: (1) the thinking
+# file is on and fresh; (2) a job file in <home>/jobs says running or queued; (3) the brain-busy mark in <home>/run.
+# The feed is the sound poll's (work_tick in the wall module), which runs under the Qt glass too; the old feed lived in
+# the Tk lobe worker, which the Qt glass never starts.
+WORKING_JOB_MAX_S = 1800.0     # a job file "running" for longer than this is a dead job: ignored
+WORKING_BUSY_MAX_S = 8.0       # the brain-busy mark older than this is stale (the drawing service's own rule)
+WORKING_JOBS_EVERY_S = 1.0     # the jobs folder is read at most this often
+WORKING_BUCKETS = 16           # the picture is repainted this many times a period (1.6 s) = 10 a second
+_JOBS_CACHE: dict = {"at": -1e9, "home": None, "since": None, "id": None}
+
+
+def jobs_work_since(home, now: float) -> float | None:
+    """Start time of the oldest running or queued job under <home>/jobs, or None. Cached one second; never raises."""
+    try:
+        if _JOBS_CACHE["home"] == str(home) and 0.0 <= now - _JOBS_CACHE["at"] < WORKING_JOBS_EVERY_S:
+            return _JOBS_CACHE["since"]
+        import glob
+        import os
+        got = None
+        gid = None
+        for f in glob.glob(os.path.join(str(home), "jobs", "job-*.json")):
+            try:
+                with open(f, encoding="utf-8") as fh:
+                    d = json.load(fh)
+            except (OSError, ValueError):
+                continue
+            if not isinstance(d, dict) or d.get("state") not in ("running", "queued"):
+                continue
+            try:
+                t = float(d.get("started") or d.get("created") or 0.0)
+            except (TypeError, ValueError):
+                continue
+            if t <= 0 or not (0.0 <= now - t <= WORKING_JOB_MAX_S):
+                continue
+            if got is None or t < got:
+                got, gid = t, str(d.get("id") or os.path.basename(f))
+        _JOBS_CACHE.update(at=now, home=str(home), since=got, id=gid)
+        return got
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _busy_since(home, now: float) -> float | None:
+    try:
+        import os
+        with open(os.path.join(str(home), "run", "brain-busy.json"), encoding="utf-8") as fh:
+            d = json.load(fh)
+        t = float(d.get("since") or 0.0)
+        return t if t > 0 and 0.0 <= now - t <= WORKING_BUSY_MAX_S else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def working_since(th: dict | None, home, now: float) -> float | None:
+    """The earliest start among the three working signs, or None (nothing in flight). Her line in the roll does not matter."""
+    got = []
+    if isinstance(th, dict) and th.get("on") is True:
+        try:
+            t = float(th.get("since") or 0.0)
+            if t > 0 and 0.0 <= now - t <= THINK_MAX_S:
+                got.append(t)
+        except (TypeError, ValueError):
+            pass
+    for t in (jobs_work_since(home, now), _busy_since(home, now)):
+        if t is not None:
+            got.append(t)
+    return min(got) if got else None
+
+
+# 12-19 THREE STATES (his: "make it clear it is tools ... when she takes turns would help explain silence ... pulse mint,
+# gold as is when tools and dim gold ... when paused"). TOOLS (gold, breathing) = a job file running / queued, or a tool call
+# really in flight (the bridge's run/tool-round.json, written when the tool function starts, removed when it returns);
+# TURN (mint, breathing) = her turn without a tool: the brain composing (thinking file on, brain-busy mark) or her voice on
+# the sink (the sound poll's mouth_sink); REST (dull gold, steady) = the rest. TOOLS over TURN over REST.
+# CRISSA_WORKING_DOT_TURN=0 = the old rule (gold for any work, no mint, no tool mark read).
+KIND_TOOLS, KIND_TURN = "tools", "turn"
+TOOL_MARK_MAX_S = 90.0         # a tool-round mark older than this is a crashed bridge's leftover: ignored (and logged as odd)
+WORKING_TOOL_EVERY_S = 0.2     # the tool mark is read at most this often (12-20: was 1.0, which missed a short round)
+TOOL_MIN_S_DEFAULT = 1.2       # CRISSA_WORKING_DOT_TOOL_MIN_S: a tool round shows gold at least this long (0 = exact machine time)
+_TOOL_CACHE: dict = {"at": -1e9, "home": None, "val": None}
+_STATE: dict = {"kind": None}
+
+
+def working_turn_on(env=None) -> bool:
+    import os
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_WORKING_DOT_TURN", "1")).strip().lower() not in ("0", "false", "no", "off")
+
+
+def tool_min_s(env=None) -> float:
+    """12-20 (his live take: six quick calc rounds never showed gold): the least time a tool round stays gold on the glass,
+    so the eye can catch a call that took 80 ms. The log keeps the machine's real time. 0 = no floor."""
+    import os
+    e = os.environ if env is None else env
+    try:
+        return max(0.0, min(30.0, float(str(e.get("CRISSA_WORKING_DOT_TOOL_MIN_S", TOOL_MIN_S_DEFAULT)).strip())))
+    except (TypeError, ValueError):
+        return TOOL_MIN_S_DEFAULT
+
+
+def _tool_mark(home, now: float):
+    """(since, token, name, ended) of the bridge's tool-round mark (ended = None while the round runs), or None. Cached
+    0.2 s; never raises. The age cap and the show window are the caller's."""
+    try:
+        if _TOOL_CACHE["home"] == str(home) and 0.0 <= now - _TOOL_CACHE["at"] < WORKING_TOOL_EVERY_S:
+            return _TOOL_CACHE["val"]
+        import os
+        val = None
+        try:
+            with open(os.path.join(str(home), "run", "tool-round.json"), encoding="utf-8") as fh:
+                d = json.load(fh)
+            t = float(d.get("since") or 0.0)
+            if t > 0:
+                en = d.get("ended")
+                en = float(en) if en not in (None, "", False) else None
+                val = (t, d.get("token"), str(d.get("name") or ""), en)
+        except (OSError, ValueError, TypeError, AttributeError):
+            val = None
+        _TOOL_CACHE.update(at=now, home=str(home), val=val)
+        return val
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _note_mark(tm, now: float) -> None:
+    """Remember the tool rounds shown in this gold spell (their REAL times) for the log row. Never raises."""
+    try:
+        marks = _STATE.setdefault("marks", {})
+        key = (tm[0], tm[1])
+        for k, v in marks.items():
+            if v is None and k != key:
+                marks[k] = min(tm[0], now)     # a round seen running, then replaced: it ended before the next began
+        marks[key] = tm[3]
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _globe_signs(th: dict | None, home, now: float, voice: bool | None) -> dict:
+    """Every sign, each as an age in seconds (or None = off), plus the oddities. Never raises."""
+    def age(t):
+        return None if t is None else round(max(0.0, now - t), 2)
+    think = None
+    think_stale = False
+    if isinstance(th, dict) and th.get("on") is True:
+        try:
+            t = float(th.get("since") or 0.0)
+            if t > 0:
+                if 0.0 <= now - t <= THINK_MAX_S:
+                    think = t
+                else:
+                    think_stale = True
+        except (TypeError, ValueError):
+            pass
+    busy = _busy_since(home, now)
+    job = jobs_work_since(home, now)
+    tool = None
+    tool_stale = False
+    tm = _tool_mark(home, now) if working_turn_on() else None
+    if tm is not None:
+        if tm[3] is None:                                        # no "ended": the round is running now
+            if 0.0 <= now - tm[0] <= TOOL_MARK_MAX_S:
+                tool = tm[0]
+            else:
+                tool_stale = True
+        elif 0.0 <= now - tm[0] and now <= max(tm[3], tm[0] + tool_min_s()):
+            tool = tm[0]                                         # an ended round shows to its floor, then is ignored
+        if tool is not None:
+            _note_mark(tm, now)
+    vs = None
+    if working_turn_on():
+        if voice:
+            held = _STATE.get("voice_since")
+            vs = held if held is not None else now
+            _STATE["voice_since"] = vs
+        else:
+            _STATE["voice_since"] = None
+    odd = []
+    if vs is not None and think is None and busy is None:
+        odd.append("voice_without_turn")
+    if tool is not None and think is None:
+        odd.append("tool_without_turn")
+    if tool_stale:
+        odd.append("tool_mark_stale")
+    if think_stale:
+        odd.append("turn_mark_stale")
+    return {"think": think, "busy": busy, "job": job, "tool": tool, "voice": vs, "odd": odd,
+            "ages": {"voice": age(vs), "brain": age(think), "brain_busy": age(busy), "tool": age(tool), "job": age(job)},
+            "job_id": _JOBS_CACHE.get("id") if job is not None else None,
+            "tool_name": (tm[2] if (tm is not None and tool is not None) else None)}
+
+
+def feed_working(th: dict | None, home, now: float, voice: bool | None = None, log=None) -> None:
+    """The globe's feed, one call per sound poll. Keeps the first start of an unbroken working spell so the breath
+    does not jump when one sign hands over to another (a change of state changes the colour only). `voice`: her voice is
+    on the sink right now (None = unknown). `log`: a function(str) that gets one `globe_state` row per CHANGE of state."""
+    sg = _globe_signs(th, home, now, voice)
+    if not working_turn_on():
+        since, kind = working_since(th, home, now), KIND_TOOLS
+    else:
+        tools = [t for t in (sg["job"], sg["tool"]) if t is not None]
+        turn = [t for t in (sg["think"], sg["busy"], sg["voice"]) if t is not None]
+        if tools:
+            since, kind = min(tools), KIND_TOOLS
+        elif turn:
+            since, kind = min(turn), KIND_TURN
+        else:
+            since, kind = None, None
+    _STATE["kind"] = kind
+    _STATE["sink"] = bool(voice)
+    _STATE["sg"] = sg
+    if log is not None:
+        _STATE["log"] = log
+    if since is None:
+        _WORKING["since"] = None
+        _WORKING["at"] = float(now)
+        _WORKING["kind"] = None
+        _emit_state(now)
+        return
+    held = _WORKING.get("since")
+    fresh = (held is not None
+             and 0.0 <= now - float(_WORKING.get("at") or 0.0) <= WORKING_DOT_FRESH_S)
+    _WORKING["since"] = held if (fresh and held <= since) else since
+    _WORKING["kind"] = kind
+    _WORKING["at"] = float(now)
+    _WORKING["max"] = WORKING_JOB_MAX_S
+    _emit_state(now)
+
+
+# THE TURN'S TWO LOOKS (his 12-19: "tie it to the frame selected ... when it thinks she should talk or when the broadcast is
+# sent"): TURN-WAITING (mint, breathing) = her turn is on and nothing of it is on the air yet (or a pause clip / held
+# sentence start between her lines); TURN-ON-AIR (mint, steady, the breath's peak) = a SPOKEN FRAME is on the glass: the
+# player's own header on that very frame (X-Head-Box = the drawn head was pasted on it; drawn speech only), noted per frame
+# by the glass (note_frame, no poller); with no drawn head in the last FRAME_MODE_S (tiles, Turbo) the sink's own
+# word: her voice on the sound sink (paplay holds it), the sound poll's mouth_sink at 5 Hz.
+# TOOLS follow the MACHINE's clock: gold from the tool call's / job's real start to its real end, voice on the air or not.
+ST_REST, ST_WAIT, ST_AIR, ST_TOOLS = "rest", "turn_waiting", "turn_on_air", "tools"
+FRAME_FRESH_S = 0.5     # a spoken frame older than this no longer counts (frames come at 24 a second)
+FRAME_HOLD_S = 0.5      # 12-20: ON AIR = a spoken frame seen within this long. Measured on his live take 12-20 05:24-05:41: of 134
+#                         waiting spells between two spoken frames, 91 lasted 0.3 s or less (a picture without the drawn head
+#                         between spoken ones), 100 lasted 0.5 s or less; real stops are seconds long.
+FRAME_MODE_S = 30.0     # a drawn-head frame seen this recently = the picture, not the sink, decides
+_FRAME: dict = {"spoken": False, "at": -1e9, "head_at": -1e9}
+
+
+def note_frame(has_head: bool, now: float) -> None:
+    """The glass, once per picture it takes: did that frame carry the drawn head (a spoken frame)? Never raises."""
+    try:
+        _FRAME["spoken"] = bool(has_head)
+        _FRAME["at"] = float(now)
+        if has_head:
+            _FRAME["head_at"] = float(now)
+        if working_dot_on() and working_turn_on():
+            _emit_state(now)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _air(now: float) -> bool:
+    if 0.0 <= now - _FRAME["head_at"] <= FRAME_HOLD_S:
+        return True
+    drawn_mode = 0.0 <= now - _FRAME["head_at"] <= FRAME_MODE_S
+    return bool(_STATE.get("sink")) and not drawn_mode
+
+
+def working_state(now: float) -> str:
+    """rest / turn_waiting / turn_on_air / tools: what the orb shows right now."""
+    k = working_kind(now)
+    if k is None:
+        return ST_REST
+    if k == KIND_TOOLS:
+        return ST_TOOLS
+    return ST_AIR if _air(now) else ST_WAIT
+
+
+def _emit_state(now: float) -> None:
+    """One `globe_state` row per CHANGE of state, never per tick. Never raises."""
+    try:
+        st = working_state(now)
+        prev = _STATE.get("state") or ST_REST
+        air = _air(now)
+        if prev == ST_TOOLS:                                  # seconds of the voice over the tool (the card is shared)
+            last = _STATE.get("ov_last")
+            if last is not None and air:
+                _STATE["over"] = float(_STATE.get("over") or 0.0) + max(0.0, min(0.5, now - last))
+        _STATE["ov_last"] = now
+        if st == ST_TOOLS and (_STATE.get("sg") or {}).get("job") is not None:
+            _STATE["job_in_spell"] = True
+        if st == prev:
+            return
+        _STATE["state"] = st
+        if st == ST_WAIT:
+            _STATE["wait_at"] = now
+        if st == ST_TOOLS:
+            _STATE["tools_at"], _STATE["over"] = now, 0.0
+        log = _STATE.get("log")
+        marks = _STATE.get("marks") or {}
+        job_in = bool(_STATE.get("job_in_spell"))
+        if prev == ST_TOOLS:
+            _STATE["marks"], _STATE["job_in_spell"] = {}, False   # the next gold spell counts afresh
+        if not working_dot_on() or log is None:
+            return
+        sg = _STATE.get("sg") or {}
+        row = {"event": "globe_state", "from": prev, "to": st, "at": round(now, 3),
+               "voice": sg.get("voice") is not None, "sink": bool(_STATE.get("sink")),
+               "frame_spoken": bool(0.0 <= now - _FRAME["head_at"] <= FRAME_HOLD_S),
+               "brain": sg.get("think") is not None or sg.get("busy") is not None,
+               "tool_call": sg.get("tool") is not None, "tool": sg.get("tool_name"),
+               "job": sg.get("job") is not None, "job_id": sg.get("job_id"),
+               "age_s": sg.get("ages") or {}, "odd": sg.get("odd") or []}
+        if prev == ST_WAIT and st == ST_AIR and _STATE.get("wait_at") is not None:
+            row["waited_s"] = round(max(0.0, now - float(_STATE["wait_at"])), 3)
+        if ST_TOOLS in (prev, st):
+            row["voice_on_air"] = bool(air)
+        if prev == ST_TOOLS and _STATE.get("tools_at") is not None:
+            shown = max(0.0, now - float(_STATE["tools_at"]))
+            if marks and not job_in:
+                real = sum(max(0.0, ((e if e is not None else now) - k[0])) for k, e in marks.items())
+                row["tool_s"] = round(real, 3)               # the machine's own time, summed over the rounds of the spell
+            else:
+                row["tool_s"] = round(shown, 3)
+            row["shown_s"] = round(shown, 3)                  # how long the gold was on the glass
+            row["tools_n"] = len(marks)
+            row["over_voice_s"] = round(float(_STATE.get("over") or 0.0), 3)
+        log("globe_state " + json.dumps(row, sort_keys=True))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def working_kind(now: float) -> str | None:
+    """tools / turn while the globe breathes, None at rest."""
+    return (_WORKING.get("kind") or KIND_TOOLS) if working_phase(now) is not None else None
+
+
+def working_bucket(now: float) -> int | None:
+    """What the glass compares to know the orb needs repainting: None = the dot is off, -1 = dull, else the breath's slice;
+    a turn_waiting slice is offset by 1000 and turn_on_air is 2000, so a change of state repaints even in the same slice."""
+    if not working_dot_on():
+        return None
+    ph = working_phase(now)
+    if ph is None:
+        return -1
+    stt = working_state(now)
+    if stt == ST_AIR:
+        return 2000                      # steady: one repaint at the change, none by slice
+    b = min(WORKING_BUCKETS - 1, int(ph * WORKING_BUCKETS))
+    return b + (1000 if stt == ST_WAIT else 0)
+
+
+def working_phase(now: float) -> float | None:
+    since = _WORKING.get("since")
+    if since is None or not (0.0 <= now - float(_WORKING.get("at") or 0.0) <= WORKING_DOT_FRESH_S):
+        return None
+    if not (0.0 <= now - since <= float(_WORKING.get("max") or THINK_MAX_S)):
+        return None
+    return ((now - since) % THINK_PERIOD_S) / THINK_PERIOD_S
+
+
+def working_dot_geometry(w: int, h: int, margin: int = 0) -> tuple[float, float, float]:
+    """(cx, cy, diameter) of the orb on a picture whose frame is the image less `margin` on each side:
+    centred, about 1.6 % of the frame's width (8 px at least), its glow's lower edge inside the frame's."""
+    fw, fh = w - 2 * margin, h - 2 * margin
+    d = max(8.0, 0.016 * fw)
+    inset = max(9.0, d * 1.4)
+    return margin + fw / 2.0, margin + fh - inset - d / 2.0, d
+
+
+# HIS DESIGN 12-19 ("make it a globe that pulses when working and plain gold orb dull when not"): the house's own
+# gold is EMBER (the amber of the Wall's rings). Idle / listening / speaking = EMBER at 55 %, steady, no glow;
+# working = EMBER breathing up to a brighter gold (WORKING_PEAK) with a soft halo, on K's own breath curve.
+WORKING_PEAK = (0xFF, 0xD8, 0x8A)
+WORKING_DULL_K = 0.55
+# the TURN orb: the same orb and breath in mint (a clear blue-green, not the house's dull SAGE, so it is not read as gold)
+MINT = (0x3F, 0xD1, 0xA0)
+MINT_PEAK = (0xA6, 0xFF, 0xDA)
+
+
+def _orb_tile(d: float, phase: float | None, kind: str | None = None):
+    import numpy as np
+    b = 0.0 if phase is None else think_breath(phase)
+    steady = phase is not None and kind == ST_AIR
+    if steady:
+        b = 1.0                                           # the breath's peak colours and halo, held
+    r = d / 2.0 * (1.0 + (0.0 if steady else 0.12) * b)
+    halo = r * 1.9 if phase is not None else r
+    box = int(math.ceil(2 * halo)) + 2
+    K = 4
+    n = box * K
+    c = n / 2.0
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    dx, dy = (xx + 0.5 - c) / (r * K), (yy + 0.5 - c) / (r * K)
+    rr2 = dx * dx + dy * dy
+    inside = rr2 <= 1.0
+    nz = np.sqrt(np.clip(1.0 - rr2, 0.0, 1.0))
+    lx, ly, lz = -0.45, -0.55, 0.70                       # the light sits up and to the left
+    ln = math.sqrt(lx * lx + ly * ly + lz * lz)
+    lam = np.clip((dx * lx + dy * ly + nz * lz) / ln, 0.0, 1.0)
+    shade = 0.30 + 0.70 * lam
+    mint = phase is not None and kind in (KIND_TURN, ST_WAIT, ST_AIR)
+    peak_c = MINT_PEAK if mint else WORKING_PEAK
+    base = np.array(MINT if mint else EMBER, np.float32)
+    if phase is None:
+        base = base * WORKING_DULL_K
+    else:
+        base = base * (1.0 - b) + np.array(peak_c, np.float32) * b
+    rgb = base[None, None, :] * shade[..., None]
+    hx, hy = dx + 0.32, dy + 0.38                          # the soft highlight, up-left
+    spec = np.exp(-(hx * hx + hy * hy) / 0.045) * (0.22 if phase is None else 0.45 + 0.2 * b)
+    rgb = rgb + spec[..., None] * 255.0 * inside[..., None]
+    a = np.where(inside, 255.0, 0.0)
+    if phase is not None:
+        gl = np.exp(-np.clip(rr2 - 1.0, 0.0, None) * 1.6) * (0.10 + 0.22 * b) * 255.0
+        gl = np.where(rr2 <= (halo / r) ** 2, gl, 0.0)
+        a = np.where(inside, 255.0, gl)
+        rgb = np.where(inside[..., None], rgb, np.array(peak_c, np.float32)[None, None, :])
+    arr = np.zeros((n, n, 4), np.uint8)
+    arr[..., :3] = np.clip(rgb, 0, 255).astype(np.uint8)
+    arr[..., 3] = np.clip(a, 0, 255).astype(np.uint8)
+    big = Image.fromarray(arr, "RGBA")
+    # premultiplied-safe shrink: colour is flat outside the orb, so a plain resize is clean
+    return big.resize((box, box), Image.Resampling.LANCZOS), box
+
+
+def draw_working_dot(img: Image.Image, margin: int, phase: float | None, kind: str | None = None) -> None:
+    """Paint the orb into `img` (RGBA, in place). phase None = idle (dull gold, steady); else working (breathing)."""
+    cx, cy, d = working_dot_geometry(img.width, img.height, margin)
+    tile, box = _orb_tile(d, phase, kind)
+    img.alpha_composite(tile, (int(round(cx - box / 2.0)), int(round(cy - box / 2.0))))
+
+
+def with_working_dot(ft, margin: int = 0, now: float | None = None):
+    """`ft` = (image, (x, y)), her picture as the glass is handed it. The same object when the switch is off; else a
+    COPY with the orb (a kept tile is never written on): dull gold at rest, breathing while she works.
+    margin: FT_SHADOW_M for the Wall tile, 0 for Face only."""
+    if not working_dot_on() or not isinstance(ft, tuple) or len(ft) != 2 or ft[0] is None:
+        return ft
+    now = time.time() if now is None else now
+    ph = working_phase(now)
+    im = ft[0].copy() if ft[0].mode == "RGBA" else ft[0].convert("RGBA")
+    draw_working_dot(im, margin, ph, working_state(now))
+    return im, ft[1]
+
+
 def render_lobe(sound: dict | None, ear: dict | None, t: float, oracle_scale: float = 1.0,
                 collapsed: bool = False, crissa: dict | None = None, level: float = 0.0,
                 pulse: float | None = None):
@@ -2444,6 +2920,9 @@ def render_hud(house: dict, presence: dict, cam: Image.Image | None, g: Geom,
         txt = wx.get("text")
         if not txt and weather_unset_on() and "no location" in str(wx.get("mark") or "").lower():
             d.text((x, yy), WEATHER_UNSET_WORDS, font=f_v, fill=INK2)     # no place yet: say where to set it, dim
+            return f_v.size
+        if not txt and weather_unset_on() and "weather off" in str(wx.get("mark") or "").lower():
+            d.text((x, yy), WEATHER_OFF_WORDS, font=f_v, fill=INK2)       # a town is saved and the read is off: say where, dim
             return f_v.size
         d.text((x, yy), txt or "—", font=f_v, fill=INK)
         return f_v.size

@@ -35,13 +35,13 @@ def test_a_follow_up_about_a_thing_is_not(text):
 
 
 TOOLS = [{"type": "function", "function": {"name": n, "description": "Does %s. More words." % n}}
-         for n in ("display", "recall", "web_read", "creative")]
+         for n in ("display", "recall", "web_read", "no_such_tool_here")]
 
 
 def test_the_note_lists_this_turns_tools_and_keeps_recall_out_of_it():
     n = self_tools.note(TOOLS, own_tools.TOOL_GLOSS)
     assert own_tools.TOOL_GLOSS["display"] in n and own_tools.TOOL_GLOSS["web_read"] in n
-    assert "creative (Does creative)" in n                          # no gloss: the schema's own first sentence
+    assert "no_such_tool_here (Does no_such_tool_here)" in n                          # no gloss: the schema's own first sentence
     assert "do not call recall" in n and "not on the list" in n
     assert "web_search" not in n                                    # only what she has this turn
 

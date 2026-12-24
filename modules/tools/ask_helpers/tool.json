@@ -1,0 +1,35 @@
+{
+  "schema": "crissa-tool/v1",
+  "id": "ask_helpers",
+  "title": "Helpers read whole local documents side by side and bring back facts checked against their pages",
+  "version": "1.0.30",
+  "provides": [
+    "ask_helpers"
+  ],
+  "kind": "tool",
+  "needs": {
+    "wall": [],
+    "hardware": [],
+    "services": [
+      "her brain on this machine"
+    ],
+    "env": []
+  },
+  "switch": {
+    "env": "CRISSA_HELPERS",
+    "default": "off"
+  },
+  "test": "tests/ear/bridge/test_helpers_20261216.py::test_a_guest_is_refused_and_nothing_is_read",
+  "licence": "Apache-2.0",
+  "permissions": {
+    "reads_local": true,
+    "writes_local": false,
+    "calls_out": false,
+    "calls_local_service": true,
+    "shows": false,
+    "spends": false,
+    "opens_document": true,
+    "office": "allowed",
+    "export_face": "none"
+  }
+}

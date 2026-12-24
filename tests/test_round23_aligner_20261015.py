@@ -54,6 +54,7 @@ def test_the_kill_brings_back_round_22(monkeypatch):
 @pytest.fixture()
 def A(tmp_path, monkeypatch):
     monkeypatch.setenv("CRISSA_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("CRISSA_START_ASKS_FIRST", "0")      # b30: this file pins the install road; tests/test_start_asks_first_20261223.py pins the asking one
     for k in ("CRISSA_BETTER_MOUTHS", "CRISSA_BETTER_MOUTHS_DEFAULT", "CRISSA_ALIGNER_RAM_RULE", "CRISSA_ALIGNER_AT_START",
               "CRISSA_ALIGNER_WARM"):
         monkeypatch.delenv(k, raising=False)

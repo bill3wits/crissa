@@ -1,0 +1,32 @@
+{
+  "schema": "crissa-tool/v1",
+  "id": "creative",
+  "title": "File her creative brief on the Render page's inbox (nothing is drawn until the User uses it there)",
+  "version": "1.0.30",
+  "provides": [
+    "creative"
+  ],
+  "kind": "tool",
+  "needs": {
+    "wall": [],
+    "hardware": [],
+    "services": [],
+    "env": []
+  },
+  "switch": {
+    "env": "CRISSA_RENDER_CREATIVE",
+    "default": "off"
+  },
+  "test": "tests/test_render_creative_off_20261210.py::test_off_means_no_brief_row_no_block_no_action",
+  "licence": "Apache-2.0",
+  "permissions": {
+    "reads_local": false,
+    "writes_local": false,
+    "calls_out": false,
+    "calls_local_service": true,
+    "shows": true,
+    "spends": false,
+    "office": "allowed",
+    "export_face": "none"
+  }
+}

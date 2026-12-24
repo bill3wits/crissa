@@ -1,0 +1,33 @@
+{
+  "schema": "crissa-tool/v1",
+  "id": "project",
+  "title": "Her projects: a folder per piece of work under Projects, with a README, a work-breakdown PLAN, notes, drafts and sources",
+  "version": "1.0.30",
+  "provides": [
+    "project"
+  ],
+  "kind": "tool",
+  "needs": {
+    "wall": [],
+    "hardware": [],
+    "services": [],
+    "env": []
+  },
+  "switch": {
+    "env": "CRISSA_PROJECTS",
+    "default": "on"
+  },
+  "test": "tests/test_projects_20261217.py::test_a_guest_is_refused_and_nothing_is_written",
+  "licence": "Apache-2.0",
+  "permissions": {
+    "reads_local": true,
+    "writes_local": true,
+    "calls_out": false,
+    "calls_local_service": false,
+    "shows": true,
+    "spends": false,
+    "writes_confined": true,
+    "office": "allowed",
+    "export_face": "none"
+  }
+}

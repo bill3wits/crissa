@@ -119,6 +119,7 @@ def test_a_listeners_word_is_never_asked():
 
 def test_listener_kill(monkeypatch):
     monkeypatch.setenv("EAR_BRIDGE_OVER_LINE_LISTENER", "0")
+    monkeypatch.setenv("CRISSA_BACKCHANNEL_QUIET", "0")      # b30 12-17's backchannel rule off: this kill alone
     got, asked = _decide("Yes.", "CONTINUE")
     assert asked and got["action"] == "CONTINUE"
 

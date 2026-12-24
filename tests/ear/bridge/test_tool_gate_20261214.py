@@ -91,7 +91,8 @@ def test_the_sentences_are_plain_and_say_what_to_do():
 
 
 def test_open_tools_are_derived_from_the_manifests():
-    assert set(G.opens_tools(PERMS)) == {"read_document", "fill_template", "review_deliverable", "add_document"}
+    assert set(G.opens_tools(PERMS)) == {"read_document", "fill_template", "review_deliverable", "add_document", "ask_helpers",
+                                         "approve_deliverable"}   # b30: + ask_helpers; T9: + approve_deliverable (reads the CHECKED file)
     assert {"write_file", "make_folder", "append_to_file"} <= set(PERMS) and all(PERMS[n] for n in ("write_file", "make_folder", "append_to_file"))
 
 

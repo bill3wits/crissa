@@ -108,6 +108,27 @@ def main(argv: list[str] | None = None) -> int:
             self.end_headers()
             self.wfile.write(body)
 
+        def do_POST(self):
+            """POST /v1/oracle/check: one look now (a document export wants a fresh face), the state back."""
+            if not _guard.check(self):
+                return
+            if self.path.split("?", 1)[0] != "/v1/oracle/check":
+                self.send_response(404)
+                self.end_headers()
+                return
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                if n:
+                    self.rfile.read(min(n, 4096))
+            except (ValueError, OSError):
+                pass
+            body = json.dumps(orc.check_now()).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
     srv = _bind("crissa-oracle", a.port, H)
     if srv is None:
         return 2

@@ -163,7 +163,7 @@ def _leave_with(parent: int, every_s: float = 1.0) -> None:
         print("[crissa-align] parent %d is gone: leaving" % parent, file=sys.stderr, flush=True)
         for c in mp.active_children():
             c.terminate()
-        if os.getpgrp() == os.getpid():
+        if os.getpgrp() == os.getpid() and os.getpid() > 1:      # its OWN group, led by itself (never group 1 = everyone)
             os.killpg(os.getpid(), signal.SIGTERM)     # this server sets no SIGTERM handler: the default ends it too
         os._exit(0)
 

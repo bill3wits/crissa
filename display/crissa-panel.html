@@ -118,16 +118,20 @@ body.gone .key{pointer-events:none;opacity:.45}
 .readout .v,#secKeys .v{font-size:.86rem; color:var(--ink); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0}
 .readout .v.wrap,#secKeys .v.wrap{white-space:normal}
 /* the Privacy row (build 29 part Q): the same grid as the Security row; hidden must still hide it */
-#privacyRow,#privCustom{display:grid; grid-template-columns:.55rem 6.6rem minmax(0,1fr); align-items:baseline; gap:.55rem; padding:.15rem 0}
-#privacyRow .k,#privCustom .k,#privOut summary{font-family:var(--silkface); font-weight:500; font-size:.74rem; letter-spacing:.17em; text-transform:uppercase; color:var(--silk-2)}
-#privacyRow .v,#privCustom .v{font-size:.86rem; color:var(--ink); min-width:0; white-space:normal}
-#privacyRow[hidden],#privCustom[hidden],#privOut[hidden]{display:none}
+#privacyRow,#privCustom,#privClips{display:grid; grid-template-columns:.55rem 6.6rem minmax(0,1fr); align-items:baseline; gap:.55rem; padding:.15rem 0}
+#privacyRow .k,#privCustom .k,#privClips .k,#privOut summary{font-family:var(--silkface); font-weight:500; font-size:.74rem; letter-spacing:.17em; text-transform:uppercase; color:var(--silk-2)}
+#privacyRow .v,#privCustom .v,#privClips .v{font-size:.86rem; color:var(--ink); min-width:0; white-space:normal}
+#privacyRow[hidden],#privCustom[hidden],#privOut[hidden],#privClips[hidden]{display:none}
 /* the two values the mode sets are READ-OUTS, plain text, never button-shaped (his 12-13: they looked like switches and did nothing) */
 #bPrivCustom.soon{opacity:.6; cursor:copy}
 #privCustom .readout{display:inline-block; margin-right:1.1rem; color:var(--silk-2); cursor:help}
 #casualRow{display:grid; grid-template-columns:.55rem 6.6rem minmax(0,1fr); align-items:baseline; gap:.55rem; padding:.15rem 0}
 #casualRow .k{font-family:var(--silkface); font-weight:500; font-size:.74rem; letter-spacing:.17em; text-transform:uppercase; color:var(--silk-2)}
 #casualRow[hidden]{display:none}
+#outsideRow{display:grid; grid-template-columns:.55rem 6.6rem minmax(0,1fr); align-items:baseline; gap:.55rem; padding:.15rem 0}
+#outsideRow .k{font-family:var(--silkface); font-weight:500; font-size:.74rem; letter-spacing:.17em; text-transform:uppercase; color:var(--silk-2)}
+#outsideRow[hidden]{display:none}
+#outsideRow .key[disabled]{opacity:.55; cursor:help}
 #privOut{padding:.15rem 0 .15rem 1.1rem; max-width:26rem}
 #privOutList{font-size:.74rem; color:var(--silk-2); margin-top:.3rem; max-height:9rem; overflow:auto}
 .readout button.v,#secKeys button.v{background:none; border:1px solid transparent; border-radius:3px; color:var(--ink); cursor:pointer;
@@ -488,6 +492,13 @@ body.drill #bDrawerClose{display:inline-flex}
     <label style="display:flex; gap:.45rem; align-items:center; font-size:.85rem; margin-top:.35rem">
       <input type="checkbox" id="updAuto" checked> Install updates when Crissa opens
     </label>
+    <div class="acts" style="margin-top:.3rem" id="updCheckRow">
+      <button type="button" class="key small" id="updCheck" title="One look at the newest Crissa release, the Render programs and the docs. It only tells you; nothing is downloaded or installed.">Check for updates</button>
+      <label style="display:flex; gap:.45rem; align-items:center; font-size:.85rem">
+        <input type="checkbox" id="updNightly"> Check once a night
+      </label>
+    </div>
+    <div id="updCheckLine" role="status" style="font-size:.8rem; margin-top:.25rem; opacity:.9"></div>
     <div class="acts" style="margin-top:.3rem">
       <button type="button" class="key small" id="updInstall" hidden>Install</button>
       <button type="button" class="key small" id="updInstallNow" hidden title="Install, and restart at once, even mid-sentence or while mouths are being built">Install and restart now</button>
@@ -587,9 +598,21 @@ body.drill #bDrawerClose{display:inline-flex}
         <span id="vPriv" class="tip-line"></span></span></div>
       <div class="keys" id="privCustom" hidden><i></i><span class="k">set now</span><span class="v wrap">
         <span class="readout" id="bPrivSecureDocs" title="Secure documents, as the mode sets it (Home: Off. Office: On). On means opening any local document, shown on screen or not, pauses outside tools and keeps traffic on your network until the document closes. To change it, pick Home or Office above. To set it separately: Custom, by email crissa@crissa.ai">Secure documents</span>
-        <span class="readout" id="bPrivWhoYes" title="Who says yes, as the mode sets it (Home: Crissa. Office: the User). It decides whether Crissa may approve outside lookups and uploads, or the User must say yes before anything goes out. To change it, pick Home or Office above. To set it separately: Custom, by email crissa@crissa.ai">Who says yes</span></span></div>
+        <span class="readout" id="bPrivWhoYes" title="Who says yes, as the mode sets it (Home: Crissa. Office: the User). It decides whether Crissa may approve outside lookups and uploads, or the User must say yes before anything goes out. To change it, pick Home or Office above. To set it separately: Custom, by email crissa@crissa.ai">Who says yes</span>
+        <span class="readout" id="bPrivRoom" title="Secure room for documents, as the mode sets it (Home: Off. Office: On).">Secure room for documents</span>
+        <span class="readout" id="bPrivExportFace" title="Fresh face for exports (Home and Office: On).">Fresh face for exports</span></span></div>
+      <!-- b30 12-18 R8: the over-line audio ring, shown only while it is on or holds clips -->
+      <div class="keys" id="privClips" hidden><i></i><span class="k">talk-over</span><span class="v wrap">
+        <span class="readout" id="bPrivClips" title="Talk-over clips kept: the voice recordings of times someone spoke over Crissa, kept on this computer only so a missed word can be checked. Only the User's voice (or an unknown voice while the User is here), none older than 24 hours, none in Office. Switching the recording off deletes them.">Talk-over clips kept</span>
+        <button type="button" class="key small" id="bPrivClipsClear" title="Delete every talk-over clip now.">Clear</button></span></div>
       <details id="privOut" hidden><summary class="k" title="What went out: every outside lookup or upload, with the time, the words and where it went. Newest first.">What went out</summary>
         <div id="privOutList" class="jnote" title="What went out: every outside lookup or upload, newest first.">nothing yet</div></details>
+      <!-- OUTSIDE READS (b30 12-23, CRISSA_OUTSIDE_READS; display/crissa-panel-outside.js shows it): three keys, Weather, Release news and Headline; the hover of each carries the address and says it keeps running until switched off. -->
+      <div class="keys" id="outsideRow" hidden><i class="pip" id="dOutside"></i><span class="k">outside reads</span><span class="v wrap">
+        <button type="button" class="key small" id="bOutWeather" aria-pressed="false" title="Weather: Off. Press to show the weather on the Wall.">Weather: Off</button>
+        <button type="button" class="key small" id="bOutRelease" aria-pressed="false" title="Release news: Off. Press to let Crissa read its own release news once a day.">Release news: Off</button>
+        <button type="button" class="key small" id="bOutHeadline" aria-pressed="false" title="Headline: Off. Press to show a news headline on the Wall.">Headline: Off</button>
+        <span id="vOutside" class="tip-line"></span></span></div>
       <!-- CASUAL CLIPS (build 29, part V, CRISSA_CASUAL_SWITCH; display/crissa-panel-casual.js shows it): On | Off. Few words, the detail in the hover. -->
       <div class="keys" id="casualRow" hidden><i class="pip" id="dCasual"></i><span class="k">casual clips</span><span class="v wrap">
         <button type="button" class="key small" id="bCasualOn" aria-pressed="false" title="Relaxed clips (hair down, feet up, casual clothes). On: they play, only in Secure. Off: they never play.">On</button>
@@ -729,6 +752,7 @@ var REDUCED = !!(window.matchMedia && matchMedia("(prefers-reduced-motion: reduc
 var toastT=null;
 function toast(msg,bad){ var t=$("toast"); t.textContent=msg; t.className=bad?"bad":""; t.style.display="block";
   clearTimeout(toastT); toastT=setTimeout(function(){ t.style.display="none"; }, 4200); }
+window.toast=toast;   /* b30 12-23 (panel drive): the add-on rows' scripts (Tools, outside reads, casual, privacy) look for a global toast; inside this closure they found the page's #toast element and every say() was silent */
 /* Lamps, not dots. Same three states the house speaks. */
 function lamp(el,state){ if(el) el.className="pip"+(state?(" "+state):""); }
 /* A Restart (or a timer's Run now) answers at once with a job; the outcome - a new run that stays up and answers its
@@ -1955,11 +1979,13 @@ function paintSecure(h){
   paintLanes();
   var b=$("bSecure");
   if(!b) return;
-  if(!h || !h.visit_lamp){ b.textContent="Secure"; lamp($("dVisit"), ""); return; }
+  if(!h || !h.visit_lamp){ b.textContent="Secure room"; lamp($("dVisit"), ""); return; }
   var lamp_=String(h.visit_lamp).toLowerCase();
   var info=h.visit_lamp_info||{};
-  var word=lamp_==="sage"?"Secure":(lamp_==="rust"?"Faulty":"not Secure");
-  if(lamp_==="sage" && info.hold===true) word="Secure · held";
+  /* b30 12-17: the ROOM's words (presence's visit_lamp: hover = the label, detail = the hover's sentence, with the export rule when it runs) */
+  var word=String(info.hover||"")||(lamp_==="sage"?"Secure room":(lamp_==="rust"?"Faulty":"Not a Secure room"));
+  if(!info.hover && lamp_==="sage" && info.hold===true) word="Secure room · held";
+  var detail=String(info.detail||"");
   lamp($("dVisit"), lamp_==="sage"?"ok":(lamp_==="rust"?"bad":"warn"));
   var so=info.secure_offer;
   var hide=!!(so && so.hide && lamp_!=="sage");
@@ -1971,8 +1997,9 @@ function paintSecure(h){
     return;
   }
   b.removeAttribute("aria-disabled");
-  b.title=word+" · click: Secure on/off · double-click: hold with password";
-  b.textContent=word;
+  b.title=(detail||word)+" · click: Secure room on/off · double-click: hold with password";
+  /* b30 D8: Crissa is out of her room (the day's end, a call): the player's one away flag, through the lamp */
+  b.textContent=word+((info.away && info.away.away && info.away.label) ? " \u00b7 "+String(info.away.label) : "");
 }
 /* user auth: whose face the camera knows now (presence's visit lamp carries it) */
 function paintAuth(h){
@@ -2478,6 +2505,9 @@ if(lineList) lineList.addEventListener("click", function(e){
     if(offer){txt($u("updInstall"),"Install "+offer.version);}
     $u("updBack").hidden=!v.can_go_back||running;
     txt($u("updState"),st.text?((st.ok===false?"Not done: ":"")+st.text):"");
+    var uc=v.updates_check||{}, row=$u("updCheckRow"); if(row) row.hidden=uc.shown===false;
+    txt($u("updCheckLine"),uc.refused?uc.refused:((uc.line||"")+(uc.checked?" Last checked "+uc.checked+".":"")));
+    var nt=$u("updNightly"); if(nt) nt.checked=!!uc.nightly;
   }
   function read(){fetch("/v1/update",{cache:"no-store"}).then(function(r){return r.ok?r.json():null;}).then(paint).catch(function(){paint(null);});}
   function press(body,ask){
@@ -2489,6 +2519,14 @@ if(lineList) lineList.addEventListener("click", function(e){
   function wire(){
     var a=$u("updInstall"), n=$u("updInstallNow"), b=$u("updBack"), c=$u("updAuto"); if(!a) return;
     if(c) c.onchange=function(){press({action:"auto", on:!!c.checked});};
+    var k=$u("updCheck"), nt=$u("updNightly");
+    if(nt) nt.onchange=function(){press({action:"nightly", on:!!nt.checked});};
+    if(k) k.onclick=function(){
+      k.disabled=true; txt($u("updCheckLine"),"Checking…");
+      fetch("/v1/update",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"check"})})
+        .then(function(r){return r.json();}).then(function(o){k.disabled=false; txt($u("updCheckLine"),o.line||o.error||o.note||"Not done."); read();})
+        .catch(function(){k.disabled=false; txt($u("updCheckLine"),"The panel did not answer.");});
+    };
     a.onclick=function(){if(offer) press({action:"install",sha8:offer.sha8},"Install "+offer.version+"? It installs beside the build that runs; the restart waits for an idle moment, and a failed check puts the previous build back.");};
     n.onclick=function(){if(offer) press({action:"install",sha8:offer.sha8,now:true},"Install "+offer.version+" and restart now, even mid-sentence?");};
     b.onclick=function(){press({action:"go-back"},"Go back to the previous build? The restart onto it waits for an idle moment.");};

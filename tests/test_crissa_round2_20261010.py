@@ -345,6 +345,7 @@ def test_l_install_follows_the_choice(pack, tmp_path, monkeypatch):
 
 
 def test_l_inits_last_step_offers_it(pack, monkeypatch):
+    monkeypatch.setenv("CRISSA_LOGIN_PRESET", "0")                 # b30 M3: the box starts ticked; 0 = as before
     v = zi.done_view({})
     assert v["login"]["on"] is False and v["login"]["label"] in ("Start Crissa when this computer turns on", "Start Crissa when I log in") and v["login"]["why"]
     seen = []

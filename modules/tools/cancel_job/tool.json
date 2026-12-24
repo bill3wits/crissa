@@ -1,0 +1,33 @@
+{
+  "schema": "crissa-tool/v1",
+  "id": "cancel_job",
+  "title": "Stop a background job before its next step",
+  "version": "1.0.30",
+  "provides": [
+    "cancel_job"
+  ],
+  "kind": "tool",
+  "needs": {
+    "wall": [],
+    "hardware": [],
+    "services": [],
+    "env": []
+  },
+  "switch": {
+    "env": "CRISSA_JOB_QUEUE",
+    "default": "off"
+  },
+  "test": "tests/ear/bridge/test_job_queue_20261216.py::test_cancel_a_queued_job_and_a_job_between_steps",
+  "licence": "Apache-2.0",
+  "permissions": {
+    "reads_local": false,
+    "writes_local": true,
+    "calls_out": false,
+    "calls_local_service": false,
+    "shows": false,
+    "spends": false,
+    "writes_confined": true,
+    "office": "allowed",
+    "export_face": "none"
+  }
+}

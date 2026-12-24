@@ -32,14 +32,14 @@ DEFAULT_TIERS = {
     # FULL (G6, 2026-11-24): above the light route, only where Init's TIMED TEST of the full route on this machine drew a
     # 1.12 s chunk in 0.95 s or less (a margin; never by the card's name). Until that test exists the fact is missing and
     # FULL is passed over in plain words: today's pick is unchanged.
-    "flashhead-full": {"label": "FlashHead FULL (the full decoder at 448 on the faster base: her teeth right at wide openings)", "needs": {"gpu": "cuda", "gpu_free_gb": 12, "os": ["linux"], "timed_chunk_s_max": 0.95, "timed_fact": "flashhead_full_chunk_s"}, "conductor": "flashhead", "settings": {"size": 448, "steps": 4, "cfg": 2.0, "cfg_passes": 2, "new_pictures_per_chunk": 28, "fps": 25, "vram_cap_gb": 11.0, "headroom_gb": 1.0, "decoder": "full", "tiny_decoder": "", "squeeze": "mxfp8", "rope_real": True, "service_env": "built from config/flashhead-locks (cu130)", "measured_20261124": {"chunk_s_median": 0.85, "chunk_s_max": 1.14, "card_gb": 10.9, "on": "RTX PRO 6000 Blackwell, the house card"}}},
-    "flashhead": {"label": "FlashHead (SoulX, draws her head area from her voice, on an NVIDIA card)",
+    "flashhead-full": {"label": "FlashHead FULL (the full decoder at 448 on the faster base: the teeth right at wide openings)", "needs": {"gpu": "cuda", "gpu_free_gb": 12, "os": ["linux"], "timed_chunk_s_max": 0.95, "timed_fact": "flashhead_full_chunk_s"}, "conductor": "flashhead", "settings": {"size": 448, "steps": 4, "cfg": 2.0, "cfg_passes": 2, "new_pictures_per_chunk": 28, "fps": 25, "vram_cap_gb": 11.0, "headroom_gb": 1.0, "decoder": "full", "tiny_decoder": "", "squeeze": "mxfp8", "rope_real": True, "service_env": "built from config/flashhead-locks (cu130)", "measured_20261124": {"chunk_s_median": 0.85, "chunk_s_max": 1.14, "card_gb": 10.9, "on": "RTX PRO 6000 Blackwell, the house card"}}},
+    "flashhead": {"label": "FlashHead (SoulX, draws the head area from the voice, on an NVIDIA card)",
                   "needs": {"gpu": "cuda", "gpu_free_gb": 15, "os": ["linux"]},   # 14 + 1 with the small decoder
                   "conductor": "flashhead",
                   "settings": {"size": 448, "steps": 4, "cfg": 2.0, "cfg_passes": 2, "new_pictures_per_chunk": 28,
                                "fps": 25, "vram_cap_gb": 11.0, "headroom_gb": 1.0,
                                "decoder": "small, full lead-in K=3", "tiny_vram_cap_gb": 14.0}},
-    "tiles": {"label": "her stored mouth pictures (tiles)", "needs": {}, "conductor": "off"},
+    "tiles": {"label": "the stored mouth pictures (tiles)", "needs": {}, "conductor": "off"},
 }
 
 

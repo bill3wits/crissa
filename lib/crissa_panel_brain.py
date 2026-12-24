@@ -561,7 +561,8 @@ def view(home=None) -> dict:
         in_use = "custom"
     out = {"ok": True, "on": True, "agent": agent_name(home), "in_use": in_use, "running": bool(cur.get("running")),
            "model": cur.get("model") or "", "choices": choices, "custom": custom, "pair": pairing(home, bp, am),
-           "switch": state(home), "free": free_room(home),
+           "switch": switch_news(state(home), cur.get("model") or "", brain_run_started(port, cur.get("pid") or 0) if cur.get("running") else None),
+           "free": free_room(home),
            "hover": "One brain runs at a time; the lit one is in use. The card figure is the change from the brain in "
                     "use, measured from what each brain's server holds on the card."}
     if bp is None and nopicker_on():          # (12-07) a kit without a brain picker: the keys are greyed AND disabled, one line says why, one says what answers
@@ -607,6 +608,62 @@ def _put(home, **kw) -> dict:
 
 
 RUNNING = ("measuring", "waiting", "switching", "testing", "putting_back")
+
+
+# ---- which result is news: a test result belongs to the brain run it was taken on (build 30, P2) -----------------------
+NEWS_S = 3600.0          # a result older than this is history, not the state, whatever else is known
+_FAIL_PHASES = ("put_back", "put_back_down", "not_switched")
+
+
+def process_started(pid: int, proc=None) -> float | None:
+    """When a process began (epoch seconds), from /proc/<pid>/stat field 22 and the boot time; None = cannot tell."""
+    root = Path(proc) if proc else _proc_root()
+    try:
+        raw = (root / str(pid) / "stat").read_text(encoding="utf-8", errors="replace")
+        ticks = int(raw.rsplit(")", 1)[1].split()[19])
+        btime = next(int(ln.split()[1]) for ln in (root / "stat").read_text().splitlines() if ln.startswith("btime "))
+        return btime + ticks / os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, IndexError, StopIteration):
+        return None
+
+
+def brain_run_started(port: int, pid: int = 0) -> float | None:
+    """When the brain run serving now began: the unit's main process when it has one, else the oldest card process that
+    serves `port` (a container's server). None = cannot tell."""
+    pids = [int(pid)] if pid and int(pid) > 1 else []
+    if not pids:
+        out = _run(["nvidia-smi", "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"])
+        for line in (out or "").splitlines():
+            try:
+                p = int(line.split(",")[0])
+            except ValueError:
+                continue
+            if p > 1 and _serves_port(p, port):
+                pids.append(p)
+    times = [t for t in (process_started(p) for p in pids) if t]
+    return min(times) if times else None
+
+
+def switch_news(sw: dict, serving_model: str, run_started: float | None, now: float | None = None) -> dict:
+    """The switch state as the panel may call it the CURRENT state. A switch in flight always is. A finished result is only
+    while it is about the brain serving now: not older than the serving run's start, not for another model (a pass), and not
+    older than NEWS_S. Else the page gets {"current": False, "note": "Last test <date>: failed."} and no phase, so nothing
+    is drawn red; the raw result stays in the file."""
+    if not isinstance(sw, dict) or not sw.get("phase"):
+        return {}
+    if sw["phase"] in RUNNING:
+        return sw
+    now = time.time() if now is None else now
+    at = float(sw.get("at") or 0)
+    age = max(0.0, now - at)
+    stale = age > NEWS_S or bool(run_started and run_started > at + 5)
+    if sw["phase"] == "passed" and sw.get("model") and serving_model and str(Path(sw["model"])) != str(Path(serving_model)):
+        stale = True
+    if not stale:
+        return dict(sw, current=True, age_s=int(age))
+    word = {"passed": "passed", "not_switched": "did not switch"}.get(sw["phase"], "failed")
+    day = time.strftime("%Y-%m-%d", time.localtime(at)) if at else "unknown date"
+    return {"current": False, "age_s": int(age), "at": at, "note": "Last test %s: %s." % (day, word)}
 
 
 # ---- the stand-in-able world a switch runs in ------------------------------------------------------------------------

@@ -241,6 +241,35 @@ def pose_seam_hold_s(env=None) -> float:
     return _seam_dial("CRISSA_FLASHHEAD_POSE_SEAM_HOLD_S", 3.0, env)
 
 
+def due_hold_on(env=None) -> bool:
+    """(b30 DUE HOLD; his 12-16 13:02 'she just fell to tiles': r42502-7-p4's second chunk was done at the service 0.03 s after
+    the late picture's hold (HOLD_CAP_S, 0.32 s) ran out, and the whole piece went to the tiles for 15 s) when the service says
+    the line's next chunk is due (/pictures next_due_at) within DUE_HOLD_S of the hold's end, the last picture is held until it
+    arrives (+ DUE_FETCH_S for the fetch), never more than DUE_HOLD_MAX_S past the hold's own cap. CRISSA_FLASHHEAD_DUE_HOLD,
+    default 1; 0 = today."""
+    return str((os.environ if env is None else env).get("CRISSA_FLASHHEAD_DUE_HOLD", "1")).strip().lower() not in (
+        "0", "off", "false", "no", "")
+
+
+def _due_dial(name: str, default: float, env=None) -> float:
+    try:
+        return max(0.0, float((os.environ if env is None else env).get(name, default)))
+    except (TypeError, ValueError):
+        return default
+
+
+def due_hold_s(env=None) -> float:
+    return _due_dial("CRISSA_FLASHHEAD_DUE_HOLD_S", 0.2, env)
+
+
+def due_fetch_s(env=None) -> float:
+    return _due_dial("CRISSA_FLASHHEAD_DUE_FETCH_S", 0.15, env)
+
+
+def due_hold_max_s(env=None) -> float:
+    return _due_dial("CRISSA_FLASHHEAD_DUE_HOLD_MAX_S", 0.5, env)
+
+
 def pose_hold_s(env=None) -> float:
     """(12-14, the closed mouth in the pose) HOUSE_FLASHHEAD_POSE_HOLD_MS (default 800; 0 = off): on a POSE film a late picture is held this long before the
     line is let go (the desk's cap is HOLD_CAP_S, 0.32 s: the pose has no tiles to fall to, a let-go there is a closed mouth under her voice)."""
@@ -249,6 +278,68 @@ def pose_hold_s(env=None) -> float:
         return max(0.0, float(e.get("HOUSE_FLASHHEAD_POSE_HOLD_MS", "800") or 0)) / 1000.0
     except (TypeError, ValueError):
         return 0.8
+
+
+def under_sound_hold_s(env=None) -> float:
+    """(12-18, his 'check that sequence none of it is frozen mouth') CRISSA_FLASHHEAD_UNDER_SOUND_HOLD_S, default 0.8 (the pose's own late-picture bridge since
+    12-14; the desk keeps its 0.32): the longest a drawn picture is HELD on air while her sound plays. Before, an announced next piece stretched the pose's
+    hold under her voice to POSE_SEAM_HOLD_S (3 s): a frozen mouth. Holds after a line's last sound (the join between pieces) are not touched. 0 = off."""
+    e = os.environ if env is None else env
+    try:
+        return max(0.0, float(e.get("CRISSA_FLASHHEAD_UNDER_SOUND_HOLD_S", 0.8)))
+    except (TypeError, ValueError):
+        return 0.8
+
+
+def _under_sound_cap(cap: float, env=None) -> float:
+    us = under_sound_hold_s(env)
+    return min(float(cap), max(us, HOLD_CAP_S)) if us > 0.0 else float(cap)
+
+
+SILENT_GUESS = "silent-guess"          # lib/mouth_playlist.SILENT_GUESS: a class filled from a silent film's own frames (a closed mouth), not a speaking tile
+
+
+def speaking_tiles(pl) -> bool | None:
+    """(12-18) Does this clip's playlist carry at least one SPEAKING tile? False = every class but rest is a silent guess (the three hug-knees loops: 20 of 21
+    classes 'silent-guess', closed lips cut from the loop's own film); None = unknown (no playlist / no 'how'): the caller keeps today's paint."""
+    how = pl.get("how") if isinstance(pl, dict) else None
+    if not isinstance(how, dict) or not how:
+        return None
+    for k, v in how.items():
+        if str(k).split("/")[-1] == "rest":
+            continue
+        if str(v) != SILENT_GUESS:
+            return True
+    return False
+
+
+def film_not_silent_tiles_on(env=None) -> bool:
+    """(12-18, his 'tiles are cpu and so if they are not available you play loops. never that tile or whatever it was') CRISSA_FLASHHEAD_FILM_NOT_SILENT_TILES,
+    default 1: where the drawn head does not paint a frame of a film with no speaking tiles (speaking_tiles False), the player shows her film, never the stored
+    silent tile. 0 = today (the silent tile is pasted)."""
+    return str((os.environ if env is None else env).get("CRISSA_FLASHHEAD_FILM_NOT_SILENT_TILES", "1")).strip().lower() not in (
+        "0", "off", "false", "no", "")
+
+
+def prefetch_on(env: dict | None = None) -> bool:
+    """(b30, his 12-16 'pesky first sentence jump') CRISSA_FLASHHEAD_PREFETCH, default 1: the voice says a piece is COMING
+    (announce state 'coming', before its pad) and the slot fetches that piece's first pictures while the line in hand is still
+    in its tail, so they are in hand when the piece opens. Cause: the long part of a reading opened only at its own t0 (the
+    piece before held to then) and its first pictures came 0.21 s after her voice. 0 = today (fetched only once it opens)."""
+    return str((os.environ if env is None else env).get("CRISSA_FLASHHEAD_PREFETCH", "1")).strip().lower() not in (
+        "0", "off", "false", "no", "")
+
+
+COMING_KEEP_S = 20.0             # a coming piece that never opens is let go after this long
+
+
+def prefetch_n() -> int:
+    """CRISSA_FLASHHEAD_PREFETCH_N (default 56 = two chunks): the most pictures of a coming piece decoded ahead; the rest
+    come by the slot's normal fetch once it opens."""
+    try:
+        return max(1, int(float(os.environ.get("CRISSA_FLASHHEAD_PREFETCH_N", "56") or 56)))
+    except (TypeError, ValueError):
+        return 56
 
 
 def early_publish_n() -> int:
@@ -698,6 +789,9 @@ class Live:
         self._card_held_line = None   # the line opened under the hold: no sound sent, no pictures asked
         self._ann = None              # (HOUSE_FLASHHEAD_ANNOUNCE) the line in hand when it was opened by its announcement
         self._ann_pending = None      # (name, t0) announced, not yet open (another line still sounding, or its t0 not come)
+        self._coming = None           # (CRISSA_FLASHHEAD_PREFETCH) the piece the voice said is coming: its first pictures are fetched ahead
+        self._pre, self._pre_after, self._pre_fps = {}, -1, None
+        self.prefetched = 0           # pieces that opened with their pictures already in hand
         self._tail_kept = False       # (HOUSE_FLASHHEAD_TAIL_SHOWN) the line in hand is past its sound, kept for its drawn tail
         self._ear_get = None          # (tail) the ear's /health reader, made on first use
         self._down_why = ""
@@ -817,6 +911,7 @@ class Live:
         self._svc_line_end, self._first_paint = 0.0, None
         self._after = -1
         self._pics = {}
+        self._next_due = None                  # (b30 DUE HOLD) the service's time for this line's next chunk
         if self._last_pic is not None:
             self._carry, self._carry_at = self._last_pic, self._clock()     # (12-15) the pose's join: covers the new line's fetch gap
         self._ln, self._last_pic, self._hold_since = "waiting", None, None
@@ -831,6 +926,16 @@ class Live:
         st = self._stored.get(name) if is_stored(name) else None
         if self.card_held_fn is not None and st is None:
             self._hold_line(name)
+        if self._coming is not None and (self._coming == name or name.startswith(self._coming + "-s")):
+            pre, fps = self._pre, self._pre_fps
+            self._coming, self._pre, self._pre_after, self._pre_fps = None, {}, -1, None
+            if pre and st is None and self._ln != "left":
+                # (CRISSA_FLASHHEAD_PREFETCH) the coming piece opens with its first pictures already decoded
+                self._pics = dict(pre)
+                self._after = max(pre)
+                self._pic_fps = fps or self._pic_fps
+                self._fetched = True
+                self.prefetched += 1
         if st is not None:
             # (stored lines) its pictures are on disk: in hand from the start, nothing is asked of the service
             self._pics = dict(st["pics"])
@@ -858,6 +963,66 @@ class Live:
         self._let_go_tx.append(name)
 
     # ---- announced lines (e4 11-28, contract rows 6-9; HOUSE_FLASHHEAD_ANNOUNCE) ---------------------------------------
+    def coming(self, name: str) -> dict:
+        """(CRISSA_FLASHHEAD_PREFETCH) house-speak says this piece is coming (its pictures are drawn, its pad not yet played):
+        the slot fetches its first pictures ahead. Asked again, it answers how many are in hand, so her voice can wait for
+        them (HOUSE_SPEAK_WAIT_PLAYER_PICTURES). Never raises."""
+        try:
+            name = str(name or "")
+            if not name:
+                return {"ok": False, "why": "no line name"}
+            if not prefetch_on():
+                return {"ok": False, "line": name, "why": "prefetch off"}
+            if is_stored(name):
+                return {"ok": False, "line": name, "why": "a stored line: in hand from disk"}
+            with self._lock:
+                if self._line == name:
+                    return {"ok": True, "line": name, "state": "open", "in_hand": len(self._pics)}
+                if self._coming != name:
+                    self._coming, self._pre, self._pre_after, self._pre_fps = name, {}, -1, None
+                self._coming_at = float(self._clock())
+                return {"ok": True, "line": name, "state": "coming", "in_hand": len(self._pre)}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "why": "%s: %s" % (type(e).__name__, str(e)[:80])}
+
+    def _prefetch_round(self) -> None:
+        """The helper's round for the coming piece: its first pictures (at most prefetch_n), decoded off the paint loop.
+        The service serves only the line it holds, so this answers empty until that piece is the one drawn. Never raises."""
+        try:
+            with self._lock:
+                name, after, have = self._coming, self._pre_after, len(self._pre)
+                if name and self._clock() - float(getattr(self, "_coming_at", 0.0) or 0.0) > COMING_KEEP_S:
+                    self._coming, self._pre, self._pre_after, self._pre_fps = None, {}, -1, None     # never opened: let go
+                    return
+                if not name or name == self._line or have >= prefetch_n():
+                    return
+            got = self._tx.get("/pictures?line=%s&after=%d" % (name, after))
+            if not isinstance(got, dict) or str(got.get("line") or "") != name:
+                return
+            try:
+                fps = float(got.get("fps") or 25.0)
+            except (TypeError, ValueError):
+                fps = 25.0
+            new = {}
+            for p in got.get("pictures") or []:
+                if have + len(new) >= prefetch_n():
+                    break
+                try:
+                    k = int(p["k"])
+                    img = cv2.imdecode(np.frombuffer(base64.b64decode(p["jpg"]), np.uint8), cv2.IMREAD_COLOR)
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if img is not None:
+                    new[k] = img
+            with self._lock:
+                if self._coming != name or not new:
+                    return
+                self._pre.update(new)
+                self._pre_after = max(self._pre_after, max(new))
+                self._pre_fps = fps
+        except Exception:  # noqa: BLE001 - ahead of time only: the piece still fetches its own when it opens
+            pass
+
     def announce(self, name: str, t0=None, state: str = "scheduled", end=None) -> dict:
         """house-speak names a piece, its first sound's stamp (the t0 it posts in /line/schedule) and, once its voice has made it,
         its END (t0 + its sound's length, the same frame); or cancels it. ONE ROAD (ruling 11-28): an announced line takes its
@@ -884,6 +1049,8 @@ class Live:
                 if str(state or "scheduled") == "cancelled":
                     self._cancel.append(name)            # to the service too, a name the slot never saw included
                     out = "unknown here"
+                    if self._coming is not None and mine(self._coming):
+                        self._coming, self._pre, self._pre_after, self._pre_fps = None, {}, -1, None
                     if self._ann_pending and mine(self._ann_pending[0]):
                         self._ann_pending, out = None, "dropped (not yet open)"
                     if mine(self._line):
@@ -1040,6 +1207,7 @@ class Live:
         self._seen.clear()
         self._pending = []
         self._pics = {}
+        self._next_due = None
         self._after = -1
         if self._last_pic is not None:
             self._carry, self._carry_at = self._last_pic, self._clock()     # (12-15) the pose's join: covers the new line's fetch gap
@@ -1428,9 +1596,10 @@ class Live:
                 else:
                     _cy = getattr(self, "_carry", None)
                     _ca = float(getattr(self, "_carry_at", 0.0) or 0.0)
-                    if _seam and box is not None and _cy is not None and -0.05 <= float(now) - _ca <= pose_hold_s():
+                    if _seam and box is not None and _cy is not None and -0.05 <= float(now) - _ca <= _under_sound_cap(pose_hold_s()):
                         # (12-15) a new piece in the pose opened at its t0 and its pictures are not fetched yet: the old piece's last picture stays (the join
-                        # shows no film face); the new piece's first picture replaces it directly
+                        # shows no film face); the new piece's first picture replaces it directly. (12-18) her sound plays here: capped by
+                        # CRISSA_FLASHHEAD_UNDER_SOUND_HOLD_S, never a frozen mouth under her voice
                         out = paste_head(frame, _cy, box, window=self._pose_win(film, frame))
                         self.pasted_box = tuple(box)
                         self.holds += 1
@@ -1468,7 +1637,18 @@ class Live:
                     _cap = max(HOLD_CAP_S, pose_hold_s())           # (12-14) a pose loop: no tiles to fall to, the last picture is held longer
                     if pose_seam_on() and self._ann_pending is not None:
                         _cap = max(_cap, pose_seam_hold_s())        # (12-15) the next piece is announced: held until it opens
-            if box is not None and self._last_pic is not None and float(now) - self._hold_since <= _cap:
+                    _cap = _under_sound_cap(_cap)                   # (12-18) inside her sound: never the 3 s seam hold (a frozen mouth under her voice)
+            _due = None
+            if due_hold_on() and box is not None and self._last_pic is not None and float(now) - self._hold_since > _cap:
+                nd = getattr(self, "_next_due", None)
+                cap_end = self._hold_since + _cap
+                if (nd is not None and nd <= cap_end + due_hold_s() and float(now) <= nd + due_fetch_s()
+                        and float(now) <= cap_end + due_hold_max_s()):
+                    _due = nd                                # (b30) the next chunk is nearly done: hold for it, not the tiles
+            if box is not None and self._last_pic is not None and (float(now) - self._hold_since <= _cap or _due is not None):
+                if _due is not None:
+                    why = "held for the next chunk (due %.2f s after the hold's cap)" % (_due - (self._hold_since + _cap))
+                    self.due_holds = getattr(self, "due_holds", 0) + 1
                 out = paste_head(frame, self._last_pic, box, window=self._pose_win(film, frame))
                 self.pasted_box = tuple(box)
                 self.holds += 1
@@ -1581,6 +1761,8 @@ class Live:
                 got = self._tx.get("/pictures?line=%s&after=%d" % (line, after))
                 self._kind_from_service(line, got)         # (12-14) the service names the anchor it REALLY drew this line from, whoever fed it (a piece prepared by house-speak is never fed by this slot)
                 self._take(line, got)
+            if self._coming is not None and prefetch_on():
+                self._prefetch_round()                     # (b30) the coming piece's first pictures, ahead of its open
             self._up, self._down_why, self._heard_at = True, "", now
         except Exception as e:  # noqa: BLE001
             with self._lock:
@@ -1681,6 +1863,12 @@ class Live:
             if self._line != line:
                 return
             self._pic_fps = fps
+            if due_hold_on():
+                try:
+                    nd = got.get("next_due_at")
+                    self._next_due = float(nd) if nd is not None else None
+                except (TypeError, ValueError):
+                    self._next_due = None
             if join_on():
                 try:
                     su = got.get("sound_until")
@@ -1711,7 +1899,7 @@ class Live:
     def _run(self) -> None:
         while not self._stop.is_set():
             with self._lock:
-                busy = self._line is not None or self._ended or self._pending
+                busy = self._line is not None or self._ended or self._pending or self._coming is not None
             if busy:
                 self.pump()
             else:
@@ -1729,9 +1917,10 @@ class Live:
                     "k_lowest": min(self._pics) if self._pics else None,
                     "k_highest": max(self._pics) if self._pics else None, "first_missing_k": self.first_missing_k,
                     "missed": self.misses, "miss_reasons": dict(self.why),
-                    "held": self.holds, "held_reasons": dict(self.held_why),
+                    "held": self.holds, "held_reasons": dict(self.held_why), "due_holds": getattr(self, "due_holds", 0),
                     "let_go": self.let_go, "let_go_reasons": dict(self.let_go_why), "short_kept": self.short_kept,
                     "lines_drawn": self.lines_drawn, "lines_left_to_tiles": self.lines_left,
+                    "coming": self._coming, "coming_in_hand": len(self._pre), "prefetched": self.prefetched,
                     "left_reasons": dict(self.left_why), "frames_on_todays_paint": self.frames_after,
                     **({"pose_set": dict(self.pose)} if self._pose_sets_here() else {}),
                     "head_box_from": "library" if self._lib_box else ("service" if self._svc_box else "none"),

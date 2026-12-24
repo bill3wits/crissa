@@ -55,6 +55,20 @@ def settled_wake_on(env=None) -> bool:
     return str(e.get("CRISSA_PRESENCE_SETTLED_WAKE", "1")).strip().lower() not in ("0", "off", "false", "no")
 
 
+# THE SIT-DOWN LOOK (b30, 12-22): a resting room ticks every 2 s and a settled face every 1 s, so a person who sits down
+# waits for the next tick before the first look. With CRISSA_SITDOWN_LOOK=1 the loop peeks at the newest frame between
+# ticks (SITDOWN_PEEK_S apart, the same 64x36 grey test, its own previous frame) and, on motion in the resting or settled
+# state, runs ONE detect + embed on the newest frame at once; at most one such early look per SITDOWN_MIN_GAP_S.
+# Ships OFF (0). The peek is a frame fetch twice a second only while the switch is on.
+SITDOWN_PEEK_S = float(os.environ.get("CRISSA_SITDOWN_PEEK_S", "0.5"))
+SITDOWN_MIN_GAP_S = float(os.environ.get("CRISSA_SITDOWN_MIN_GAP_S", "1.0"))
+
+
+def sitdown_on(env=None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_SITDOWN_LOOK", "0")).strip().lower() in ("1", "on", "true", "yes")
+
+
 BIG_MOTION_LEVEL = float(os.environ.get("CRISSA_PRESENCE_BIG_MOTION_LEVEL", str(3.0 * MOTION_LEVEL)))
 
 
@@ -100,6 +114,10 @@ class IdleGate:
         self.seen_unnamed = 0              # the most unnamed faces in one look since then
         self.wake_new = settled_wake_on()
         self.prev = None
+        self.early_look = False            # the next pick() scans the newest frame only (a sit-down look)
+        self.last_early = 0.0
+        self.early_looks = 0
+        self.peek_prev = None
         self.scans = 0                     # frames handed to the landmarker (for the idle-load test and /health)
         self.ticks = 0
 
@@ -161,9 +179,38 @@ class IdleGate:
                 self.last_big = now
         else:
             self.motion(getattr(newest, "bgr", None), now)
-        out = [newest] if (self.resting(now) or self.settled(now)) else list(frames)
+        out = [newest] if (self.resting(now) or self.settled(now) or self.early_look) else list(frames)
+        self.early_look = False
         self.scans += len(out)
         return out
+
+    def sitdown_peek(self, frame_bgr, now: float | None = None) -> str:
+        """Between ticks: is there motion on this newest frame while the room is resting or a face is settled? Returns
+        the state ("resting" | "settled") when ONE early look is due now, else "". Never touches the tick's own motion
+        state. At most one early look per SITDOWN_MIN_GAP_S. Off unless CRISSA_SITDOWN_LOOK=1."""
+        try:
+            if not sitdown_on():
+                return ""
+            now = self.clock() if now is None else now
+            cur = _small(frame_bgr) if frame_bgr is not None else None
+            prev, self.peek_prev = self.peek_prev, cur
+            if cur is None or prev is None:
+                return ""
+            state = "resting" if self.resting(now) else ("settled" if self.settled(now) else "")
+            if not state:
+                return ""
+            import numpy as np
+            d = float(np.abs(cur.astype("float32") - prev.astype("float32")).mean())
+            if d <= (MOTION_LEVEL if state == "resting" else BIG_MOTION_LEVEL):
+                return ""
+            if now - self.last_early < SITDOWN_MIN_GAP_S:
+                return ""
+            self.last_early = now
+            self.early_looks += 1
+            self.early_look = True
+            return state
+        except Exception:  # noqa: BLE001
+            return ""
 
     def _moved(self, frames: list, newest) -> "tuple[bool, bool]":
         """(moved, big). moved, for the empty-room rest: the newest frame against the buffered frame MOTION_SPAN_S
@@ -272,4 +319,5 @@ class IdleGate:
         return {"on": self.enabled, "resting": self.resting(now), "settled": self.settled(now), "scans": self.scans,
                 "ticks": self.ticks, "since_face_s": round(now - self.last_face, 1),
                 "since_motion_s": round(now - self.last_motion, 1), "since_big_motion_s": round(now - self.last_big, 1),
-                "since_turn_s": round(now - self.last_turn, 1) if self.last_turn else None, "faces": self.n_faces}
+                "since_turn_s": round(now - self.last_turn, 1) if self.last_turn else None, "faces": self.n_faces,
+                "early_looks": self.early_looks}

@@ -28,6 +28,7 @@
     "spends": false,
     "writes_confined": true,
     "opens_document": true,
-    "office": "allowed"
+    "office": "allowed",
+    "export_face": "none"
   }
 }

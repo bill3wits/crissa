@@ -1355,6 +1355,35 @@ RAMPS_OK: set[str] = set()
 _INTERNAL = ("notes_ttl", "prev_headline", "doc_ttl", "art_hold")
 
 
+_ROOM = {"at": 0.0, "secure": False, "watch": None}
+
+
+def _room_view(view: dict) -> dict:
+    """b30 RULE 1 (lib/crissa_secure_room.py, CRISSA_SECURE_ROOM_DOCS): the sheet's text withheld while one of the User's own
+    documents is up and the room is not Secure. Call WITHOUT _lock held (presence is asked, at most every 2 s)."""
+    try:
+        import crissa_secure_room as SR
+        if SR.mode() == "off" or not SR.is_secure_card(view):
+            return view
+        if time.time() - _ROOM["at"] > 2.0:
+            p = _sec_presence()
+            lamp = str(p.get("visit_lamp") or (p.get("visit_lamp_info") or {}).get("color") or "amber").lower()
+            _ROOM.update(at=time.time(), secure=bool((p.get("user") or {}).get("secure")) or lamp == "sage")
+        office = SR.rule_on()                       # Home: never hidden (an Office rule)
+        if _ROOM["watch"] is None:
+            _ROOM["watch"] = SR.Watch()
+        would = SR.would_hide(view, _ROOM["secure"], office)
+        if _ROOM["watch"].changed(would):
+            print("[secure-room] the sheet's document %s (%s)" % ("hidden" if would else "shown", SR.mode()), flush=True)
+        return SR.hidden(view, _ROOM["secure"], office=office)
+    except Exception:  # noqa: BLE001 - on: withheld when in doubt; else as it was
+        try:
+            import crissa_secure_room as SR
+            return SR.hidden(view, False) if SR.mode() == "on" else view
+        except Exception:  # noqa: BLE001
+            return view
+
+
 def public_screen() -> dict:
     """The screen as the page is allowed to see it. Call with _lock held."""
     s = dict(_screen)
@@ -3161,6 +3190,8 @@ def recent_heard_roll(n: int = 24, now: float | None = None) -> list[dict]:
         row = {"who": str(d.get("who") or "?").strip().lower() or "?", "text": shown[:260], "ts": ts,
                "kind": "heard" if kind == "heard" else kind, "source": "heard_roll",
                "log_user": not (room or note), "stamped": True, "certain": True, "said": text[:260]}
+        if str(d.get("heard_raw") or "").strip():
+            row["said"] = str(d.get("heard_raw")).strip()[:260]    # b30: her name shown as taken: matched by the ear's own words
         if room:
             row.update(lane="room", log_room=True, why=why)
         if note:
@@ -3589,6 +3620,8 @@ def her_words_rows(now: float | None = None, path: Path | None = None) -> list[d
         r = {"who": "crissa", "rid": rid, "text": shown, "ts": round(ts, 3), "kind": "speech", "source": "her_words",
              "certain": True, "stamped": True, "log_user": False, "log_room": False, "open": state == "open",
              "full_chars": len(text), "_full": text}
+        if row.get("reading"):
+            r["reading"], r["_t_end"] = True, at   # b30 12-17: a reading's row; the mouth's lines of its text are not listed
         if state == "open":
             r["voice_n"] = _word_end_at(shown, _in(voice or 0)) if voice else (len(head) if head else 0)
         if said_n is not None and state != "open":
@@ -3610,11 +3643,15 @@ def her_words_merge(chat: list[dict], rows: list[dict]) -> list[dict]:
         if str(c.get("who") or "").lower() in _HER_WHO and str(c.get("source") or "") in ("mouth_air", ""):
             w = _chat_words(c.get("text"))
             t = _chat_ts(c)
+            if w and any(r.get("reading") and _chat_ts(r) - 1.0 <= t <= float(r.get("_t_end") or 0) + 3.0
+                         for r, _fw in full):
+                continue                         # the reading's text is on her page; its row is one line
             if w and any(_chat_ts(r) - 5.0 <= t <= _chat_ts(r) + HEARD_ROLL_S and _same_words(w, fw) for r, fw in full):
                 continue
         out.append(c)
     for r, _fw in full:
         r.pop("_full", None)
+        r.pop("_t_end", None)
         out.append(r)
     out.sort(key=_chat_ts)
     return out
@@ -5760,6 +5797,13 @@ class Handler(BaseHTTPRequestHandler):
                 house["init"] = init_snapshot()
             except Exception as e:
                 house["init"] = {"ok": False, "needed": False, "error": str(e)[:80]}
+            try:                                  # (b30 D8 tie 2) the one away flag the player writes: the Wall's status word
+                import crissa_day_end
+                _d = crissa_day_end.read_state()
+                house["day"] = {"away": bool(_d.get("away")), "label": str(_d.get("label") or ""),
+                                "why": str(_d.get("why") or ""), "walking": str(_d.get("walking") or "")}
+            except Exception:  # noqa: BLE001 - no flag: she reads as here
+                house["day"] = {"away": False, "label": ""}
             return self._json(200, house)
 
         if path == "/v1/kiosk-bounds":
@@ -6231,7 +6275,8 @@ class Handler(BaseHTTPRequestHandler):
             with _lock:
                 _clear_expired()
                 save_state()
-                return self._json(200, public_screen())
+                _pub = public_screen()
+            return self._json(200, _room_view(_pub))
 
         if path.startswith("/mug/"):
             # The one picture the doc sheet may show: face.jpg from one
@@ -6267,7 +6312,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/v1/doc":
             with _lock:
                 _clear_expired()
-                return self._json(200, {
+                _d = {
                     "ok": True,
                     "doc": _screen.get("doc"),
                     "doc_title": _screen.get("doc_title"),
@@ -6275,7 +6320,12 @@ class Handler(BaseHTTPRequestHandler):
                     "doc_mug": _screen.get("doc_mug"),
                     "doc_gag": WANTED_FLAG.is_file(),
                     "rev": _screen.get("rev"),
-                })
+                    "doc_secure": _screen.get("doc_secure"),
+                }
+            _d = _room_view(_d)
+            if _d.get("hidden"):
+                _d["rev"] = "hidden-%s" % _d.get("rev")       # the sheet rebuilds for the hidden line, and again after
+            return self._json(200, _d)
 
         return self._json(404, {"ok": False, "error": "not found"})
 
@@ -7212,12 +7262,15 @@ class Handler(BaseHTTPRequestHandler):
                     _screen["doc_ttl"] = resolve_ttl(
                         body.get("doc_ttl"), DOC_TTL_DEFAULT
                     )
+                    # b30 RULE 1: one of the User's own documents (lib/crissa_secure_room.py); a new document starts unmarked
+                    _screen["doc_secure"] = "1" if body.get("doc_secure") in (True, "1", 1) else None
                     _doc_window("open")
                 else:
                     _screen["doc"] = None
                     _screen["doc_title"] = None
                     _screen["doc_ttl"] = None
                     _screen["doc_mug"] = None
+                    _screen["doc_secure"] = None
                     _doc_window("close")
             if "doc_mug" in body:
                 mg = str(body.get("doc_mug") or "")

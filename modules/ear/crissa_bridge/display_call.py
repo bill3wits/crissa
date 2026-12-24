@@ -153,9 +153,17 @@ def tools(url: str = "") -> list:
     from . import calculate_call                        # build 29 (CRISSA_CALCULATE_TOOL=1, dark): safe math/finance
     from . import file_skill_call                       # build 29 (CRISSA_FILE_SKILL=1, dark): make_folder / write_file / append_to_file
     from . import board_call                            # build 29 (CRISSA_BOARD, default 1): her working board
+    from . import blackboard_call                       # build 30 (CRISSA_BLACKBOARD=1, dark): interactive spatial blackboard
+    from . import projects                              # build 30 (CRISSA_PROJECTS, default 1): her Projects folders and plans
+    from . import impress_call                          # build 30 G3 (CRISSA_DESKTOP_CONTROL=1, dark): Layer A Impress UNO control
+    from . import job_queue, judge_call                 # build 30: a job that outlives a turn (CRISSA_JOB_QUEUE), the judge's APPROVED (CRISSA_JUDGE_BACKGROUND)
+    from . import helpers_call                          # build 30 T3/T4 (CRISSA_HELPERS=1, dark): helpers read whole documents
+    from . import practice_deal                         # build 30 (CRISSA_PRACTICE_DEAL, on; Home only): an INVENTED practice deal
+    from . import mail_call                             # build 31 (CRISSA_MAIL_TOOL / the panel's Tools row, dark): her mail
     out = (out + own_tools.tools() + team.tools() + todo.tools() + skills.tools()
            + render_call.tools() + update_item_call.tools() + local_docs.tools() + template_fill.tools() + review_call.tools()
-           + calculate_call.tools() + file_skill_call.tools() + board_call.tools())
+           + calculate_call.tools() + file_skill_call.tools() + board_call.tools() + blackboard_call.tools() + projects.tools()
+           + impress_call.tools() + helpers_call.tools() + job_queue.tools() + judge_call.tools() + practice_deal.tools() + mail_call.tools())
     if str(os.environ.get("CRISSA_TOOL_LOADER", "0")).strip().lower() in ("1", "true", "yes", "on"):
         # build 27 (DARK, CRISSA_TOOL_LOADER=1): a tool whose manifest says this computer cannot run it is not offered
         try:
@@ -234,10 +242,43 @@ def _the(t: str) -> str:
     return t if w in ("a", "an", "the", "my", "your", "how", "what", "why", "when", "where", "who", "which") else "the " + t
 
 
+# A PLAIN LEAD-IN (b30 12-17, the foreman from bridge.log 12-16 16:18:46 display_intro how=topic:recall: she said "Checking my
+# notes on memory system memories.jsonl soul.md how memory works README." - her recall query is a search string, written
+# for the search, not for his ear). EAR_BRIDGE_PLAIN_LEAD_IN, default 1: the topic line names his topic only when the
+# words read as a short plain phrase (PLAIN_MAX_WORDS words at most; no file name, path, underscore, letters run into
+# digits, or a capital run of 5+ letters); else the plain line, which names only the action: recall "Checking my notes.",
+# web_read "Looking that up for you.". Only a line that would have been said today becomes plain: arguments with nothing
+# readable still give no line (no stock filler: his 11-12 ruling, kept by the 11-25 dd tests). 0 = today, byte for byte.
+PLAIN_MAX_WORDS = 6
+PLAIN_RECALL = "Checking my notes."
+PLAIN_WEB = "Looking that up for you."
+_NOT_PLAIN_WORD = re.compile(r"[./\\_@#:=<>{}\[\]|~]|\d[A-Za-z]|[A-Za-z]\d|\b[A-Z]{5,}\b")
+
+
+def plain_lead_in_on() -> bool:
+    return str(os.environ.get("EAR_BRIDGE_PLAIN_LEAD_IN", "1")).strip().lower() not in ("0", "off", "false", "no", "")
+
+
+def plain_topic(words: str) -> str:
+    """The words as his topic when they read as a short plain phrase a person would say, else ''."""
+    t = " ".join(str(words or "").split()).strip(" .,:;-?!")
+    if not t or len(t.split()) > PLAIN_MAX_WORDS or _NOT_PLAIN_WORD.search(t) or not re.search(r"[A-Za-z]{3}", t):
+        return ""
+    return t
+
+
 def tool_topic_line(name: str, calls) -> str:
     """The fallback for a non-display tool (dd, 11-25): his topic, named from the call's own arguments; claims nothing.
     web_read: the page's title from its address ('Looking up the Fresnel lens for you.'); recall: its query. '' when the
-    arguments carry nothing readable (then today's behaviour)."""
+    arguments carry nothing readable (then today's behaviour). EAR_BRIDGE_PLAIN_LEAD_IN (b30, default 1): only a short
+    plain topic is named, else the plain line."""
+    today = _tool_topic_line(name, calls)
+    if not today or not plain_lead_in_on():
+        return today
+    return _tool_topic_line(name, calls, plain=True) or {"recall": PLAIN_RECALL, "web_read": PLAIN_WEB}.get(name, "")
+
+
+def _tool_topic_line(name: str, calls, plain: bool = False) -> str:
     import urllib.parse
     if calls is None:
         return ""
@@ -251,9 +292,13 @@ def tool_topic_line(name: str, calls) -> str:
         if not seg:
             return ""
         title = _readable(re.sub(r"\.(html?|php|aspx?)$", "", urllib.parse.unquote(seg[-1]), flags=re.I).replace("-", " "))
+        if plain:
+            title = plain_topic(title)
         return "Looking up %s for you." % _the(title) if title else ""
     if name == "recall":
         q = _readable(calls.partial_arg("recall", "query"))
+        if plain:
+            q = plain_topic(q)
         return "Checking my notes on %s." % q if q else ""
     return ""
 
@@ -264,6 +309,17 @@ def tool_intro_on() -> bool:
 
 def intro_on() -> bool:
     return str(os.environ.get("EAR_BRIDGE_DISPLAY_INTRO", "0")).strip().lower() in ("1", "true", "yes", "on")
+
+
+# (b30 12-17, his 'That's all. Thanks, Crissa.' got 'Putting that up on the screen for you.' on a display CLEAR) a call that takes the
+# sheet down says 'Taking it down.', never a putting-up line. Kill EAR_BRIDGE_CLEAR_CALL_LINE=0 = today.
+_DOWN_WHAT = {"clear", "close", "down", "hide", "dismiss", "remove", "sheet_down", "take_down", "off"}
+TAKING_DOWN_LINE = "Taking it down."
+
+
+def is_clear_call(what: str) -> bool:
+    return str(os.environ.get("EAR_BRIDGE_CLEAR_CALL_LINE", "1")).strip().lower() not in ("0", "false", "no", "off") \
+        and str(what or "").strip().lower() in _DOWN_WHAT
 
 
 def intro_from_title(title: str) -> str:
@@ -431,10 +487,24 @@ def _in_a_document_job() -> bool:
         return False
 
 
+# (12-19) WHILE A JOB RECORD EXISTS the ask for the fill itself is a re-show too: a show / display / watch verb near "being filled", "filling",
+# "filled out", "the fill". An imperative base verb (fill, redo, review, draft, analyse, underwrite ...) is a NEW job, never a re-show.
+_RESHOW_JOB = re.compile(
+    r"\b(?:show|pull\s+up|bring\s+up|put\s+up|open|display|replay|see|watch|play)\b[^.?!]{0,60}?"
+    r"(?:\bfill(?:ing|ed)\b|\b(?:the|that|this|your)\s+fill\b|\bfill\s+in\s+progress\b)", re.I)
+_NEW_JOB = re.compile(r"(?<!the )(?<!that )(?<!this )(?<!your )\b(?:fill|re-?fill|redo|review|draft|analy[sz]e|underwrite)\b", re.I)
+JOB_RECORD_S = 1800.0
+
+
 def work_reshow_heard(text: str) -> bool:
-    """He asks for her steps / her work / the sources / what she did / the work screen (a new job's own ask is not this)."""
+    """He asks for her steps / her work / the sources / what she did / the work screen, or (a job record exists) the template being
+    filled (a new job's own ask is not this)."""
     t = " ".join(str(text or "").split())
-    return bool(t) and len(t) <= 600 and bool(_RESHOW_HEARD.search(t)) and not _JOB_ASK.search(t)
+    if not t or len(t) > 600:
+        return False
+    if _RESHOW_HEARD.search(t) and not _JOB_ASK.search(t):
+        return True
+    return bool(_RESHOW_JOB.search(t) and not _NEW_JOB.search(t) and _job_record_now())
 
 
 def work_reshow(asked: str, conductor_url: str, *, post=None) -> bool:
@@ -567,6 +637,159 @@ def _work_emit(c: dict, args, result, detail, conductor_url: str, post=None) -> 
         return False
 
 
+# THE FILL JOB ON THE WORK PAGE (b30 12-19, CRISSA_JOB_WORK_STEPS, default 1; 0 = notes only, as before). A background fill job started by
+# the identified User sends each real step (documents read, sums, the fill, the check) as the same step kinds the in-turn tools send, and holds
+# the sheet for the work page while it runs. In memory only; a failed send marks the job's sheet dead and the job goes on.
+_JOBW: dict = {}
+
+
+def job_work_on() -> bool:
+    """Kill switch CRISSA_JOB_WORK_STEPS (default 1; 0 = a fill job tells the work page its one-line notes only, the Board as before)."""
+    return str(os.environ.get("CRISSA_JOB_WORK_STEPS", "1")).strip().lower() not in ("0", "off", "false", "no", "")
+
+
+def _job_record_now() -> bool:
+    """A document job is in hand or was lately (the work page's own job, or the turn's job record)."""
+    if any(time.time() - e.get("t", 0) < JOB_RECORD_S for e in _JOBW.values()):
+        return True
+    return _in_a_document_job()
+
+
+def job_sheet_held() -> bool:
+    """The work page holds the sheet for a running fill job (the ONE place that decides Board or work page)."""
+    return job_work_on() and any(e["live"] and e["up"] and not e["dead"] for e in _JOBW.values())
+
+
+def put_board(conductor_url: str, text: str, *, timeout: float = 5.0, post=None, explicit: bool = False) -> bool:
+    """The Board on the sheet: the ONE road. While a fill job holds the sheet for the work page it is not taken (the Board's file still
+    changes); the User's own plain ask for it (explicit) always shows it. True = shown."""
+    if not explicit and job_sheet_held():
+        return False
+    show_document(conductor_url, "Board", text, timeout=timeout, post=post)
+    return True
+
+
+_JWLOG = {"fn": None}
+
+
+def set_job_work_log(fn) -> None:
+    """The bridge's own log writer (one row per job_work decision); None = no log (tests set their own)."""
+    _JWLOG["fn"] = fn
+
+
+def _jw_row(ev: str, jid: str, ok: bool, why: str = "", **more) -> bool:
+    """ONE log row per job_work decision (event job_work: ev, jid, ok, why refused), so the log answers 'why no work page' next time."""
+    try:
+        fn = _JWLOG["fn"]
+        if fn is not None:
+            row = {"event": "job_work", "ev": ev, "jid": jid, "ok": bool(ok), "why": why}
+            row.update(more)
+            fn(row)
+    except Exception:  # noqa: BLE001 - a log row is never worth a failed job
+        pass
+    return bool(ok)
+
+
+def open_work_page(conductor_url: str, post=None) -> bool:
+    """Put the work page on the sheet now (the same display call the player makes for its first step). The player opens it only for the
+    FIRST step of a buffer; when this turn's own steps already filled it and the Board (or an artifact) took the sheet since, a new job's
+    steps would run unseen. True = asked and answered."""
+    try:
+        c = Calls()
+        base = _work_base(conductor_url)
+        if not base:
+            return False
+        c.fold([{"index": 0, "id": "work_page", "function": {"name": "display", "arguments": json.dumps(
+            {"what": "page", "url": base + "/work", "title": "Work on screen"})}}])
+        ran = run(c, conductor_url, post=post)
+        return bool(ran) and not str(ran[0].get("result") or "").startswith("NOT DONE")
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def job_work(ev: str, jid: str, conductor_url: str, post=None, **kw) -> bool:
+    """begin | step | link | end | active. Never raises; True = done / sent / yes. Every decision leaves one 'job_work' log row."""
+    try:
+        if not job_work_on():
+            return _jw_row(ev, jid, False, "switch CRISSA_JOB_WORK_STEPS is off")
+        ws = _work_mod()
+        if ws is None:
+            return _jw_row(ev, jid, False, "no work-steps module")
+        if not ws.enabled():
+            return _jw_row(ev, jid, False, "CRISSA_WORK_ON_SCREEN is off")
+        e = _JOBW.get(jid)
+        if ev == "begin":
+            from . import local_docs
+            if not local_docs._is_user():
+                return _jw_row(ev, jid, False, "the asker is not the identified User")
+            for k in [k for k, v in _JOBW.items() if time.time() - v.get("t", 0) > 86400]:
+                _JOBW.pop(k, None)
+            ttl = str(kw.get("title") or "the document job")[:120]
+            msg = "Document job started: %s. Every step shows here as it happens." % ttl
+            fresh = (_WOS["sent"] == 0)
+            ok = job_step_send({"round": 0, "tool": "job", "title": msg[:160], "stage": "note", "highlight": "", "source_ref": "",
+                                "flag": "", "payload": {"message": msg}, "ts": time.time()}, conductor_url, post,
+                               new_job=fresh)
+            _JOBW[jid] = {"live": True, "up": ok, "dead": not ok, "t": time.time()}
+            reopened = False
+            if ok and not fresh:                         # this turn's own steps already opened the page: the sheet may hold another page now
+                reopened = open_work_page(conductor_url, post)
+            return _jw_row(ev, jid, ok, "" if ok else "the player did not take the first step", reopened=reopened)
+        if ev == "link":                                 # the job's checker: the same sheet, the same job
+            other = str(kw.get("other") or "")
+            if e and other and e["up"] and not e["dead"]:
+                _JOBW[other] = {"live": True, "up": True, "dead": False, "t": time.time()}
+                return _jw_row(ev, jid, True, "", other=other)
+            return _jw_row(ev, jid, False, "no live work page for this job" if not e else "the work page is down or the checker is not named",
+                           other=other)
+        if e is None:
+            return _jw_row(ev, jid, False, "the job never began on the work page") if ev != "active" else False
+        if ev == "end":
+            e["live"] = False
+            return _jw_row(ev, jid, True)
+        if ev == "active":
+            return bool(e["live"] and e["up"] and not e["dead"])
+        if ev == "step":
+            if not (e["live"] and e["up"] and not e["dead"]):
+                return _jw_row(ev, jid, False, "the job's work page is %s" % ("over" if not e["live"] else "down"))
+            step = ws.build_step(str(kw.get("tool") or ""), kw.get("args") if isinstance(kw.get("args"), dict) else {},
+                                 str(kw.get("result") or ""), kw.get("detail"), 0)
+            if step is None:
+                return _jw_row(ev, jid, False, "not a step (%s)" % str(kw.get("tool") or "")[:40])
+            if not job_step_send(step, conductor_url, post):
+                e["dead"] = True                         # the player said no or did not answer: stop trying for this job
+                return _jw_row(ev, jid, False, "the player did not take the step", stage=str(step.get("stage") or ""))
+            e["t"] = time.time()
+            return _jw_row(ev, jid, True, "", stage=str(step.get("stage") or ""))
+    except Exception as exc:  # noqa: BLE001 - the page is never worth a failed job
+        return _jw_row(ev, jid, False, "error %s" % type(exc).__name__)
+    return _jw_row(ev, jid, False, "unknown event")
+
+
+def job_step_send(step: dict, conductor_url: str, post=None, new_job: bool = False) -> bool:
+    """(build 30, T5) One small 'note' step of a BACKGROUND job on the work page, while CRISSA_WORK_ON_SCREEN is on. Never raises, never
+    touches the turn's own work state; True when the player took it."""
+    try:
+        ws = _work_mod()
+        base = _work_base(conductor_url)
+        if ws is None or not ws.enabled() or not base or not isinstance(step, dict):
+            return False
+        body = {"step": step}
+        if new_job:
+            body["new_job"] = True
+        url = base + "/v1/work-step"
+        if post is not None:
+            r = post(url, body)
+        else:
+            req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"},
+                                         method="POST")
+            with urllib.request.urlopen(req, timeout=WORK_SEND_TIMEOUT_S) as resp:
+                r = json.loads(resp.read().decode() or "{}")
+        return bool(isinstance(r, dict) and r.get("ok"))
+    except Exception:  # noqa: BLE001 - progress on the screen is never worth a failed job
+        return False
+
+
 def _auto_review(out: list, conductor_url: str, post=None) -> None:
     """(build 29 review loop, his ruling) Right after a fill that wrote a DRAFT, the bridge runs review_deliverable on it, with
     no brain choice (0.05 s on the invented deal), and hands the result to her as part of the fill's own result. Her own tool
@@ -576,6 +799,14 @@ def _auto_review(out: list, conductor_url: str, post=None) -> None:
         w = template_fill.take_written()
         if not w or not review_call.loop_on() or not review_call._is_user():
             return
+        from . import judge_call                    # build 30 (CRISSA_JUDGE_BACKGROUND): the judge is queued, the turn goes on
+        if judge_call.on():
+            jid = judge_call.enqueue_for(w["name"], w["out_dir"])
+            if jid:
+                out[-1]["result"] = str(out[-1]["result"]) + (
+                    "\n\n--- THE CHECK IS QUEUED (%s) ---\nThe file is a DRAFT until the checker has cleared it in the background; "
+                    "say plainly that it is a draft and that the check follows. Do not call review_deliverable for it yet." % jid)
+                return
         res = review_call.run("review_deliverable", {"deliverable": w["name"]}, out_dir=Path(w["out_dir"]))
         rd = review_call.take_detail()
         out[-1]["result"] = str(out[-1]["result"]) + "\n\n--- THE CHECK RAN AT ONCE ---\n" + res
@@ -620,6 +851,11 @@ def _is_user_now() -> bool:
 def run(calls: Calls, conductor_url: str, *, timeout: float = 20.0, post=None) -> list[dict]:
     """(part Q) _run, then the list of what went out (a no-op while CRISSA_PRIVACY_MODE is off)."""
     out = _run(calls, conductor_url, timeout=timeout, post=post)
+    try:                                                # b30 RULE 1: fingerprints of his opened documents (never the text)
+        from . import tool_gate_call as _tgc
+        _tgc.note_local_text(out)
+    except Exception:  # noqa: BLE001
+        pass
     if privacy_calls.on():
         privacy_calls.after(out)
     return out
@@ -654,10 +890,14 @@ def _run(calls: Calls, conductor_url: str, *, timeout: float = 20.0, post=None) 
                 out.append(dict(c, result=_np, paused=True))
                 continue
         from . import tool_gate_call                   # (12-14) the tools pack's Office gate: ONE decision from the tool's own declaration,
+        if c["name"] == "display":
+            tool_gate_call.note_local_text(out)        # b30 RULE 1: a document read earlier in this same round counts
         _tg = tool_gate_call.decide_call(c["name"], args, "user" if _is_user_now() else "guest")   # for every tool round; report-only until armed
         if _tg is not None:                            # (CRISSA_TOOL_GATE=enforce): an undeclared tool is refused, a declared one paused
             out.append(dict(c, result=_tg, paused=True))
             continue
+        if isinstance(args, dict):
+            tool_gate_call.mark_secure(c["name"], args)   # b30 RULE 1: his document on the card is marked; the Wall hides it if the room drops
         if own_tools.wants_show(c["name"], args):      # 2026-11-29 (EAR_BRIDGE_WEB_READ_SHOW): the kit shows what it read
             out.append(_web_read_show(c, args, conductor_url, timeout=timeout, post=post))
             continue
@@ -698,8 +938,28 @@ def _run(calls: Calls, conductor_url: str, *, timeout: float = 20.0, post=None) 
                 review_ledger.note_read(args if isinstance(args, dict) else {}, out[-1]["result"])   # the review loop's record
             _work_emit(c, args, out[-1]["result"], local_docs.take_detail(), conductor_url, post)
             continue
+        from . import helpers_call
+        if helpers_call.handles(c["name"]):            # build 30 T3/T4: helpers read whole documents side by side, cites checked
+            _jobs = args.get("jobs") if isinstance(args, dict) else None
+            for _j in (_jobs if isinstance(_jobs, list) else []):
+                if isinstance(_j, dict) and str(_j.get("document") or "").strip():
+                    privacy_calls.note_open("read_document", {"path": str(_j.get("document"))})   # part Q: each document is open now
+            from . import office_clean
+            office_clean.note_open()
+            out.append(dict(c, result=str(helpers_call.run(c["name"], args if isinstance(args, dict) else {}))))
+            _work_emit(c, args, out[-1]["result"], helpers_call.take_detail(), conductor_url, post)
+            continue
+        from . import practice_deal
+        if practice_deal.handles(c["name"]):           # build 30: an INVENTED practice deal into a new documents folder (Home only, the tool checks)
+            out.append(dict(c, result=str(practice_deal.run(c["name"], args if isinstance(args, dict) else {}))))
+            continue
         from . import template_fill
         if template_fill.handles(c["name"]):           # build 29: bounded template fill (cap enforced in tool)
+            from . import job_chain
+            _hand = job_chain.bulk_to_job(args)        # b30 12-18: a whole template from documents is the background job (one road)
+            if _hand is not None:
+                out.append(dict(c, result=_hand))
+                continue
             privacy_calls.note_open(c["name"], args)
             from . import office_clean
             office_clean.note_open()
@@ -707,6 +967,12 @@ def _run(calls: Calls, conductor_url: str, *, timeout: float = 20.0, post=None) 
             _tf = template_fill.take_detail()
             from . import job_hold
             job_hold.note_fill(_tf)                       # part S item 4: the file's name and counts for the done line (dark)
+            try:                                          # b30 12-23: the fact for speech_wins_work: this turn's template is written
+                if isinstance(_tf, dict) and _tf.get("written"):
+                    from . import work_warning
+                    work_warning.STATE.fill_written()
+            except Exception:  # noqa: BLE001
+                pass
             _work_emit(c, args, out[-1]["result"], _tf, conductor_url, post)
             _auto_review(out, conductor_url, post)        # review loop: the exact check runs at once, no brain choice
             continue
@@ -726,23 +992,81 @@ def _run(calls: Calls, conductor_url: str, *, timeout: float = 20.0, post=None) 
                 except Exception:  # noqa: BLE001
                     pass
             continue
+        from . import job_queue, judge_call
+        if job_queue.handles(c["name"]):               # build 30 (CRISSA_JOB_QUEUE): a job that outlives the turn
+            out.append(dict(c, result=str(job_queue.run(c["name"], args if isinstance(args, dict) else {}))))
+            continue
+        if judge_call.handles(c["name"]):              # build 30 (CRISSA_JUDGE_BACKGROUND): a person's APPROVED copy
+            out.append(dict(c, result=str(judge_call.run(c["name"], args if isinstance(args, dict) else {}))))
+            continue
         from . import board_call
         if board_call.handles(c["name"]):              # build 29: her board (one state file; the sheet shows every change)
             out.append(dict(c, result=str(board_call.run(c["name"], args if isinstance(args, dict) else {}))))
             _bt = board_call.take_changed()
             if _bt is not None:
                 if _bt:
-                    show_document(conductor_url, "Board", _bt, timeout=timeout, post=post)
+                    put_board(conductor_url, _bt, timeout=timeout, post=post)
                 else:
                     try:
                         take_down(conductor_url, post=post)
                     except Exception:  # noqa: BLE001
                         pass
             continue
+        from . import projects
+        if projects.handles(c["name"]):                # build 30 (CRISSA_PROJECTS): a project folder and its plan; 'open' / a step re-shows the board
+            out.append(dict(c, result=str(projects.run(c["name"], args if isinstance(args, dict) else {}))))
+            _bt = board_call.take_changed()
+            if _bt is not None:
+                if _bt:
+                    put_board(conductor_url, _bt, timeout=timeout, post=post)
+                else:
+                    try:
+                        take_down(conductor_url, post=post)
+                    except Exception:  # noqa: BLE001
+                        pass
+            continue
+        from . import blackboard_call
+        if blackboard_call.handles(c["name"]):         # build 30 (CRISSA_BLACKBOARD=1, dark): interactive spatial blackboard
+            out.append(dict(c, result=str(blackboard_call.run(c["name"], args if isinstance(args, dict) else {}))))
+            _ui = blackboard_call.take_ui()
+            _act = _ui.get("action")
+            if _act == "open":
+                _base = _work_base(conductor_url)
+                if _base:
+                    try:
+                        _u = _base + "/v1/blackboard/open"
+                        if post is not None:
+                            post(_u, {})
+                        else:
+                            _req = urllib.request.Request(_u, data=b"{}", headers={"Content-Type": "application/json"},
+                                                          method="POST")
+                            with urllib.request.urlopen(_req, timeout=2.5):
+                                pass
+                    except Exception:  # noqa: BLE001
+                        pass
+            elif _act == "artifact":
+                _p = _ui.get("payload") or {}
+                _post_tool(conductor_url, {"name": "display", "arguments": {
+                    "what": "artifact", "title": str(_p.get("title") or "Blackboard"),
+                    "html": str(_p.get("html") or "")}}, timeout=timeout, post=post)
+            elif _act == "clear":
+                try:
+                    take_down(conductor_url, post=post)
+                except Exception:  # noqa: BLE001
+                    pass
+            continue
+        from . import impress_call
+        if impress_call.handles(c["name"]):            # build 30 G3 (CRISSA_DESKTOP_CONTROL=1, dark): Layer A Impress UNO control
+            out.append(dict(c, result=str(impress_call.run(c["name"], args if isinstance(args, dict) else {}))))
+            continue
         from . import file_skill_call
         if file_skill_call.handles(c["name"]):         # build 29 her file skill: new folders / new text files, identified User only
             out.append(dict(c, result=str(file_skill_call.run(c["name"], args if isinstance(args, dict) else {}))))
             file_skill_call.take_detail()
+            continue
+        from . import mail_call
+        if mail_call.handles(c["name"]):               # build 31: her mail (identified User only; Office pauses it; never the secret)
+            out.append(dict(c, result=str(mail_call.run(c["name"], args if isinstance(args, dict) else {}))))
             continue
         from . import calculate_call
         if calculate_call.handles(c["name"]):          # build 29: safe local math/finance (cap enforced in tool)
@@ -768,6 +1092,12 @@ def _run(calls: Calls, conductor_url: str, *, timeout: float = 20.0, post=None) 
                 out.append(dict(c, result=_res))          # the step carries the page; the card is not put up
                 continue
         body = {"name": c["name"], "arguments": args if isinstance(args, dict) else {}}
+        if c["name"] == "display" and isinstance(args, dict):     # b30 12-20 (CRISSA_PAGE_DRAFT_STAMP): the brain's own composed page is stamped by the tool
+            try:
+                from . import page_stamp
+                body["arguments"] = page_stamp.apply(args)
+            except Exception:  # noqa: BLE001 - a stamp that cannot be worked out is never a failed show
+                body["arguments"] = {k: v for k, v in args.items() if k != "page_stamp"}
         out.append(dict(c, result=_post_tool(conductor_url, body, timeout=timeout, post=post)[:4000]))
         if c["name"] == "display":                    # the wrap-up page is the last step of the replay
             _work_emit(c, args, out[-1]["result"], None, conductor_url, post)
@@ -789,12 +1119,37 @@ def _post_tool(conductor_url: str, body: dict, *, timeout: float, post=None) -> 
         return "NOT DONE: %s" % type(exc).__name__
 
 
+def reading_shape(dargs: dict) -> dict:
+    """(b30 12-17, his 'yes put the Reader layout on') a READING's card opens in the Reader shape (landscape, two columns,
+    half the Wall) when the page shapes are on (CRISSA_PAGE_SHAPES=1; off = the card as before). CRISSA_READING_SHAPE names
+    another shape (letter / reader / slide); the default is reader. Used by every reading road: web_read show=true and
+    the reading-source road (ear_bridge)."""
+    rs = str(os.environ.get("CRISSA_READING_SHAPE") or "reader").strip().lower()
+    if str(os.environ.get("CRISSA_PAGE_SHAPES") or "0").strip().lower() in ("1", "true", "yes", "on") and rs in ("letter", "reader", "slide"):
+        dargs["shape"] = rs
+    return dargs
+
+
 def show_document(conductor_url: str, title: str, text: str, *, timeout: float = 5.0, post=None) -> str:
     """(build 25) put one text on her sheet by the display tool's own document call; its result line ('shown ...' or why
     not). Never raises."""
     try:
         return _post_tool(conductor_url, {"name": "display", "arguments": {"what": "document", "title": str(title)[:120],
                                                                            "text": str(text)}}, timeout=timeout, post=post)
+    except Exception as e:  # noqa: BLE001
+        return "NOT DONE: %s" % type(e).__name__
+
+
+def show_folder(conductor_url: str, title: str, html: str, markdown: str, *, timeout: float = 5.0, post=None) -> str:
+    """(b30 12-18, S2) a folder's file list on her sheet: the display tool's own artifact call (a plain table) when HTML artifacts are
+    on, else its document call with the same list as text. Local page only. Its result line; never raises."""
+    try:
+        lib = _lib()
+        if lib is not None and lib.artifact_on():
+            args = {"what": "artifact", "title": str(title)[:120], "html": str(html)}
+        else:
+            args = {"what": "document", "title": str(title)[:120], "text": str(markdown)}
+        return _post_tool(conductor_url, {"name": "display", "arguments": args}, timeout=timeout, post=post)
     except Exception as e:  # noqa: BLE001
         return "NOT DONE: %s" % type(e).__name__
 
@@ -809,7 +1164,7 @@ def _web_read_show(c: dict, args: dict, conductor_url: str, *, timeout: float, p
                                        title=str(args.get("title") or ""))
     if doc is None:
         return dict(c, result=str(fail)[:8000])
-    dargs = {"what": "document", "title": doc["title"], "text": doc["text"]}
+    dargs = reading_shape({"what": "document", "title": doc["title"], "text": doc["text"]})
     res = _post_tool(conductor_url, {"name": "display", "arguments": dargs}, timeout=timeout, post=post)
     if not res.startswith("shown"):
         return dict(c, result=res[:4000])            # the screen refused it: her brain hears why, nothing is read
@@ -818,19 +1173,24 @@ def _web_read_show(c: dict, args: dict, conductor_url: str, *, timeout: float, p
                 display_args=json.dumps(dargs), display_result=res)
 
 
-def follow_up(messages: list, said: str, ran: list[dict], *, shown_note: str | None = None, note: str = "") -> list:
+def follow_up(messages: list, said: str, ran: list[dict], *, shown_note: str | None = None, note: str = "",
+              result_suffix: dict | None = None) -> list:
     """The messages for the ask after the tool: hers with the calls, then each result.
     shown_note (2026-11-27, todo_carry.SHOWN_READ_NOTE when he asked her to read it): the note a shown page carries in
-    place of SHOWN_NOTE; note (todo_carry.after_tool_note): added to the LAST result. Both unset = as before."""
+    place of SHOWN_NOTE; note (todo_carry.after_tool_note): added to the LAST result. Both unset = as before.
+    result_suffix (b30 12-22, spoken_source.suffix_for): {index in ran: text} added to the END of that result, after any shown note."""
     msgs = list(messages) + [{"role": "assistant", "content": said or None, "tool_calls": [
         {"id": c["id"], "type": "function", "function": {"name": c["name"], "arguments": c["args"] or "{}"}}
         for c in ran]}]
-    for c in ran:
+    for _i, c in enumerate(ran):
         res = c["result"]
         if c.get("shown_doc"):
-            res += shown_note or ""                     # 2026-11-29: the kit's own line; no "do not read it" note
+            if not c.get("no_shown_note"):              # b30 12-22 (EAR_BRIDGE_SHORT_READ_SAID): the empty line carries no read note
+                res += shown_note or ""                 # 2026-11-29: the kit's own line; no "do not read it" note
         elif str(res).startswith("shown"):
             res += SHOWN_NOTE if shown_note is None else shown_note
+        if result_suffix and _i in result_suffix:
+            res = str(res) + result_suffix[_i]
         msgs.append({"role": "tool", "tool_call_id": c["id"], "content": res})
     if note and ran:
         msgs[-1] = dict(msgs[-1], content=str(msgs[-1]["content"]) + note)

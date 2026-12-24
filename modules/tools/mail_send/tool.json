@@ -1,0 +1,37 @@
+{
+  "schema": "crissa-tool/v1",
+  "id": "mail_send",
+  "title": "Send one mail draft, only after the User pressed Send for that draft",
+  "version": "1.0.31",
+  "provides": [
+    "mail_send"
+  ],
+  "kind": "tool",
+  "needs": {
+    "wall": [],
+    "hardware": [
+      "network"
+    ],
+    "services": [],
+    "env": []
+  },
+  "switch": {
+    "env": "CRISSA_MAIL_TOOL",
+    "default": "off"
+  },
+  "test": "tests/ear/bridge/test_mail_yes_and_copy_20261223.py::test_one_send_a_yes_expiry_and_a_changed_draft",
+  "licence": "Apache-2.0",
+  "permissions": {
+    "reads_local": false,
+    "writes_local": true,
+    "calls_out": true,
+    "calls_local_service": false,
+    "shows": false,
+    "spends": false,
+    "sends_file": true,
+    "office": "paused_with_document",
+    "export_face": "fresh"
+  },
+  "area": "Mail",
+  "tell": "Off until the User turns Mail on in the Control Panel, under Tools; a send needs the User's key for that draft"
+}

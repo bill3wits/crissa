@@ -202,8 +202,11 @@ def view_for(choice: dict, home=None, env=None, disk=None) -> dict:
     run = live(pid, home)
     if run:
         done, total = float(run.get("done") or 0), float(run.get("total") or 0)
-        return {"ok": False, "state": "pulling", "why": "Pulling: %s" % run.get("line"), "line": str(run.get("line") or ""),
-                "pct": round(100.0 * done / total, 1) if total else 0.0}
+        out = {"ok": False, "state": "pulling", "why": "Pulling: %s" % run.get("line"), "line": str(run.get("line") or ""),
+               "pct": round(100.0 * done / total, 1) if total else 0.0}
+        if rp.source_on(env) and row_for(pid, env):
+            out["source"] = rp.source_url(row_for(pid, env), env)
+        return out
     row, why = _pullable_why(pid, env, disk, home)
     if row is None:
         return {"ok": False, "why": why}
@@ -212,6 +215,8 @@ def view_for(choice: dict, home=None, env=None, disk=None) -> dict:
     out = {"ok": not why, "why": why or "Pull %s GB. Licence: %s." % (rp.gb(total), lic), "size_gb": rp.gb(total),
            "license": lic, "license_text": str(row.get("license_text") or ""),
            "use_restriction": bool(row.get("use_restriction")), "need_gb": row.get("need_gb")}
+    if rp.source_on(env):
+        out["source"] = rp.source_url(row, env)     # the page that lists what a press fetches (text; nothing reads it)
     last = rp.read_state(home, STATE)
     if last.get("id") == pid and last.get("state") == "failed" and last.get("error"):
         out["last_error"] = str(last["error"])

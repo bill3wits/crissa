@@ -37,7 +37,7 @@ HIS = dict(quiet_lead_chunks=1, prime_quiet_lead=True, warm_start=True, join_lin
            busy_until_heard=True, join_first_only=True, light_fallback=True, light_head_chunks=2, busy_reqs=0,
            light_head_ahead_s=1.6, decoder_start="full", queued_ahead=True, first_piece_hold=True, sized_hold=True,
            light_stay=True, dead_line=True, ahead_guard=True, reply_light=True, light_losing=True, decoder_sync=True,
-           idle_s=1.5)
+           idle_s=1.5, full_first=False, sized_hold_total_s=0.0, hold_forecast_worst=False)      # (12-19 sentence start: off = the recorded service) the recorded 12-05 service: before FULL FIRST (12-19), whose light head is the only light a line gets
 QUIET_FULL, QUIET_SMALL = 1.20, 0.93             # an unlogged chunk at 512 on a quiet card (this reply's own times)
 
 
@@ -91,7 +91,7 @@ class Rig:
 
     def __init__(self, start, size=512, costs=None, **cfg):
         self.clock = Clock(start)
-        self.hub = S.Hub(FPS, SLICE, size, None, dict(S.DEFAULTS, **HIS, **cfg), clock=self.clock)
+        self.hub = S.Hub(FPS, SLICE, size, None, {**S.DEFAULTS, "fast_vae": False, **HIS, **cfg}, clock=self.clock)
         self.hub.ready = True
         self.hub.warm[("", "small")] = ("small", "warm", 0)      # his warm starts, made at boot
         self.hub.primed = ""                                     # the drawer holds the prime drawn after the line before
@@ -420,7 +420,8 @@ def test_h4_red_without_it_p6_drops_the_mark_goes_back_to_full_and_falls_behind(
 
 
 def test_h4_green_with_it_p6_stays_on_the_small_decoder(monkeypatch):
-    rig, said = replay(monkeypatch, until=131.0, reply_light_heard=True)
+    """(b30 12-19) the 12-05 rule, pinned with HOUSE_FLASHHEAD_FULL_FIRST off: with it on, p6 is handed back to the full decoder once its pictures in hand cover the full decoder's loss."""
+    rig, said = replay(monkeypatch, until=131.0, reply_light_heard=True, full_first=False)
     _h4_ok(rig, said)
 
 
@@ -578,7 +579,7 @@ def test_v2_1407_p4_the_truly_contested_piece_still_reads_contested_and_p5_is_no
 
 
 def _hub(size=512, **cfg):
-    hub = S.Hub(FPS, SLICE, size, None, dict(S.DEFAULTS, sized_hold_quiet=True, **cfg), clock=Clock(100.0))
+    hub = S.Hub(FPS, SLICE, size, None, dict(S.DEFAULTS, sized_hold_quiet=True, fast_vae=False, **cfg), clock=Clock(100.0))
     hub.draw_at = 100.0
     return hub
 
@@ -594,7 +595,10 @@ def test_v2_the_lines_per_decoder_and_size():
         assert hub._card_contested()[0] is want, (last, dec)
     h448 = _hub(448)
     assert h448._busy_line("full", "contested") == pytest.approx(0.91 * 1.10)
-    old = _hub(384)                                                   # no dial at this size: the old lines
+    low = _hub(384)                                                   # 12-19 (VALVE HONEST): the Low rung has quiet times too, SCALED from the 448 bench
+    assert low._busy_line("full", "contested") == pytest.approx(0.64 * 1.10)   # (not measured on the card yet: owed)
+    assert low._busy_line("light", "own") == pytest.approx(0.49 * 1.10) and low._busy_line("light", "quiet") == pytest.approx(0.49 * 1.10)
+    old = _hub(320)                                                   # no dial at this size: the old lines
     assert old._busy_line("full", "contested") == pytest.approx(1.0)
     assert old._busy_line("light", "own") == pytest.approx(0.95) and old._busy_line("light", "quiet") == pytest.approx(0.95)
     off = S.Hub(FPS, SLICE, 512, None, dict(S.DEFAULTS), clock=Clock(100.0))   # switch off: today's 1.0 s, any decoder

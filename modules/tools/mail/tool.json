@@ -1,0 +1,38 @@
+{
+  "schema": "crissa-tool/v1",
+  "id": "mail",
+  "title": "Mail: list and read messages, save a draft; nothing is sent",
+  "version": "1.0.31",
+  "provides": [
+    "mail_list",
+    "mail_read",
+    "mail_draft"
+  ],
+  "kind": "tool",
+  "needs": {
+    "wall": [],
+    "hardware": [
+      "network"
+    ],
+    "services": [],
+    "env": []
+  },
+  "switch": {
+    "env": "CRISSA_MAIL_TOOL",
+    "default": "off"
+  },
+  "test": "tests/ear/bridge/test_mail_yes_and_copy_20261223.py::test_mail_draft_writes_one_private_pending_record_with_the_sha",
+  "licence": "Apache-2.0",
+  "permissions": {
+    "reads_local": false,
+    "writes_local": true,
+    "calls_out": true,
+    "calls_local_service": false,
+    "shows": false,
+    "spends": false,
+    "office": "paused_with_document",
+    "export_face": "with_document"
+  },
+  "area": "Mail",
+  "tell": "Off until the User turns Mail on in the Control Panel, under Tools"
+}

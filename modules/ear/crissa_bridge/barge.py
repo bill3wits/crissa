@@ -68,6 +68,9 @@ def _f(name: str, default: float) -> float:
 # 0.2-0.5 s people leave), so she does not cut in on someone drawing breath, and adds little to the 3-5 s she has
 # already been quiet.
 RESUME_S = _f("EAR_BRIDGE_BARGE_RESUME_S", 0.5)
+# b30 12-17 (14:24:09, his 'Good job.' came 1 s after the ear's no-words end and she went on anyway): a cut that ended with
+# no words waits this long for the ear's words of the same episode before she goes on (0.5 = as before).
+NO_WORDS_WAIT_S = _f("EAR_BRIDGE_BARGE_NOWORDS_WAIT_S", 1.5)
 # No outcome from the ear this long after the cut (an utterance is at most 30 s, then its decode): she stays stopped.
 END_WAIT_S = _f("EAR_BRIDGE_BARGE_END_WAIT_S", 40.0)
 # A resume that keeps finding her busy (talking, thinking, the ear hearing) for this long is dropped.
@@ -88,6 +91,17 @@ class Barge:
         self._lock = threading.Lock()
         self.cur: dict[str, Any] = {}
         self._turn: dict[str, Any] | None = None          # the turn she is answering (dispatch notes it)
+        # b30 12-18 (mouth_pause.py): told the record after each change of state, outside the lock; never raises
+        self.on_change = None
+
+    def _tell(self) -> None:
+        cb = self.on_change
+        if cb is None:
+            return
+        try:
+            cb(self.snapshot())
+        except Exception:  # noqa: BLE001 - a listener never breaks the cut record
+            pass
 
     # -- the turn she is answering ------------------------------------------------------------------------------------
     def note_turn(self, meta: dict, level: str) -> None:
@@ -118,13 +132,24 @@ class Barge:
         with self._lock:
             if bid and self.cur.get("id") == bid and self.cur.get("state") == "cut":
                 self.cur["state"] = "heard"
+                self.cur["heard_at"] = time.time()     # b30 12-23: when its words came (a road that never says 'took' leaves 'heard' standing)
                 return True
         return False
 
     def took(self, why: str) -> None:
         with self._lock:
-            if self.cur.get("state") in ("cut", "heard"):
-                self.cur.update(state="took", why=why)
+            if self.cur.get("state") not in ("cut", "heard"):
+                return
+            self.cur.update(state="took", why=why)
+        self._tell()
+
+    def went_on(self, why: str) -> bool:
+        """(b30 12-18) A resume that was due was done by her paused line going on (mouth_pause.py): no "Go on." turn."""
+        with self._lock:
+            if self.cur.get("state") != "resume":
+                return False
+            self.cur.update(state="resumed", why="%s; %s" % (self.cur.get("why") or "", why))
+            return True
 
     def aside(self, why: str, now: float | None = None, wait_s: float | None = None) -> bool:
         """The cut gave her no turn: she goes on at now + RESUME_S (when there is a turn to go on with). True when a
@@ -135,10 +160,13 @@ class Barge:
                 return False
             if not resume_on() or not self.cur.get("resume"):
                 self.cur.update(state="took", why="%s, nothing to go on with" % why if resume_on() else why)
-                return False
-            w = RESUME_S if wait_s is None else float(wait_s)      # .101 r28: three-word cuts wait for 3 s of quiet
-            self.cur.update(state="resume", why=why, resume_at=now + w, first_due=now + w)
-            return True
+                went = False
+            else:
+                w = RESUME_S if wait_s is None else float(wait_s)      # .101 r28: three-word cuts wait for 3 s of quiet
+                self.cur.update(state="resume", why=why, resume_at=now + w, first_due=now + w)
+                went = True
+        self._tell()
+        return went
 
     def ended(self, bid: str, *, turn: bool, why: str = "", cut_why: str = "", now: float | None = None) -> str:
         """The ear's end report. No words: aside - unless the look that cut her heard a stop or her name: then she was
@@ -151,32 +179,40 @@ class Barge:
         if cut_why in ("stop", "named"):
             self.took("asked to stop (%s), the words lost in the decode" % cut_why)
             return "stopped"
-        self.aside("no words: %s" % (why or "her echo or a noise"), now)
+        self.aside("no words: %s" % (why or "her echo or a noise"), now, wait_s=max(RESUME_S, NO_WORDS_WAIT_S))
         return "resume" if self.cur.get("state") == "resume" else str(self.cur.get("state"))
 
-    def other_turn(self) -> None:
-        """Another turn was heard after the cut: she is in a conversation again; no resume ("go on" stays)."""
+    def other_turn(self, why: str = "another turn") -> bool:
+        """Another turn was heard after the cut: she is in a conversation again; no resume ("go on" stays). True when a
+        resume was waiting."""
         with self._lock:
-            if self.cur.get("state") == "resume":
-                self.cur.update(state="dropped", why="another turn")
+            if self.cur.get("state") != "resume":
+                return False
+            self.cur.update(state="dropped", why=why)
+        self._tell()
+        return True
 
     def due(self, now: float, busy: bool) -> str | None:
         """"resume" when she should go on now (the caller dispatches), "lost" when no outcome came; else None."""
         with self._lock:
             st = self.cur.get("state")
+            got = None
             if st == "cut" and now - float(self.cur.get("at") or now) > END_WAIT_S:
                 self.cur.update(state="lost", why="no outcome from the ear")
-                return "lost"
-            if st != "resume" or now < float(self.cur.get("resume_at") or 0.0):
+                got = "lost"
+            elif st != "resume" or now < float(self.cur.get("resume_at") or 0.0):
                 return None
-            if busy:
-                if now - float(self.cur.get("first_due") or now) > RESUME_GIVE_UP_S:
-                    self.cur.update(state="dropped", why="she stayed busy")
-                    return "dropped"
-                self.cur["resume_at"] = now + 0.3
-                return None
-            self.cur["state"] = "resumed"
-            return "resume"
+            elif busy:
+                if now - float(self.cur.get("first_due") or now) <= RESUME_GIVE_UP_S:
+                    self.cur["resume_at"] = now + 0.3
+                    return None
+                self.cur.update(state="dropped", why="she stayed busy")
+                got = "dropped"
+            else:
+                self.cur["state"] = "resumed"
+                return "resume"
+        self._tell()
+        return got
 
     def resume_meta(self) -> dict | None:
         """The meta of the turn she goes on with: its own meta, its level, and barge_resume."""

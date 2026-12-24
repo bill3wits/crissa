@@ -1,0 +1,34 @@
+{
+  "schema": "crissa-tool/v1",
+  "id": "approve_deliverable",
+  "title": "A person approves a deliverable: an APPROVED copy beside it, with the person and the time (a judge-CHECKED one, or a 'needs a person' draft whose stamp says the judge did not check it)",
+  "version": "1.0.30",
+  "provides": [
+    "approve_deliverable"
+  ],
+  "kind": "tool",
+  "needs": {
+    "wall": [],
+    "hardware": [],
+    "services": [],
+    "env": []
+  },
+  "switch": {
+    "env": "CRISSA_JUDGE_BACKGROUND",
+    "default": "off"
+  },
+  "test": "tests/ear/bridge/test_judge_background_20261216.py::test_approve_refuses_a_draft_a_missing_file_a_guest_and_a_second_time",
+  "licence": "Apache-2.0",
+  "permissions": {
+    "reads_local": true,
+    "writes_local": true,
+    "calls_out": false,
+    "calls_local_service": false,
+    "shows": false,
+    "spends": false,
+    "writes_confined": true,
+    "opens_document": true,
+    "office": "allowed",
+    "export_face": "none"
+  }
+}

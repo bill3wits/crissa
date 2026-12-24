@@ -17,4 +17,4 @@ NVIDIA GPU, Chatterbox-Turbo (`scripts/crissa-turbo.py`, Resemble AI, MIT, Perth
 from hash-pinned locks, its model fetched on your machine and checked by sha256. `modules/voice/README.md` says how to run them. It carries no voice, no model
 and no audio.
 
-Built from ref `7ea054f275b7d9b468d190197150f82e2ebe2e91` by `scripts/crissa-export.py`.
+Built from ref `cf1f5b039d73d69b783a3efd1e2c7688456dd782` by `scripts/crissa-export.py`.

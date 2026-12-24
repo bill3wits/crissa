@@ -176,12 +176,15 @@ def _result(key: str, crew: bool, ops: bool, chain: bool) -> dict:
 
 
 def state(*, pack_root=None, prober=None, cache=None, now=None, crew_url: str = "", ops_url: str = "",
-          krew_port: int = 8005) -> dict:
+          krew_port: int = 0) -> dict:
     """The computed state (see the module words). Never raises: a look that fails is 'does not answer'."""
     try:
         prober = probe if prober is None else prober
         cache = _CACHE if cache is None else cache
         now = time.monotonic if now is None else now
+        if not krew_port:                                # (b30 D1) Krew's port from the one door
+            import crissa_krew_door
+            krew_port = crissa_krew_door.PORT
         crew_u = crew_url or crew_url_of(pack_root, krew_port)
         ops_u = ops_url or globals()["ops_url"]()
         seen = _look([u for u in (crew_u, ops_u) if u], prober, cache, now)

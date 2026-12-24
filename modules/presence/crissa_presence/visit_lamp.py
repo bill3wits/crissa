@@ -29,11 +29,47 @@ from .guests import visitor_day
 SAGE = "sage"
 AMBER = "amber"
 RUST = "rust"
+# THE ROOM'S WORDS (b30 12-17, his ~09:0x-09:1x: 'Secure' names the physical space; "add 'room' to the Dot feature hover notes ...
+# so assurance on exports ignoring this state flag"; "also add that to CP status and Brave Secure status flags in their labels
+# displayed"): the short label every surface shows (the Wall's dot, the glass chip, the panel's readout) and the sentence its hover
+# carries. EXPORT_NOTE is added to the hover only while CRISSA_EXPORT_FRESH_FACE=1 (the export check really runs).
 HOVER = {
-    SAGE: "Secure",
-    AMBER: "not Secure",
+    SAGE: "Secure room",
+    AMBER: "Not a Secure room",
     RUST: "Faulty",
 }
+DETAIL = {
+    SAGE: "Secure room: only us here; speech is free.",
+    AMBER: "Not a Secure room: others may be here.",
+    RUST: "Faulty: the room check is not working (the camera cannot see the door).",
+}
+DETAIL_HELD = "Secure room, held by the password: only us here; speech is free."
+EXPORT_NOTE = "Files and documents leaving this computer still need a fresh face check."
+
+
+# CRISSA IS AWAY (b30 D8 tie 2, his 12-17 'flag for crissa leaves'): the player's one away flag, <state home>/away.json (lib/
+# crissa_day_end.write_state: out of her room for the day's end or a phone call), read here so the Control Panel, the Wall's
+# dot and the voice panel say it beside the room's words. Away only while the player's last write is younger than
+# AWAY_STALE_S (a dead player reads 'here'). Read only; the colour and the Secure flag never change by it.
+AWAY_FILE = "away.json"
+AWAY_STALE_S = 120.0
+
+
+def away_now(now: float | None = None, home: Path | None = None) -> dict:
+    """{"away": bool, "label": "Away until 9 am" | ""}. Never raises."""
+    t = time.time() if now is None else float(now)
+    try:
+        d = json.loads((Path(home) if home else _paths.HOME).joinpath(AWAY_FILE).read_text(encoding="utf-8"))
+        if isinstance(d, dict) and d.get("away") is True and t - float(d.get("ts") or 0) < AWAY_STALE_S:
+            return {"away": True, "label": str(d.get("label") or "Away")}
+    except (OSError, ValueError, TypeError):
+        pass
+    return {"away": False, "label": ""}
+
+
+def export_note(env=None) -> str:
+    e = os.environ if env is None else env
+    return EXPORT_NOTE if str(e.get("CRISSA_EXPORT_FRESH_FACE", "report")).strip().lower() in ("1", "true", "yes", "on") else ""
 # KEYBOARD HOLD. the User, 2026-09-06: "a hold auth button for only sudo keyboard
 # pw entry on a double click of that Secure button. One click toggle on/off,
 # double click makes permanent provided sudo pw and disarms with one click.
@@ -44,7 +80,7 @@ HOVER = {
 # through PAM (sudo is NOPASSWD on this box, so "sudo password" means the
 # account password), never stored, never logged. Boot clears it like Secure.
 HOLD_REASON = "keyboard_hold"
-HOVER_HELD = "Secure · held"
+HOVER_HELD = "Secure room · held"
 HOLD_AUTH_KIND = "hold_auth"
 HOLD_AUTH_LABEL = "Hold Auth req failed"
 SPEECH_LABEL = "repeated verbal attempts"
@@ -360,10 +396,14 @@ def project_color(
     else:
         color, why = AMBER, (reason or "insecure")
     age = (now - float(since)) if since else None
+    away = away_now(now)
     info = {
         "color": color,
         "why": why,
         "hover": HOVER_HELD if (secure and hold) else HOVER[color],
+        "detail": " ".join(x for x in ((DETAIL_HELD if (secure and hold) else DETAIL[color]), export_note(),
+                                       (away["label"] + ".") if away["away"] else "") if x),
+        "away": away,
         "secure": bool(secure),
         "hold": bool(secure and hold),
         "reason": str(reason or ""),
@@ -421,7 +461,7 @@ body{font:14px/1.4 ui-monospace,Menlo,monospace;background:var(--bg);color:var(-
 button{margin-left:12px}
 #why{color:#8b93a7;margin-top:10px}
 </style></head><body>
-<p><span id="dot" class="dot amber" title="not Secure"></span>
+<p><span id="dot" class="dot amber" title="Not a Secure room"></span>
 <button id="go">click</button></p>
 <pre id="why"></pre>
 <script>

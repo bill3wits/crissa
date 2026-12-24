@@ -1,0 +1,33 @@
+{
+  "schema": "crissa-tool/v1",
+  "id": "make_practice_deal",
+  "title": "Make an INVENTED practice deal package in a new documents folder (Home only, never over a file)",
+  "version": "1.0.30",
+  "provides": [
+    "make_practice_deal"
+  ],
+  "kind": "tool",
+  "needs": {
+    "wall": [],
+    "hardware": [],
+    "services": [],
+    "env": []
+  },
+  "switch": {
+    "env": "CRISSA_PRACTICE_DEAL",
+    "default": "on"
+  },
+  "test": "tests/ear/bridge/test_practice_deal_20261216.py::test_office_refuses_and_writes_nothing",
+  "licence": "Apache-2.0",
+  "permissions": {
+    "reads_local": false,
+    "writes_local": true,
+    "calls_out": false,
+    "calls_local_service": false,
+    "shows": false,
+    "spends": false,
+    "writes_confined": true,
+    "office": "allowed",
+    "export_face": "none"
+  }
+}

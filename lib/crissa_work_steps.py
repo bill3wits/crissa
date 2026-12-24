@@ -309,8 +309,8 @@ def guess_sources(fields: list, earlier: list) -> list:
     out = []
     for f in fields or []:
         val = str((f or {}).get("value") or "").strip()
-        src = ""
-        if len(val) >= 3 and val.lower() not in ("not stated", "n/a"):
+        src = str((f or {}).get("source") or "")              # a source the step itself names (a fill job's record) is not guessed over
+        if not src and len(val) >= 3 and val.lower() not in ("not stated", "n/a"):
             for s in earlier or []:
                 p = s.get("payload") or {}
                 if s.get("stage") in ("doc", "table") and val in str(p.get("text") or ""):

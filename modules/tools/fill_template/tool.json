@@ -2,6 +2,7 @@
   "schema": "crissa-tool/v1",
   "id": "fill_template",
   "title": "Fill a local template (.md, .txt, .docx, .xlsx) into one output folder",
+  "tell": "The work sheet replays the steps of a fill after the work itself, and the work is never slowed by it. The Pace dial at the top of the sheet sets how long each step stays: Fast (the default), Calm, Slow, or Manual to step by hand",
   "version": "1.0.29",
   "provides": [
     "fill_template"
@@ -28,6 +29,7 @@
     "spends": false,
     "writes_confined": true,
     "opens_document": true,
-    "office": "allowed"
+    "office": "allowed",
+    "export_face": "none"
   }
 }

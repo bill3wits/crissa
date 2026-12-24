@@ -24,6 +24,13 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+
+try:
+    from .. import crissa_procgroup as _PG        # the pack's vendored copy (the manifest's `vendor`)
+except ImportError:                              # the source tree keeps it in lib/
+    import sys as _sys0
+    _sys0.path.append(str(Path(__file__).resolve().parents[4] / "lib"))
+    import crissa_procgroup as _PG
 from urllib.parse import urlparse
 
 DEFAULT_PORT = int(os.environ.get("ENROLL_UI_PORT") or _paths.port("enroll"))   # the port table's "enroll"
@@ -77,61 +84,82 @@ def cancel_grace_sec() -> float:
         return OLD_CANCEL_WAIT_SEC
 
 
-def kill_enroll_tree(pid: int | None, *, wait_sec: float | None = None) -> dict[str, Any]:
+def kill_enroll_tree(pid: int | None, *, wait_sec: float | None = None, pgid: int | None = None) -> dict[str, Any]:
     """SIGTERM the enroll session group, then SIGKILL if it is still up after wait_sec (None = cancel_grace_sec()).
 
     Also stops enroll paplay (beep/announcer). Does not pkill Cosy.
+
+    b30 12-18: the group is the one recorded at the spawn (`pgid`, from crissa_procgroup.own_group) or, with none given,
+    the child's own group read now; it is signalled only through crissa_procgroup (never pid 0 or 1, never this process's
+    group). A child with no group of its own gets the one process only.
     """
     import signal
 
     if wait_sec is None:
         wait_sec = cancel_grace_sec() if pid else 0.0
 
+    try:
+        pid = int(pid) if pid else None
+    except (TypeError, ValueError):
+        pid = None
+    if pid is not None and pid <= 1:
+        pid = None
+    # a group number kept past its child's end is stale: it counts only beside a pid that was still held
+    grp = (int(pgid or 0) or _PG.own_group(pid)) if pid else 0
+
+    def _one(sig) -> bool:
+        if not pid:
+            return False
+        try:
+            os.kill(pid, sig)
+            return True
+        except ProcessLookupError:
+            return False
+        except Exception:
+            return False
+
     killed: list[str] = []
     if pid:
-        try:
-            os.killpg(int(pid), signal.SIGTERM)
-            killed.append(f"term_pg:{pid}")
-        except ProcessLookupError:
-            try:
-                os.kill(int(pid), signal.SIGTERM)
-                killed.append(f"term:{pid}")
-            except ProcessLookupError:
-                pass
-        except Exception as e:
-            killed.append(f"term_err:{type(e).__name__}")
+        if grp and _PG.signal_group(grp, signal.SIGTERM):
+            killed.append(f"term_pg:{grp}")
+        elif _one(signal.SIGTERM):
+            killed.append(f"term:{pid}")
     try:
         from crissa_id.house_enroll import cues as _cues
 
         killed.extend(_cues.request_audio_stop())
     except Exception:
         pass
+
+    def _alive() -> bool:
+        if grp and _PG.group_alive(grp):
+            return True
+        if pid:
+            try:
+                os.kill(pid, 0)
+                return True
+            except ProcessLookupError:
+                return False
+            except PermissionError:
+                return True
+        return False
+
     dead = True
     if pid:
         deadline = time.time() + max(0.15, float(wait_sec))
         while time.time() < deadline:
-            try:
-                os.kill(int(pid), 0)
+            if _alive():
                 dead = False
                 time.sleep(0.05)
-            except ProcessLookupError:
+            else:
                 dead = True
                 break
         if not dead:
-            try:
-                os.killpg(int(pid), signal.SIGKILL)
-                killed.append(f"kill_pg:{pid}")
-            except Exception:
-                try:
-                    os.kill(int(pid), signal.SIGKILL)
-                    killed.append(f"kill:{pid}")
-                except Exception:
-                    pass
-            try:
-                os.kill(int(pid), 0)
-                dead = False
-            except ProcessLookupError:
-                dead = True
+            if grp and _PG.signal_group(grp, signal.SIGKILL):
+                killed.append(f"kill_pg:{grp}")
+            elif _one(signal.SIGKILL):
+                killed.append(f"kill:{pid}")
+            dead = not _alive()
     return {"dead": dead, "pid": pid, "killed": killed}
 
 
@@ -1163,6 +1191,7 @@ class CoachHub:
             self._generation = int(self._generation or 0) + 1
             gen = self._generation
             pid = self._session.get("pid")
+            pgid = self._session.get("pgid")
             running = bool(self._session.get("running"))
             person_id = self._session.get("person_id")
             was_mode = str(self._session.get("mode") or "")
@@ -1170,9 +1199,10 @@ class CoachHub:
             self._session["cancelled"] = True
             self._session["generation"] = gen
             self._session["last_error"] = "cancelled"
-        kill = kill_enroll_tree(int(pid) if pid else None)
+        kill = kill_enroll_tree(int(pid) if pid else None, pgid=pgid)
         with self._session_lock:
             self._session["pid"] = None
+            self._session["pgid"] = None
         abort_register_hw(was_mode)
         self.last_read = None
         self.publish({"type": "coach", "text": "Cancelled. Start again when you are ready."})
@@ -1609,8 +1639,9 @@ class CoachHub:
                                 cancelled = True
                             else:
                                 self._session["pid"] = proc.pid
+                                self._session["pgid"] = _PG.own_group(proc)   # b30 12-18: recorded at the spawn
                         if cancelled:
-                            kill_enroll_tree(proc.pid)
+                            kill_enroll_tree(proc.pid, pgid=_PG.own_group(proc))
                             try:
                                 proc.wait(timeout=1.5)
                             except Exception:
@@ -1652,6 +1683,7 @@ class CoachHub:
                         None if rc == 0 else f"exit {rc} — see {log_path}"
                     )
                     self._session["pid"] = None
+                    self._session["pgid"] = None
                     if cancelled:
                         self._session["cancelled"] = True
             if stale:

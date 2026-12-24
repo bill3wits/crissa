@@ -85,3 +85,63 @@ def test_no_pointer_warp_anywhere():
     for p in ("lib/focus_keep.py", "lib/crissa_window.py", "lib/show_glass.py"):
         t = (root / p).read_text()
         assert "mousemove" not in t and "XWarpPointer" not in t
+
+
+# ---- b30 12-16: her sheet is shown and kept above WITHOUT any activation (the 2 s she held the keyboard) ----
+import crissa_window as W
+
+
+def _sheet_run(sheet=30):
+    def run(a):
+        if a[:3] == ["xprop", "-root", "_NET_CLIENT_LIST_STACKING"]:
+            return "x: window id # 0xa, 0x14, 0x1e\n"
+        if a[:2] == ["xprop", "-id"] and a[3] == "WM_CLASS":
+            return {10: 'WM_CLASS(STRING) = "gnome-terminal", "Gnome-terminal"\n',
+                    20: 'WM_CLASS(STRING) = "crissa", "Crissa"\n',
+                    sheet: 'WM_CLASS(STRING) = "127.0.0.1__letter", "Crissa"\n'}[int(a[2], 16)]
+        return ""
+    return run
+
+
+def test_sheet_xid_by_its_class():
+    assert W.sheet_xid({"DISPLAY": ":0"}, _sheet_run()) == 30
+
+
+def test_keep_above_quiet_never_needs_the_active_window():
+    sent = []
+    out = W._keep_above({"DISPLAY": ":0"}, run=_sheet_run(), send=lambda x, d: sent.append(x) or True, plat="linux",
+                        sleep=lambda s: None, sheet_only=True)
+    assert sent == [30] and "no activation" in out
+
+
+def test_bring_without_activation_makes_no_activation_call(monkeypatch):
+    seen = []
+    monkeypatch.setattr(W, "cdp", lambda ws, calls, *a, **k: seen.extend(c[0] for c in calls) or [{} for _ in calls])
+    monkeypatch.setattr(W, "pager_raise", lambda *a, **k: seen.append("PAGER") or "activated 0x1")
+    monkeypatch.setattr(W, "_window_state", lambda *a, **k: (None, ""))
+    page = {"id": "abc", "url": "http://x/letter", "webSocketDebuggerUrl": "ws://x"}
+    out = W._bring(9222, page, "http://x/letter", True, activate=False)     # reuse path, same page
+    assert out["ok"] and "Page.bringToFront" not in seen and "PAGER" not in seen
+    out = W._bring(9222, dict(page, url="http://x/other"), "http://x/letter", True, activate=False)   # navigate path
+    assert "Page.navigate" in seen and "Page.bringToFront" not in seen and "PAGER" not in seen
+    W._bring(9222, page, "http://x/letter", True)                           # default: as before
+    assert "Page.bringToFront" in seen and "PAGER" in seen
+
+
+def test_show_sheet_uses_no_activation_when_keep_focus_on(monkeypatch):
+    got = {}
+    monkeypatch.setattr(W, "enabled", lambda e=None: True)
+    monkeypatch.setattr(W, "_in_test", lambda e=None: False)
+    monkeypatch.setattr(W, "up", lambda p: True)
+    monkeypatch.setattr(W, "pages", lambda p: [{"id": "T1", "url": "http://x/letter"}])
+    W.SHEET["target"] = "T1"
+    monkeypatch.setattr(W, "_bring", lambda p, page, url, front, after_launch=False, activate=True:
+                        got.update(activate=activate) or {"ok": True, "how": []})
+    monkeypatch.setattr(W, "_keep_above", lambda e=None, **k: got.update(above=k) or "x")
+    got["activate"] = True
+    monkeypatch.setattr(W, "_keep_focus_on", lambda: True)
+    W.show_sheet("http://x", None, None, env={}, popen=object())
+    assert got["activate"] is False and got["above"] == {"sheet_only": True}
+    monkeypatch.setattr(W, "_keep_focus_on", lambda: False)
+    W.show_sheet("http://x", None, None, env={}, popen=object())
+    assert got["activate"] is True and got["above"] == {}

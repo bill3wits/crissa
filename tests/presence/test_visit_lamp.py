@@ -945,8 +945,8 @@ def test_drives_auth_always(monkeypatch):
     assert vl.sticky_counts("amber", force_facefind=True) is True
     assert vl.is_secure("sage") is True
     assert vl.is_secure("amber") is False
-    assert vl.HOVER[vl.SAGE] == "Secure"
-    assert vl.HOVER[vl.AMBER] == "not Secure"
+    assert vl.HOVER[vl.SAGE] == "Secure room"
+    assert vl.HOVER[vl.AMBER] == "Not a Secure room"
 
 
 def test_secure_hover_on_project_color():
@@ -958,7 +958,7 @@ def test_secure_hover_on_project_color():
     )
     assert color == "sage"
     assert why == "secure"
-    assert info.get("hover") == "Secure"
+    assert info.get("hover") == "Secure room"
 
 
 def test_secure_skips_session_look(tmp_path, monkeypatch):
@@ -1062,7 +1062,7 @@ def test_click_parks_on_the_door_after_auth(tmp_path, monkeypatch):
     out = svc.visit_lamp_click()
     assert out.get("ok") is True
     assert svc.get().visit_lamp == "sage"
-    assert svc.get().visit_lamp_info.get("hover") == "Secure"
+    assert svc.get().visit_lamp_info.get("hover") == "Secure room"
     assert parked["n"] == 1
     assert out.get("returned_door") is True
 

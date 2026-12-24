@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
+import sys
 import threading
 import time
 from collections import deque
@@ -13,6 +15,62 @@ from .home import EAR
 from typing import Any, Optional
 
 RING_MAX = 200
+_LOG = logging.getLogger("crissa_ear.turn_log")
+_ON = ("1", "on", "true", "yes")
+_chmod_logged = False
+
+
+def facts_text_off_in_office(env=None) -> bool:
+    """b30 12-23 (CRISSA_EAR_FACTS_OFFICE_TEXT, ships ON): while the Privacy row is Office with a document open, the looks' TEXT
+    in a turn's `ear_facts` is not written to the turns file (the shape stays: count, times, scores). 0 = as before."""
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_EAR_FACTS_OFFICE_TEXT", "1")).strip().lower() not in ("0", "false", "no", "off")
+
+
+def _office_with_document(env=None) -> bool:
+    """Office and a local document open, read from the bridge's state file (privacy_mode.json): one small file read, no network.
+    Privacy row off or the module absent: False (nothing is held open)."""
+    e = os.environ if env is None else env
+    try:
+        try:
+            from . import crissa_privacy_mode as P          # a pack's copy beside this file, if it has one
+        except ImportError:
+            lib = str(Path(__file__).resolve().parents[3] / "lib")
+            if lib not in sys.path:
+                sys.path.insert(0, lib)
+            try:
+                import crissa_privacy_mode as P              # noqa: E402
+            except ImportError:                              # no module here: the Privacy row's own switch says
+                return str(e.get("CRISSA_PRIVACY_MODE") or "").strip().lower() in _ON
+        if not P.on(env):
+            return False
+        return P.mode(env=env) == "office" and bool(P.documents_open(env=env))
+    except Exception:  # noqa: BLE001 - cannot be known: the shape is kept, the words are not (fail closed)
+        return True
+
+
+def _no_look_text(entry: dict) -> dict:
+    """The entry with every look's words taken out of `ear_facts` (the other keys of each look stay)."""
+    ef = entry.get("ear_facts")
+    if not isinstance(ef, dict) or not isinstance(ef.get("looks"), list):
+        return entry
+    out = dict(entry)
+    ef2 = dict(ef)
+    ef2["looks"] = [({k: v for k, v in lk.items() if k != "text"} if isinstance(lk, dict) else lk) for lk in ef["looks"]]
+    out["ear_facts"] = ef2
+    return out
+
+
+def tighten(path: Path) -> None:
+    """Mode 0600 on an existing file (never loosened). A failure is logged once and never stops the ear."""
+    global _chmod_logged
+    try:
+        if path.is_file() and (path.stat().st_mode & 0o777) & ~0o600:
+            os.chmod(path, 0o600)
+    except OSError as exc:
+        if not _chmod_logged:
+            _chmod_logged = True
+            _LOG.warning("turn log: could not tighten %s to 0600 (%s)", path, type(exc).__name__)
 
 
 def _jsonl_path() -> Optional[Path]:
@@ -31,6 +89,8 @@ class TurnLog:
         self._lock = threading.Lock()
         self._jsonl = jsonl
         self._seeded = False
+        if jsonl is not None:
+            tighten(jsonl)
         # After restart, ring is empty but disk may have history — seed for omni/dashboard.
         self._seed_from_jsonl()
 
@@ -105,8 +165,11 @@ class TurnLog:
             # Disk is best-effort; the ring is the product.
             try:
                 self._jsonl.parent.mkdir(parents=True, exist_ok=True)
-                with self._jsonl.open("a", encoding="utf-8") as f:
-                    f.write(json.dumps(entry) + "\n")
+                row = _no_look_text(entry) if (facts_text_off_in_office() and _office_with_document()) else entry
+                fd = os.open(self._jsonl, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+                with os.fdopen(fd, "a", encoding="utf-8") as f:
+                    f.write(json.dumps(row) + "\n")
+                tighten(self._jsonl)
             except Exception:
                 pass
         return entry

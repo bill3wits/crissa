@@ -138,7 +138,7 @@ class _Svc:
         monkeypatch.setattr(FS, "encode_jpeg", lambda p, q: b"x", raising=False)
         self.clock = T.Clock(1000.0)
         self.hub = FS.Hub(25.0, 28, 448, None, dict(FS.DEFAULTS, queued_ahead=True, relief_valve=True, sized_hold=True, sized_hold_quiet=True,
-                                                    first_piece_hold=True, warm_start=False), clock=self.clock)
+                                                    first_piece_hold=True, warm_start=False, fast_vae=False), clock=self.clock)   # (12-22) stock quiet times
         self.hub.ready = True
         self.costs = [first_cost, 1.87, 1.86]
         self.drawn_this = 0

@@ -173,6 +173,38 @@
     {"path": "video_preprocessor_config.json", "size": 385},
     {"path": "vocab.json", "size": 6722759}
    ]
+  },
+  {
+   "id": "inkling",
+   "kind": "brain",
+   "label": "Inkling-2-Mini (Thinking Machines)",
+   "hub": "https://huggingface.co",
+   "repo": "thinkingmachines/Inkling-2-Mini",
+   "revision": "c9d028302cd0f035fdf8e7e91f089a4ce94d2195",
+   "_repo": "looked up 12-23 from the download record of 11-29 (the revision is the commit named in the folder's own download record; the file sizes are the sizes of the files in that folder, every file of the repo, the download's cache folder left out); the hub was not read again. The licence (Apache 2.0) is the one the folder's own README card states; a person checks it against the hub's card before this row is relied on. No sha256 is listed for the large files: sizes only, so a pull checks each file by size.",
+   "license": "Apache-2.0",
+   "license_text": "https://www.apache.org/licenses/LICENSE-2.0",
+   "license_card": "https://huggingface.co/thinkingmachines/Inkling-2-Mini",
+   "use_restriction": false,
+   "need_gb": 21,
+   "notes": "looked up 12-23 from the download record of 11-29; the hub was not read again",
+   "files": [
+    {"path": ".eval_results/Inkling-2-Mini.yaml", "size": 2293},
+    {"path": ".gitattributes", "size": 1570},
+    {"path": "README.md", "size": 54898},
+    {"path": "chat_template.jinja", "size": 6868},
+    {"path": "config.json", "size": 2722},
+    {"path": "generation_config.json", "size": 98},
+    {"path": "hf_quant_config.json", "size": 67924},
+    {"path": "model-00001-of-00001.safetensors", "size": 19526019168},
+    {"path": "model.safetensors.index.json", "size": 109300},
+    {"path": "mtp.safetensors", "size": 635801416},
+    {"path": "processor_config.json", "size": 461},
+    {"path": "special_tokens_map.json", "size": 529},
+    {"path": "tiktoken/tokenizer.model", "size": 3386494},
+    {"path": "tokenizer.json", "size": 26178678},
+    {"path": "tokenizer_config.json", "size": 13235}
+   ]
   }
  ]
 }

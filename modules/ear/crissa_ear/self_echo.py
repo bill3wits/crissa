@@ -303,8 +303,17 @@ def residue(heard: str, spoken: str) -> tuple[str, int]:
     return " ".join(toks[t] for t in kept_tok).strip(), len(gone)
 
 
+def stamped_keeps() -> bool:
+    """CRISSA_SELF_ECHO_STAMPED_KEEPS (b30 12-22; default 1): a voice the ear's own stamp named by its print is a person,
+    whatever the print's score (the stamp's own bar already passed it). 0 = the older second bar (PERSON_SIM)."""
+    return os.environ.get("CRISSA_SELF_ECHO_STAMPED_KEEPS", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
 def _person_speaking(stamp: dict | None) -> bool:
-    """A named voice at PERSON_SIM or more: a person, not her echo."""
+    """A voice the ear's stamp named by its print: a person, not her echo. (b30 12-22, the User live 15:20:56: his 'Didn't
+    they already catch it?' over her answer was dropped whole as her echo, match 0.706; his voice over her speech scores
+    0.52-0.64 and the second bar here was 0.60; her own voice from the speakers scores 0.03-0.19 and is never named.)
+    With CRISSA_SELF_ECHO_STAMPED_KEEPS=0: a named voice at PERSON_SIM or more, as before."""
     st = stamp if isinstance(stamp, dict) else {}
     if not str(st.get("person_id") or "").strip():
         return False
@@ -313,8 +322,15 @@ def _person_speaking(stamp: dict | None) -> bool:
     for k in ("voice_emb_sim", "sim", "top_sim"):
         v = _f(st.get(k))
         if v is not None:
-            return v >= PERSON_SIM
+            return True if stamped_keeps() else v >= PERSON_SIM
     return False
+
+
+def voice_facts(stamp: dict | None) -> dict:
+    """What the stamp knew of the voice, for a drop row (data only): who it named, by what, the best person score."""
+    st = stamp if isinstance(stamp, dict) else {}
+    return {"stamp_pid": (str(st.get("person_id") or "").strip() or None), "stamp_source": st.get("source"),
+            "voice": _best_person_score(st)}
 
 
 def _best_person_score(stamp: dict | None) -> float | None:
@@ -367,7 +383,8 @@ def subtract(text: str, start_ts: float, end_ts: float, *, stamp: dict | None = 
         need = MATCH_SHORT if (FRESH and len(words) <= SHORT_WORDS) else MATCH
         if (ratio >= need and len(words) >= 2 and not named and not stops and not _person_speaking(stamp)
                 and L.during(start_ts, start_ts, now=now, tail_s=0.0)):
-            return {"action": "drop", "rule": "said_it_herself", "match": ratio, "spoken": spoken[:160]}
+            return {"action": "drop", "rule": "said_it_herself", "match": ratio, "spoken": spoken[:160],
+                    **voice_facts(stamp)}
         return {"action": "keep"}
     own = [w for w in rest if w not in _KEEP]
     if named or stops:                          # her name, or a stop she was not saying: the person's (a barge-in)

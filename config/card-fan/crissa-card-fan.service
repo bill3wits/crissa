@@ -1,0 +1,15 @@
+[Unit]
+Description=Crissa card fan curve: the graphics card's fans follow its temperature, and its power is capped only while speech is drawn (undo: sudo bash scripts/card-fan-install.sh undo)
+After=nvidia-persistenced.service systemd-modules-load.service
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/bin/python3 -I /usr/local/lib/crissa-card-fan/card-fan-service.py
+ExecStopPost=-/usr/bin/python3 -I /usr/local/lib/crissa-card-fan/card-fan-service.py --restore
+WatchdogSec=30
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -564,6 +564,10 @@ class PresenceService:
             self._kick_secure_token_reauth()
         except Exception:
             pass
+        try:
+            self._kick_test_hold()
+        except Exception:
+            pass
         self._stop.clear()
         self._thread = threading.Thread(
             target=self._loop, name="rail-presence-loop", daemon=True
@@ -2915,6 +2919,9 @@ class PresenceService:
             locked=locked,
             fixed=True,
         )
+        lw = fixed_cam.light_window()
+        if lw:
+            out["light_window_s"] = lw                 # light ID: how long this look stands for talk (never for exports)
         return out
 
     def _fixed_sole(self) -> dict | None:
@@ -7321,6 +7328,8 @@ class PresenceService:
             if getattr(self, "_visit_hold", False) and reason != "click":
                 print(f"[visit-lamp] SECURE held (keyboard) — ignoring drop reason={reason}", flush=True)
                 return False
+            if getattr(self, "_visit_hold", False) and reason == "click":
+                self._clear_test_hold()          # the person's release: the next restart is guest again
             self._visit_hold = False
             self._visit_secure = False
             self._visit_secure_reason = reason
@@ -7744,6 +7753,18 @@ class PresenceService:
             f"sim={desk.get('best_sim')} n_faces={desk.get('n_faces')} — Secure off",
             flush=True,
         )
+        if getattr(self, "_visit_hold", False):
+            # 12-23 (found live at 17:11): the timed test hold had restored Double Secure 6 s into this start, and this start's
+            # own look, finishing a moment later with nobody at the desk, dropped it. Under a hold faces do not matter (the
+            # hold's own rule), so a miss of the start's look does not end it. The token is still burned.
+            try:
+                vl.clear_token()
+            except Exception:
+                pass
+            print("[visit-lamp] token FF miss under a hold: the hold stays, the token is burned", flush=True)
+            pub = self.visit_lamp_pub()
+            pub.update({"ok": True, "inherited": False, "via": "token_miss_held", "checked": True})
+            return pub
         self.drop_to_guest(reason="token_miss", burn_token=True)
         pub = self.visit_lamp_pub()
         pub.update(
@@ -7817,6 +7838,53 @@ class PresenceService:
             "token": bool(vl.load_token()),
         }
 
+    def _begin_keyboard_hold(self, *, reason: str) -> None:
+        """The ONE road that sets the hold: the password check calls it, and so does the timed test hold."""
+        with self._visit_secure_lock:
+            self._visit_hold = True
+            self._visit_hold_at = time.time()      # ONE TOGGLE: a release soon after is this proof's (above)
+        self._visit_secure_on(reason=reason)
+
+    def _kick_test_hold(self, *, force: bool = False, wait: float = 6.0) -> None:
+        """Boot: with CRISSA_SECURE_TEST_HOLD=1 and a valid timed lock file, Double Secure comes back (a TEST aid,
+        shipped off). No face look, no password. Switch at 0 or no valid file: nothing at all."""
+        if os.environ.get("CRISSA_SECURE_TEST_HOLD", "0").strip() != "1":
+            return
+        if os.environ.get("PYTEST_CURRENT_TEST") and not force:
+            return
+        from . import test_hold as th
+
+        if th.read() is None:
+            return
+
+        def _go() -> None:
+            if wait:
+                time.sleep(wait)
+            self._restore_test_hold()
+
+        if force:
+            _go()
+            return
+        threading.Thread(target=_go, name="secure-test-hold", daemon=True).start()
+
+    def _restore_test_hold(self) -> bool:
+        from . import test_hold as th
+
+        rec = th.read()           # read again after the wait: a click may have cleared it meanwhile
+        if rec is None:
+            return False
+        self._begin_keyboard_hold(reason="test_hold")
+        print("[visit-lamp] SECURE held (test hold, until %s): restored after a restart"
+              % time.strftime("%H:%M", time.localtime(rec["until"])), flush=True)
+        return True
+
+    def _clear_test_hold(self) -> None:
+        try:
+            from . import test_hold as th
+            th.clear()
+        except Exception:
+            pass
+
     def visit_lamp_hold(self, password: str) -> dict:
         """Double-click + the account password → Secure, held until a click.
 
@@ -7840,10 +7908,7 @@ class PresenceService:
         if not ok:
             print("[visit-lamp] hold refused — password did not verify", flush=True)
             return {"ok": False, "held": False, "error": "password refused"}
-        with self._visit_secure_lock:
-            self._visit_hold = True
-            self._visit_hold_at = time.time()      # ONE TOGGLE: a release soon after is this proof's (above)
-        self._visit_secure_on(reason=vl.HOLD_REASON)
+        self._begin_keyboard_hold(reason=vl.HOLD_REASON)
         pub = self.visit_lamp_pub()
         pub.update({"ok": True, "held": True, "via": "keyboard_hold"})
         print("[visit-lamp] SECURE held (keyboard) — faces do not matter; casuals stay; only a click releases it", flush=True)
@@ -8347,6 +8412,8 @@ class PresenceService:
         with self._visit_secure_lock:
             was = bool(getattr(self, "_visit_hold", False))
             self._visit_hold = False
+        if was:
+            self._clear_test_hold()
         try:
             self._set(self.get())
         except Exception:
@@ -10599,7 +10666,7 @@ class PresenceService:
                     return out
         return self.run_smooth_orient_once(reason=reason)
 
-    def run_door_once(self) -> RoomPresence:
+    def run_door_once(self, fresh: bool = False) -> RoomPresence:
         """Door FOV from ring buffer (5s @ 15–30fps) — faces are routine, not a sweep.
 
         Tool pause (the User 2026-08-03): if rail-camera reports an *active* tool
@@ -10613,6 +10680,9 @@ class PresenceService:
         """
         from .face_engine import detect_door as _detect_door
 
+        # fresh=True: every face takes a FULL embed on this frame, never the face track or its lease (face_track.py).
+        # The door loop's own calls are ordinary conversation (they cannot mint a session from Guest: door_buffer is
+        # not a FaceFinder source, auth_first.FF_GRANT_SOURCES); a caller that grants anything passes fresh=True.
         self._set_last_grabber(self._poll_grabber())
         try:
             self._beam_maybe_rest()
@@ -10866,6 +10936,8 @@ class PresenceService:
             # the door buffer is searched the way the house's detector saw it (face_engine.detect_door, 2026-10-30)
             faces = _detect_door(self.engine.face, fr.bgr)
             n_faces_total += len(faces or [])
+            self._facing_note(faces)          # b30 12-22: the facing fact (one frontal face), for the bridge's wind-down
+            self._ft_begin(len(faces or []), now)
             self._idle_gate().saw(len(faces or []))
             rows: list[dict] = []
             small_bodies = 0  # detected at the door but under the naming size
@@ -10922,7 +10994,7 @@ class PresenceService:
                         return bool(hit) or is_still_picture(_bb)
 
                     bb = getattr(f, "bbox", None)
-                    emb = self.engine.face.embed(f)
+                    emb = self._door_embed(f, now, fresh)
                     if bb is not None and (
                         _furniture(bb) or _print_on_the_wall(bb, emb)
                     ):
@@ -10951,7 +11023,7 @@ class PresenceService:
                             pass
                         continue
                 except Exception:
-                    emb = self.engine.face.embed(f)
+                    emb = self._door_embed(f, now, fresh)
                 if emb is None:
                     continue
                 g_label, _g_conf = self.engine.face.gender(f)
@@ -13103,6 +13175,63 @@ class PresenceService:
 
         raise ValueError(f"unknown op: {op}")
 
+    def _face_track_obj(self):
+        """The face track (crissa_presence.face_track), made on first use; None when CRISSA_FACE_TRACK=0 or on error."""
+        g = getattr(self, "_face_track_o", False)
+        if g is False:
+            try:
+                from . import face_track as _ft
+
+                if _ft.mode() == "0":
+                    g = None
+                else:
+                    g = _ft.FaceTrack(owner=lambda: self._user_id(),
+                                      log=lambda m: print("[presence] " + m, flush=True))
+            except Exception:  # noqa: BLE001
+                g = None
+            self._face_track_o = g
+        return g
+
+    def _ft_begin(self, n_faces: int, now: float) -> None:
+        tr = self._face_track_obj()
+        if tr is not None:
+            tr.begin_frame(n_faces, now)
+
+    def _door_embed(self, f, now: float, fresh: bool = False):
+        """The embedding of a door face. CRISSA_FACE_TRACK=0: the model, as before. report: the model always runs and
+        the track logs what it would have done. 1: a continued track reuses its embedding. Any error: the model."""
+        tr = self._face_track_obj()
+        bb = getattr(f, "bbox", None)
+        if tr is None or bb is None:
+            return self.engine.face.embed(f)
+        try:
+            dec = tr.lookup(bb, now, fresh=bool(fresh))
+            if tr.mode == "1" and dec.reuse:
+                emb, _who, _sim = tr.reuse(dec, bb, now)
+                try:
+                    f._emb, f._tried, f._frame = emb, True, None      # later readers of this face see the same numbers
+                except Exception:  # noqa: BLE001
+                    pass
+                return emb
+            emb = self.engine.face.embed(f)
+            if emb is None:
+                return emb
+            who, sim = None, 0.0
+            try:
+                from .enrollments import match as _m
+                from .sweep import MATCH_SIM as _ms
+
+                who, sim = _m(emb, self.engine.enrolled, float(_ms))
+            except Exception:  # noqa: BLE001
+                pass
+            if tr.mode == "1":
+                tr.record(dec, bb, emb, who, sim, now)
+            else:
+                tr.observe(dec, bb, emb, who, sim, now)
+            return emb
+        except Exception:  # noqa: BLE001
+            return self.engine.face.embed(f)
+
     def _idle_gate(self):
         """The door watch's rest (crissa_presence.idle_gate), made on first use."""
         g = getattr(self, "_idle_gate_obj", None)
@@ -13243,7 +13372,49 @@ class PresenceService:
             interval = self._idle_gate().interval(DOOR_INTERVAL) if DOOR_FIRST else float(
                 os.environ.get("RAIL_PRESENCE_INTERVAL", "20")
             )
-            self._stop.wait(max(0.2, interval - elapsed))
+            self._door_wait(max(0.2, interval - elapsed))
+
+    def _door_wait(self, seconds: float) -> None:
+        """The wait between door ticks. CRISSA_SITDOWN_LOOK=0 (the default): one wait, as before. =1: slices of
+        SITDOWN_PEEK_S; in the resting or settled state each slice peeks at the newest frame and a motion ends the
+        wait at once, so the next tick is the early look (one frame, idle_gate.early_look). Any error: the plain wait."""
+        try:
+            from . import idle_gate as _ig
+
+            if not _ig.sitdown_on():
+                self._stop.wait(seconds)
+                return
+            gate = self._idle_gate()
+            end = time.time() + seconds
+            while True:
+                left = end - time.time()
+                if left <= 0 or self._stop.wait(min(_ig.SITDOWN_PEEK_S, left)):
+                    return
+                if not (gate.resting() or gate.settled()):
+                    continue
+                t0 = time.time()
+                fr = self.camera.grab()
+                state = gate.sitdown_peek(getattr(fr, "bgr", None)) if fr is not None else ""
+                if state:
+                    print("[presence] sitdown_look why=motion state=%s ms=%d" % (state, int((time.time() - t0) * 1000)),
+                          flush=True)
+                    return
+        except Exception:  # noqa: BLE001
+            self._stop.wait(seconds)
+
+    def _facing_note(self, faces) -> None:
+        """Publish {"ok": bool, "ts": float} (facing the screen) from this door frame. Never raises; no face = the fact
+        keeps its last time, so it goes stale by itself."""
+        try:
+            from .face_engine import facing_from_faces
+            v = facing_from_faces(faces)
+            self._facing = {"ok": bool(v), "ts": time.time()} if v is not None else getattr(self, "_facing", None)
+        except Exception:
+            pass
+
+    def facing(self) -> dict | None:
+        f = getattr(self, "_facing", None)
+        return dict(f) if isinstance(f, dict) else None
 
     def health(self) -> dict:
         st = self.get()
@@ -13291,6 +13462,9 @@ class PresenceService:
             "buffer_seq": self._buffer_seq,
             "last_buffer_n": self.last_buffer_n,
             "door_rest": self._idle_gate().status(),
+            "face_track": (self._face_track_obj().status() if self._face_track_obj() is not None else None),
+            "still_him": (bool(self._face_track_obj().still_him()) if self._face_track_obj() is not None else None),
+            "facing": self.facing(),
             "laptop_auth": (getattr(self, "_laptop_auth", None).status()
                             if getattr(self, "_laptop_auth", None) is not None else None),       # the door watch at rest when the room is empty (2026-10-10)
             "last_face_frames": self.last_face_frames,

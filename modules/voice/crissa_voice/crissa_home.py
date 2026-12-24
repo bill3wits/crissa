@@ -254,6 +254,41 @@ def is_house(manifest: Path | None = None) -> bool:
         return False
     return bool(str((cfg or {}).get("state_home") or "").strip())
 
+
+# A START THAT FINDS A PART MISSING ASKS FIRST (build 30, the User 2026-12-23: "The software will not do it on its own",
+# "except for setup of course"). CRISSA_START_ASKS_FIRST = 1 (default) | report | 0. After Setup has finished on this home
+# a start installs nothing by itself: it says what is missing, the one key or command, and that nothing is downloaded
+# until the person acts. Before Setup has finished every road stays as it was (that is Setup). report = today's installs
+# plus one logged line "a start would ask first: <part>"; 0 = today's bytes.
+def start_asks_mode(env=None) -> str:
+    """'1', 'report' or '0'. Anything unreadable is '1'."""
+    e = os.environ if env is None else env
+    raw = str(e.get("CRISSA_START_ASKS_FIRST", "1")).strip().lower()
+    if raw in ("0", "off", "false", "no"):
+        return "0"
+    return "report" if raw == "report" else "1"
+
+
+def setup_finished(home_dir=None) -> bool:
+    """Setup has finished on this home: init.json says done. Missing, unreadable or not done = not finished."""
+    try:
+        return bool(json.loads((Path(home_dir or HOME) / "init.json").read_text(encoding="utf-8")).get("done"))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def start_asks_first(part: str, env=None, home_dir=None, log=None) -> bool:
+    """True when a start must NOT fetch `part` by itself: the switch is 1 and Setup has finished. In report mode
+    the line 'a start would ask first: <part>' is logged (`log`, else stderr) and False is returned (today's install)."""
+    mode = start_asks_mode(env)
+    if mode == "0" or not setup_finished(home_dir):
+        return False
+    if mode == "report":
+        import sys
+        (log or (lambda m: print(m, file=sys.stderr, flush=True)))("a start would ask first: %s" % part)
+        return False
+    return True
+
 # The glass's own browser profile (the player's Brave). Every other browser on the
 # box is the User's: the wall never opens its URLs there, and a chip never spawns on it.
 BROWSER_PROFILE = HOME / "display"
@@ -367,6 +402,48 @@ def security_default(env: dict | None = None, home_dir: Path | None = None) -> s
     if str(e.get("CRISSA_LAPTOP_SECURITY_OFF", "1")).strip().lower() not in _OFFS and not camera_known_to_turn(home_dir):
         return "off"
     return "id_only"
+
+
+# LIGHT ID (b30 12-18, the User: "important we preserve the no constant FF mode for laptop though. If we do it must be low
+# res maybe every 30secs as it is intrusive. For docs exports it is a minimum"; his 11-09 words above: "The constant FF
+# was heavy on laptops"). ID-only on a camera not known to turn (the test security_default uses) no longer looks at a
+# face once a second: the oracle takes ONE low-resolution look every CRISSA_LIGHT_ID_EVERY_S (30) seconds at
+# CRISSA_LIGHT_ID_WIDTH (320) pixels wide, and a fresh look the moment a document export asks for one
+# (CRISSA_EXPORT_FRESH_FACE). The last look stands for talk for CRISSA_LIGHT_ID_WINDOW_S (45) seconds, which must hold
+# one cadence and a late look. A turning camera (his own Wall), the house and any other security mode keep today's
+# loop. Kill: CRISSA_LIGHT_ID=0.
+def _light_num(e: dict, key: str, default: float, lo: float) -> float:
+    try:
+        return max(lo, float(str(e.get(key, default)).strip()))
+    except (TypeError, ValueError):
+        return float(default)
+
+
+def light_id_on(env: dict | None = None, home_dir: Path | None = None) -> bool:
+    """Is this machine on light ID: the switch on, not the house, Security ID-only, and a camera not known to turn."""
+    e = os.environ if env is None else env
+    if str(e.get("CRISSA_LIGHT_ID", "1")).strip().lower() in _OFFS or is_house():
+        return False
+    try:
+        if security_mode(env, home_dir) != "id_only":
+            return False
+        return not camera_known_to_turn(home_dir)
+    except Exception:  # noqa: BLE001  any doubt keeps today's loop
+        return False
+
+
+def light_id_every_s(env: dict | None = None) -> float:
+    return _light_num(os.environ if env is None else env, "CRISSA_LIGHT_ID_EVERY_S", 30.0, 5.0)
+
+
+def light_id_width(env: dict | None = None) -> int:
+    return int(_light_num(os.environ if env is None else env, "CRISSA_LIGHT_ID_WIDTH", 320.0, 160.0))
+
+
+def light_id_window_s(env: dict | None = None) -> float:
+    """How long a look stands for talk: never under one and a half cadences (a 30 s cadence needs about 45 s)."""
+    e = os.environ if env is None else env
+    return max(_light_num(e, "CRISSA_LIGHT_ID_WINDOW_S", 45.0, 5.0), 1.5 * light_id_every_s(e))
 
 
 # SECURITY AT SETUP, ON A HIGH-END MACHINE WITH A TURNING CAMERA, AFTER LOADING (the User 2026-11-09 ~02:15: "On with

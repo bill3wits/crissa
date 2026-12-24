@@ -340,7 +340,7 @@
    "places": [
     {
      "file": "lib/crissa_pack_brain.py",
-     "line": 155,
+     "line": 156,
      "contains": "float(cfg[\"vram_cap_gb\"]) + float(cfg[\"headroom_gb\"])",
      "value": 12
     },

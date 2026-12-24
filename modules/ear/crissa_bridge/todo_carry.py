@@ -55,6 +55,21 @@ def shown_read_on() -> bool:
     return _on(SHOWN_READ_ENV)
 
 
+# THE SHOWN TEXT RIDES ONLY ON AN ASK TO READ (b30 12-17: 12:14:30 'I was just reading the book.' carried 4,717 characters,
+# the Genesis text she had shown, because any turn with 'read' / 'reading' / 'chapter' / 'page' in it counted as a reading).
+# EAR_BRIDGE_CARRY_TEXT_ASKED: 1 (default) = the whole text (CARRY_TEXT_CHARS) rides only when his turn asks her to read
+# (asked_to_read, the bridge's READ_ALOUD_ASK) or goes on with a reading; any other reading-shaped turn ('what was that you were
+# reading?', 'the paragraph you just had up', a garbled 'read for?') gets its first MENTION_TEXT_CHARS; 0 = today (the whole
+# text for any reading-shaped turn). The note without the text is ~700 characters.
+TEXT_ASKED_ENV = "EAR_BRIDGE_CARRY_TEXT_ASKED"
+MENTION_TEXT_CHARS = 800
+
+
+def text_asked_on(env=None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get(TEXT_ASKED_ENV, "1")).strip().lower() not in ("0", "false", "no", "off", "")
+
+
 def carry_s() -> float:
     try:
         return float(os.environ.get("EAR_BRIDGE_CARRY_TODO_S", "300") or 300)
@@ -122,6 +137,29 @@ def intro_before_read_on() -> bool:
 RANGE_ASK = re.compile(
     r"\b(?:verses?|lines?|paragraphs?|stanzas?|part|parts|section|sections|passage about|bit about|first|second|third|last)\b"
     r"|\b\d+\s*(?:-|to|through|thru)\s*\d+\b|:\s*\d+", re.I)
+
+
+# HIS WORDS, NOT THE NOTES GLUED AFTER THEM (EAR_BRIDGE_READ_HIS_WORDS, default 1, 2026-12-19; live 11:04:48: "read for me now from
+# the Iliad, chapter one, not the table of contents" -> the page was up, nothing was read). The bridge rides notes at the end of the
+# User's message for her brain (own_tools.spoken_turn_note "[Bridge note: ...]", job_facts.turn_wrap "[Record kept by the bridge ...");
+# RANGE_ASK found "first" / "second" in the length note, read it as a named part, and left the reading "to her brain". A rule that
+# judges what he asked reads his words only: everything from the first marker on is cut. Her brain still gets the whole message.
+NOTE_MARKERS = ("[Bridge note:", "[Record kept by the bridge")
+HIS_WORDS_ENV = "EAR_BRIDGE_READ_HIS_WORDS"
+
+
+def his_words_on(env=None) -> bool:
+    env = os.environ if env is None else env
+    return str(env.get(HIS_WORDS_ENV, "1")).strip().lower() not in ("0", "false", "no", "off", "")
+
+
+def his_words(text) -> str:
+    """The User's own words of a message: the bridge's glued notes (from the first NOTE_MARKERS mark on) are cut. Off = text as is."""
+    t = str(text or "")
+    if not his_words_on():
+        return t
+    cut = [i for i in (t.find(m) for m in NOTE_MARKERS) if i >= 0]
+    return t[:min(cut)].rstrip() if cut else t
 
 
 def asks_for_a_part(text: str) -> bool:
@@ -319,7 +357,7 @@ class Carry:
             self._last = {"asked": _quote(asked), "did": dids, "said": _quote(said, 240), "shown": shown,
                           "title": next((d for d in dids if d.startswith("showed")), ""), "ts": now, "paused": True}
 
-    def note_for(self, text: str, *, reading: bool = False, now: float | None = None) -> str:
+    def note_for(self, text: str, *, reading: bool = False, now: float | None = None, text_chars: int | None = None) -> str:
         """The note for THIS turn: the last tool turn's ask, what she did and said ('' = nothing carried). Not used up
         here: a turn asked again (a speculative restart, his added words) gets it again; the turn's end (end_turn)
         replaces it."""
@@ -336,9 +374,14 @@ class Carry:
                    last["said"] or "nothing"))
         shown = str(last.get("shown") or "")
         if reading and shown:
-            body = shown if len(shown) <= CARRY_TEXT_CHARS else shown[:CARRY_TEXT_CHARS].rsplit("\n", 1)[0]
-            note += (" The text you showed, word for word:\n\"\"\"\n%s\n\"\"\"\nIf they want it read, read it aloud from its "
-                     "first line exactly as shown." % body)
+            cap = CARRY_TEXT_CHARS if text_chars is None else max(0, min(int(text_chars), CARRY_TEXT_CHARS))
+            body = shown if len(shown) <= cap else shown[:cap].rsplit("\n", 1)[0]
+            if len(shown) > cap and text_chars is not None:
+                body = (shown[:cap].rsplit(" ", 1)[0] if len(body) < cap // 2 else body) + " ..."
+                note += (" The opening of the text you showed:\n\"\"\"\n%s\n\"\"\"" % body)
+            else:
+                note += (" The text you showed, word for word:\n\"\"\"\n%s\n\"\"\"\nIf they want it read, read it aloud from its "
+                         "first line exactly as shown." % body)
         return note
 
     def peek(self) -> dict | None:

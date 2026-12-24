@@ -32,6 +32,7 @@ def test_a_hold_still_pauses(monkeypatch):
 
 def test_stop_and_continue_are_the_models(monkeypatch):
     monkeypatch.delenv("EAR_BRIDGE_OVER_LINE_REQUEST_PAUSE", raising=False)
+    monkeypatch.setenv("CRISSA_BACKCHANNEL_QUIET", "0")      # b30 12-17: 'Nice.' is a backchannel by rule; this is the model's road
     assert _decide("No, a different recipe.", "STOP\nOkay.")["action"] == "STOP"
     assert _decide("Nice.", "CONTINUE")["action"] == "CONTINUE"
 

@@ -165,7 +165,8 @@ def test_stamp_xlsx_keeps_every_template_cell_and_sheet(tmp_path):
     assert "Review" in where
     before = review_call._xlsx_cells(p)
     after = review_call._xlsx_cells(d)
-    assert [c for c in after if not c[0].startswith("Review!")] == before          # nothing of the template moved
+    assert [c for c in after if not c[0].startswith("Review!") and c != ("One!D1", review_stamp.DRAFT_TEXT)] == before   # nothing of the template moved
+    assert ("One!D1", review_stamp.DRAFT_TEXT) in after                          # (12-19) the one cell added: the DRAFT mark, clear of the template's A:B
     assert ("Review!A1", review_stamp.DRAFT_TEXT) in after
     with zipfile.ZipFile(d) as z:
         assert z.testzip() is None
@@ -191,7 +192,7 @@ def test_stamp_leaves_a_templates_own_header_alone(tmp_path):
     review_stamp.stamp_file(p, d, review_stamp.DRAFT_TEXT)
     with zipfile.ZipFile(d) as z:
         s = z.read("xl/worksheets/sheet1.xml").decode()
-    assert "MY HEADER" in s and s.count("<headerFooter>") == 1 and "DRAFT" not in s
+    assert "MY HEADER" in s and s.count("<headerFooter>") == 1 and "DRAFT" not in s.split("</sheetData>")[1]   # (12-19) the DRAFT cell is in the data, never in the header
 
 
 def test_stamp_docx_adds_one_paragraph_and_swaps_it(tmp_path):
@@ -523,7 +524,7 @@ def test_a_calculation_that_gives_another_number_is_a_mismatch_with_both_numbers
                               "values": {"rent_gap": "$40,000", "noi_gap": "$20,200", "name": "Harbor"}})
     _bridge("calculate", {"action": "expr", "expression": "831000 - 792000", "label": "Rent gap"})
     res = _bridge("review_deliverable", {"deliverable": "gap-DRAFT.xlsx"})
-    assert "MISMATCH: rent_gap says $40,000, but calculation 1 (Rent gap) gives 39,000" in res
+    assert "MISMATCH: rent_gap says $40,000, but calculation 1 (Rent gap: 831,000 - 792,000) gives 39,000" in res
 
 
 def test_a_calculation_made_before_the_fill_counts_and_one_from_nowhere_does_not(home_auto):

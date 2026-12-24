@@ -1,0 +1,33 @@
+{
+  "schema": "crissa-tool/v1",
+  "id": "mail-round",
+  "title": "Skill: a mail round, the enquiries first and then the User's own mailbox",
+  "version": "1.0.30",
+  "provides": [
+    "mail-round"
+  ],
+  "kind": "skill",
+  "needs": {
+    "wall": [],
+    "hardware": [],
+    "services": [],
+    "env": []
+  },
+  "switch": {
+    "env": "CRISSA_SKILLS",
+    "default": "on"
+  },
+  "test": "tests/ear/bridge/test_mail_watch_and_round_20261223.py::test_the_skill_ships_names_only_tools_that_exist_and_is_kind_skill",
+  "licence": "Apache-2.0",
+  "permissions": {
+    "reads_local": false,
+    "writes_local": false,
+    "calls_out": false,
+    "calls_local_service": false,
+    "shows": false,
+    "spends": false,
+    "delegates": true,
+    "office": "allowed",
+    "export_face": "none"
+  }
+}

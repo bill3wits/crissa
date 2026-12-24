@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 from . import embed, index as ix, paths, sources
+from ._shared import shared
 
 _LOCK = threading.Lock()
 HEADLINE_TAIL = "nothing leaves this machine but fetches of public documentation"
@@ -25,6 +26,19 @@ def failed_retry_s() -> float:
         return max(0.0, float(os.environ.get("CRISSA_KNOWLEDGE_RETRY_S", "900")))
     except ValueError:
         return 900.0
+
+
+# b30 (2026-12-23): the sources that read the public internet on a timer; each runs by itself only while the User's
+# permission is stored (lib/crissa_egress.read_permitted). A NAMED run (a press of Check for updates, Setup, --force) is
+# one-off and reads once, permitted by the press.
+REPEATING_READS = {"release": "release_news", "camera": "release_news"}
+
+
+def _read_permitted(name: str, home: Path | None = None) -> bool:
+    try:
+        return bool(shared("crissa_egress").read_permitted(name, home))
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _read(p: Path) -> dict:
@@ -49,6 +63,8 @@ def state(home: Path | None = None) -> dict:
 def due(name: str, st: dict, now: float | None = None, home: Path | None = None, version: str | None = None) -> bool:
     """A source is due when it never ran, its period has passed, or (kit) the install's version changed."""
     now = time.time() if now is None else now
+    if name in REPEATING_READS and not _read_permitted(REPEATING_READS[name], home):
+        return False                      # b30: a daily / monthly outside read runs by itself only on the User's stored yes
     rec = (st.get("sources") or {}).get(name) or {}
     every = sources.every_s(name, home)
     if every is None:
@@ -169,7 +185,8 @@ def freshness(st: dict, home: Path | None = None, now: float | None = None) -> l
             why.append(str(r["empty"]))
         if r.get("docs_before") and not docs:
             why.append("it held %d documents and now holds none" % int(r["docs_before"]))
-        if every and r.get("at") and now - float(r["at"]) > 2 * every:
+        by_press = n in REPEATING_READS and not _read_permitted(REPEATING_READS[n], home)
+        if every and r.get("at") and now - float(r["at"]) > 2 * every and not by_press:
             why.append("older than twice its period")
         if n == "krew":
             for m in sources.friends(home):
@@ -178,7 +195,8 @@ def freshness(st: dict, home: Path | None = None, now: float | None = None) -> l
                         why.append("%s names a folder that does not exist (%s)" % (m.get("id"), f))
         rows.append({"source": n, "label": r.get("label") or n, "last_read": r.get("at"), "age": _age(r.get("at"), now),
                      "documents": docs, "changed": int(stt.get("new") or 0) + int(stt.get("updated") or 0)
-                     + int(stt.get("pruned") or 0), "every_s": every, "verdict": "warn" if why else "ok", "why": why})
+                     + int(stt.get("pruned") or 0), "every_s": every, "verdict": "warn" if why else "ok", "why": why,
+                     **({"note": "read when you press Check for updates"} if by_press else {})})
     for m in sources.friends(home):
         if not m.get("pack"):
             continue

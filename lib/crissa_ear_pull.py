@@ -59,6 +59,15 @@ def _live(home=None):
     return s if rp._alive(s.get("pid")) else None
 
 
+def _with_source(out: dict, A, env=None) -> dict:
+    """CRISSA_PULL_SOURCE_LINE (kill only, default 1): the page this key's files come from, as text. No network."""
+    if rp.source_on(env):
+        src = rp.source_url(_row(A), env)
+        if src:
+            out["source"] = src
+    return out
+
+
 def view(home=None, env=None) -> dict:
     """{"available", "state": idle | pulling | done | failed, "line", "hover", "pct", "error"}. available = the key is shown."""
     A = _asr()
@@ -66,8 +75,9 @@ def view(home=None, env=None) -> dict:
     last = rp.read_state(home, STATE)
     if run:
         done, total = float(run.get("done") or 0), float(run.get("total") or 0)
-        return {"ok": True, "available": True, "state": "pulling", "line": str(run.get("line") or "Pulling the faster ear"),
-                "hover": HOVER, "pct": round(100.0 * done / total, 1) if total else 0.0, "error": ""}
+        out = {"ok": True, "available": True, "state": "pulling", "line": str(run.get("line") or "Pulling the faster ear"),
+               "hover": HOVER, "pct": round(100.0 * done / total, 1) if total else 0.0, "error": ""}
+        return _with_source(out, A, env)
     offer = A.ear_offer()
     state = "idle"
     err = ""
@@ -75,8 +85,8 @@ def view(home=None, env=None) -> dict:
         state, err = "failed", str(last["error"])
     elif last.get("state") == "done" and A.cohere_ready():
         state = "done"
-    return {"ok": True, "available": bool(offer["available"]), "state": state, "line": offer["line"], "hover": HOVER,
-            "pct": 0.0, "error": err, "licence": A.COHERE_LICENCE}
+    return _with_source({"ok": True, "available": bool(offer["available"]), "state": state, "line": offer["line"], "hover": HOVER,
+                         "pct": 0.0, "error": err, "licence": A.COHERE_LICENCE}, A, env)
 
 
 def _row(A) -> dict:

@@ -16,6 +16,7 @@ import json
 import os
 import threading
 import time
+from pathlib import Path
 
 from . import privacy_calls
 
@@ -31,7 +32,10 @@ NOTE_PAUSED = "NOT DONE: notes are paused while documents are open in Office mod
 
 
 def active(*, fresh: bool = False, now: float | None = None) -> bool:
-    """Is a document open in Office mode right now (or, fail closed, can that not be read)? False with the switch off."""
+    """Is a document open in Office mode right now (or, fail closed, can that not be read)? False with the switch off.
+    ALSO True while a mail round is open (b30 12-23: the User's own mailbox is being read; CRISSA_MAIL_PRIVATE_LOGS=0 = not)."""
+    if _mail_round_private():
+        return True
     if not privacy_calls.on():
         return False
     now = time.time() if now is None else now
@@ -53,6 +57,22 @@ def active(*, fresh: bool = False, now: float | None = None) -> bool:
         if v and not _SPAN["since"]:
             _SPAN["since"] = now
     return v
+
+
+def _mail_round_private() -> bool:
+    try:
+        from . import mail_watch
+        if not mail_watch.private_logs_active():
+            return False
+    except Exception:  # noqa: BLE001
+        return False
+    with _LOCK:
+        if not _SPAN["since"]:
+            _SPAN["since"] = time.time()          # the close scrubs what was written since the round opened
+    return True
+
+
+MAIL_NOTE_PAUSED = "NOT DONE: notes are paused while the User's own mailbox is open in a mail round. End the round first."
 
 
 def forget_cache() -> None:
@@ -108,8 +128,11 @@ def skip_memory() -> bool:
 
 def gate_note_tools(name: str) -> str | None:
     """The tool's result instead of running it, or None. remember / add_document would put document text into recall."""
-    if str(name or "") in ("remember", "add_document") and active(fresh=True):
-        return NOTE_PAUSED
+    if str(name or "") in ("remember", "add_document"):
+        if _mail_round_private():
+            return MAIL_NOTE_PAUSED
+        if active(fresh=True):
+            return NOTE_PAUSED
     return None
 
 
@@ -164,13 +187,34 @@ def clear_holders() -> list[str]:
     step("tool record", lambda: own_tools._TURN.clear())
     step("work on screen state", lambda: (display_call._WOS.update(armed=False, new_job=False, dead=False, sent=0, round=0),
                                          display_call.work_end()))
+    step("job work page state", display_call._JOBW.clear)
     from . import board_call
     step("board", board_call.clear)                    # her board may hold document text: gone at an Office close
+    from . import blackboard_call
+    step("blackboard", blackboard_call.clear)          # her blackboard may hold working notes: gone at an Office close
+    from . import job_queue
+    step("background jobs", lambda: job_queue.clear("privacy_close"))     # build 30: a background job's records go with the close
     for mod, label in ((local_docs, "document detail"), (template_fill, "template detail"), (calculate_call, "sum detail"), (file_skill_call, "file detail")):
         step(label, mod.LAST_DETAIL.clear)
     step("her words rows", lambda: her_words.scrub(since))
     step("heard roll rows", lambda: _scrub_jsonl(heard_roll.path(), since, ("text",), who_crissa_only=True))
     step("cancel record", lambda: (_scrub_jsonl(cancels.log_path(), since, ("summary", "last_sentence", "next_sentence", "said",
                                                                               "request")), cancels.scrub_current()))
+    from .home import HOME as _home
+    step("over-line audio", lambda: _clear_over_line_audio(Path(_home) / "logs" / "over-line-audio"))
     forget_cache()
     return done
+
+
+def _clear_over_line_audio(d) -> int:
+    """b30 12-18: the ear's ring of over-line turns (crissa_ear/over_line_audio, Home only) is emptied at an Office close.
+    Its own files only: the WAV and JSON of each episode, and its temp files."""
+    n = 0
+    try:
+        for p in list(d.iterdir()):
+            if p.is_file() and (p.suffix in (".wav", ".json") or p.name.startswith(".ola-")):
+                p.unlink()
+                n += 1
+    except FileNotFoundError:
+        pass
+    return n

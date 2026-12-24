@@ -892,7 +892,7 @@ function weatherBox(r) {
     setTimeout(() => { const n = $("rm-weather-in"); if (n) { n.focus(); try { n.setSelectionRange(n.value.length, n.value.length); } catch (e) {} } }, 0);
   return el("div", { class: "row", id: "rm-weather" },
     el("p", { class: "hint", id: "rm-weather-ask", text: wx.state === "saved" && wx.place
-      ? "Weather for " + wx.place + (wx.text ? ": " + wx.text : "") + ". Type another town to change it."
+      ? "Weather for " + wx.place + (wx.text ? ": " + wx.text : "") + ". Type another town to change it. To keep it on the Wall, switch Weather on in the Control Panel."
       : (wx.state === "skipped" ? "Skipped. Type a town or postcode to set it after all." : (wx.ask || "")) }),
     el("input", { type: "text", id: "rm-weather-in", placeholder: "Town or postcode", maxlength: "80", value: typed || saved, "data-saved": saved }),
     el("button", { type: "button", id: "rm-weather-save", text: "Save place",
@@ -1700,6 +1700,7 @@ function opPaint() {
     $("op-body-" + sec.id).hidden = isDone || live !== sec.id;
     $("op-sum-" + sec.id).textContent = isDone ? (st.summary || "Done") : (st.wait || "");   // r43: what it waits for
     if (isDone && st.ear) $("op-sum-" + sec.id).textContent += " \u00b7 " + st.ear;   // b28: the ear's voice line (the panel's words)
+    if (isDone && st.web) $("op-sum-" + sec.id).textContent += " \u00b7 " + st.web;   // b30 M6: which web tools are set up
   }
   $("op-done").hidden = !done;
   opShowNow(live);

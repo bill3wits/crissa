@@ -74,6 +74,8 @@ def outbound(name: str, args) -> tuple | None:
         return ("a web page added", _host(a.get("url")) or "a web page", str(a.get("url") or ""))
     if n == "display":
         what = str(a.get("what") or "").strip().lower() or ("page" if a.get("url") else "lookup" if a.get("query") else "")
+        if what == "artifact" or (not what and a.get("html")):
+            return ("an HTML artifact shown", "this screen", "(an artifact)")   # Office: a page the model wrote can carry text out
         if what == "page":
             return ("a web page shown", _host(a.get("url")) or "a web page", str(a.get("url") or ""))
         if what == "lookup":
@@ -87,6 +89,9 @@ def outbound(name: str, args) -> tuple | None:
                 pass
             return ("a web search shown", where, str(a.get("query") or a.get("text") or ""))
         return None
+    if n in ("mail_list", "mail_read", "mail_draft", "mail_send"):
+        from . import mail_call
+        return mail_call.outside_call(n)                          # (what, the host, a plain phrase): never a subject, an address or a body
     if n == "update_item" and str(a.get("action") or "").strip().lower() == "update":
         return ("a runner update", "the update source", "update")
     if n == "team" and str(a.get("verb") or "").strip().lower() == "file":
@@ -104,7 +109,7 @@ def open_tools() -> tuple:
 
 
 _UNRECORDED = {"n": 0}      # a document was opened but the fact could not be written: outbound roads pause until a close
-OUTBOUND_NAMES = ("web_search", "web_read", "web_read_deep", "add_document", "display", "update_item", "team")
+OUTBOUND_NAMES = ("web_search", "web_read", "web_read_deep", "add_document", "display", "update_item", "team", "mail_list", "mail_read", "mail_draft", "mail_send")
 CANNOT_LOAD = "the privacy check could not be loaded"
 CANNOT_READ = "the privacy check could not be read"
 
@@ -136,6 +141,18 @@ def note_open(name: str, args) -> None:
         print("[privacy] a document was opened but could not be recorded (%s): outside tools pause" % type(e).__name__, flush=True)
 
 
+def _own_page_passes(m, args) -> bool:
+    """(b30 12-23, CRISSA_OWN_PAGE_AFTER_PRIVATE_READ = 1) the turn fence alone (Home, a private file read this turn) does not pause an
+    inline page that has no way out, the same decision the file skill's fence made. The Office lock still pauses it. Never raises."""
+    try:
+        from . import file_skill_call as fsc
+        if fsc.own_page_mode() != "act" or m.locked(HOME):
+            return False
+        return bool(fsc.page_has_no_way_out((args or {}).get("html"))[0])
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def gate(name: str, args) -> str | None:
     """None = the call may go. Else the plain reason, returned as the tool's result: nothing was sent and one 'paused'
     line is written. FAILS CLOSED: once the switch is on, an outbound road that cannot be checked is paused, never sent."""
@@ -152,6 +169,8 @@ def gate(name: str, args) -> str | None:
         print("[privacy] the module cannot be loaded while the switch is on: %s paused" % name, flush=True)
         return _paused(CANNOT_LOAD)
     try:
+        if o[0] == "an HTML artifact shown" and _own_page_passes(m, args):
+            return None
         ok, why = m.may_send(o[0], o[1], HOME)
         if ok and _UNRECORDED["n"] and m.mode(HOME) != "home":
             ok, why = False, "a document was opened and could not be recorded"

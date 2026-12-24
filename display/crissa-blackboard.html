@@ -1,0 +1,489 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crissa Blackboard</title>
+<!--
+  CRISSA BLACKBOARD (build 30, 2026-12-16):
+  Spatial dark-slate planning canvas for the open Black Wall.
+  - Crissa writes zones, cards, nodes, arrows, and holds the chalk marker (circles, underlines, strikes, callouts).
+  - Both Crissa and the User can drag any card, node, or zone with the mouse (POST /v1/blackboard/drag).
+  - Clicking an object points/selects it (POST /v1/blackboard/point) so voice instructions ("move this one", "cut this") land cleanly.
+  - Zero external libraries, zero network calls (100% local & Office-safe).
+-->
+<style>
+:root {
+  --bg: #0D1016; --dot: #1E2534; --panel: #151A24; --panel2: #1B2230; --hair: #2A3244;
+  --ink: #E9E5DB; --muted: #8E97AB;
+  --ember: #D9A05B; --chalk: #E9E5DB; --mint: #6CC2A8; --coral: #E07A5F; --sky: #7AA2F7;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; user-select: none; }
+html, body {
+  margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--ink);
+  font: 14px/1.45 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+}
+#topBar {
+  position: fixed; top: 0; left: 0; right: 0; height: 46px; z-index: 40;
+  display: flex; align-items: center; justify-content: space-between; padding: 0 16px;
+  background: rgba(13, 16, 22, 0.9); border-bottom: 1px solid #1E2534; backdrop-filter: blur(6px);
+}
+#topBar .left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.pill {
+  font: 600 10px/1 ui-monospace, monospace; letter-spacing: .14em; text-transform: uppercase;
+  padding: 4px 8px; border-radius: 999px; background: rgba(217,160,91,.13); color: #F0C489; border: 1px solid #7A5223;
+}
+#boardTitle { font: 500 16px/1.2 Georgia, serif; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#hint { font-size: 11px; color: var(--muted); }
+.barBtns { display: flex; gap: 8px; }
+.btn {
+  background: var(--panel); color: #C9C3B6; border: 1px solid var(--hair); border-radius: 6px;
+  padding: 5px 10px; font-size: 12px; cursor: pointer;
+}
+.btn:hover { border-color: var(--ember); color: #F0C489; }
+
+#stageWrap {
+  position: absolute; top: 46px; left: 0; right: 0; bottom: 0; overflow: auto;
+  background-image: radial-gradient(var(--dot) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+#stage { position: relative; width: 1260px; height: 780px; transform-origin: top left; }
+body.slideMode #stageWrap {
+  display: flex; align-items: center; justify-content: center; overflow: hidden;
+  background: #07090D; background-image: none; padding: 18px;
+}
+body.slideMode #stage {
+  width: 1280px; height: 720px; background: var(--bg);
+  border: 1.5px solid #2A3244; border-radius: 10px;
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(217, 160, 91, 0.14);
+  overflow: hidden; flex: 0 0 auto;
+}
+#slideNav { display: none; align-items: center; gap: 6px; }
+body.slideMode #slideNav { display: flex; }
+#slidePos { font: 600 11px/1 ui-monospace, monospace; color: #F0C489; min-width: 56px; text-align: center; }
+#toast { font-size: 11px; color: var(--mint); margin-right: 4px; }
+.obj.title { background: transparent; border: 1.5px dashed transparent; box-shadow: none; padding: 8px 12px; }
+.obj.title:hover, .obj.title.selected { border-color: rgba(217, 160, 91, 0.6); background: rgba(21, 26, 36, 0.35); }
+.obj.title .objTitle { font: 600 32px/1.18 Georgia, serif; color: #F0C489; }
+.obj.title .objBody { font-size: 15px; color: var(--muted); margin-top: 6px; }
+.obj.stat { text-align: center; display: flex; flex-direction: column; justify-content: center; }
+.obj.stat .objTitle { font: 700 34px/1.1 system-ui, sans-serif; color: #F0C489; }
+.obj.stat .objBody { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; margin-top: 6px; }
+.obj.callout { background: #1D1914; border-color: var(--ember); }
+.obj.bullet ul { margin: 6px 0 0; padding-left: 18px; color: var(--ink); font-size: 13px; line-height: 1.5; }
+.obj.bullet li { margin: 3px 0; }
+#svgArrows, #svgMarks {
+  position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;
+}
+#svgArrows { z-index: 10; }
+#svgMarks { z-index: 30; }
+
+.zone {
+  position: absolute; z-index: 2; border-radius: 12px;
+  border: 1.5px dashed rgba(217, 160, 91, 0.35); background: rgba(21, 26, 36, 0.45);
+  transition: border-color .15s, background .15s;
+}
+.zone.dropHot { border-color: var(--ember); background: rgba(217, 160, 91, 0.1); }
+.zoneHead {
+  padding: 10px 14px; font: 600 12px/1 ui-monospace, monospace; letter-spacing: .12em;
+  text-transform: uppercase; color: var(--ember); border-bottom: 1px solid rgba(255,255,255,.05);
+  cursor: grab; display: flex; justify-content: space-between; align-items: center;
+}
+.zoneHead:active { cursor: grabbing; }
+
+.obj {
+  position: absolute; z-index: 20; border-radius: 10px; padding: 10px 12px;
+  background: var(--panel); border: 1.5px solid var(--hair);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  cursor: grab; transition: box-shadow .12s, border-color .12s;
+}
+.obj:hover { border-color: rgba(217, 160, 91, 0.7); }
+.obj.dragging { cursor: grabbing; z-index: 35; box-shadow: 0 14px 34px rgba(0, 0, 0, 0.6); }
+.obj.selected { border-color: var(--ember); box-shadow: 0 0 0 2px rgba(217,160,91,.45), 0 8px 24px rgba(0,0,0,.45); }
+.obj.node { border-radius: 22px; background: var(--panel2); text-align: center; }
+.obj.status-done { border-color: rgba(108, 194, 168, 0.65); }
+.obj.status-risk { border-color: rgba(224, 122, 95, 0.75); }
+.obj.status-cut { opacity: 0.58; }
+.obj.status-cut .objTitle { text-decoration: line-through; }
+
+.objMeta {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px;
+  font: 600 10px/1 ui-monospace, monospace; color: var(--muted);
+}
+.obj.node .objMeta { justify-content: center; }
+.idTag { opacity: 0.7; }
+.stTag { padding: 2px 6px; border-radius: 999px; background: rgba(255,255,255,.06); text-transform: uppercase; font-size: 9px; }
+.objTitle { font-weight: 600; font-size: 14px; color: var(--ink); word-wrap: break-word; }
+.objBody { margin-top: 4px; font-size: 12px; color: var(--muted); word-wrap: break-word; }
+
+#emptyMsg {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  color: var(--muted); pointer-events: none; gap: 6px;
+}
+#emptyMsg strong { font: 500 18px/1.3 Georgia, serif; color: var(--ink); opacity: .75; }
+</style>
+</head>
+<body>
+<div id="topBar">
+  <div class="left">
+    <span class="pill" id="modePill">Blackboard</span>
+    <span id="boardTitle">Blackboard</span>
+    <span id="hint">Drag any card/step to rearrange · Click to point</span>
+  </div>
+  <div class="barBtns">
+    <span id="toast"></span>
+    <div id="slideNav">
+      <button type="button" class="btn" id="btnPrev" title="Previous slide">‹ Prev</button>
+      <span id="slidePos">1 / 1</span>
+      <button type="button" class="btn" id="btnNext" title="Next slide">Next ›</button>
+      <button type="button" class="btn" id="btnExport" title="Export deck to .odp for LibreOffice Impress">Export .odp</button>
+    </div>
+    <button type="button" class="btn" id="btnClear">Clear</button>
+  </div>
+</div>
+<div id="stageWrap">
+  <div id="stage">
+    <svg id="svgArrows" viewBox="0 0 1260 780">
+      <defs>
+        <marker id="ah" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+          <polygon points="0 0, 10 3.5, 0 7" fill="#D9A05B"/>
+        </marker>
+      </defs>
+      <g id="arrowLayer"></g>
+    </svg>
+    <div id="zoneLayer"></div>
+    <div id="objLayer"></div>
+    <svg id="svgMarks" viewBox="0 0 1260 780"><g id="markLayer"></g></svg>
+    <div id="emptyMsg" hidden><strong>Blackboard ready</strong><span>Crissa holds the marker — drag objects anytime</span></div>
+  </div>
+</div>
+
+<script>
+const COLORS = { ember: "#D9A05B", chalk: "#E9E5DB", mint: "#6CC2A8", coral: "#E07A5F", sky: "#7AA2F7" };
+let state = { mode: "blackboard", title: "", deck_title: "", rev: -1, active_slide: 0, slides: [], zones: [], objects: [], arrows: [], marks: [], selected_id: "" };
+let drag = null;
+let stageScale = 1;
+
+function cHex(name) { return COLORS[name] || COLORS.ember; }
+
+function syncSlideScale() {
+  const stage = document.getElementById("stage");
+  const wrap = document.getElementById("stageWrap");
+  if (state.mode !== "slide") {
+    stageScale = 1;
+    stage.style.transform = "";
+    return;
+  }
+  const availW = Math.max(320, wrap.clientWidth - 36);
+  const availH = Math.max(200, wrap.clientHeight - 36);
+  stageScale = Math.min(1, availW / 1280, availH / 720);
+  stage.style.transform = `scale(${stageScale})`;
+  stage.style.transformOrigin = "center center";
+}
+window.addEventListener("resize", syncSlideScale);
+
+function showToast(msg) {
+  const t = document.getElementById("toast");
+  t.textContent = msg || "";
+  clearTimeout(showToast.tm);
+  if (msg) showToast.tm = setTimeout(() => { t.textContent = ""; }, 4500);
+}
+
+function renderAll() {
+  const isSlide = state.mode === "slide";
+  document.body.classList.toggle("slideMode", isSlide);
+  const nSlides = Math.max(1, (state.slides || []).length);
+  const curIdx = Math.max(0, Math.min(nSlides - 1, Number(state.active_slide || 0)));
+  document.getElementById("modePill").textContent = isSlide ? `Slide 16:9` : "Blackboard";
+  document.getElementById("slidePos").textContent = `${curIdx + 1} / ${nSlides}`;
+  document.getElementById("svgArrows").setAttribute("viewBox", isSlide ? "0 0 1280 720" : "0 0 1260 780");
+  document.getElementById("svgMarks").setAttribute("viewBox", isSlide ? "0 0 1280 720" : "0 0 1260 780");
+  document.getElementById("boardTitle").textContent = state.title || (isSlide ? (state.deck_title || "Slide") : "Blackboard");
+  document.title = (state.title || (isSlide ? "Crissa Slide" : "Crissa Blackboard"));
+  const isEmpty = !(state.zones.length || state.objects.length || state.marks.length);
+  document.getElementById("emptyMsg").hidden = !isEmpty;
+  syncSlideScale();
+
+  const zl = document.getElementById("zoneLayer");
+  zl.innerHTML = "";
+  for (const z of state.zones) {
+    const el = document.createElement("div");
+    el.className = "zone";
+    el.dataset.id = z.id;
+    el.style.left = z.x + "px";
+    el.style.top = z.y + "px";
+    el.style.width = z.w + "px";
+    el.style.height = z.h + "px";
+    el.style.borderColor = cHex(z.color) + "66";
+    const hd = document.createElement("div");
+    hd.className = "zoneHead";
+    hd.style.color = cHex(z.color);
+    hd.innerHTML = `<span>${esc(z.label)}</span><span class="idTag">${esc(z.id)}</span>`;
+    hd.addEventListener("pointerdown", (ev) => startDrag(ev, z, true, el));
+    el.appendChild(hd);
+    zl.appendChild(el);
+  }
+
+  const ol = document.getElementById("objLayer");
+  ol.innerHTML = "";
+  for (const o of state.objects) {
+    const el = document.createElement("div");
+    el.className = `obj ${o.kind} status-${o.status || "open"}${state.selected_id === o.id ? " selected" : ""}`;
+    el.dataset.id = o.id;
+    el.style.left = o.x + "px";
+    el.style.top = o.y + "px";
+    el.style.width = o.w + "px";
+    el.style.minHeight = o.h + "px";
+    if (o.color && o.color !== "chalk" && o.kind !== "title") el.style.borderLeft = `4px solid ${cHex(o.color)}`;
+    const stBadge = (o.status && o.status !== "open") ? `<span class="stTag">${esc(o.status)}</span>` : "";
+    let bodyHtml = "";
+    if (o.body) {
+      if (o.kind === "bullet") {
+        const items = String(o.body).split(/\n|;/).map(s => s.replace(/^[-•*]\s*/, "").trim()).filter(Boolean);
+        bodyHtml = `<ul>${items.map(it => `<li>${esc(it)}</li>`).join("")}</ul>`;
+      } else {
+        bodyHtml = `<div class="objBody">${esc(o.body)}</div>`;
+      }
+    }
+    el.innerHTML =
+      `<div class="objMeta"><span class="idTag">${esc(o.id)}</span>${stBadge}</div>` +
+      `<div class="objTitle">${esc(o.title)}</div>` +
+      bodyHtml;
+    el.addEventListener("pointerdown", (ev) => startDrag(ev, o, false, el));
+    ol.appendChild(el);
+  }
+
+  renderSvg();
+}
+
+function esc(s) {
+  return String(s || "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+}
+
+function objRect(id) {
+  const o = state.objects.find(x => x.id === id) || state.zones.find(x => x.id === id);
+  if (!o) return null;
+  const el = document.querySelector(`[data-id="${CSS.escape(id)}"]`);
+  const h = el ? Math.max(o.h, el.offsetHeight) : o.h;
+  return { x: o.x, y: o.y, w: o.w, h: h, cx: o.x + o.w / 2, cy: o.y + h / 2 };
+}
+
+function renderSvg() {
+  const al = document.getElementById("arrowLayer");
+  al.innerHTML = "";
+  for (const a of state.arrows) {
+    const r1 = objRect(a.from), r2 = objRect(a.to);
+    if (!r1 || !r2) continue;
+    const dx = r2.cx - r1.cx, dy = r2.cy - r1.cy;
+    let x1 = r1.cx, y1 = r1.cy, x2 = r2.cx, y2 = r2.cy;
+    if (Math.abs(dx) >= Math.abs(dy)) {
+      x1 = dx >= 0 ? r1.x + r1.w : r1.x;
+      x2 = dx >= 0 ? r2.x - 4 : r2.x + r2.w + 4;
+    } else {
+      y1 = dy >= 0 ? r1.y + r1.h : r1.y;
+      y2 = dy >= 0 ? r2.y - 4 : r2.y + r2.h + 4;
+    }
+    const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", `M ${x1} ${y1} Q ${mx} ${y1} ${x2} ${y2}`);
+    path.setAttribute("fill", "none");
+    path.setAttribute("stroke", "#D9A05B");
+    path.setAttribute("stroke-width", "2");
+    if (a.style === "dashed") path.setAttribute("stroke-dasharray", "6 5");
+    path.setAttribute("marker-end", "url(#ah)");
+    al.appendChild(path);
+    if (a.label) {
+      const tx = document.createElementNS("http://www.w3.org/2000/svg", "text");
+      tx.setAttribute("x", mx);
+      tx.setAttribute("y", my - 6);
+      tx.setAttribute("text-anchor", "middle");
+      tx.setAttribute("fill", "#F0C489");
+      tx.setAttribute("font-size", "11");
+      tx.setAttribute("font-family", "ui-monospace, monospace");
+      tx.textContent = a.label;
+      al.appendChild(tx);
+    }
+  }
+
+  const ml = document.getElementById("markLayer");
+  ml.innerHTML = "";
+  for (const m of state.marks) {
+    const col = cHex(m.color);
+    const r = m.target ? objRect(m.target) : { x: (m.x || 100) - 40, y: (m.y || 100) - 20, w: 80, h: 40, cx: m.x || 100, cy: m.y || 100 };
+    if (!r) continue;
+    if (m.kind === "circle") {
+      const ell = document.createElementNS("http://www.w3.org/2000/svg", "ellipse");
+      ell.setAttribute("cx", r.cx);
+      ell.setAttribute("cy", r.cy);
+      ell.setAttribute("rx", r.w / 2 + 12);
+      ell.setAttribute("ry", r.h / 2 + 10);
+      ell.setAttribute("fill", "none");
+      ell.setAttribute("stroke", col);
+      ell.setAttribute("stroke-width", "2.6");
+      ell.setAttribute("stroke-dasharray", "12 4 28 3");
+      ml.appendChild(ell);
+    } else if (m.kind === "underline") {
+      const ln = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      ln.setAttribute("d", `M ${r.x + 4} ${r.y + r.h + 5} Q ${r.cx} ${r.y + r.h + 10} ${r.x + r.w - 4} ${r.y + r.h + 4}`);
+      ln.setAttribute("fill", "none");
+      ln.setAttribute("stroke", col);
+      ln.setAttribute("stroke-width", "3");
+      ln.setAttribute("stroke-linecap", "round");
+      ml.appendChild(ln);
+    } else if (m.kind === "strike") {
+      const ln = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      ln.setAttribute("d", `M ${r.x - 4} ${r.y + r.h - 4} L ${r.x + r.w + 4} ${r.y + 4}`);
+      ln.setAttribute("fill", "none");
+      ln.setAttribute("stroke", col);
+      ln.setAttribute("stroke-width", "3.2");
+      ln.setAttribute("stroke-linecap", "round");
+      ml.appendChild(ln);
+    } else if (m.kind === "highlight") {
+      const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+      rect.setAttribute("x", r.x - 4);
+      rect.setAttribute("y", r.y - 4);
+      rect.setAttribute("width", r.w + 8);
+      rect.setAttribute("height", r.h + 8);
+      rect.setAttribute("rx", "12");
+      rect.setAttribute("fill", col);
+      rect.setAttribute("fill-opacity", "0.14");
+      rect.setAttribute("stroke", col);
+      rect.setAttribute("stroke-width", "1.5");
+      ml.appendChild(rect);
+    }
+    if (m.text || m.kind === "callout") {
+      const tx = document.createElementNS("http://www.w3.org/2000/svg", "text");
+      tx.setAttribute("x", r.x + r.w + 10);
+      tx.setAttribute("y", r.y + 14);
+      tx.setAttribute("fill", col);
+      tx.setAttribute("font-size", "13");
+      tx.setAttribute("font-style", "italic");
+      tx.setAttribute("font-family", "Georgia, serif");
+      tx.textContent = "← " + (m.text || "note");
+      ml.appendChild(tx);
+    }
+  }
+}
+
+function startDrag(ev, item, isZone, el) {
+  if (ev.button !== 0) return;
+  ev.preventDefault();
+  drag = {
+    item, isZone, el,
+    sx: ev.clientX, sy: ev.clientY,
+    ox: item.x, oy: item.y,
+    moved: false,
+    kids: isZone ? state.objects.filter(o => o.zone === item.id).map(o => ({ o, ox: o.x, oy: o.y, el: document.querySelector(`[data-id="${CSS.escape(o.id)}"]`) })) : []
+  };
+  el.classList.add("dragging");
+  window.addEventListener("pointermove", onMove);
+  window.addEventListener("pointerup", onUp, { once: true });
+}
+
+function onMove(ev) {
+  if (!drag) return;
+  const sc = stageScale || 1;
+  const dx = (ev.clientX - drag.sx) / sc, dy = (ev.clientY - drag.sy) / sc;
+  if (Math.hypot(dx, dy) > 4) drag.moved = true;
+  const maxX = state.mode === "slide" ? 1200 : 1180;
+  drag.item.x = Math.max(12, Math.min(maxX, Math.round(drag.ox + dx)));
+  drag.item.y = Math.max(12, Math.min(670, Math.round(drag.oy + dy)));
+  drag.el.style.left = drag.item.x + "px";
+  drag.el.style.top = drag.item.y + "px";
+  for (const k of drag.kids) {
+    k.o.x = Math.max(12, Math.min(maxX, Math.round(k.ox + dx)));
+    k.o.y = Math.max(12, Math.min(670, Math.round(k.oy + dy)));
+    if (k.el) { k.el.style.left = k.o.x + "px"; k.el.style.top = k.o.y + "px"; }
+  }
+  if (!drag.isZone) {
+    const cx = drag.item.x + drag.item.w / 2, cy = drag.item.y + drag.item.h / 2;
+    for (const zel of document.querySelectorAll(".zone")) {
+      const z = state.zones.find(x => x.id === zel.dataset.id);
+      const hot = z && cx >= z.x && cx <= z.x + z.w && cy >= z.y && cy <= z.y + z.h;
+      zel.classList.toggle("dropHot", Boolean(hot));
+    }
+  }
+  renderSvg();
+}
+
+async function onUp() {
+  window.removeEventListener("pointermove", onMove);
+  if (!drag) return;
+  const d = drag;
+  drag = null;
+  d.el.classList.remove("dragging");
+  for (const zel of document.querySelectorAll(".zone")) zel.classList.remove("dropHot");
+  if (d.moved) {
+    try {
+      const r = await fetch("/v1/blackboard/drag", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: d.item.id, x: d.item.x, y: d.item.y })
+      });
+      const j = await r.json();
+      if (j.ok && j.board) { state = j.board; renderAll(); }
+    } catch (e) {}
+  } else if (!d.isZone) {
+    try {
+      const r = await fetch("/v1/blackboard/point", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: d.item.id })
+      });
+      const j = await r.json();
+      if (j.ok && j.board) { state = j.board; renderAll(); }
+    } catch (e) {}
+  }
+}
+
+document.getElementById("btnClear").addEventListener("click", async () => {
+  try {
+    const r = await fetch("/v1/blackboard/clear", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    const j = await r.json();
+    if (j.ok && j.board) { state = j.board; renderAll(); }
+  } catch (e) {}
+});
+
+async function switchSlide(delta) {
+  const n = Math.max(1, (state.slides || []).length);
+  const next = Math.max(0, Math.min(n - 1, Number(state.active_slide || 0) + delta));
+  try {
+    const r = await fetch("/v1/blackboard/slide", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ index: next })
+    });
+    const j = await r.json();
+    if (j.ok && j.board) { state = j.board; renderAll(); }
+  } catch (e) {}
+}
+document.getElementById("btnPrev").addEventListener("click", () => switchSlide(-1));
+document.getElementById("btnNext").addEventListener("click", () => switchSlide(1));
+document.getElementById("btnExport").addEventListener("click", async () => {
+  showToast("Exporting .odp...");
+  try {
+    const r = await fetch("/v1/blackboard/export", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({})
+    });
+    const j = await r.json();
+    if (j.ok && j.export) showToast(`Saved ${j.export.filename} (${j.export.slides} slide${j.export.slides === 1 ? "" : "s"})`);
+    else showToast(j.error || "Export failed");
+  } catch (e) { showToast("Export failed"); }
+});
+
+async function poll() {
+  if (drag) return;
+  try {
+    const r = await fetch("/v1/blackboard", { cache: "no-store" });
+    if (!r.ok) return;
+    const j = await r.json();
+    if (j.ok && j.board && j.board.rev !== state.rev) {
+      state = j.board;
+      renderAll();
+    }
+  } catch (e) {}
+}
+poll();
+setInterval(poll, 1200);
+</script>
+</body>
+</html>

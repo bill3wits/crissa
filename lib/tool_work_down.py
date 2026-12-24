@@ -133,6 +133,17 @@ def stall_min_s() -> float:
     return _dial("HOUSE_STALL_MIN_S", 1.2, 0.0, 30.0)
 
 
+KNEES_RECOVERY_SWITCH = "CRISSA_KNEES_RECOVERY_WAY_DOWN"
+
+
+def knees_recovery_on(env=None) -> bool:
+    """(12-16, his ruling 'a compute recover must not be sip water until a return to forward transition plays'; default ON, 0 = as before) in the hug-knees
+    pose a compute-recovery pause that the pose's own loop cannot cover is the WAY DOWN film (her return to forward), voice held; no desk pause clip is
+    ever played from the pose or while its way down / way up is on the glass."""
+    env = os.environ if env is None else env
+    return str(env.get(KNEES_RECOVERY_SWITCH, "1")).strip().lower() not in ("0", "false", "no", "off", "")
+
+
 def stall_max_s() -> float:
     return _dial("HOUSE_STALL_MAX_S", 9.0, 0.0, 60.0)     # (11-29, pre-check B: 4.5 refused the 4-7 s waits) ONE stall inside
 
@@ -1057,6 +1068,9 @@ class Stall:
         the POSE there is no pause clip: the pose's own loop is the time waster. The answer is the loop on the glass as `played`, lands_at = now + need (capped at
         the relief valve's max), and NOTHING changes on the glass: she sits in the loop, mouth at rest, silent, and house-speak's existing hold keeps the next
         sound back until the pictures are in hand. The decision of WHEN (a sentence end) stays the valve's. None = not in the pose: the desk road."""
+        rs = self._recovery_state(ph)
+        if rs is not None and rs["state"] in ("down", "up", "pending"):
+            return self._recovery_ask(ph, rs, need, now, ch, "already moving")        # (12-16) a second ask while the move is on the glass: the same film's end
         if not self._in_pose(ph):
             return None
         if need < stall_min_s():
@@ -1075,6 +1089,12 @@ class Stall:
         if line != getattr(self, "_pose_line", None):
             self._pose_line, self._pose_used = line, 0.0              # the ceiling is PER PIECE: a second ask for the same piece adds to what the first took
         room = cap - float(getattr(self, "_pose_used", 0.0))
+        try:
+            cover = min(max(room, 0.0), max(0.0, float(os.environ.get("CRISSA_KNEES_RECOVERY_LOOP_MAX_S", "0") or 0)))   # the loop rung's reach (his 12-16 ruling: default 0 = no loop hold, the way down always)
+        except (TypeError, ValueError):
+            cover = max(room, 0.0)
+        if rs is not None and rs["state"] == "pose" and (room <= 0.05 or need > cover):
+            return self._recovery_ask(ph, rs, need, now, ch, "a %.1f s wait is more than her loop's hold covers (%.1f s left of %.0f s)" % (need, max(room, 0.0), cap))
         if room <= 0.05:
             return self._no("the pose hold has used its %.0f s ceiling for this piece" % cap)
         held, capped = (need, False) if need <= room else (room, True)
@@ -1086,6 +1106,76 @@ class Stall:
             out["chain"] = True
             if isinstance(ch.get("valve"), dict):
                 out["valve"] = {"planned": False, "reps": 1, "clip_s": 0.0}
+        return out
+
+    def _recovery_state(self, ph):
+        """(12-16, CRISSA_KNEES_RECOVERY_WAY_DOWN) the pose's state for a recovery pause: the Sequencer's dict (state pose | down | up | pending), or None."""
+        try:
+            if not knees_recovery_on():
+                return None
+            f = getattr(getattr(ph, "seq", None), "knees_recovery_state", None)
+            r = f(ph.key) if callable(f) else None
+            return r if isinstance(r, dict) else None
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _way_down_s(self, ph, rs: dict) -> float:
+        """Seconds from now to the end of the way down for a glass in the pose (the seam to its start + its film), as the player will play it
+        (the lift-hold's own arithmetic: CRISSA_KNEES_MOVE_NOW starts it at once by a short melt; reverse = the film's length; melt / cut = no film)."""
+        import crissa_knees_loops as zk
+        mode = zk.way_down_mode()
+        if zk.move_now_on():
+            seam = 0.0 if mode == "cut" else (zk.melt_s() if mode == "melt" else zk.entry_melt_s())
+        else:
+            arr = ph.lib.frames(ph.key)
+            seam = max(0.0, ((len(arr) if arr is not None else 0) - int(ph.i)) / FPS)
+        film_s = 0.0
+        if mode == "reverse":
+            f = ph.lib.frames(rs["down"])
+            film_s = (len(f) / FPS) if f is not None else 0.0
+        return seam + film_s
+
+    def _transit_left_s(self, ph, rs: dict) -> float:
+        """What is left of a way down / way up that is already on the glass (or armed)."""
+        if rs["state"] == "pending":
+            return self._way_down_s(ph, rs)
+        arr = ph.lib.frames(ph.key)
+        return max(0.0, ((len(arr) if arr is not None else 0) - int(ph.i)) / FPS)
+
+    def _recovery_refuse(self, ph) -> str:
+        """(12-16) a DESK pause clip (a stall, a pause, a spoken film) is never played from the pose, nor while its way down / way up is on the glass."""
+        rs = self._recovery_state(ph)
+        if rs is None:
+            return ""
+        return {"pose": "she is in the hug-knees pose: no desk pause clip from it (her way down is the pause)",
+                "pending": "her way down from the hug-knees pose is about to play: no desk pause clip first",
+                "down": "her way down from the hug-knees pose is on the glass: a desk pause clip waits for the forward desk",
+                "up": "her way up into the hug-knees pose is on the glass: no desk pause clip"}.get(rs["state"], "")
+
+    def _recovery_ask(self, ph, rs: dict, need: float, now: float, ch, why: str):
+        """(12-16) the recovery pause in the pose is the WAY DOWN: the delay clip is her return to forward. It is marked on the Sequencer (decided + armed: the
+        player's frame step starts it at once), the answer names it as `played`, lands_at = its end (its length counts toward the need), and `key` is the DESK
+        loop she will be on, so a held piece is drawn again for the desk, never pasted over the pose's pictures. A desk pause clip may follow only from the
+        forward desk (the next ask finds her there)."""
+        seq = ph.seq
+        if rs["state"] == "pose":
+            wd = self._way_down_s(ph, rs)
+            ok = bool(seq.knees_force_down(now)) and bool(seq.knees_arm())
+            if not ok:
+                return self._no("the pose could not be asked for its way down")
+        else:
+            wd = self._transit_left_s(ph, rs)
+        up = rs["state"] == "up"
+        self.last = "pose recovery: %s (%s), %.2f s of a %.2f s wait" % ("the way up is on the glass" if up else "the way down", why, wd, need)
+        self.note("stall", self.last)
+        out = {"ok": True, "played": rs["up"] if up else rs["down"], "lands_at": round(now + wd, 4), "way_down": not up, "pose_loop": False,
+               "first_choice": False, "film_s": round(wd, 3), "why": self.last}
+        if not up and rs.get("desk"):
+            out["key"] = rs["desk"]
+        if ch is not None:
+            out["chain"] = True
+            if isinstance(ch.get("valve"), dict):
+                out["valve"] = {"planned": False, "reps": 1, "clip_s": round(wd, 3)}
         return out
 
     def _breath_plan(self, ph, ready, v):
@@ -1248,6 +1338,9 @@ class Stall:
                 return no("she is heads down at her work")
             if ph is None or not getattr(ph, "seq", None):
                 return no("no player")
+            _rr = self._recovery_refuse(ph)                 # (12-16) the plate fade is a desk move: never from the pose
+            if _rr:
+                return no(_rr)
             cam = getattr(ph, "_cam", None)
             if cam and self.plating and cam.get("to") == self.plating["key"]:
                 return {"ok": True, "lands_at": round(float(self.plating["at"]), 3), "why": "the plate fade is running"}
@@ -1462,6 +1555,12 @@ class Stall:
                 return no("no player")
             if self._on_air(ph, busy):
                 return no("she is on the air")
+            _rs = self._recovery_state(ph)
+            if _rs is not None and _rs["state"] in ("down", "up", "pending"):
+                # (12-16) her way down / way up is on the glass: the voice waits for its end; nothing is moved (a later land finds her at the desk)
+                _left = self._transit_left_s(ph, _rs)
+                return {"ok": True, "lands_at": round(max(float(at) if isinstance(at, (int, float)) and not isinstance(at, bool) else now, now + _left), 4),
+                        "loop_frame": loop_frame, "from": ph.key, "clip_played_s": None, "way_down": True, "why": "her move to the %s is on the glass: it runs to its end" % ("pose" if _rs["state"] == "up" else "desk")}
             if self._in_pose(ph):
                 return no("she is in the pose: her loop runs on, no land onto the desk plate")      # (12-14) a land would fade her out of the pose
             if tool is not None and (tool.film is not None or tool.want or tool.land is not None):
@@ -1767,6 +1866,9 @@ class Stall:
 
     def _refuse(self, ph, need: float, now: float, anchors, busy: bool, tool, air: bool = True,
                 own_reservation: bool = False, chain=None) -> str:
+        _rr = self._recovery_refuse(ph)                            # (12-16) never a desk pause clip from the pose
+        if _rr:
+            return _rr
         if self.key is not None:
             return "a stall is already playing (%s)" % self.key
         o = getattr(self, "other", None)
@@ -2197,6 +2299,9 @@ class Spoken:
         return out, ""
 
     def _refuse(self, ph, seq_in, now, anchors, tool, air: bool, busy: bool, own: bool = False) -> str:
+        _rr = self.stall._recovery_refuse(ph) if self.stall is not None else ""
+        if _rr:
+            return _rr                                                  # (12-16) no spoken pause film from the pose either
         if self.items:
             return "a spoken sequence is already playing (%s)" % "+".join(i["key"] for i in self.items)
         if not own and self.reserved and now <= float(self.reserved["until"]):

@@ -401,7 +401,7 @@ class Clock:
 
 
 def _hub(on: bool):
-    hub = FS.Hub(25.0, 28, 512, None, dict(FS.DEFAULTS, queued_ahead=True, relief_valve=on), clock=Clock(1000.0))
+    hub = FS.Hub(25.0, 28, 512, None, dict(FS.DEFAULTS, queued_ahead=True, relief_valve=on, fast_vae=False), clock=Clock(1000.0))   # (12-22) stock quiet times
     hub.ready = True
     a = np.full(24000 * 20, 3000, "<i2")
     hub.feed({"line": "r5-0-p2", "unscheduled": True, "sr": 24000,
@@ -962,7 +962,8 @@ HIS_FH_ENV = {"HOUSE_FLASHHEAD_AHEAD_GUARD": "1", "HOUSE_FLASHHEAD_DECODER_SYNC"
               "HOUSE_FLASHHEAD_PRIME_IDLE_ONLY": "1", "HOUSE_FLASHHEAD_REPLY_LIGHT": "1",
               "HOUSE_FLASHHEAD_REPLY_LIGHT_HEARD": "1", "HOUSE_FLASHHEAD_SIZED_HOLD_QUIET": "1",
               "HOUSE_FLASHHEAD_TTL_AFTER_SOUND": "1", "HOUSE_FLASHHEAD_VALVE_BRAIN": "1", "HOUSE_RELIEF_VALVE": "1",
-              "HOUSE_FLASHHEAD_BUSY_URL": "http://127.0.0.1:9/v1/loads"}    # (his is :8000; a dead address in a test)
+              "HOUSE_FLASHHEAD_BUSY_URL": "http://127.0.0.1:9/v1/loads",    # (his is :8000; a dead address in a test)
+              "HOUSE_FLASHHEAD_VALVE_HONEST": "0", "HOUSE_FLASHHEAD_FAST_VAE": "0"}                        # (b30 12-19) these E3 fixtures pin the light catch-up forecast of before FULL FIRST; the honest twin: test_valve_honest_20261219
 
 
 def _his_hub(tmp_path, monkeypatch, draws, decs, **env):

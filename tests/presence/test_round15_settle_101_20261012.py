@@ -65,7 +65,7 @@ def test_a_settled_face_ticks_once_a_second():
 
 def test_only_a_matched_voice_is_a_turn():
     src = (Path(__file__).resolve().parents[2] / "modules" / "presence" / "crissa_presence" / "service.py").read_text()
-    body = src[src.index("    def run_door_once(self)"):src.index("    def _idle_gate(self)")]
+    body = src[src.index("    def run_door_once(self"):src.index("    def _idle_gate(self)")]
     assert 'lv = getattr(self, "_last_user_voice", None) or {}' in body
     assert 'if lv.get("ts") and lv.get("match", True):' in body
     assert "_last_spoke_voice" not in body[body.index("A TURN IS A MATCHED VOICE"):body.index("scan = self._idle_gate()")]

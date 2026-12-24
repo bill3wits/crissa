@@ -1,4 +1,4 @@
-"""HER FILE SKILL (build 29, 14 Dec). DARK behind CRISSA_FILE_SKILL (kit default 0).
+"""HER FILE SKILL (build 29, 14 Dec). SHIPS ON (crissa-wall-defaults.json sets CRISSA_FILE_SKILL=1; the code default 0 is a bare test run).
 
 Three tools (make_folder, write_file, append_to_file) and the reach that read_document / list_documents follow while the
 switch is on. Everything that decides is in config/file-skill.json (or <state home>/file-skill.json, which wins): the roots,
@@ -18,6 +18,7 @@ the system folders, the caps, the ONE table of secret-like names and the content
 from __future__ import annotations
 
 import fnmatch
+import html.parser
 import json
 import os
 import re
@@ -72,7 +73,11 @@ FENCE_ENV = "CRISSA_FILE_SKILL_TURN_FENCE"
 FENCE_READ_FIRST = "NOT DONE: I opened a private file this turn, so outside tools are paused until your next message."
 FENCE_CALL_FIRST = ("NOT DONE: I already made an outside call this turn, so I am not opening a file outside my own folders "
                     "until your next message.")
+FENCE_MAIL = "NOT DONE: I read mail this turn, so other outside tools are paused until your next message."
+MAIL_READS = ("mail_list", "mail_read")
+MAIL_NAMES = ("mail_list", "mail_read", "mail_draft", "mail_send")
 _TURN = {"read_outside": False, "outside_call": False}
+_MAIL = {"read": ""}                 # b30 12-23: which mailbox was read this turn ("", "enquiries", "mine")
 
 
 def fence_on(env=None) -> bool:
@@ -92,6 +97,7 @@ def _privacy_mod():
 def new_turn() -> None:
     """The User's next turn starts clean: the in-memory marks and the lock road's fence are cleared. Never raises."""
     _TURN.update(read_outside=False, outside_call=False)
+    _MAIL["read"] = ""
     try:
         m, home = _privacy_mod()
         if m is not None:
@@ -106,18 +112,275 @@ def is_own(path) -> bool:
     return any(_inside(p, base) for _lab, base in named_roots())
 
 
+def mark_private_read(raw) -> None:
+    """THE ONE PLACE a private read is marked (b30 12-18, review item 6): called AT THE READ by whatever reads a local file (the
+    file tools through fence_check, and add_document's own read), so no road can read a file and forget the mark. A file inside her
+    own folders marks nothing. Never raises."""
+    if not fence_on() or office() or not str(raw or "").strip():
+        return
+    try:
+        if is_own(raw):
+            return
+    except Exception:  # noqa: BLE001
+        pass
+    _TURN["read_outside"] = True
+    try:
+        m, home = _privacy_mod()
+        if m is not None:
+            m.fence_set(home)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+_NOTHING = object()
+
+
+def _really_opened(name: str, raw: str):
+    """(b30 20 Dec, CRISSA_FENCE_MARK_RESOLVED, default 1) the file or folder the tool itself would open for this name, by the tool's own
+    resolver: a Path, or _NOTHING when it resolves to nothing readable (a missing file, a refused place), or None when the switch is
+    off (the raw string decides, as before). Never raises."""
+    try:
+        from . import local_docs
+        if not local_docs.fence_mark_resolved_on():
+            return None
+        if name == "list_documents":
+            p, _why = list_reach(raw)
+        else:
+            p, _why = local_docs.resolve_readable_file(raw, read_outputs=True)
+        return _NOTHING if p is None else p
+    except Exception:  # noqa: BLE001
+        return None
+
+
+# ------------------------------------------------------------------------------------------------ an own page after a private read
+# (b30 12-23, CRISSA_OWN_PAGE_AFTER_PRIVATE_READ) A page the agent writes and shows on the User's own screen is allowed after a private
+# read ONLY when it has no way out: nothing in it reaches an outside address by itself (an image or script source loads the moment the
+# page is drawn) or on a click (a link, a form). ONE function decides, here, beside the fence.
+
+OWN_PAGE_ENV = "CRISSA_OWN_PAGE_AFTER_PRIVATE_READ"
+OWN_PAGE_MAX_BYTES = 2 * 1024 * 1024
+_OUT_TAGS = {"base": "a <base> tag", "iframe": "an <iframe>", "object": "an <object>", "embed": "an <embed>",
+             "link": "a <link> tag", "frame": "a <frame>", "frameset": "a <frameset>", "applet": "an <applet>"}
+_SCHEME_RE = re.compile(r"(?:https?|wss?|ftp):", re.I)
+_NETPATH_RE = re.compile(r"(?:^|[\s(\"'=,;:])//[A-Za-z0-9\[]")
+_ANY_SCHEME_RE = re.compile(r"^[a-z][a-z0-9+.\-]*:")
+_JS_WORDS_RE = re.compile(r"fetch\s*\(|xmlhttprequest|websocket|eventsource|sendbeacon|\bimport\s*\(|@import", re.I)
+_NS_OK = ("http://www.w3.org/2000/svg", "http://www.w3.org/1999/xlink", "http://www.w3.org/1999/xhtml",
+          "http://www.w3.org/1998/math/mathml")
+_CTRL_RE = re.compile(r"[\x00-\x20\x7f-\x9f\u200b-\u200f\u2028\u2029\ufeff]")
+
+
+def _is_inline_page(a: dict) -> bool:
+    what = str(a.get("what") or "").strip().lower()
+    return what == "artifact" or (not what and bool(a.get("html")))
+
+
+def own_page_mode(env=None) -> str:
+    """'report' (the default: today's refusal stands, a row says what would happen) | 'act' (a page with no way out is shown) | 'off'."""
+    e = os.environ if env is None else env
+    v = str(e.get(OWN_PAGE_ENV, "report")).strip().lower()
+    if v in ("1", "true", "yes", "on", "act"):
+        return "act"
+    if v in ("0", "off", "false", "no"):
+        return "off"
+    return "report"
+
+
+def _text_way_out(text: str) -> str | None:
+    """Why this script / style text reaches out (an outside scheme or //host, or a network word), else None."""
+    low = text.lower()
+    for ns in _NS_OK:                          # a namespace name is a label, not an address
+        low = low.replace(ns, " ")
+    m = _SCHEME_RE.search(low)
+    if m:
+        return "an outside address (%s)" % m.group(0)
+    if _NETPATH_RE.search(low):
+        return "an outside //host address"
+    m = _JS_WORDS_RE.search(low)
+    if m:
+        return "the network word %s" % m.group(0).strip()
+    return None
+
+
+def _attr_way_out(name: str, value: str) -> str | None:
+    import html as _html
+    v = _CTRL_RE.sub("", _html.unescape(str(value or ""))).lower()
+    if not v or v.startswith("#"):
+        return None
+    if name == "xmlns" or name.startswith("xmlns:"):
+        return None
+    if v.startswith("data:") or v.startswith("about:"):
+        return None
+    if _SCHEME_RE.search(v):
+        return "attribute %s holds an outside address" % name
+    if v.startswith("//") or _NETPATH_RE.search(v):
+        return "attribute %s holds an outside //host address" % name
+    if _ANY_SCHEME_RE.match(v) and name in ("href", "src", "srcset", "action", "formaction", "data", "poster", "background",
+                                            "ping", "manifest", "xlink:href", "cite", "longdesc", "codebase", "archive"):
+        return "attribute %s holds a link with a scheme (%s)" % (name, v.split(":", 1)[0] + ":")
+    if name.startswith("on"):
+        w = _text_way_out(v)
+        if w:
+            return "attribute %s holds %s" % (name, w)
+    return None
+
+
+class _PageScan(html.parser.HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.why: str | None = None
+        self._in = None
+
+    def _hit(self, why):
+        if self.why is None:
+            self.why = why
+
+    def handle_starttag(self, tag, attrs):
+        tag = tag.lower()
+        if tag in _OUT_TAGS:
+            self._hit(_OUT_TAGS[tag] + " is a way out")
+        a = {str(k or "").lower(): str(v if v is not None else "") for k, v in attrs}
+        if tag == "meta" and a.get("http-equiv", "").strip().lower() == "refresh":
+            self._hit("a meta refresh is a way out")
+        for k, v in a.items():
+            w = _attr_way_out(k, v)
+            if w:
+                self._hit(w)
+        if tag in ("script", "style"):
+            self._in = tag
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        if str(tag).lower() in ("script", "style"):
+            self._in = None
+
+    def handle_endtag(self, tag):
+        if str(tag).lower() in ("script", "style"):
+            self._in = None
+
+    def handle_data(self, data):
+        if self._in:
+            w = _text_way_out(data)
+            if w:
+                self._hit("a <%s> element holds %s" % (self._in, w))
+
+
+def page_has_no_way_out(html_text) -> tuple:
+    """(True, 'no way out found') when the inline page cannot reach an outside address by itself or on a click; else (False, why).
+    FAILS CLOSED: a page that cannot be parsed, is not text, or is over 2 MB is a way out."""
+    try:
+        if not isinstance(html_text, str):
+            return False, "the page is not text"
+        if len(html_text.encode("utf-8", "replace")) > OWN_PAGE_MAX_BYTES:
+            return False, "the page is over 2 MB"
+        p = _PageScan()
+        p.feed(html_text)
+        p.close()
+    except Exception as e:  # noqa: BLE001
+        return False, "the page could not be parsed (%s)" % type(e).__name__
+    if p.why:
+        return False, p.why
+    return True, "no way out found"
+
+
+def own_page_log_path() -> Path:
+    return Path(HOME) / "logs" / "own-page-fence.jsonl"
+
+
+def _own_page_row(would: str, why: str, chars: int, act: str) -> None:
+    row = {"ts": round(time.time(), 1), "event": "own_page_fence", "would": would, "why": why, "chars": int(chars), "act": act}
+    try:
+        own_page_log_path().parent.mkdir(parents=True, exist_ok=True)
+        with open(own_page_log_path(), "a", encoding="utf-8") as fp:
+            fp.write(json.dumps(row) + "\n")
+    except OSError:
+        pass
+
+
+def _own_page_after_private_read(a: dict) -> str | None:
+    """The fence's answer for an inline artifact after a private read: None = shown (mode act and no way out), else FENCE_READ_FIRST."""
+    mode = own_page_mode()
+    if mode == "off":
+        return FENCE_READ_FIRST
+    html_text = a.get("html")
+    ok, why = page_has_no_way_out(html_text)
+    chars = len(html_text) if isinstance(html_text, str) else 0
+    would = "allow" if ok else "refuse"
+    if mode == "report":
+        _own_page_row(would, why, chars, "report")
+        return FENCE_READ_FIRST
+    _own_page_row(would, why, chars, "allowed" if ok else "refused")
+    return None if ok else FENCE_READ_FIRST
+
+
+def _mail_fence_mode(env=None) -> str:
+    """CRISSA_MAIL_FENCE for the enquiry box: 'report' (the default: a row, nothing paused), '1' (paused) or '0' (nothing). The own box is always fenced."""
+    e = os.environ if env is None else env
+    v = str(e.get("CRISSA_MAIL_FENCE", "report")).strip().lower()
+    return "0" if v in ("0", "off", "false", "no") else "1" if v in ("1", "on", "true", "yes") else "report"
+
+
+def _mail_fence_row(tool: str, box: str, would: bool, act: str) -> None:
+    row = {"ts": round(time.time(), 1), "event": "mail_fence", "tool": tool, "box": box, "would_pause": bool(would), "act": act}
+    try:
+        p = Path(HOME) / "logs" / "mail-fence.jsonl"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with open(p, "a", encoding="utf-8") as fp:
+            fp.write(json.dumps(row) + "\n")
+    except OSError:
+        pass
+
+
+def _mail_fence(n: str, a: dict) -> str | None:
+    """None = nothing to say here (the old fence goes on). A mail read marks the turn (the own box wins over the enquiry box); a later
+    outside tool that is not mail gets the sentence (own box: always; enquiry box: by CRISSA_MAIL_FENCE)."""
+    if n in MAIL_READS:
+        box = "mine" if str(a.get("box") or "").strip().lower() == "mine" else "enquiries"
+        if _MAIL["read"] != "mine":
+            _MAIL["read"] = box
+        return None
+    if n in MAIL_NAMES or not _MAIL["read"]:
+        return None
+    try:
+        from . import privacy_calls
+        outside = privacy_calls.outbound(n, a) is not None
+    except Exception:  # noqa: BLE001
+        from . import privacy_calls
+        outside = n in privacy_calls.OUTBOUND_NAMES
+    if not outside:
+        return None
+    box = _MAIL["read"]
+    if box == "mine":
+        _mail_fence_row(n, box, True, "paused")
+        return FENCE_MAIL
+    mode = _mail_fence_mode()
+    if mode == "0":
+        return None
+    _mail_fence_row(n, box, True, "paused" if mode == "1" else "report")
+    return FENCE_MAIL if mode == "1" else None
+
+
 def fence_check(name: str, args) -> str | None:
     """None = go on; else the plain sentence that is the tool's result. Called before every tool call of the turn, Home only
     (Office has its own lock). A read or list outside her own folders and an outside road cannot share one turn, in either
-    order. The lock road (crissa_privacy_mode.fence_set) makes every other lane pause too; failing closed."""
-    if not fence_on() or office():
-        return None
+    order. The lock road (crissa_privacy_mode.fence_set) makes every other lane pause too; failing closed.
+    add_document with a path reads that FILE (the path wins over a web address, as in the tool): it is a read here too."""
     a = args if isinstance(args, dict) else {}
     n = str(name or "")
-    if n in ("read_document", "list_documents"):
+    mailed = _mail_fence(n, a)                  # b30 12-23 (F9): after a mail READ, other outside tools pause for the turn; mail goes on
+    if mailed:
+        return mailed
+    if not fence_on() or office():
+        return None
+    if n in ("read_document", "list_documents") or (n == "add_document" and str(a.get("path") or "").strip()):
         raw = str(a.get("path") or "").strip()
         if not raw:
             return None
+        real = _really_opened(n, raw)
+        if real is _NOTHING:
+            return None                       # the tool opens nothing for this name: nothing is marked
+        if real is not None:
+            raw = real
         try:
             own = is_own(raw)
         except Exception:  # noqa: BLE001
@@ -126,13 +389,7 @@ def fence_check(name: str, args) -> str | None:
             return None
         if _TURN["outside_call"]:
             return FENCE_CALL_FIRST
-        _TURN["read_outside"] = True
-        try:
-            m, home = _privacy_mod()
-            if m is not None:
-                m.fence_set(home)
-        except Exception:  # noqa: BLE001
-            pass
+        mark_private_read(raw)
         return None
     try:
         from . import privacy_calls
@@ -143,6 +400,8 @@ def fence_check(name: str, args) -> str | None:
     if not outside:
         return None
     if _TURN["read_outside"]:
+        if n == "display" and _is_inline_page(a):
+            return _own_page_after_private_read(a)
         return FENCE_READ_FIRST
     _TURN["outside_call"] = True
     return None
@@ -925,6 +1184,10 @@ def _write_file(args: dict) -> str:
         return why
     if not tgt.suffix:
         tgt = tgt.with_name(tgt.name + ".md")
+    from . import judge_call                      # build 30 (CRISSA_JUDGE_BACKGROUND): every file she writes is born DRAFT
+    born = judge_call.born_draft_on()
+    if born:
+        tgt = tgt.with_name(judge_call.draft_name(tgt.name))
     if not _ext_ok(tgt.name, cfg):
         return "Refused: only %s files are written." % ", ".join(cfg.get("write_extensions") or [])
     if not SAFE_COMP_RE.match(tgt.name):
@@ -943,6 +1206,8 @@ def _write_file(args: dict) -> str:
         note = " (%s was taken, so this is a new file)" % tgt.name
         tgt = nxt
     mode = _mode()
+    if born:
+        data = judge_call.stamp_data(data, tgt.suffix)
     try:
         fd = os.open(tgt, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     except OSError as exc:
@@ -952,6 +1217,10 @@ def _write_file(args: dict) -> str:
     _ledger_add(tgt, len(data))
     _log("write_file", tgt, len(data), mode)
     LAST_DETAIL.update(ok=True, tool="write_file", name=tgt.name, bytes=len(data))
+    if born:
+        jid = judge_call.enqueue_for(tgt.name, str(tgt.parent))
+        note += (" It is a DRAFT: the name says so and a judge reads it in the background (%s); say plainly that it is a draft."
+                 % (jid or "no judge could be queued"))
     return "Wrote %s (%d bytes)%s." % (tgt, len(data), note)
 
 
@@ -989,6 +1258,9 @@ def _append(args: dict) -> str:
     _ledger_add(tgt, st.st_size + len(data))
     _log("append_to_file", tgt, len(data), mode)
     LAST_DETAIL.update(ok=True, tool="append_to_file", name=tgt.name, bytes=len(data))
+    from . import judge_call, review_stamp
+    if judge_call.born_draft_on() and review_stamp.tag_of(tgt.name) == "DRAFT":
+        judge_call.enqueue_for(tgt.name, str(tgt.parent))          # the file changed: the judge reads it again
     return "Added %d bytes to %s." % (len(data), tgt)
 
 

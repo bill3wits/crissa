@@ -126,6 +126,27 @@ def mode(home: Path | None = None, env: dict | None = None) -> str:
     return m if m in MODES else "home"
 
 
+# THE TWO DOCUMENT RULES BY MODE (b30 12-17, his ~09:3x "that is all Office mode ... decide on Home setting in security section",
+# the foreman's recommendation he leans to): RULE 1, the Secure room for his documents said aloud or shown, is an OFFICE rule;
+# RULE 2, a fresh face before words or a file leave this computer while a document is open, holds in Home AND Office. ONE choice
+# on the Privacy row sets both; Custom (by email) can set each, and shows them as read-outs. The checks' own switches
+# (CRISSA_SECURE_ROOM_DOCS, CRISSA_EXPORT_FRESH_FACE) still decide report / on / off.
+def rules(home: Path | None = None, env: dict | None = None) -> dict:
+    m = mode(home, env)
+    return {"secure_room": m == "office", "fresh_face_exports": True}
+
+
+def enforcement(env: dict | None = None) -> dict:
+    """b30 12-18 (review S1): what each document rule really does, from its own switch: 'on' (refuses), 'report' (only logs a row,
+    lets the call go) or 'off'. The panel says 'Watching only' for report, never 'On'. Unset = the code default, report."""
+    e = os.environ if env is None else env
+    out = {}
+    for key, name in (("secure_room", "CRISSA_SECURE_ROOM_DOCS"), ("fresh_face_exports", "CRISSA_EXPORT_FRESH_FACE")):
+        v = str(e.get(name, "report")).strip().lower()
+        out[key] = "on" if v in ("1", "true", "yes", "on") else "off" if v in ("0", "false", "no", "off", "") else "report"
+    return out
+
+
 def documents_open(home: Path | None = None, env: dict | None = None) -> list:
     if not on(env):
         return []
@@ -310,6 +331,8 @@ def hover_text(what: str, need_gb=None) -> str:
         "office_card": "Office is unavailable on this computer: it needs a graphics card with at least %s GB of memory to run a local brain with the face up." % ("%g" % need_gb if need_gb is not None else "the measured amount of"),
         "custom": "Custom (coming later): bespoke settings for a firm's own requirements, setting Secure documents and Who says yes separately. Request by email: crissa@crissa.ai. Click to copy the address.",
         "secure_documents": "Secure documents, as the mode sets it (Home: Off. Office: On). On means opening any local document, shown on screen or not, pauses outside tools and keeps traffic on your network until the document closes. To change it, pick Home or Office above. To set it separately: Custom, by email crissa@crissa.ai",
+        "secure_room": "Secure room for documents, as the mode sets it (Home: Off. Office: On). On: a local document is read aloud or shown on screen only while the room is Secure; when someone comes in and the room stops being Secure, the screen hides it until the room is Secure again. Double Secure (held by the password) never hides it.",
+        "fresh_face_exports": "Fresh face for exports (Home and Office: On). While a local document is open, nothing goes out of this computer until the camera sees the User's face, each time, or once for a whole list. The Secure room does not change this.",
         "who_says_yes": "Who says yes, as the mode sets it (Home: Crissa. Office: the User). It decides whether Crissa may approve outside lookups and uploads, or the User must say yes before anything goes out. To change it, pick Home or Office above. To set it separately: Custom, by email crissa@crissa.ai",
         "outside": "What went out: every outside lookup or upload, with the time, the words and where it went. Newest first.",
     }[what]
@@ -476,6 +499,49 @@ def recent_outside(n: int = LOG_TAIL_DEFAULT, home: Path | None = None) -> list:
 
 # ---------------------------------------------------------------- what the Control Panel draws
 
+# b30 12-18 R8: the over-line audio ring (crissa_ear/over_line_audio, CRISSA_EAR_OVER_LINE_AUDIO) is shown on this row: how many
+# clips are kept (none older than 24 h) and a clear button. The files are the ring's own: <home>/logs/over-line-audio/*.wav|json.
+TALKOVER_DIR = "over-line-audio"
+TALKOVER_HOURS = 24
+
+
+def _talkover_folder(home: Path | None = None) -> Path:
+    return _home(home) / "logs" / TALKOVER_DIR
+
+
+def talkover_clips(home: Path | None = None, env: dict | None = None) -> dict:
+    """{"on", "count", "hours"}: the ring's switch as this process sees it, the clips kept now (none past the age cap)."""
+    e = os.environ if env is None else env
+    n = 0
+    try:
+        for p in _talkover_folder(home).glob("*.wav"):
+            try:
+                if time.time() - p.stat().st_mtime <= TALKOVER_HOURS * 3600.0:
+                    n += 1
+            except OSError:
+                pass
+    except OSError:
+        pass
+    return {"on": str(e.get("CRISSA_EAR_OVER_LINE_AUDIO") or "").strip().lower() in ("1", "on", "true", "yes"),
+            "count": n, "hours": TALKOVER_HOURS}
+
+
+def clear_talkover_clips(home: Path | None = None) -> int:
+    """The clear button: every clip of the ring (its .wav and .json files only) removed. Returns how many files went."""
+    n = 0
+    try:
+        for p in list(_talkover_folder(home).iterdir()):
+            if p.is_file() and (p.suffix in (".wav", ".json") or p.name.startswith(".ola-")):
+                try:
+                    p.unlink()
+                    n += 1
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    return n
+
+
 def view(home: Path | None = None, env: dict | None = None, **kw) -> dict:
     """The row's data for the panel. Never raises."""
     need = office_need_gb()
@@ -485,9 +551,13 @@ def view(home: Path | None = None, env: dict | None = None, **kw) -> dict:
         "locked": locked(home, env), "documents_open": len(documents_open(home, env)),
         "hover": {"home": hover_text("home"), "office": hover_text("office", need), "custom": hover_text("custom"),
                   "secure_documents": hover_text("secure_documents"), "who_says_yes": hover_text("who_says_yes"),
-                  "outside": hover_text("outside")},
+                  "outside": hover_text("outside"), "secure_room": hover_text("secure_room"),
+                  "fresh_face_exports": hover_text("fresh_face_exports")},
         "custom": {"greyed": True, "secure_documents": mode(home, env) == "office",
-                   "who_says_yes": "the User" if mode(home, env) == "office" else "Crissa"},
+                   "who_says_yes": "the User" if mode(home, env) == "office" else "Crissa",
+                   **rules(home, env)},
+        "enforcement": enforcement(env),
         "outside": recent_outside(LOG_TAIL_DEFAULT, home),
         "enquiry_email": ENQUIRY_EMAIL,
+        "talkover_clips": talkover_clips(home, env),
     }

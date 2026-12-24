@@ -58,6 +58,7 @@ from pathlib import Path
 
 import crissa_egress
 import crissa_home
+import crissa_procgroup as _PG
 
 ROOT = crissa_home.HOME / "aligner"
 ENV = ROOT / "env"
@@ -230,6 +231,11 @@ def status() -> dict:
     if out["applicable"]:                    # who runs it here (round 17); the house's answer is unchanged
         p = _STATE.get("proc")
         out["owner"] = "launcher" if lane_owned() else ("player" if p is not None and p.poll() is None else "none")
+    if str(os.environ.get("CRISSA_PULL_SOURCE_LINE", "1")).strip().lower() not in ("0", "off", "false", "no"):
+        # build 30: where the Better mouths tick fetches from (text only; the three hosts the install reads)
+        out["sources"] = ["https://micro.mamba.pm/api/micromamba/%s/latest" % _conda_platform(),
+                          "https://conda.anaconda.org/conda-forge",
+                          "https://huggingface.co/%s/tree/%s" % (MODEL_REPO, MODEL_REV)]
     return out
 
 
@@ -453,6 +459,7 @@ def start() -> bool:
         [str(ENV / "bin" / "python"), str(SERVER), "--port", str(PORT), "--parent", str(os.getpid())],
         env=dict(os.environ, HOUSE_ALIGN_MFA_BUNDLE=str(MODELS), CUDA_VISIBLE_DEVICES=""),
         stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+    _STATE["pgid"] = _PG.own_group(_STATE["proc"])      # b30 12-18: the group is recorded at the spawn, never read back at the close
     return True
 
 
@@ -461,17 +468,12 @@ def stop() -> None:
     the server (2026-10-05: terminating the server alone left its child)."""
     p = _STATE.get("proc")
     if p is not None and p.poll() is None:
+        _PG.end_group(_STATE.get("pgid") or 0, p, term_wait_s=10.0)
         try:
-            os.killpg(p.pid, signal.SIGTERM)
-        except (ProcessLookupError, PermissionError):
-            p.terminate()
-        try:
-            p.wait(timeout=10)
+            p.wait(timeout=2)
         except subprocess.TimeoutExpired:
-            try:
-                os.killpg(p.pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                p.kill()
+            p.kill()
+    _STATE["pgid"] = 0
     _STATE["proc"] = None
 
 
@@ -488,6 +490,9 @@ def boot() -> None:
         return
     if saved.get("better") and saved.get("by") in SET_BY_DEFAULT and better() and not installed():
         set_better(True, by=str(saved.get("by")))
+        return
+    if _startup_install_asks(saved):
+        print(ASKS_FIRST_LINE, flush=True)                   # build 30: said, nothing downloaded until the person ticks it
         return
     if startup_install_due(saved):
         print("[aligner] better mouths are on by default and the aligner is not installed: installing it now",
@@ -511,7 +516,12 @@ def _setup_done() -> bool:
         return False
 
 
-def startup_install_due(saved: dict | None = None, env=None) -> bool:
+ASKS_FIRST_LINE = ("Better mouths are on and the aligner is not installed. Tick Better mouths on the Connect page to "
+                   "install it. Nothing is downloaded until you do.")
+
+
+def _startup_install_wanted(saved: dict | None = None, env=None) -> bool:
+    """The start-time check as it stood: Setup is done, better mouths are on by default and the aligner is not installed."""
     e = os.environ if env is None else env
     if str(e.get("CRISSA_ALIGNER_AT_START", "1")).strip().lower() in ("0", "off", "false", "no"):
         return False
@@ -519,6 +529,21 @@ def startup_install_due(saved: dict | None = None, env=None) -> bool:
     if saved and saved.get("by") not in SET_BY_DEFAULT:
         return False
     return _setup_done() and default_on() and not installed()
+
+
+def _startup_install_asks(saved: dict | None = None, env=None) -> bool:
+    """CRISSA_START_ASKS_FIRST (build 30): the check wants an install and the switch is 1, so a start says so and
+    downloads nothing. The Better mouths tick on the Connect page is the one key. Not in report mode (that is due)."""
+    e = os.environ if env is None else env
+    return (crissa_home.start_asks_mode(e) == "1" and _startup_install_wanted(saved, e)
+            and crissa_home.start_asks_first("aligner", env=e))
+
+
+def startup_install_due(saved: dict | None = None, env=None) -> bool:
+    e = os.environ if env is None else env
+    if not _startup_install_wanted(saved, e):
+        return False
+    return not crissa_home.start_asks_first("aligner", env=e)     # report logs 'a start would ask first: aligner'
 
 
 # WARM BEFORE HER FIRST LINE (round 23, .101: the first sentence after a start aligned in 554-577 ms and went on the

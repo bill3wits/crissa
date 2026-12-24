@@ -50,6 +50,7 @@ INK3 = (0x4A, 0x51, 0x63)
 # THE OUTDOOR ROW WITH NO PLACE (the User 2026-12-04): the weather glance's own mark says no location is set; the row then
 # reads this in the dim ink instead of a dash. Setup's room step asks the place. Kill HOUSE_WALL_WEATHER_UNSET=0.
 WEATHER_UNSET_WORDS = "set your town in Setup"
+WEATHER_OFF_WORDS = "weather off: Control Panel"     # b30: the weather read is switched off (Control Panel, outside reads); same kill
 
 
 def weather_unset_on() -> bool:
@@ -625,6 +626,9 @@ def render_hud(house: dict, presence: dict, cam: Image.Image | None, g: Geom,
         txt = wx.get("text")
         if not txt and weather_unset_on() and "no location" in str(wx.get("mark") or "").lower():
             d.text((x, yy), WEATHER_UNSET_WORDS, font=f_v, fill=INK2)     # no place yet: say where to set it, dim
+            return f_v.size
+        if not txt and weather_unset_on() and "weather off" in str(wx.get("mark") or "").lower():
+            d.text((x, yy), WEATHER_OFF_WORDS, font=f_v, fill=INK2)       # a town is saved and the read is off: say where, dim
             return f_v.size
         d.text((x, yy), txt or "—", font=f_v, fill=INK)
         return f_v.size

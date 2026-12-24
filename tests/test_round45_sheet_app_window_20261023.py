@@ -44,8 +44,8 @@ def browser(monkeypatch):
     monkeypatch.setattr(W, "_open_app", open_app)
     monkeypatch.setattr(W, "cdp", cdp)
     monkeypatch.setattr(W, "_browser_ws", lambda p: "ws://x")
-    monkeypatch.setattr(W, "_bring", lambda p_, page, url, front: {"ok": True, "how": ["brought"], "page": page["id"]})
-    monkeypatch.setattr(W, "_keep_above", lambda e: "above")
+    monkeypatch.setattr(W, "_bring", lambda p_, page, url, front, **k: {"ok": True, "how": ["brought"], "page": page["id"]})
+    monkeypatch.setattr(W, "_keep_above", lambda e, **k: "above")
     return b
 
 

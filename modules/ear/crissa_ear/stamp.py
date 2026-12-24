@@ -276,6 +276,22 @@ def _cosine(a: list[float], b: list[float]) -> float:
     return dot / (na * nb)
 
 
+def tts_best_sim(emb_list: list[float]) -> float | None:
+    """b30 12-22 (own_verdict.py): the best score of this embedding against the played voice's prints, KEPT whatever its size
+    (tts_veto_check throws a value under its bar away). None when there are no prints for the live encoder. Reads only."""
+    fps = _load_tts_fingerprints()
+    if not fps:
+        return None
+    best = None
+    for fp in fps:
+        enc = fp.get("encoding")
+        if isinstance(enc, list) and len(enc) == len(emb_list):
+            s = _cosine(emb_list, enc)
+            if best is None or s > best:
+                best = s
+    return None if best is None else round(float(best), 4)
+
+
 def tts_veto_check(emb_list: list[float], *, top_sim: float | None = None) -> dict[str, Any] | None:
     """Check if an embedding matches Crissa TTS fingerprint.
 

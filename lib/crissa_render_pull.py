@@ -118,6 +118,25 @@ def file_url(row: dict, f: dict, env=None) -> str:
     return "%s/%s/resolve/%s/%s" % (hub, row["repo"], row["revision"], f["path"])
 
 
+def source_on(env=None) -> bool:
+    """CRISSA_PULL_SOURCE_LINE (kill only, default 1): the pages show the address a pull fetches from."""
+    return _get("CRISSA_PULL_SOURCE_LINE", env, "1").strip().lower() not in ("0", "off", "false", "no")
+
+
+def source_url(row: dict, env=None) -> str:
+    """The page a person can open to inspect exactly what a pull fetches: <hub>/<repo>/tree/<revision>. The hub is the one
+    file_url uses. '' when the row has no repo or no revision, or the hub is not an https address. No network."""
+    try:
+        hub = (_get("CRISSA_RENDER_PULL_HUB", env) or str(row.get("hub") or "")).strip().rstrip("/")
+        repo = str(row.get("repo") or "").strip().strip("/")
+        rev = str(row.get("revision") or "").strip()
+    except AttributeError:
+        return ""
+    if not (repo and rev and hub.startswith("https://") and len(hub) > len("https://")):
+        return ""
+    return "%s/%s/tree/%s" % (hub, repo, rev)
+
+
 def gb(n: float) -> str:
     return "%.1f" % (float(n) / GB)
 
@@ -501,6 +520,8 @@ def row_state(engine_id: str, h=None, env=None, job_engine: str = "", wait: bool
     row = row_for(engine_id, env) or {}
     out["proven"] = row.get("proven") is not False
     out["use_restriction"] = bool(row.get("use_restriction"))
+    if source_on(env):
+        out["source"] = source_url(row, env)
     if not out["proven"]:
         out["hover"] = (str(out.get("hover") or "").rstrip() + " " + UNTESTED).strip()
     return out

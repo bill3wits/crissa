@@ -1,0 +1,10 @@
+[Unit]
+Description=Crissa nightly review at 02:30 (a missed night runs at the next start)
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+Persistent=true
+RandomizedDelaySec=0
+
+[Install]
+WantedBy=timers.target

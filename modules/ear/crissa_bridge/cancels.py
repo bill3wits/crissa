@@ -87,22 +87,30 @@ def _sentences(text: str) -> list[str]:
     return [s.strip() for s in re.split(r"(?<=[.!?…])\s+", text or "") if s.strip()]
 
 
-def position(rows: list[dict], now: float | None = None, since: float | None = None) -> dict[str, Any]:
+def position(rows: list[dict], now: float | None = None, since: float | None = None, *,
+             open_air_at: float | None = None) -> dict[str, Any]:
     """Where she is in her answer: {"said", "spoken_chars", "line_chars", "last_sentence", "next_sentence", "current"}
-    from the say log's rows (start, end, text) since `since` (the ask); the piece on the air is cut by CHARS_PER_S."""
+    from the say log's rows (start, end, text) since `since` (the ask); the piece on the air is cut by CHARS_PER_S.
+    When `rows` holds both bridge (`src="say"`) and gate-synced (`src="gate"`) rows since `since`, only `src="say"`
+    rows are counted so a piece is never double-counted. `open_air_at` (when given): actual air start of the open row
+    (negative = not yet airing, so 0 chars of it have aired)."""
     now = float(now or time.time())
     since = float(_REQ["at"] if since is None else since) - 1.0
+    in_win = [r for r in rows if float(r.get("start") or 0.0) >= since]
+    if any(r.get("src") == "say" for r in in_win):
+        in_win = [r for r in in_win if r.get("src") == "say"]
     said_parts, line_parts, cur, cut_in_cur = [], [], "", 0
-    for r in rows:
-        if float(r.get("start") or 0.0) < since:
-            continue
+    for r in in_win:
         text = str(r.get("text") or "")
         line_parts.append(text)
         end = r.get("end")
         if end is not None and float(end) <= now:
             said_parts.append(text)
             continue
-        cut = max(0, min(len(text), int((now - float(r.get("start") or now)) * CHARS_PER_S)))
+        if open_air_at is not None:
+            cut = 0 if float(open_air_at) < 0 else max(0, min(len(text), int((now - float(open_air_at)) * CHARS_PER_S)))
+        else:
+            cut = max(0, min(len(text), int((now - float(r.get("start") or now)) * CHARS_PER_S)))
         said_parts.append(text[:cut])
         cur, cut_in_cur = text, cut
         break

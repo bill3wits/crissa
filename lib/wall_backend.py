@@ -445,6 +445,17 @@ def x11_window_type(win_id: int) -> str:
         return ""
 
 
+def pil_to_qimage_now(im):
+    """A PIL RGB or RGBA image as an owned QImage (RGBA8888), callable from any thread (QImage is reentrant; b30: the
+    glass's finisher thread builds the made picture's Qt image so the screen thread only swaps it in). The same bytes the
+    window's own pil_to_qimage makes."""
+    from PySide6.QtGui import QImage
+    if im.mode != "RGBA":
+        im = im.convert("RGBA")
+    data = im.tobytes("raw", "RGBA")
+    return QImage(data, im.width, im.height, im.width * 4, QImage.Format.Format_RGBA8888).copy()
+
+
 def _build_glass_window():
     """The Qt window class. Imported on first use of GlassWindow."""
     try:
@@ -743,7 +754,8 @@ def _build_glass_window():
                     dirty = True
                     if "bg" in pkt:
                         self.last_im["bg"] = pkt["bg"]
-                        self.layers["bg"] = (pil_to_qimage(pkt["bg"]), 0, 0)
+                        got_q = pkt.get("bg_q")          # (b30) made on the glass's finisher thread
+                        self.layers["bg"] = (got_q if got_q is not None else pil_to_qimage(pkt["bg"]), 0, 0)
                         if self.on_pkt_bg:
                             self.on_pkt_bg(pkt)
                     if "bg_patch" in pkt and self.last_im.get("bg") is not None:
@@ -762,7 +774,8 @@ def _build_glass_window():
                             pass        # rendered for another state (a frame in flight when she went HOME or FACE): one wrong frame, dropped
                         else:
                             im, (x, y) = pkt["ft"]
-                            self.layers["ft"] = (pil_to_qimage(im), int(x), int(y))
+                            got_q = pkt.get("ft_q")      # (b30) made on the glass's finisher thread
+                            self.layers["ft"] = (got_q if got_q is not None else pil_to_qimage(im), int(x), int(y))
                     if pkt.get("ft_hide"):
                         self.layers.pop("ft", None)
                     for key in ("hud", "roll", "chrome"):

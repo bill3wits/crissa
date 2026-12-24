@@ -33,6 +33,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
+try:
+    from . import crissa_procgroup as _PG        # the pack's vendored copy (the manifest's `vendor`)
+except ImportError:                              # the source tree keeps it in lib/
+    import sys as _sys0
+    _sys0.path.append(str(Path(__file__).resolve().parents[3] / "lib"))
+    import crissa_procgroup as _PG
+
 def _identity_root() -> Path:
     env = (os.environ.get("HOUSE_ID_ROOT") or "").strip()
     if env:
@@ -232,13 +239,7 @@ def _stop_voices() -> None:
     _host_cancel.set()
     for p in (_speak_proc, _host_proc):
         if p is not None and p.poll() is None:
-            try:
-                os.killpg(p.pid, signal.SIGTERM)
-            except Exception:
-                try:
-                    p.terminate()
-                except Exception:
-                    pass
+            _PG.stop_now(p)        # b30 12-18: its own group only when it leads one, else the one process; never pid 1
 
 
 def _cancel_register_if_live(st: dict[str, Any]) -> None:

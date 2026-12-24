@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import collections
 import hashlib
+import io
 import os
 import queue
 import re
@@ -104,6 +105,19 @@ HEAD_GRID_SELF = 4
 # the output box, which contains those blocks). _Geo.mask is a per-pixel lookup, so the blocks' pixels are a crop of the
 # box's: one lookup, the same bytes. Every region (her mouth tiles' too). Kill: HOUSE_WALL_ASCII_MASK_ONCE=0.
 MASK_ONCE = os.environ.get("HOUSE_WALL_ASCII_MASK_ONCE", "1").strip().lower() not in ("0", "false", "no", "off")
+# FAST SPEAKING REGION PATH (build 30 G1, 2026-12-17; dark behind HOUSE_WALL_REGION_FAST=1, default off):
+# Speaking frames carry a new mouth/drawn-head JPEG every frame, so they cannot hit `bytes` and take the `region` path.
+# With this switch on (100% bit-exact with coverage_fresh): (1) contiguous cell-sheet mask lookup (`_Geo.mask_fast`)
+# replaces 3D per-pixel fancy indexing; (2) zstd unpacks straight into a reusable ping-pong scratch buffer (zero per-frame
+# 5 MB mmap/munmap page faults under pictures_out_of_heap); (3) when the caller's loop-frame base (`extra`) already yields
+# a valid region within `limit`, skip the 12-band `_bases()` scan; (4) skip 12-band hashing on transient unkept region Pics.
+REGION_FAST_ENV = "HOUSE_WALL_REGION_FAST"
+
+
+def region_fast_on(env=None) -> bool:
+    """Fast bit-exact speaking region path (default off; HOUSE_WALL_REGION_FAST=1 turns it on)."""
+    e = os.environ if env is None else env
+    return str(e.get(REGION_FAST_ENV, "0")).strip().lower() in ("1", "on", "true", "yes")
 HEAD_GRID_CHECK_EVERY = 64
 BANDS = 12                 # the grid's row bands, for finding a remembered picture that differs in a few
 # ... bands at most. 6 since 2026-10-11 (was 3): the close-up's jaw paint spans 4-5 of the 12 bands, so its own film
@@ -233,6 +247,23 @@ class _Zstd:
 
     def unpack(self, data, size: int) -> bytes:
         return self.z.decompress(data) if self.kind == "std" else self._d.decompress(data, max_output_size=size)
+
+    def unpack_into(self, data, out_buf) -> int:
+        """Decompress `data` directly into pre-allocated writable `out_buf` (avoids per-frame 5 MB mmap/munmap)."""
+        if self.kind == "wheel":
+            mv = memoryview(out_buf)
+            want = len(mv)
+            got = 0
+            with self._d.stream_reader(io.BytesIO(data), read_across_frames=False) as r:
+                while got < want:
+                    n = r.readinto(mv[got:])
+                    if not n:
+                        break
+                    got += n
+            return got
+        raw = self.unpack(data, len(out_buf))
+        out_buf[:len(raw)] = raw
+        return len(raw)
 
 
 def mode(env=None) -> str:
@@ -516,6 +547,17 @@ class _Geo:
         k = idx2d[(sy // self.ch)[:, None], (sx // self.cw)[None, :]]
         return self.atlas[k, (sy % self.ch)[:, None], (sx % self.cw)[None, :]]
 
+    def mask_fast(self, idx2d, x0: int, x1: int, y0: int, y1: int):
+        """Bit-exact equivalent of mask(): builds the small contiguous glyph sheet for the covered cells, then indexes."""
+        if x1 <= x0 or y1 <= y0:
+            return np.empty((max(0, y1 - y0), max(0, x1 - x0)), dtype=np.uint8)
+        sx, sy = self.mapx[x0:x1], self.mapy[y0:y1]
+        c0, c1 = int(sx[0] // self.cw), int(sx[-1] // self.cw) + 1
+        r0, r1 = int(sy[0] // self.ch), int(sy[-1] // self.ch) + 1
+        sheet = self.atlas[idx2d[r0:r1, c0:c1]].transpose(0, 2, 1, 3).reshape(
+            (r1 - r0) * self.ch, (c1 - c0) * self.cw)
+        return np.take(np.take(sheet, sy - r0 * self.ch, axis=0), sx - c0 * self.cw, axis=1)
+
 
 READ_AHEAD_N = int(os.environ.get("HOUSE_WALL_ASCII_READ_AHEAD_N", "6"))
 READ_AHEAD_S = float(os.environ.get("HOUSE_WALL_ASCII_READ_AHEAD_MS", "6")) / 1000.0
@@ -570,6 +612,9 @@ class AsciiCache:
         self.head_grid_dead = ""                    # stage 2 off until restart (a full-grid check differed)
         self.head_grid_seen: dict = {}              # frame (framing + face point) -> spliced frames checked so far
         self.zmem = zmem_enabled(self.env)          # hold pictures as zstd-1 bytes (round 17)
+        self.region_fast = region_fast_on(self.env)  # build 30 G1 (dark): zero-mmap unpack + fast mask + direct base
+        self._reg_bufs: list = []                   # reusable ping-pong W*H scratch buffers for region draws
+        self._reg_i = 0
         self._z = _Zstd() if self.zmem else None    # this thread's (the film child's) zstd
         self._wref = weakref.ref(self) if self.zmem else None   # what a picture holds: no cycle, freed as before
         self.raw: OrderedDict = OrderedDict()       # serial -> Pic: the unpacked copies kept beside their zstd bytes
@@ -617,6 +662,7 @@ class AsciiCache:
                      self.canon):
             coll.clear()
         self.zdone.clear()
+        self._reg_bufs.clear()
         self.canon_last = self.last = None
         self.bytes = self.jpeg_bytes = self.raw_bytes = 0
         self.log("ascii cache: off, %d MB given back" % (held >> 20))
@@ -631,6 +677,31 @@ class AsciiCache:
         p._raw = raw
         self._raw_add(p)
         return raw
+
+    def _reg_buf(self, n: int) -> bytearray:
+        """One of two reusable W*H scratch buffers (ping-pong so `prev_pic` never aliases the new region)."""
+        if len(self._reg_bufs) != 2 or len(self._reg_bufs[0]) != n:
+            self._reg_bufs = [bytearray(n), bytearray(n)]
+            self._reg_i = 0
+        buf = self._reg_bufs[self._reg_i]
+        self._reg_i ^= 1
+        return buf
+
+    def unpack_into(self, p: Pic, out_buf) -> bool:
+        """Write p's coverage bytes directly into writable `out_buf` (zero per-frame 5 MB allocation/mmap)."""
+        r = p._raw
+        if r is not None:
+            out_buf[:len(r)] = r
+            if p.z is not None:
+                self.raw_touch(p)
+            return True
+        if p.z is not None and self._z is not None:
+            t0 = time.perf_counter()
+            self._z.unpack_into(p.z, out_buf)
+            self.zms.append((time.perf_counter() - t0) * 1000.0)
+            self.zn["unpacks"] += 1
+            return True
+        return False
 
     def unpack_idx(self, p: Pic) -> bytes:
         """p's grid from its zstd bytes; kept unpacked while p is in the raw LRU."""
@@ -876,12 +947,15 @@ class AsciiCache:
             self._geo(g)
         return geo
 
-    def _new(self, gk, idx: bytes, cov, small, rows: int) -> Pic:
+    def _new(self, gk, idx: bytes, cov, small, rows: int, *, make_bands: bool = True) -> Pic:
         self.serial += 1
-        step = max(1, -(-rows // BANDS))
-        width = len(idx) // max(1, rows)
-        bands = tuple(hashlib.blake2b(idx[r * width:(r + step) * width], digest_size=8).digest()
-                      for r in range(0, rows, step))
+        if make_bands:
+            step = max(1, -(-rows // BANDS))
+            width = len(idx) // max(1, rows)
+            bands = tuple(hashlib.blake2b(idx[r * width:(r + step) * width], digest_size=8).digest()
+                          for r in range(0, rows, step))
+        else:
+            bands = ()
         return Pic(self.serial, gk, idx, cov, small, bands, fk=self.fk_now, rows=rows, zm=self._wref)
 
     def _touch(self, p: Pic) -> Pic:
@@ -891,12 +965,13 @@ class AsciiCache:
         return p
 
     def picture(self, jpeg: bytes | None, g, own: bool, t: float, hole_zoom=None, shift=None, prev: Pic | None = None,
-                mouth=None, frame=None, clip=None, head=None):
+                mouth=None, frame=None, clip=None, head=None, out_buf=None):
         """_picture (below), with ZMEM's zstd bytes swapped in first and the picture handed out remembered. `head`: her
-        drawn square on this frame (X-Head-Box), THE HEAD RULE above; None = today's."""
+        drawn square on this frame (X-Head-Box), THE HEAD RULE above; None = today's. `out_buf`: optional writable
+        W*H buffer (e.g. /dev/shm view under HOUSE_WALL_REGION_FAST=1) to write a region result straight into."""
         if self.zmem:
             self._drain()
-        got = self._picture(jpeg, g, own, t, hole_zoom, shift, prev, mouth, frame, clip, head)
+        got = self._picture(jpeg, g, own, t, hole_zoom, shift, prev, mouth, frame, clip, head, out_buf=out_buf)
         self.last = got[0]
         return got
 
@@ -947,7 +1022,7 @@ class AsciiCache:
             self.n["head_noexpo"] = self.n.get("head_noexpo", 0) + 1
         return hr, None
 
-    def _head_grid(self, src, g, own, t, hole_zoom, shift, mouth, frame, hr, gbase, head):
+    def _head_grid(self, src, g, own, t, hole_zoom, shift, mouth, frame, hr, gbase, head, base_idx_out=None):
         """Stage 2: the grid from gbase's grid and the cells her square reaches, checked as HEAD_GRID_SELF says; None =
         draw the full grid."""
         if gbase is None or not self._head_grid_on() or src is None:
@@ -955,7 +1030,10 @@ class AsciiCache:
         if gbase.nidx != g.ROWS * g.COLS:
             return None
         why: list = []
-        base2d = np.frombuffer(gbase.idx, np.uint8).reshape(g.ROWS, g.COLS)
+        gbase_idx = gbase.idx
+        if base_idx_out is not None:
+            base_idx_out.append(gbase_idx)
+        base2d = np.frombuffer(gbase_idx, np.uint8).reshape(g.ROWS, g.COLS)
         sp = R.head_grid_splice(src, g, frame, hr, base2d, head, why)
         if sp is None:
             self.n["head_grid_full"] = self.n.get("head_grid_full", 0) + 1
@@ -976,7 +1054,7 @@ class AsciiCache:
         return sp
 
     def _picture(self, jpeg: bytes | None, g, own: bool, t: float, hole_zoom=None, shift=None, prev: Pic | None = None,
-                 mouth=None, frame=None, clip=None, head=None):
+                 mouth=None, frame=None, clip=None, head=None, out_buf=None):
         """(Pic, how, region) for this frame; how = bytes | grid | region | full | disk | disk-region (round 13: the
         disk tier answered the bytes, or gave the region its base). `clip`: X-Clip's (key, frame, frames, role). `prev` (the last picture handed
         out) is a base for a region; `region` is the output box when the picture is `prev` outside it, else None.
@@ -1039,8 +1117,9 @@ class AsciiCache:
         gk = (g.W, g.H, g.density, glow)
         # the exposure a clip frame without a drawn square is drawn with, remembered for THE HEAD RULE (reads only)
         used = [] if (hr is None and head is None and clip is not None and src is not None) else None
-        idx2d = self._head_grid(src, g, own, t, hole_zoom, shift, mouth, frame, hr, gbase, head) if hr is not None \
-            else None
+        gbase_idx_box = [] if self.region_fast else None
+        idx2d = self._head_grid(src, g, own, t, hole_zoom, shift, mouth, frame, hr, gbase, head,
+                                base_idx_out=gbase_idx_box) if hr is not None else None
         if idx2d is not None:
             pass                                    # stage 2: the loop frame's grid with her square drawn again
         elif hr is None and used is None:
@@ -1064,7 +1143,9 @@ class AsciiCache:
         geo = self._geo(g)
         if glow and geo.region_ok:
             got = self._region(gk, idx2d, idx, geo, g, prev, extra=gbase or disk_base or mem_base,
-                               limit=HEAD_REGION_MAX if hr is not None else None)
+                               limit=HEAD_REGION_MAX if hr is not None else None,
+                               extra_idx=(gbase_idx_box[0] if (gbase_idx_box and gbase is not None) else None),
+                               out_buf=out_buf)
             if got is not None:
                 q, base, box = got
                 via_disk = base is disk_base and disk_base is not None
@@ -1275,35 +1356,54 @@ class AsciiCache:
                 out.append(self.pics[s])
         return out
 
-    def _region(self, gk, idx2d, idx: bytes, geo: _Geo, g, prev: Pic | None, extra: Pic | None = None, limit=None):
+    def _region(self, gk, idx2d, idx: bytes, geo: _Geo, g, prev: Pic | None, extra: Pic | None = None, limit=None,
+                extra_idx: bytes | None = None, out_buf=None):
         limit = REGION_MAX if limit is None else float(limit)
         best = None
         tried, least = 0, None
         self._region_why = ""
-        for base in ([extra] if extra is not None else []) + self._bases(gk, idx, g.ROWS, prev):
+
+        def _try_base(base: Pic, b_idx: bytes | None = None):
+            nonlocal best, tried, least
             if base.small is None or base.nidx != len(idx):
-                continue
-            diff = idx2d != np.frombuffer(base.idx, np.uint8).reshape(idx2d.shape)
+                return None
+            diff = idx2d != np.frombuffer(b_idx if b_idx is not None else base.idx, np.uint8).reshape(idx2d.shape)
             rows = np.flatnonzero(diff.any(axis=1))
             if rows.size == 0:
                 return self._touch(base), base, None  # the same grid: the same picture
             cols = np.flatnonzero(diff.any(axis=0))
             box = self._padded(geo, int(cols[0]), int(cols[-1]) + 1, int(rows[0]), int(rows[-1]) + 1)
             if box is None:
-                continue
+                return None
             area = (box[2] - box[0]) * (box[3] - box[1])
             tried += 1
             least = area if least is None else min(least, area)
             if area <= limit * geo.W * geo.H and (best is None or area < best[0]):
                 best = (area, base, box)
+            return None
+
+        if self.region_fast and extra is not None:
+            same = _try_base(extra, extra_idx)
+            if same is not None:
+                return same
+            if best is None:
+                for base in self._bases(gk, idx, g.ROWS, prev):
+                    same = _try_base(base)
+                    if same is not None:
+                        return same
+        else:
+            for base in ([extra] if extra is not None else []) + self._bases(gk, idx, g.ROWS, prev):
+                same = _try_base(base, extra_idx if base is extra else None)
+                if same is not None:
+                    return same
         if best is None:
             self._region_why = ("no base picture to lay a region over" if not tried else
                                 "the change is %.2f of the glass (a region is at most %.2f)"
                                 % (least / float(geo.W * geo.H), limit))
             return None
         _, base, box = best
-        cov, small = self._draw_region(geo, g, idx2d, base, box)
-        p = self._new(gk, idx, cov, small, g.ROWS)
+        cov, small = self._draw_region(geo, g, idx2d, base, box, out_buf=out_buf)
+        p = self._new(gk, idx, cov, small, g.ROWS, make_bands=not self.region_fast)
         self._touch(base)
         return p, base, box
 
@@ -1324,20 +1424,21 @@ class AsciiCache:
         oy0, oy1 = max(0, (sy0 - pad) * q), min(geo.H, (sy1 + pad) * q)
         return (ox0, oy0, ox1, oy1, sx0, sy0, sx1, sy1)
 
-    def _draw_region(self, geo: _Geo, g, idx2d, base: Pic, box):
+    def _draw_region(self, geo: _Geo, g, idx2d, base: Pic, box, out_buf=None):
         """The fresh render inside `box`, laid over base (whose grid differs from idx2d only inside the cells the
         box was padded from)."""
         q = R.GLOW_Q
         ox0, oy0, ox1, oy1, sx0, sy0, sx1, sy1 = box
         SWs, SHs = geo.W // q, geo.H // q
         once = MASK_ONCE and ox0 <= sx0 * q and oy0 <= sy0 * q and sx1 * q <= ox1 and sy1 * q <= oy1
-        boxmask = geo.mask(idx2d, ox0, ox1, oy0, oy1) if once else None
+        mask_fn = geo.mask_fast if self.region_fast else geo.mask
+        boxmask = mask_fn(idx2d, ox0, ox1, oy0, oy1) if once else None
         # the glow's input: base's, with the changed 8x8 blocks boxed again from the new glyphs
         if once:
             blocks = Image.fromarray(np.ascontiguousarray(
                 boxmask[sy0 * q - oy0:sy1 * q - oy0, sx0 * q - ox0:sx1 * q - ox0]), "L")
         else:
-            blocks = Image.fromarray(np.ascontiguousarray(geo.mask(idx2d, sx0 * q, sx1 * q, sy0 * q, sy1 * q)), "L")
+            blocks = Image.fromarray(np.ascontiguousarray(mask_fn(idx2d, sx0 * q, sx1 * q, sy0 * q, sy1 * q)), "L")
         small = base.small.copy()
         small.paste(_box_down(blocks, sx1 - sx0, sy1 - sy0), (sx0, sy0))
         # the glow over the box: blur a crop wide enough that its edges do not reach what is used, upsample a crop
@@ -1353,11 +1454,20 @@ class AsciiCache:
         # fails the self-check below and turns regions off
         up = R.glow_up(lit, ((gx1 - gx0) * q, (gy1 - gy0) * q))
         glow = up.crop((ox0 - gx0 * q, oy0 - gy0 * q, ox1 - gx0 * q, oy1 - gy0 * q))
-        mask = Image.fromarray(np.ascontiguousarray(boxmask if once else geo.mask(idx2d, ox0, ox1, oy0, oy1)), "L")
+        mask = Image.fromarray(np.ascontiguousarray(boxmask if once else mask_fn(idx2d, ox0, ox1, oy0, oy1)), "L")
         part = ImageChops.multiply(ImageChops.screen(mask, glow), geo.vinv.crop((ox0, oy0, ox1, oy1)))
         # straight into the new picture's bytes: one copy of base, the box's rows laid in (round 12: the old
         # copy + paste + tobytes was three passes over the whole picture; the bytes are the same)
-        buf = bytearray(base.px)
+        if self.region_fast:
+            n_px = base.size[0] * base.size[1]
+            if out_buf is not None and len(out_buf) == n_px and base._raw is not out_buf:
+                buf = out_buf
+            else:
+                buf = self._reg_buf(n_px)
+            if not self.unpack_into(base, buf):
+                buf[:] = base.px
+        else:
+            buf = bytearray(base.px)
         np.frombuffer(buf, np.uint8).reshape(base.size[1], base.size[0])[oy0:oy1, ox0:ox1] = np.asarray(part)
         return (buf, base.size), small
 

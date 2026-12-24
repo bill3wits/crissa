@@ -2,7 +2,7 @@
 
 ## From a clone
 
-The repository holds the code only. Her library (films, mouth pictures, voice clips) is a release download, fetched
+The repository holds the code only. The library (films, mouth pictures, voice clips) is a release download, fetched
 for the version you name and checked by sha256:
 
     git clone <this repository> crissa && cd crissa
@@ -21,7 +21,7 @@ The first start walks Setup, as in [INSTALL.md](INSTALL.md), including the drawn
 Each test file runs in its own process (some modules load under two names, and one process for everything lets one
 file's import shadow another's); `.venv/bin/python -m pytest tests/<file>` runs one file.
 
-Tests that need her library (or a file only the reference install carries) are listed in `tests/ci-skip.txt` and
+Tests that need the library (or a file only the reference install carries) are listed in `tests/ci-skip.txt` and
 skipped; with the library in place, `--no-ci-skip` runs them too.
 
 ## Before you push

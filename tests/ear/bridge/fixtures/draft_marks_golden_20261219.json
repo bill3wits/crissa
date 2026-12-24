@@ -1,0 +1,23 @@
+{
+ "uw-CHECKED.xlsx": {
+  "[Content_Types].xml": "8522871e5d40e806e686267542a0c15b5ca59b10893b20ff15eb30a524eaa000",
+  "_rels/.rels": "f2f3948a1b6f661f2a5169a86b7029166acd4b79d7abfd37fa2b646fe302bfd6",
+  "xl/_rels/workbook.xml.rels": "caef7f3655cc282e5fae4aa9fe005a66b7c32d593c1a0c19444f965576bf5e37",
+  "xl/sharedStrings.xml": "cbd250c20b6c1fa8687da6872ef65eed3c367482a4995b8d258e92fc8304a5ca",
+  "xl/styles.xml": "85f4f01cec5ceaf1a562189aff0543ff2eeb707ef269d7eaecc2f99a81bc436b",
+  "xl/workbook.xml": "ffab4dc552d09352e52e5e45fb0824c614eaf277f6a9aa37006cbc8b039d6360",
+  "xl/worksheets/review-sources.xml": "42876883712cbb000c6b2f9389f62149d5e401b4831ad3d2167961db6d65c52a",
+  "xl/worksheets/review-stamp.xml": "7d5139aaf264e34aae5b9151dcf82a1087f25c7477595543473eedbee8b7152e",
+  "xl/worksheets/sheet1.xml": "e3d0e6a6aea74e59071226484e60c5be6cbfec192d328056a0ab759850d9b017"
+ },
+ "uw-DRAFT.xlsx": {
+  "[Content_Types].xml": "16e285fe61af2a23a82eac1651c5bef39efff98270ac3d3ab959759dc997cdd9",
+  "_rels/.rels": "f2f3948a1b6f661f2a5169a86b7029166acd4b79d7abfd37fa2b646fe302bfd6",
+  "xl/_rels/workbook.xml.rels": "68f64c4ad74b4e9f85724fe1a247b0e30695cf847fa1c36f9caa00e557db7a38",
+  "xl/sharedStrings.xml": "cbd250c20b6c1fa8687da6872ef65eed3c367482a4995b8d258e92fc8304a5ca",
+  "xl/styles.xml": "85f4f01cec5ceaf1a562189aff0543ff2eeb707ef269d7eaecc2f99a81bc436b",
+  "xl/workbook.xml": "be109161caae79449fe16f74faf205aaa871e6fbd457b89dbe885c0f9273928d",
+  "xl/worksheets/review-stamp.xml": "811a630979df9171acbcf2da332389b09195e73ac29103b537b44b7b454eee0a",
+  "xl/worksheets/sheet1.xml": "4e0745f730a315539fff2aed995cb0f532237999b50caa8854d681f4f78ee8b9"
+ }
+}

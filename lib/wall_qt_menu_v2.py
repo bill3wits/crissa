@@ -45,7 +45,7 @@ PAL = {
     "seg_on": "#33506b", "sw_off": "#2b3540", "sw_on": "#2f7d5b", "knob_off": "#aab8c6", "knob": "#dfe8f0",
     "fill": "#4a7ca3", "ok": "#4fd18b", "wait": "#d9a05b",
     "ask_bg": "#1a1416", "ask_bg_hover": "#22181b", "ask_line": "#4a3a3a", "ask_line_off": "#5a2f2f",
-    "ask_icon": "#e9b4b4", "tip_bg": "#0b0f13", "dead": "#5b6875",
+    "ask_icon": "#e9b4b4", "now_hue": "#e3a5b3", "now_ink": "#3a1a22", "tip_bg": "#0b0f13", "dead": "#5b6875",
 }
 
 # The icons are the mock's own drawings (a 24 x 24 box, a 1.7 line, round ends), kept as plain numbers so no icon font
@@ -79,7 +79,7 @@ ICONS = {
 
 # The verbs of the old menu that the new panel gives a control. Every other row of the old menu goes behind 'More'.
 HANDLED = ("composer", "panel", "render", "look", "skin", "mic", "security", "voice_id", "guests", "desk", "phone",
-           "disp:flourish_pct", "disp:brightness", "lip_sync", "help", "connect", "face", "wall_open",
+           "disp:flourish_pct", "disp:brightness", "lip_sync", "help", "connect", "face", "wall_open", "wall_black",
            "agent_close", "agent_open", "stop",
            "disp:density", "disp:work_start", "disp:work_end", "disp:folders", "disp:leaves_at_end")
 
@@ -521,6 +521,24 @@ def face_size_now(env=None) -> int | None:
         return None
 
 
+def menu_face_now_on(env=None) -> bool:
+    """CRISSA_MENU_FACE_NOW (default on): the Face row tints the size being drawn now when it is below the pick. 0 = the row as before."""
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_MENU_FACE_NOW", "1")).strip().lower() not in ("0", "off", "no", "false")
+
+
+def face_health_read(env=None, timeout: float = 1.5):
+    """The drawn head's health answer (None = no answer). Worker thread only; the paint reads the cached answer."""
+    import crissa_face_health
+    return crissa_face_health.read(env, timeout)
+
+
+def face_now_of(health):
+    """The size drawn now from a health answer (an int) or None."""
+    import crissa_face_health
+    return crissa_face_health.size_now(health)
+
+
 def face_record_path(env=None) -> Path:
     e = os.environ if env is None else env
     own = str(e.get("HOUSE_WALL_QT_MOUTH_TIER_JSON") or "").strip()
@@ -603,7 +621,7 @@ def header_model(view, today: list) -> list:
 
 def rows_model(view, *, display=None, glass_state: str = "home", fullscreen: bool = False, same_home: bool = True,
                today: list | None = None, env=None, face_size=None, face_busy=0, face_tool: bool = False, face_drawn_ok=None,
-               face_why: str = "", sec_remembered: str = "", player_flourish=None) -> list:
+               face_why: str = "", sec_remembered: str = "", player_flourish=None, face_now=None) -> list:
     """The panel's rows, top to bottom. Each is a dict: id, kind (row | sep | ask), icon, label, tip, controls.
     A control's `act` is what a click does - ("verb", v) is the old menu's choose(v) - or None: greyed, no click."""
     import wall_qt_menu as old
@@ -644,7 +662,11 @@ def rows_model(view, *, display=None, glass_state: str = "home", fullscreen: boo
                       "tip": "The Wall: {A}'s picture, the headline and the dials."},
                      {"id": "face", "text": "Face only", "on": glass_state == "face",
                       "act": ("verb", "face") if black and has("face") else None,
-                      "tip": "{A}'s face alone in its own small window on black. The Wall is off."}]}]})
+                      "tip": "{A}'s face alone in its own small window on black. The Wall is off."}]
+                     + ([{"id": "black", "text": "Wall off", "on": glass_state == "black",
+                          "act": ("verb", "wall_black") if black and has("wall_black") else None,
+                          "tip": "The glass goes black; the Menu stays. Open the Wall brings it back."}]
+                        if wall_qt_glass.wall_face_toggle_on() else [])}]})
 
     # 2  Agent Look: her looks in a dropdown; a pick is the old list's post
     lk = v.get("look") or {}
@@ -796,6 +818,17 @@ def rows_model(view, *, display=None, glass_state: str = "home", fullscreen: boo
     why = face_why or ("The drawn face is not set up here, so it cannot be switched on." if not drawn_ok
                        else "The helper that changes the face was not found.")
     on_tiles = face_size == "tiles"
+    # (12-20) the size drawn NOW sits below his pick: that option gets a light rose hue, the pressed look stays on the pick
+    now_txt = ""
+    if (menu_face_now_on(env) and isinstance(face_size, int) and not isinstance(face_size, bool)
+            and isinstance(face_now, int) and not isinstance(face_now, bool) and face_now != face_size):
+        _names = {n: text for _fk, text, n in FACE_SIZES}      # the row's own names: no other module is needed for a word
+        now_txt = _names.get(face_now, "")
+        pick_txt = _names.get(face_size, str(face_size))
+        now_tip = "Now: %s, below your %s: climbing back." % (now_txt, pick_txt)
+        if face_now > face_size:
+            now_tip = "Now: %s (picked %s)." % (now_txt, pick_txt)
+            now_txt = ""
     reason = lambda ok_here: ("" if (can and ok_here) else "\n" + ("Restarting the face now." if face_busy else why))
     fopts = [{"id": "tiles", "text": "Tiles", "on": on_tiles,
               "act": ("face", "tiles") if can and not on_tiles else None,
@@ -804,9 +837,16 @@ def rows_model(view, *, display=None, glass_state: str = "home", fullscreen: boo
         fopts.append({"id": fk, "text": text, "on": face_size == n,
                       "act": ("face", n) if can and drawn_ok and face_size != n else None,
                       "tip": ("%s: {A}'s face drawn at %d." % (text, n)) + ("" if face_size == n else reason(drawn_ok))})
+    if now_txt:
+        for o in fopts:
+            if o["text"] == now_txt and not o["on"]:
+                o["now"] = True
+                o["tip"] = now_tip + "\n" + o["tip"]
     ftip = ("{A}'s face: Tiles (the drawn face off, the graphics card free) or the drawn face at Low 384, Med 448, High 512. "
             "A change asks first and restarts the face (a few minutes; the painted mouth is used meanwhile). "
             "Now %s." % (str(face_size) if face_size is not None else "unknown"))
+    if now_txt:
+        ftip = now_tip + "\n" + ftip
     if face_busy:
         ftip = ("{A}'s face is switching off (a few minutes)." if face_busy == "tiles" else
                 "{A}'s drawn face is restarting at %s (a few minutes). The painted mouth is used meanwhile." % face_busy)
@@ -1211,8 +1251,10 @@ def _qt():
                     rounded(p, r, 6, PAL["seg_on"])
                 elif i == self.hot and self.live and o.get("act"):
                     rounded(p, r, 6, PAL["chip_hover"])
+                elif o.get("now"):
+                    rounded(p, r, 6, PAL["now_hue"])
                 dead = self.live and not o.get("on") and not o.get("act")
-                p.setPen(QColor("#ffffff" if o.get("on") else (PAL["dead"] if dead else PAL["dim"])))
+                p.setPen(QColor("#ffffff" if o.get("on") else (PAL["now_ink"] if o.get("now") else (PAL["dead"] if dead else PAL["dim"]))))
                 p.drawText(r, Qt.AlignmentFlag.AlignCenter, str(o.get("text") or ""))
             p.end()
 
@@ -1859,6 +1901,7 @@ def _host_class():
 
         def _outside_tick(self) -> None:
             """The picture's thread never waits on the X server: xprop runs on a worker thread, its answer is read here."""
+            self._face_health_tick()
             v, self._out_val = getattr(self, "_out_val", _UNSET), _UNSET
             if v is not _UNSET:
                 self._outside_seen(v)
@@ -2108,7 +2151,7 @@ def _host_class():
             self.model = rows_model(self.view, display=display, glass_state=state,
                                     fullscreen=bool(self.win.isFullScreen()), same_home=same and not routes, today=today,
                                     face_size=fs["size"], face_busy=fs["busy"], face_tool=fs["tool"],
-                                    face_drawn_ok=fs["drawn_ok"],
+                                    face_drawn_ok=fs["drawn_ok"], face_now=fs.get("now"),
                                     face_why=fs["why"], sec_remembered=self._sec_last,
                                     player_flourish=(routes.get("flourish") if routes else
                                                      (None if same else read_player_flourish(player_prefs_path()))))
@@ -2437,19 +2480,46 @@ def _host_class():
 
         # -- Face size: ask first, then the helper, detached
 
+        def _face_health_tick(self) -> None:
+            """The size drawn now: the drawn head's /health is read on a worker thread (never on the paint); the last answer
+            is kept 10 s, an older or missing one is no mark. A changed answer redraws the open main page."""
+            if not menu_face_now_on():
+                return
+            v, self._fh_val = getattr(self, "_fh_val", _UNSET), _UNSET
+            if v is not _UNSET:
+                old = self._face_now_cached()
+                self._fh = (time.time(), face_now_of(v))
+                if self._face_now_cached() != old and self.open and self.page == "main":
+                    self._show_rows()
+            if not self.open or getattr(self, "_fh_busy", False) or face_size_now() is None:
+                return
+            self._fh_busy = True
+            import threading
+
+            def work():
+                try:
+                    self._fh_val = face_health_read()
+                finally:
+                    self._fh_busy = False
+            threading.Thread(target=work, name="menu-face-health", daemon=True).start()
+
+        def _face_now_cached(self):
+            fh = getattr(self, "_fh", None)
+            return fh[1] if fh and time.time() - fh[0] <= 10.0 else None
+
         def _face_info(self) -> dict:
             routes = self._routes()
             if routes and isinstance(routes.get("face"), dict):
                 f = routes["face"]
                 busy = str(f.get("busy") or "")
                 return {"size": f.get("now"), "busy": (busy if busy == "tiles" else int(busy)) if busy else 0,
-                        "tool": True, "drawn_ok": f.get("now") is not None, "why": str(f.get("why") or "")}
+                        "now": self._face_now_cached(), "tool": True, "drawn_ok": f.get("now") is not None, "why": str(f.get("why") or "")}
             busy = getattr(self, "_face_job", None)
             if busy is not None and busy["proc"].poll() is not None:
                 self._face_done()
                 busy = None
             tool = face_tool_path().is_file()
-            return {"size": face_state(), "busy": busy["size"] if busy else 0, "tool": tool,
+            return {"size": face_state(), "busy": busy["size"] if busy else 0, "tool": tool, "now": self._face_now_cached(),
                     "drawn_ok": face_size_now() is not None,
                     "why": "" if tool else "The face-size helper is not installed on this computer."}
 

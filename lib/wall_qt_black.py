@@ -62,6 +62,70 @@ def frame_radius(height: int) -> int:
     return max(6, min(18, int(round(float(height) * 0.014))))
 
 
+# HER FACE WINDOW: ROUNDED CORNERS AND A SLOW CLOSE (build 30, 12-16, his words: he remembers rounded corners and a slow
+# switch effect on close; the window is a frameless top-level, so its square black rect showed). The corners are a window
+# MASK set once per resize (no per-frame cost); the close fades windowOpacity over ~250 ms, the reopen ~150 ms.
+# HOUSE_WALL_QT_ROUND_WINDOW=0 / HOUSE_WALL_QT_CLOSE_FADE_MS=0 = as before.
+ROUND_PX_DEFAULT = 14           # at a 1080-high glass; scales with the glass height
+OPEN_FADE_FRACTION = 0.6        # the reopen takes this share of the close time (250 -> 150 ms)
+
+
+def _env_of(env):
+    import os
+    return os.environ if env is None else env
+
+
+def round_window_on(env=None) -> bool:
+    return str(_env_of(env).get("HOUSE_WALL_QT_ROUND_WINDOW", "1")).strip().lower() not in ("0", "false", "no", "off")
+
+
+def round_radius(glass_h: int, win_h: int = 0, env=None) -> int:
+    """Corner radius in px: HOUSE_WALL_QT_ROUND_PX (default 14) at a 1080-high glass, scaled with the glass, never more
+    than a quarter of the window's own height (a tiny window stays a window)."""
+    try:
+        base = float(str(_env_of(env).get("HOUSE_WALL_QT_ROUND_PX", ROUND_PX_DEFAULT)).strip())
+    except ValueError:
+        base = float(ROUND_PX_DEFAULT)
+    r = int(round(base * max(1, int(glass_h)) / 1080.0))
+    r = max(2, min(40, r)) if base > 0 else 0
+    if win_h:
+        r = min(r, int(win_h) // 4)
+    return max(0, r)
+
+
+def close_fade_ms(env=None) -> int:
+    try:
+        return max(0, min(2000, int(float(str(_env_of(env).get("HOUSE_WALL_QT_CLOSE_FADE_MS", "250")).strip()))))
+    except ValueError:
+        return 250
+
+
+def open_fade_ms(env=None) -> int:
+    return int(round(close_fade_ms(env) * OPEN_FADE_FRACTION))
+
+
+def fade_opacity(start: float, end: float, started: float, ms: int, now: float) -> float:
+    """The opacity at `now` for a fade from `start` to `end` that began at `started` (seconds) and lasts `ms`."""
+    if ms <= 0:
+        return float(end)
+    t = (float(now) - float(started)) * 1000.0 / float(ms)
+    t = 0.0 if t < 0 else 1.0 if t > 1 else t
+    return float(start) + (float(end) - float(start)) * t
+
+
+def corner_mask_rows(w: int, h: int, r: int) -> list:
+    """For the top r rows (mirrored below): how many pixels each row loses at its left (and right) edge."""
+    if r <= 0 or w <= 0 or h <= 0:
+        return []
+    r = min(r, w // 2, h // 2)
+    out = []
+    for y in range(r):
+        dy = r - y - 0.5
+        dx = (r * r - dy * dy) ** 0.5
+        out.append(int(round(r - dx)))
+    return out
+
+
 def veil_of(pref, full=False) -> str:
     p = pref or {}
     if full:
@@ -78,6 +142,16 @@ def face_keys(pref, full=False, fill=False, fifth="wall_off") -> list:
     p = pref or {}
     veil = veil_of(p, full)
     room = p.get("ft_mode") == "room"
+    from wall_qt_glass import wall_face_toggle_on
+    if wall_face_toggle_on():
+        # ONE key, the same name in both states: it says what it does (HOME: FACE = Face only; FACE: WALL = back)
+        last = [("wallface", "WALL", False)] if fifth != "corner" else [("corner", "CORNER", False), ("wallface", "FACE", False)]
+        return [
+            ("blur", VEIL_LABEL[veil], veil != "mono"),
+            ("ft_mode", "ROOM" if room else "FT", room),
+            ("ft_size_lo", "-", False),
+            ("ft_size_hi", "MAX" if fill else "+", bool(fill)),
+        ] + last
     return [
         ("blur", VEIL_LABEL[veil], veil != "mono"),
         ("ft_mode", "ROOM" if room else "FT", room),
@@ -99,7 +173,9 @@ KEY_TIPS = {
     "ft_size_hi": "Larger (one more at the top = as tall as the screen)",
     "corner": "Back to the corner",
     "wall_off": "Back to the Wall",
+    "wallface": "Wall or face only",
 }
+KEY_TIPS_WALLFACE = {"face": "Back to the Wall", "pop": "Face only: the Wall goes dark"}
 
 
 def _env_on(name, env=None) -> bool:
@@ -113,8 +189,10 @@ def key_icon(name, env=None):
     return "corner" if name == "corner" and _env_on("HOUSE_WALL_QT_CORNER_ICON", env) else None
 
 
-def key_tip(name, env=None) -> str:
+def key_tip(name, env=None, slot=None) -> str:
     t = KEY_TIPS.get(name, "") if _env_on("HOUSE_WALL_QT_KEY_TIPS", env) else ""
+    if name == "wallface" and t:
+        t = KEY_TIPS_WALLFACE["face" if slot == "face" else "pop"]
     if "{A}" in t:        # the worn agent's name (the 'Crissa' fallback), never a pronoun
         try:
             import crissa_wall_key as _k
@@ -213,6 +291,18 @@ def pop_doc_edge_on(env=None) -> bool:
     return str(env.get("HOUSE_WALL_QT_POP_DOC_EDGE", "1")).strip().lower() not in ("0", "off", "false", "no")
 
 
+# FACE ONLY SITS AGAINST HER PAGE TOO (12-19, his words: "her frame stayed lower right. Should attach to right end."): in
+# Face only (slot "face") the same rule runs while a page window of hers is really up (read from the window, never the
+# formula): her window's right edge sits on the page's left edge, keeping her lower edge, follows the page, stays above
+# it, and when the page closes she goes back to her kept Face only place. The kept place (qt-face-panel.json x / y / b)
+# is never written by the ride: a drag during it re-plants her until the page closes. Not while she is FULL or MAX size.
+# HOUSE_WALL_QT_FACE_DOC_EDGE=0 = her kept place all the time, as before.
+def face_doc_edge_on(env=None) -> bool:
+    import os
+    env = os.environ if env is None else env
+    return str(env.get("HOUSE_WALL_QT_FACE_DOC_EDGE", "1")).strip().lower() not in ("0", "off", "false", "no")
+
+
 def letter_left(W, H) -> int:
     """Where the kit opens her page: the left edge of the 8.5 x 11 letter on the right (crissa_window.letter_rect)."""
     w = min(0.40 * float(W), 0.936 * float(H) * 8.5 / 11.0)
@@ -241,6 +331,45 @@ def doc_left_edge(W, H, run=None):
     except Exception:
         pass
     return letter_left(W, H), "formula"
+
+
+# HER WINDOW STAYS ABOVE HER PAGE (12-16, his words: "if she is minimized let's always keep her on top. Just switch these in
+# priority to front."; seen 12:46: the Odyssey sheet sat in front of her small window, only an edge showed). The page is a
+# window of her browser (class "...__letter"), kept above by the kit; her window is a floating always-on-top Qt window. Both
+# are X11 (XWayland) windows in the same above layer, so the one raised last is in front: the sheet opens after her window
+# and covers it. While her window sits against her page (slot "pop"), the glass looks at the stacking about once a second
+# and, when the page is over her, raises her window (Qt raise, never an activation) and restacks it just above the page
+# (_NET_RESTACK_WINDOW). The keyboard focus is never asked for. CRISSA_HER_WINDOW_ON_TOP=0 = as before.
+def her_on_top_on(env=None) -> bool:
+    import os
+    env = os.environ if env is None else env
+    return str(env.get("CRISSA_HER_WINDOW_ON_TOP", "1")).strip().lower() not in ("0", "off", "false", "no")
+
+
+def sheet_ids_from_tree(text) -> list:
+    """X ids of her page window(s) in `xwininfo -root -tree` text (class ends "__letter", at least 200 x 200)."""
+    import re
+    out = []
+    for m in re.finditer(r'(0x[0-9a-fA-F]+) "[^"]*":\s+\("[^"]*__letter"\s+"[^"]*"\)\s+(\d+)x(\d+)', text or ""):
+        if int(m.group(2)) >= 200 and int(m.group(3)) >= 200:
+            out.append(int(m.group(1), 16))
+    return out
+
+
+def ids_from_stacking(text) -> list:
+    import re
+    return [int(x, 16) for x in re.findall(r"0x[0-9a-fA-F]+", str(text or "").split("=", 1)[-1])]
+
+
+def page_over_her(sheet_ids, stacking, her) -> int | None:
+    """The page's id when it is stacked above her window (stacking = bottom to top), else None."""
+    if not her or her not in stacking:
+        return None
+    at = stacking.index(her)
+    for sid in sheet_ids:
+        if sid in stacking and stacking.index(sid) > at:
+            return sid
+    return None
 
 
 def right_anchored_pos(right, w, h, W, H):
@@ -461,8 +590,109 @@ def _build(host):
             self.right = None               # (x, bottom): the lower-RIGHT corner while it sits against her page (pop)
             self.right_by_hand = False      # he dragged it during this page: the page's edge no longer moves it
             self._moved = False
+            self._fade = None               # (start, end, started_at, ms, hide_at_end) while a fade runs
+            self._fade_timer = None
+            self._mask_for = None
             self.resize(360, 200)
-            self.hide()
+            QWidget.hide(self)
+
+        # ---- rounded corners: a window mask, set once per size ------------------------------------------------------
+        def _radius(self):
+            if not (round_window_on() and self.floating):
+                return 0
+            return round_radius(win.height(), self.height())
+
+        def _apply_mask(self):
+            from PySide6.QtGui import QRegion
+            r = self._radius()
+            key = (self.width(), self.height(), r)
+            if key == self._mask_for:
+                return
+            self._mask_for = key
+            if r <= 0:
+                self.clearMask()
+                return
+            w, h = self.width(), self.height()
+            reg = QRegion(0, 0, w, h)
+            for y, cut in enumerate(corner_mask_rows(w, h, r)):
+                if cut <= 0:
+                    continue
+                for yy in (y, h - 1 - y):
+                    reg = reg.subtracted(QRegion(0, yy, cut, 1)).subtracted(QRegion(w - cut, yy, cut, 1))
+            self.setMask(reg)
+
+        def resizeEvent(self, ev):
+            super().resizeEvent(ev)
+            self._apply_mask()
+
+        # ---- the slow close and the reopen: windowOpacity, stepped by a timer, never the frame thread ---------------
+        def _clock(self):
+            import time
+            return getattr(self, "clock", time.monotonic)()
+
+        def _finish_fade(self):
+            f, self._fade = self._fade, None
+            if self._fade_timer is not None:
+                self._fade_timer.stop()
+            if f is None:
+                return
+            self.setWindowOpacity(float(f[1]))
+            if f[4]:
+                QWidget.hide(self)
+                self.setWindowOpacity(1.0)
+
+        def _begin_fade(self, start, end, ms, hide_at_end):
+            self._fade = (float(start), float(end), self._clock(), int(ms), bool(hide_at_end))
+            if self._fade_timer is None:
+                self._fade_timer = QTimer(self)
+                self._fade_timer.setInterval(16)
+                self._fade_timer.timeout.connect(self._fade_step)
+            self.setWindowOpacity(float(start))
+            self._fade_timer.start()
+
+        def _fade_step(self):
+            f = self._fade
+            if f is None:
+                self._fade_timer.stop()
+                return
+            now = self._clock()
+            if (now - f[2]) * 1000.0 >= f[3]:
+                self._finish_fade()
+            else:
+                self.setWindowOpacity(fade_opacity(f[0], f[1], f[2], f[3], now))
+
+        def show_soft(self):
+            """Show, fading in over ~150 ms (a fade in flight completes at once first)."""
+            ms = open_fade_ms()
+            if self._fade is not None:
+                self._finish_fade()
+            self._apply_mask()              # a resize while hidden is only delivered at show: the corners are right at the first frame
+            if ms <= 0 or not self.floating or self.isVisible():
+                self.setWindowOpacity(1.0)
+                QWidget.show(self)
+                return
+            self.setWindowOpacity(0.0)
+            QWidget.show(self)
+            self._begin_fade(0.0, 1.0, ms, False)
+
+        def hide_soft(self):
+            """Hide, fading out over ~250 ms (a fade in flight completes at once first)."""
+            ms = close_fade_ms()
+            if self._fade is not None:
+                self._finish_fade()
+            if ms <= 0 or not self.floating or not self.isVisible():
+                QWidget.hide(self)
+                return
+            self._begin_fade(1.0, 0.0, ms, True)
+
+        def hide(self):
+            """Every other hide is at once (Render full screen needs her one picture gone now)."""
+            if self._fade is not None:
+                self._fade = None
+                if self._fade_timer is not None:
+                    self._fade_timer.stop()
+                self.setWindowOpacity(1.0)
+            QWidget.hide(self)
 
         def place(self):
             """Sit on the anchor: a size change leaves the lower-left corner (and so the keys) where it was."""
@@ -479,7 +709,7 @@ def _build(host):
 
         def keys_right(self):
             """Against her page: the right edge is the anchor and the keys count from the lower-right corner."""
-            return self.right is not None and self.slot == "pop"
+            return self.right is not None and self.slot in ("pop", "face")      # "face": only while the Face only ride runs
 
         def take_anchor(self):
             self.anchor = (self.x(), self.y() + self.height())
@@ -488,6 +718,8 @@ def _build(host):
                 self.right_by_hand = True
             if self.slot in ("click", "pop"):
                 save_slot(self.slot, self.anchor[0], self.anchor[1])
+            elif self.right is not None:
+                pass                        # Face only beside a page: the kept Face only place is not touched
             else:
                 save_pos(self.x(), self.y(), bottom=self.anchor[1])
 
@@ -530,7 +762,7 @@ def _build(host):
             p.drawPath(self._path())
 
         def _path(self):
-            r = float(frame_radius(self.height()))
+            r = float(self._radius() or frame_radius(self.height()))
             path = QPainterPath()
             path.addRoundedRect(QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0), r, r)
             return path
@@ -593,7 +825,7 @@ def _build(host):
             host.ui.wake(*self._to_win(ev))
             self._set_hover(True)
             pos = ev.position()
-            tip = key_tip(key_at(self._layout, pos.x())) if pos.y() >= self.height() - STRIP_H else ""
+            tip = key_tip(key_at(self._layout, pos.x()), slot=self.slot) if pos.y() >= self.height() - STRIP_H else ""
             if tip != self._tip:
                 self._tip = tip
                 self.setToolTip(tip)
@@ -657,6 +889,7 @@ class BlackHost:
         self.state = "home"
         self.full, self.fill = load_look()
         self._uni = None                    # None | click | pop: her opened render is this panel (HOUSE_WALL_QT_UNIFORM)
+        self._face_ride = False             # Face only is sitting against her page (HOUSE_WALL_QT_FACE_DOC_EDGE)
         self.panel, self.wall_key, self._guard, self._timer = _build(self)
         win._glass_state = "home"
         self._full_order = tuple(win.LAYER_ORDER)
@@ -697,6 +930,9 @@ class BlackHost:
         if name == "wall_off":
             self.set_state("home")
             return
+        if name == "wallface":
+            self.press("toggle")                    # one key: HOME -> FACE, FACE -> HOME
+            return
         pref = self.pref()
         if name == "corner":
             # the opened render goes back to its corner tile; a display call's pop is dismissed until the next page
@@ -736,6 +972,7 @@ class BlackHost:
         self.state = state
         self._uni = None                    # a state change closes her opened render (ui.which is cleared below)
         self.panel.slot = "face"
+        self._face_ride_end(place=False)    # a ride's page edge belongs to the state it began in
         ui, win = self.ui, self.win
         ui.state = state
         win._glass_state = state                    # the pump drops a film packet rendered for another state
@@ -764,10 +1001,10 @@ class BlackHost:
             self.panel.place()
             if not anchor_low_left():
                 self.panel.anchor = None
-            self.panel.show()
+            self.panel.show_soft()
             self.panel.raise_()
         else:
-            self.panel.hide()
+            self.panel.hide_soft()
             win.layers.pop("ft", None)              # her window's picture is not the Wall's corner tile either
         self._keys_over()
         ui.wake(0, 0) if state != "home" else None     # a state change shows the keys once, then they idle out
@@ -814,7 +1051,7 @@ class BlackHost:
             self._doc_at = 0.0
             self.log("qt glass: her window sits against her page, right edge at %d (%s)" % (edge, how))
         self.panel.place()
-        self.panel.show()
+        self.panel.show_soft()
         self.panel.raise_()
         self._keys_over()
         self.st.frame_event.set()
@@ -825,7 +1062,7 @@ class BlackHost:
         self.panel.slot = "face"
         self.panel.right, self.panel.right_by_hand = None, False
         self.win._glass_state = "home"              # the corner tile's picture again
-        self.panel.hide()
+        self.panel.hide_soft()
         self.win.LAYER_ORDER = self._full_order
         self.win.layers.pop("ft", None)
         self.st.frame_event.set()
@@ -917,6 +1154,130 @@ class BlackHost:
             p.place()
             self.log("qt glass: her page's edge is at %d now: her window follows it" % edge)
 
+    def _face_ride_end(self, place=True):
+        """The page is gone (or the ride may not run any more): back to her kept Face only place."""
+        p = self.panel
+        was = bool(getattr(self, "_face_ride", False))
+        self._face_ride, self._face_miss = False, 0
+        if not was:
+            return
+        p.right, p.right_by_hand = None, False
+        kept = getattr(self, "_face_kept", None)
+        if kept is not None:
+            p.anchor = kept[0]
+            p.move(kept[1], kept[2])
+        if place:
+            p.place()
+            self.log("qt glass: her page is gone: her window is back at its kept Face only place")
+
+    def _face_edge_tick(self, read=None):
+        """FACE ONLY, beside her page: the same rule as slot "pop" (right edge on the page's left edge, lower edge kept).
+        The window-tree read goes to a worker (at most one every 1.5 s); this call only acts on the last answer. A `read`
+        given = (edge, how) is taken at once (tests). Two misses in a row end the ride (one slow read must not)."""
+        p = self.panel
+        on = (face_doc_edge_on() and self.state == "face" and self._uni is None and not self.full and not self.fill
+              and p.isVisible())
+        if not on:
+            self._face_ride_end()
+            return "off"
+        if getattr(p, "_drag", None) is not None:
+            return "dragging"
+        import threading
+        import time
+        if read is None:
+            now = time.monotonic()
+            if not getattr(self, "_face_busy", False) and now - float(getattr(self, "_face_at", 0.0)) >= 1.5:
+                self._face_at, self._face_busy = now, True
+                W, H = self.win.width(), self.win.height()
+
+                def work():
+                    try:
+                        self._face_seen = doc_left_edge(W, H)
+                    except Exception:  # noqa: BLE001  tried again in 1.5 s
+                        self._face_seen = (0, "formula")
+                    finally:
+                        self._face_busy = False
+                threading.Thread(target=work, name="her-face-edge-look", daemon=True).start()
+            read, self._face_seen = getattr(self, "_face_seen", None), None
+            if read is None:
+                return "waiting"
+        edge, how = read
+        if how != "window":
+            self._face_miss = int(getattr(self, "_face_miss", 0)) + 1
+            if self._face_miss >= 2:
+                self._face_ride_end()
+                return "ended"
+            return "miss"
+        self._face_miss = 0
+        if not getattr(self, "_face_ride", False):
+            self._face_kept = (p.anchor, p.x(), p.y())
+            self._face_ride, p.right_by_hand = True, False
+            p.right = (int(edge), p.y() + p.height())
+            p.place()
+            self.log("qt glass: her window sits against her page in Face only, right edge at %d" % edge)
+            return "started"
+        if not p.right_by_hand and abs(int(edge) - int(p.right[0])) > 1:
+            p.right = (int(edge), int(p.right[1]))
+            p.place()
+            self.log("qt glass: her page's edge is at %d now: her window follows it" % edge)
+            return "followed"
+        return "riding"
+
+    def _top_look(self, her, run):
+        """WORKER (never the GUI thread): the page's id (cached; xwininfo only when it is not known or has vanished) and
+        whether it is stacked over her. Returns the page id to go above, else None."""
+        stack = ids_from_stacking(run(["xprop", "-root", "_NET_CLIENT_LIST_STACKING"]))
+        sheets = [i for i in (getattr(self, "_sheet_ids", None) or []) if i in stack]
+        if not sheets:
+            sheets = sheet_ids_from_tree(run(["xwininfo", "-root", "-tree"]))
+        self._sheet_ids = sheets
+        return page_over_her(sheets, stack, her)
+
+    def _on_top_tick(self, run=None, restack=None):
+        """While her window sits against her page: if the page is stacked over her, bring her over it. The GUI thread
+        only starts a look (at most one a second, on a worker) and acts on the last one's answer (raise + one X message,
+        no fork). Returns what it did. A `run` given = the look is made here, at once (tests)."""
+        p = self.panel
+        if (not her_on_top_on() or not (self._uni == "pop" or getattr(self, "_face_ride", False))
+                or not p.isVisible()):
+            self._top_over = None
+            return "off"
+        import threading
+        import time
+        over = getattr(self, "_top_over", None)
+        if run is None:
+            now = time.monotonic()
+            busy = getattr(self, "_top_busy", False)
+            if not busy and now - float(getattr(self, "_top_at", 0.0)) >= 1.0:
+                self._top_at, self._top_busy = now, True
+                her = int(p.winId())
+
+                def work():
+                    import subprocess
+                    try:
+                        r = lambda a: subprocess.run(a, capture_output=True, text=True, timeout=2).stdout  # noqa: E731
+                        self._top_over = self._top_look(her, r)
+                    except Exception:  # noqa: BLE001  tried again in a second
+                        self._top_over = None
+                    finally:
+                        self._top_busy = False
+                threading.Thread(target=work, name="her-on-top-look", daemon=True).start()
+        else:
+            over = self._top_over = self._top_look(int(p.winId()), run)
+        if over is None:
+            return "in front"
+        self._top_over = None
+        try:
+            p.raise_()
+            if restack is None:
+                import focus_keep
+                restack = focus_keep.restack_above
+            restack(int(p.winId()), over, os.environ.get("DISPLAY"))
+            self.log("qt glass: her page was over her window: her window raised above it")
+            return "raised"
+        except Exception as ex:  # noqa: BLE001
+            return "could not raise (%s)" % type(ex).__name__
+
     def _render_tick(self):
         """ONE PRESENCE (build 26, lib/wall_qt_render_presence): while the Render page is full screen the glass is black
         and her floating window is hidden (her one picture is in the page's own box); when it is left, back as it was."""
@@ -977,10 +1338,13 @@ class BlackHost:
         self._room_tick()
         self._uniform_tick()
         self._doc_edge_tick()
+        self._face_edge_tick()
+        self._on_top_tick()
         self._render_tick()
         if self.state == "face" or self._uni:
             self.panel.sync()
-        show = self.state == "black" and bool(self.ui.showing())
+        from wall_qt_glass import wall_face_toggle_on
+        show = self.state == "black" and bool(self.ui.showing()) and not wall_face_toggle_on()   # the Menu stands alone
         if show != self.wall_key.isVisible():
             self.wall_key.setVisible(show)
         if show:

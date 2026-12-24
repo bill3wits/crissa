@@ -25,6 +25,13 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
+try:
+    from . import crissa_procgroup as _PG        # the pack's vendored copy (the manifest's `vendor`)
+except ImportError:                              # the source tree keeps it in lib/
+    import sys as _sys
+    _sys.path.append(str(Path(__file__).resolve().parents[3] / "lib"))
+    import crissa_procgroup as _PG
+
 
 def on() -> bool:
     return str(os.environ.get("EAR_BRIDGE_PREPARE_HOLD", "0")).strip().lower() in ("1", "true", "yes", "on")
@@ -126,13 +133,7 @@ class Prep:
             return
         p = it.get("proc")
         if p is not None and p.poll() is None:
-            try:
-                os.killpg(p.pid, signal.SIGTERM)
-            except Exception:  # noqa: BLE001
-                try:
-                    p.terminate()
-                except Exception:  # noqa: BLE001
-                    pass
+            _PG.stop_now(p)        # b30 12-18: its own group only when it leads one, else the one process; never pid 1
         tmp = it.get("tmp")
         if tmp:
             try:

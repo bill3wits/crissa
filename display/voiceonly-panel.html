@@ -906,6 +906,13 @@ body.drill:not(.render-studio) #bDrawerClose{display:inline-flex}
     <label style="display:flex; gap:.45rem; align-items:center; font-size:.85rem; margin-top:.35rem">
       <input type="checkbox" id="updAuto" checked> Install updates when Crissa opens
     </label>
+    <div class="acts" style="margin-top:.3rem" id="updCheckRow">
+      <button type="button" class="key small" id="updCheck" title="One look at the newest Crissa release, the Render programs and the docs. It only tells you; nothing is downloaded or installed.">Check for updates</button>
+      <label style="display:flex; gap:.45rem; align-items:center; font-size:.85rem">
+        <input type="checkbox" id="updNightly"> Check once a night
+      </label>
+    </div>
+    <div id="updCheckLine" role="status" style="font-size:.8rem; margin-top:.25rem; opacity:.9"></div>
     <div class="acts" style="margin-top:.3rem">
       <button type="button" class="key small" id="updInstall" hidden>Install</button>
       <button type="button" class="key small" id="updInstallNow" hidden title="Install, and restart at once, even mid-sentence or while mouths are being built">Install and restart now</button>
@@ -1022,7 +1029,7 @@ body.drill:not(.render-studio) #bDrawerClose{display:inline-flex}
       <!-- THE SECURE ROW IS A BUTTON (the User 2026-09-06): one click toggles Secure,
            a double click asks for the account password and HOLDS it until a
            click. Same law as the wall's chip. -->
-      <div class="readout"><i class="pip" id="dVisit"></i><span class="k">secure</span><button type="button" class="v" id="vVisit" title="not Secure · click: Secure on/off · double-click: hold with password" style="background:none;border:1px solid transparent;color:inherit;font:inherit;padding:0 .35rem;cursor:pointer;text-align:left;border-radius:2px">—</button></div>
+      <div class="readout"><i class="pip" id="dVisit"></i><span class="k">secure</span><button type="button" class="v" id="vVisit" title="Not a Secure room · click: Secure room on/off · double-click: hold with password" style="background:none;border:1px solid transparent;color:inherit;font:inherit;padding:0 .35rem;cursor:pointer;text-align:left;border-radius:2px">—</button></div>
       <div class="readout"><i class="pip" style="visibility:hidden"></i><span class="k">security</span><span class="v sec-row" id="secRow" hidden></span></div>
       <div class="readout"><i class="pip" id="dInc"></i><span class="k">incidents</span><span class="v" id="vInc">—</span></div>
       <div class="readout"><i class="pip" style="visibility:hidden"></i><span class="k">seen today</span><span class="v" id="vSeen">—</span></div>
@@ -3445,8 +3452,10 @@ function paint(){
     $("vAuth").textContent = on ? (tier || "authenticated") : "not authenticated";
     var vl = HOUSE.visit_lamp || pres.visit_lamp || "amber";
     var vli = HOUSE.visit_lamp_info || pres.visit_lamp_info || {};
-    var vhover = vl==="sage"?"Secure":vl==="rust"?"Faulty":"not Secure";
-    if(vl==="sage" && vli.hold===true) vhover = "Secure · held";
+    /* b30 12-17: the ROOM's words (presence's visit_lamp: hover = the label, detail = the hover's sentence, with the export rule when it runs) */
+    var vhover = String(vli.hover||"") || (vl==="sage"?"Secure room":vl==="rust"?"Faulty":"Not a Secure room");
+    if(!vli.hover && vl==="sage" && vli.hold===true) vhover = "Secure room · held";
+    var vdetail = String(vli.detail||"") || vhover;
     lamp($("dVisit"), vl==="sage"?"ok":vl==="rust"?"bad":"warn");
     /* round 17: presence offers no Secure on a camera that cannot turn (vli.secure_offer): greyed, with the reason */
     var vso = vli.secure_offer;
@@ -3458,7 +3467,7 @@ function paint(){
     }
     if($("vVisit")){
       $("vVisit").textContent = SECURE_NA ? ("off · " + String(SECURE_NA.why||"")) : vhover;
-      $("vVisit").title = SECURE_NA ? String(SECURE_NA.why||"") : (vhover + " · click: Secure on/off · double-click: hold with password");
+      $("vVisit").title = SECURE_NA ? String(SECURE_NA.why||"") : (vdetail + " · click: Secure room on/off · double-click: hold with password");
       $("vVisit").style.opacity = SECURE_NA ? ".45" : "";
       $("vVisit").setAttribute("aria-disabled", SECURE_NA ? "true" : "false");
       $("vVisit").style.borderColor = (vl==="sage" && vli.hold===true) ? "var(--sage, #6a9a72)" : "transparent";
@@ -4092,6 +4101,9 @@ if($("bWanted")) $("bWanted").addEventListener("click", function(){
     if(offer){txt($u("updInstall"),"Install "+offer.version);}
     $u("updBack").hidden=!v.can_go_back||running;
     txt($u("updState"),st.text?((st.ok===false?"Not done: ":"")+st.text):"");
+    var uc=v.updates_check||{}, row=$u("updCheckRow"); if(row) row.hidden=uc.shown===false;
+    txt($u("updCheckLine"),uc.refused?uc.refused:((uc.line||"")+(uc.checked?" Last checked "+uc.checked+".":"")));
+    var nt=$u("updNightly"); if(nt) nt.checked=!!uc.nightly;
   }
   function read(){fetch("/v1/update",{cache:"no-store"}).then(function(r){return r.ok?r.json():null;}).then(paint).catch(function(){paint(null);});}
   function press(body,ask){
@@ -4103,6 +4115,14 @@ if($("bWanted")) $("bWanted").addEventListener("click", function(){
   function wire(){
     var a=$u("updInstall"), n=$u("updInstallNow"), b=$u("updBack"), c=$u("updAuto"); if(!a) return;
     if(c) c.onchange=function(){press({action:"auto", on:!!c.checked});};
+    var k=$u("updCheck"), nt=$u("updNightly");
+    if(nt) nt.onchange=function(){press({action:"nightly", on:!!nt.checked});};
+    if(k) k.onclick=function(){
+      k.disabled=true; txt($u("updCheckLine"),"Checking…");
+      fetch("/v1/update",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"check"})})
+        .then(function(r){return r.json();}).then(function(o){k.disabled=false; txt($u("updCheckLine"),o.line||o.error||o.note||"Not done."); read();})
+        .catch(function(){k.disabled=false; txt($u("updCheckLine"),"The panel did not answer.");});
+    };
     a.onclick=function(){if(offer) press({action:"install",sha8:offer.sha8},"Install "+offer.version+"? It installs beside the build that runs; the restart waits for an idle moment, and a failed check puts the previous build back.");};
     n.onclick=function(){if(offer) press({action:"install",sha8:offer.sha8,now:true},"Install "+offer.version+" and restart now, even mid-sentence?");};
     b.onclick=function(){press({action:"go-back"},"Go back to the previous build? The restart onto it waits for an idle moment.");};

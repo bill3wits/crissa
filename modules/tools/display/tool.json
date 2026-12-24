@@ -33,12 +33,15 @@
       "arg": "what",
       "values": [
         "page",
-        "lookup"
+        "lookup",
+        "artifact"
       ],
       "infer": {
+        "html": "artifact",
         "url": "page",
         "query": "lookup"
       }
-    }
+    },
+    "export_face": "with_document"
   }
 }

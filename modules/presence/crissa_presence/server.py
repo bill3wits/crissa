@@ -1112,6 +1112,11 @@ def make_handler():
                 out = svc.get().to_dict()
                 # .101 10-19: the fixed camera's face check (laptop_auth, every 30-60 s): its time, score and the next
                 # one's time, so the Wall's face score fades across the gap to the next check (house_wall_ascii_render)
+                if isinstance(out, dict):
+                    try:
+                        out["facing"] = svc.facing()      # b30 12-22: {"ok", "ts"} - one frontal face in the last door frame
+                    except Exception:
+                        pass
                 la = getattr(svc, "_laptop_auth", None)
                 if la is not None and isinstance(out, dict):
                     last = dict(getattr(la, "last", None) or {})
@@ -1971,7 +1976,7 @@ def make_handler():
             # Door observe once (debug)
             if path in ("/v1/door", "/door"):
                 try:
-                    st = svc.run_door_once()
+                    st = svc.run_door_once(fresh=True)      # a route asked for a look: a full embed, never the track
                     return self._json(200, st.to_dict())
                 except Exception as e:
                     return self._json(500, {"ok": False, "error": str(e)[:300]})

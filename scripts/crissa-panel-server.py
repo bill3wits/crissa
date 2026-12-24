@@ -94,6 +94,7 @@ except ImportError:              # an older core beside this panel: nothing is f
 from crissa_os_power import Power  # noqa: E402
 from glass_prefs import GlassPrefs  # noqa: E402  Connect Walls shared prefs
 import crissa_guard  # noqa: E402  round 46: the one loopback rule every server of a pack keeps
+import crissa_doc_follow as doc_follow  # noqa: E402  the document page follows the reading (b30, CRISSA_DOC_FOLLOW)
 
 # EVERY ROUTE IS THIS MACHINE'S (round 46, the local review of kit crissa-063a2813, 2026-10-23): the panel took a POST
 # whose Origin equalled its Host without asking whether that Host was this machine, so a page that rebinds its own
@@ -183,6 +184,9 @@ def drop_unit_caches() -> None:
     with _unit_lock:
         _plan_cache.update(ts=0.0, plan=None)
         _reg_cache.update(ts=0.0)
+
+
+_DOC_FOLLOW = doc_follow.Follower()
 _screen: dict = {"doc": None, "doc_title": None, "doc_ttl": None, "rev": 0}
 _jobs: dict = {}                                   # restart job id -> its record (the page polls /v1/restart-report)
 _glass = GlassPrefs()                              # /v1/house["glass"] + POST /v1/glass-prefs
@@ -1101,15 +1105,15 @@ def _visit_note(data: dict) -> str:
     if data.get("error") == "wait":
         return "Wait a moment"
     if data.get("held") or (data.get("hold") and data.get("via") == "keyboard_hold"):
-        return "Secure held"
+        return "Secure room · held"
     if data.get("via") == "click_off":
-        return "Secure off"
+        return "Secure room off"
     if data.get("secure"):
-        return "Secure on"
+        return "Secure room on"
     if data.get("error"):
         err = str(data.get("error"))
         return err if len(err) < 80 else "the lamp refused"
-    return "not Secure"
+    return "Not a Secure room"
 
 
 def _visit_action(act: str, body: dict) -> "tuple[int, dict]":
@@ -2326,9 +2330,11 @@ def _doc_window(cmd: str) -> None:
     if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
         return
     try:
+        env = dict(os.environ, CRISSA_PANEL_URL=f"http://127.0.0.1:{CFG['port']}", CRISSA_HOME=str(CFG.get("_state") or ""))
+        if doc_follow.page_shapes_on() and _screen.get("doc_shape"):
+            env["VO_DOC_SHAPE"] = str(_screen.get("doc_shape"))
         subprocess.Popen(["bash", str(DOC_WINDOW), cmd], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         start_new_session=True,
-                         env=dict(os.environ, CRISSA_PANEL_URL=f"http://127.0.0.1:{CFG['port']}", CRISSA_HOME=str(CFG.get("_state") or "")))
+                         start_new_session=True, env=env)
     except Exception as e:  # noqa: BLE001
         log(f"doc window {cmd} failed ({e!r})")
 
@@ -2342,13 +2348,50 @@ def _clear_expired() -> bool:
     return False
 
 
+def doc_read_post(body: dict) -> tuple:
+    """b30 CRISSA_DOC_READ_FROM_CLICK: {block: n} or {heading: i} on the shown document = a typed turn 'Read from here: "..."',
+    built here from the shown text (the page sends an index, never words), handed to the player's own /v1/ask road as the
+    say bar's turn (by=glass: the desk's text-box allow-list), where it is secured like voice. Nothing else is sent."""
+    if not doc_follow.click_on():
+        return 404, {"ok": False, "error": "not found"}
+    with _lock:
+        _clear_expired()
+        doc, title, rev = _screen.get("doc") or "", _screen.get("doc_title") or "", _screen.get("rev")
+    block = body.get("block")
+    if "heading" in body:
+        heads = _DOC_FOLLOW.contents(doc, rev)
+        k = body.get("heading")
+        block = heads[k]["block"] if isinstance(k, int) and not isinstance(k, bool) and 0 <= k < len(heads) else None
+    if not doc or not isinstance(block, int) or isinstance(block, bool):
+        return 400, {"ok": False, "error": "no such place on the page"}
+    text = doc_follow.read_request(doc, title, block)
+    if not text:
+        return 400, {"ok": False, "error": "no such place on the page"}
+    code, raw, _ct = forward(player_root(), "POST", "/v1/ask", json.dumps({"text": text, "by": "glass"}).encode("utf-8"), timeout=4.0)
+    if not code:
+        return 502, {"ok": False, "error": "the player did not answer"}
+    got = _json_of(raw)
+    ok = 200 <= code < 300 and got.get("ok") is not False
+    return (200 if ok else code), {"ok": ok, "asked": text, "note": str(got.get("error") or got.get("said") or got.get("note") or "")[:160]}
+
+
 def post_screen(body: dict) -> dict:
     doc_cfg = CFG.get("doc") or {}
     with _lock:
         for k in body.get("clear") or []:
             if k == "doc":
-                _screen.update(doc=None, doc_title=None, doc_ttl=None)
+                _screen.update(doc=None, doc_title=None, doc_ttl=None, doc_shape=None, doc_summary=None, doc_comments=None)
                 _doc_window("close")
+        if doc_follow.page_shapes_on():
+            if "shape" in body or "doc_shape" in body:
+                raw_sh = body.get("doc_shape") if "doc_shape" in body else body.get("shape")
+                _screen["doc_shape"] = doc_follow.normalize_shape(raw_sh) if raw_sh else None
+            if "summary" in body or "doc_summary" in body:
+                raw_sum = body.get("doc_summary") if "doc_summary" in body else body.get("summary")
+                _screen["doc_summary"] = " ".join(str(raw_sum or "").split())[:1200] or None
+            if "comments" in body or "doc_comments" in body:
+                raw_cm = body.get("doc_comments") if "doc_comments" in body else body.get("comments")
+                _screen["doc_comments"] = raw_cm if raw_cm else None
         if "doc" in body:
             d = body.get("doc")
             if d:
@@ -2357,7 +2400,7 @@ def post_screen(body: dict) -> dict:
                 _screen["doc_ttl"] = resolve_ttl(body.get("doc_ttl"), float(doc_cfg.get("ttl_s") or 900))
                 _doc_window("open")
             else:
-                _screen.update(doc=None, doc_title=None, doc_ttl=None)
+                _screen.update(doc=None, doc_title=None, doc_ttl=None, doc_shape=None, doc_summary=None, doc_comments=None)
                 _doc_window("close")
         if "doc_title" in body:
             dt = body.get("doc_title")
@@ -2553,8 +2596,8 @@ def addon_off_gate_on(env: dict | None = None) -> bool:
 def panel_gate_name(path: str, body: dict) -> str:
     """The lock's name for a POST of this panel; '' = changes no setting (presence's Secure keys, the screen)."""
     b = body if isinstance(body, dict) else {}
-    if path == "/v1/screen":
-        return ""                                    # what the screen shows: no setting
+    if path in ("/v1/screen", "/v1/doc-read"):
+        return ""                                    # what the screen shows: no setting (a read-from-here ask is a typed turn: the player secures it)
     if path == "/v1/glass-prefs":
         try:
             import crissa_menu
@@ -2665,7 +2708,16 @@ def update_view() -> tuple:
         return 404, {"ok": False, "on": False, "error": "no update module here"}
     if not crissa_update.on():
         return 404, {"ok": False, "on": False, "error": "the update button is off here"}
-    return 200, dict(crissa_update.view(_state_home()), ok=True)
+    return 200, dict(crissa_update.view(_state_home()), ok=True, updates_check=_updates_check_view())
+
+
+def _updates_check_view() -> dict:
+    """The Check for updates row (lib/crissa_updates_check): the saved line, when, the nightly tick. Makes no call."""
+    try:
+        import crissa_updates_check
+        return crissa_updates_check.view(_state_home())
+    except Exception:  # noqa: BLE001
+        return {"shown": False}
 
 
 def pack_download_post(body: dict) -> tuple:
@@ -2703,6 +2755,15 @@ def update_post(body: dict) -> tuple:
     if not crissa_update.on():
         return 404, {"ok": False, "error": "the update button is off here"}
     b = body if isinstance(body, dict) else {}
+    if str(b.get("action") or "") == "check":
+        # ONE updates check, on a press: the kit's newest release, the Render programs, the docs; it suggests, installs nothing
+        import crissa_updates_check
+        out = crissa_updates_check.check(_state_home(), pack=ROOT, press=True)
+        return (200 if out.get("ok") else 409), dict(out, updates_check=_updates_check_view())
+    if str(b.get("action") or "") == "nightly":
+        import crissa_updates_check
+        crissa_updates_check.set_nightly(bool(b.get("on")), _state_home())
+        return 200, dict(crissa_update.view(_state_home()), ok=True, updates_check=_updates_check_view())
     if str(b.get("action") or "") == "auto":
         crissa_update.set_auto_on_open(bool(b.get("on")), _state_home())
         return 200, dict(crissa_update.view(_state_home()), ok=True)
@@ -3010,12 +3071,24 @@ def page_bytes(env: dict | None = None) -> bytes:
             page = page.replace(b"</body>", b"<script id=\"privacyjs\">" + js + b"</script>\n</body>", 1)
         except OSError as e:
             log(f"panel privacy: {e!r}")
+    if _tools_on():                                # the Tools section (build 31, CRISSA_PANEL_TOOLS, off by default): off = the page, byte for byte
+        try:
+            js = (ROOT / "display" / "crissa-panel-tools.js").read_bytes()
+            page = page.replace(b"</body>", b"<script id=\"toolsjs\">" + js + b"</script>\n</body>", 1)
+        except OSError as e:
+            log(f"panel tools: {e!r}")
     if _casual_on():                               # the Casual clips row (build 29 part V, CRISSA_CASUAL_SWITCH; row shown by default, the setting ships Off, 0 = page as before)
         try:
             js = (ROOT / "display" / "crissa-panel-casual.js").read_bytes()
             page = page.replace(b"</body>", b"<script id=\"casualjs\">" + js + b"</script>\n</body>", 1)
         except OSError as e:
             log(f"panel casual: {e!r}")
+    if _outside_reads_on():                        # the outside reads row (b30 12-23, CRISSA_OUTSIDE_READS; 0 = the page as before)
+        try:
+            js = (ROOT / "display" / "crissa-panel-outside.js").read_bytes()
+            page = page.replace(b"</body>", b"<script id=\"outsidejs\">" + js + b"</script>\n</body>", 1)
+        except OSError as e:
+            log(f"panel outside reads: {e!r}")
     if _krew_models_on():                          # Krew settings / model box (build 27): only when Krew pack is present
         try:
             js = (ROOT / "display" / "crissa-panel-krew-models.js").read_bytes()
@@ -3058,6 +3131,50 @@ def face_forced(name: str) -> dict | None:
             "ask": crissa_home.FACE_SEQ_ASK}
 
 
+# THE TOOLS SECTION (build 31, slice 1; lib/crissa_tools_panel.py): one row per password tool (Mail). GET /v1/tools = the rows
+# (the account and 'saved', never a secret); POST /v1/tools {tool, action: turn_on|turn_off|replace|remove, account, secret} acts.
+# THIS COMPUTER ONLY (a request from another address is refused), his face first while Security is On (gate name panel_v1_tools),
+# the answer never echoes the secret, and nothing is logged from the body. Kill: CRISSA_PANEL_TOOLS=0 (the default): both routes 404.
+def _tools_on() -> bool:
+    try:
+        import crissa_tools_panel
+    except ImportError:                            # a pack without the module: no Tools section, and the page still builds
+        return False
+    return crissa_tools_panel.on_env()
+
+
+def tools_get() -> "tuple[int, dict]":
+    if not _tools_on():
+        return 404, {"ok": False, "error": "the Tools section is off (CRISSA_PANEL_TOOLS)"}
+    import crissa_tools_panel
+    return 200, crissa_tools_panel.view(_state_home())
+
+
+def tools_post(body: dict, client_ip: str) -> "tuple[int, dict]":
+    if not _tools_on():
+        return 404, {"ok": False, "error": "the Tools section is off (CRISSA_PANEL_TOOLS)"}
+    if str(client_ip) not in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
+        return 403, {"ok": False, "error": "a password is taken from this computer only"}
+    import crissa_tools_panel
+    act_name = str(body.get("action") or "") if isinstance(body, dict) else ""
+    if act_name in ("send_yes", "round_start"):
+        # b30 12-23: the yes for ONE mail draft, and the start of a mail round (the own mailbox opens), are KEYS: his face first, always
+        # (whatever Security says), then the record, then ONE typed line. Ending a round asks nothing.
+        refused = face_forced("mail_send_yes" if act_name == "send_yes" else "mail_round_start")
+        if refused is not None:
+            return 403, refused
+    try:
+        code, out = crissa_tools_panel.act(body, _state_home())
+    except Exception as e:  # noqa: BLE001 - only the type: a message could hold what was typed
+        return 500, {"ok": False, "error": "could not save (%s)" % type(e).__name__}
+    ask, busy = out.pop("ask", None), out.pop("busy_note", None)
+    if code == 200 and ask:          # send_yes / check_now: hand ONE fixed line (no word of a draft) to the player's own typed-turn road, as the glass
+        fc, _raw, _ct = forward(player_root(), "POST", "/v1/ask", json.dumps({"text": ask, "by": "glass"}).encode("utf-8"), timeout=4.0)
+        if not fc or not 200 <= fc < 300:
+            out["note"] = busy or out.get("note")
+    return code, out
+
+
 # THE CASUAL CLIPS ROW (build 29, part V; lib/crissa_casual_clips.py): On / Off in the Security lane. GET /v1/casual-clips the row's
 # data; POST /v1/casual-clips {on: true|false} changes it, behind the same face check as the rest of Security (gate name
 # panel_v1_casual-clips, face_refused above). Kill: CRISSA_CASUAL_SWITCH=0 = both routes 404, the page as before, the setting reads On.
@@ -3086,6 +3203,40 @@ def casual_clips_post(body: dict) -> "tuple[int, dict]":
     return (200 if ok else 409), out
 
 
+# THE OUTSIDE READS ROW (b30 12-23; lib/crissa_egress.py holds the store, lib/crissa_outside_reads.py the words): two keys in
+# the Security lane, Weather and Release news. GET /v1/outside-reads the row's data; POST /v1/outside-reads {name, on} stores
+# or revokes the yes, behind the same face check as the rest of Security (gate name panel_v1_outside-reads). Switch
+# CRISSA_OUTSIDE_READS=0: both routes 404 and the page is as before.
+def _outside_reads_on() -> bool:
+    try:
+        import crissa_egress
+    except ImportError:      # a pack whose panel does not carry the file (12-23: its page answered 500): the page as before, both routes closed
+        return False
+    return crissa_egress.reads_mode() != "0"
+
+
+def outside_reads_get() -> "tuple[int, dict]":
+    if not _outside_reads_on():
+        return 404, {"ok": False, "error": "the outside reads row is off (CRISSA_OUTSIDE_READS)"}
+    import crissa_outside_reads
+    return 200, crissa_outside_reads.view(_state_home(), pack=ROOT)
+
+
+def outside_reads_post(body: dict) -> "tuple[int, dict]":
+    if not _outside_reads_on():
+        return 404, {"ok": False, "error": "the outside reads row is off (CRISSA_OUTSIDE_READS)"}
+    import crissa_egress
+    import crissa_outside_reads as OR
+    b = body if isinstance(body, dict) else {}
+    name, on = b.get("name"), b.get("on")
+    if name not in OR.SHOWN or not isinstance(on, bool):
+        return 400, dict(OR.view(_state_home(), pack=ROOT), ok=False, error="a name from the row and On or Off only")
+    if on and name == "weather" and not OR.town(_state_home()):
+        return 409, dict(OR.view(_state_home(), pack=ROOT), ok=False, error="no town is saved: type it in Setup first")
+    crissa_egress.permit_read(name, on, "panel", _state_home())
+    return 200, dict(OR.view(_state_home(), pack=ROOT), ok=True, note="done")
+
+
 def privacy_get() -> "tuple[int, dict]":
     if not _privacy_on():
         return 404, {"ok": False, "error": "the privacy row is off (CRISSA_PRIVACY_MODE)"}
@@ -3098,6 +3249,13 @@ def privacy_post(body: dict) -> "tuple[int, dict]":
         return 404, {"ok": False, "error": "the privacy row is off (CRISSA_PRIVACY_MODE)"}
     import crissa_privacy_mode
     b = body if isinstance(body, dict) else {}
+    if b.get("clear_talkover_clips"):                  # b30 12-18 R8: the over-line audio ring's clear button
+        n = crissa_privacy_mode.clear_talkover_clips(_state_home())
+        log(f"POST /v1/privacy: talk-over clips cleared ({n} files)")
+        out = crissa_privacy_mode.view(_state_home())
+        out["ok"] = True
+        out["note"] = "cleared"
+        return 200, out
     if (str(b.get("mode") or "").strip().lower() == "home"
             and crissa_privacy_mode.mode(_state_home()) == "office"):
         refused = face_forced("privacy_leave_office")      # leaving Office always asks for his face, whatever Security says
@@ -3602,8 +3760,14 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/v1/privacy":
                 code, out = privacy_get()
                 return self._json(code, out)
+            if path == "/v1/tools":
+                code, out = tools_get()
+                return self._json(code, out)
             if path == "/v1/casual-clips":
                 code, out = casual_clips_get()
+                return self._json(code, out)
+            if path == "/v1/outside-reads":
+                code, out = outside_reads_get()
                 return self._json(code, out)
             if path == "/v1/avatar/picture":
                 code, body, ctype = avatar_picture((q.get("key") or [""])[0])
@@ -3627,8 +3791,23 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/v1/doc":
                 with _lock:
                     _clear_expired()
-                    return self._json(200, {"ok": True, "doc": _screen.get("doc"), "doc_title": _screen.get("doc_title"),
-                                            "doc_font": None, "doc_mug": None, "doc_gag": False, "rev": _screen.get("rev")})
+                    out = {"ok": True, "doc": _screen.get("doc"), "doc_title": _screen.get("doc_title"),
+                           "doc_font": None, "doc_mug": None, "doc_gag": False, "rev": _screen.get("rev")}
+                    if doc_follow.on():          # b30 CRISSA_DOC_FOLLOW: where the voice is in this text (None = not reading it)
+                        out["follow"] = True
+                        out["read_click"] = doc_follow.click_on()
+                        out["contents"] = _DOC_FOLLOW.contents(_screen.get("doc") or "", _screen.get("rev"))
+                        try:
+                            out["reading"] = _DOC_FOLLOW.reading(_screen.get("doc") or "", _screen.get("rev"))
+                        except Exception:  # noqa: BLE001 - the page never fails for a place it could not find
+                            out["reading"] = None
+                    if doc_follow.page_shapes_on():   # b30 G2.2 CRISSA_PAGE_SHAPES: Letter / Reader layout + margin summary/comments
+                        out["shape"] = doc_follow.normalize_shape(_screen.get("doc_shape"))
+                        if _screen.get("doc_summary"):
+                            out["summary"] = _screen.get("doc_summary")
+                        if _screen.get("doc_comments"):
+                            out["comments"] = doc_follow.resolve_comments(_screen.get("doc") or "", _screen.get("doc_comments"))
+                    return self._json(200, out)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             # The browser closed while the services list (or any other body) was still
             # being written. Sending a 500 on that same socket raises again and the
@@ -3705,8 +3884,14 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/v1/privacy":
                 code, out = privacy_post(body)
                 return self._json(code, out)
+            if path == "/v1/tools":
+                code, out = tools_post(body, self.client_address[0])
+                return self._json(code, out)
             if path == "/v1/casual-clips":
                 code, out = casual_clips_post(body)
+                return self._json(code, out)
+            if path == "/v1/outside-reads":
+                code, out = outside_reads_post(body)
                 return self._json(code, out)
             if path == "/v1/pack-download":
                 code, out = pack_download_post(body)
@@ -3767,6 +3952,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, _glass.apply(body))
             if path == "/v1/screen":
                 return self._json(200, post_screen(body))
+            if path == "/v1/doc-read":
+                return self._json(*doc_read_post(body))
         except Exception as e:  # noqa: BLE001
             log(f"POST {path}: {e!r}")
             return self._json(500, {"ok": False, "error": f"{type(e).__name__}: {e}"[:200]})

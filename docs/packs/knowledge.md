@@ -18,4 +18,4 @@ but fetches of public documentation (our repositories' files at your release, th
 the egress switch. The install builds its own env from a hash lock (`modules/knowledge/scripts/crissa-knowledge.py --install`; ./install.sh runs it). It carries
 no index, no model and nothing of anyone's files.
 
-Built from ref `7ea054f275b7d9b468d190197150f82e2ebe2e91` by `scripts/crissa-export.py`.
+Built from ref `cf1f5b039d73d69b783a3efd1e2c7688456dd782` by `scripts/crissa-export.py`.

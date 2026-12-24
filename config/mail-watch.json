@@ -1,0 +1,11 @@
+{
+  "poll_minutes": 15,
+  "speak_gap_minutes": 60,
+  "round_times": [
+    "start",
+    "16:00"
+  ],
+  "round_window_minutes": 30,
+  "round_late_minutes": 120,
+  "tick_seconds": 5
+}

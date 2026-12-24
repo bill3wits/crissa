@@ -250,6 +250,46 @@ def _ask_after(raw: str) -> str | None:
     return None
 
 
+# HER NAME COUNTED PER SENTENCE (b30 12-17; the ear's rule of the same name, crissa_ear.barge.name_in_a_sentence): over her
+# line, today's barge forms (a greeting and her name, her name closing the sentence, her name first with punctuation) are
+# also tried in EACH sentence of the heard text, so 'Thanks, Chris. So you can take it half.' is her name as 'Thanks,
+# Chris.' is. CRISSA_NAME_BY_SENTENCE: report (default: today's miss, with would_by_sentence / would_residual for the
+# bridge's row) | 1 (a hit, by "sentence"; the residual = the text with that sentence's name taken out) | 0 (today).
+_SENTENCE_END = re.compile(r"(?<=[.!?\u2026])\s+")
+
+
+def name_by_sentence_mode() -> str:
+    v = str(os.environ.get("CRISSA_NAME_BY_SENTENCE", "report")).strip().lower()
+    return "on" if v in ("1", "true", "yes", "on") else "off" if v in ("0", "false", "no", "off", "") else "report"
+
+
+def _barge_form(raw: str) -> str | None:
+    """Today's barge forms on one piece of text: the residual when one is there, else None."""
+    residual = _ask_after(raw)
+    if residual is None:
+        residual = _strict_vocative(raw, CRISSA_HEARD + BARGE_EXTRA)
+    if residual is None:
+        # "Christmas" only with punctuation or a greeting, never alone or inside a sentence
+        lead = re.match(r"(?i)^(?:%s)[\s]*[,:!?]+\s*" % "|".join(BARGE_FORM_ONLY), raw)
+        if lead:
+            residual = raw[lead.end():].strip(" ,.-")
+    return residual
+
+
+def barge_by_sentence(raw: str) -> str | None:
+    """The residual when one sentence of `raw` (two or more) holds a barge form, else None."""
+    parts = [x for x in (y.strip() for y in _SENTENCE_END.split(raw or "")) if x]
+    if len(parts) < 2:
+        return None
+    for i, part in enumerate(parts):
+        r = _barge_form(part)
+        if r is not None:
+            if r and r[-1] not in ".!?\u2026":
+                r += "."
+            return " ".join(parts[:i] + ([r] if r else []) + parts[i + 1:]).strip(" ,-")
+    return None
+
+
 def barge_match(text: str) -> dict:
     """{hit, kind, residual, profile, route, via} for a barge-in: wake_match first; then, over her line, the strict
     vocative with "Chris" and its kin, or her name closing the sentence ("Now, one second, Chris,"). The residual is the
@@ -263,17 +303,17 @@ def barge_match(text: str) -> dict:
     miss = {"hit": False, "kind": None, "residual": raw, "profile": None, "route": None, "via": None}
     if not raw or not wide:
         return miss
-    residual = _ask_after(raw)
+    residual = _barge_form(raw)
+    by = {}
     if residual is None:
-        residual = _strict_vocative(raw, CRISSA_HEARD + BARGE_EXTRA)
-    if residual is None:
-        # "Christmas" only with punctuation or a greeting, never alone or inside a sentence
-        lead = re.match(r"(?i)^(?:%s)[\s]*[,:!?]+\s*" % "|".join(BARGE_FORM_ONLY), raw)
-        if lead:
-            residual = raw[lead.end():].strip(" ,.-")
-    if residual is None:
-        return miss
-    return {"hit": True, "kind": "barge", "residual": residual, "profile": "crissa", "route": "direct", "via": "barge"}
+        nbs = name_by_sentence_mode()
+        r = barge_by_sentence(raw) if nbs != "off" else None
+        if r is None:
+            return miss
+        if nbs == "report":
+            return {**miss, "would_by_sentence": True, "would_residual": r}
+        residual, by = r, {"by": "sentence"}
+    return {"hit": True, "kind": "barge", "residual": residual, "profile": "crissa", "route": "direct", "via": "barge", **by}
 
 
 # What stops her and asks nothing (round 14): the house's cancel verbs (house_commands._CANCEL: cancel, abort, stop,
@@ -350,3 +390,80 @@ def address_name(text: str, *, on_air: bool = False, user_voice: bool = False) -
         if m and stop_only(out[m.end():]):
             out = m.group(1) + SHOWN_NAME + out[m.end():]
     return out
+
+
+# 12-16 (his: 'can we make STT prefer Crissa over Krista, Chris, etc? Happens all the time.'; 11:32:19 his 'Thanks, Crissa'
+# was heard 'Thanks, Chris.', the name barge fired, and her brain got 'Thanks, Chris.' and answered 'I'm not Chris').
+# NAME IN THE TURN TEXT: the text that goes to her brain, her history and the on-screen log. Her own near-spellings
+# (CRISSA_HEARD) are her name anywhere as a word. The ordinary names (chris, christa, krista, kris, kreza, tressa) are
+# hers only where the text ADDRESSES her: at the start (after lead words: hey, thanks, thank you, okay ...) with its own
+# comma / colon / ! / ? (a "." only after a lead word or when the name is the whole utterance), or as a trailing
+# vocative (", Chris." / ", Krista?"). Never "I told Chris", "Chris is coming", "Krista's file", or inside a quote.
+# It changes what is SENT, never what opens a turn or cuts her (those read the ear's text). Kill CRISSA_NAME_IN_TEXT=0.
+_NIT_LEAD = (r"(?:hey|hi|yo|ok|okay|thanks|thank\s+you|yes|yeah|no|so|and|but|well|oh|now|then|alright|all\s+right|please|"
+             r"right|great|good|cool)")
+_NIT_OTHERS = ("chris", "christa", "krista", "kris", "kreza", "tressa")
+_NIT_OTHER_ALT = "|".join(re.escape(n) for n in sorted(_NIT_OTHERS, key=len, reverse=True))
+_NIT_OWN = re.compile(r"(?i)(?<![A-Za-z'])(?:%s)(?![A-Za-z'])" % "|".join(
+    re.escape(n) for n in sorted((n for n in CRISSA_HEARD if n != "crissa"), key=len, reverse=True)))
+_NIT_START = re.compile(
+    r"(?i)^(?P<pre>\s*(?:%s[,\s]+)*)(?P<name>%s)(?P<post>\s*[,:!?]|\s*[.…]*\s*$)" % (_NIT_LEAD, _NIT_OTHER_ALT))
+_NIT_START_DOT = re.compile(r"(?i)^(?P<pre>\s*(?:%s[,\s]+)+)(?P<name>%s)(?P<post>\s*[.…])" % (_NIT_LEAD, _NIT_OTHER_ALT))
+_NIT_TAIL = re.compile(r"(?i)(?P<pre>[,;]\s*)(?P<name>%s)(?P<post>[\s.!?…]*$)" % _NIT_OTHER_ALT)
+
+
+def name_in_text_on() -> bool:
+    return os.environ.get("CRISSA_NAME_IN_TEXT", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def _nit_case(word: str) -> str:
+    return SHOWN_NAME.upper() if len(word) > 1 and word.isupper() else SHOWN_NAME
+
+
+def her_name_in_text(text: str) -> str:
+    """`text` with her name written "Crissa" where it addresses her (see the block above). Unchanged when off."""
+    raw = text or ""
+    if not raw.strip() or not name_in_text_on():
+        return raw
+    out = _NIT_OWN.sub(lambda m: _nit_case(m.group(0)), raw)
+    if out.count('"') % 2 or out.count("“") != out.count("”"):
+        return out                             # an unbalanced quote: a name may sit inside someone's words
+    m = _NIT_START.match(out) or _NIT_START_DOT.match(out)
+    if m:
+        # "Chris is coming" / "Krista's file": the start rule needs its own punctuation, so they never reach here
+        out = out[:m.start("name")] + _nit_case(m.group("name")) + out[m.end("name"):]
+    else:
+        t = _NIT_TAIL.search(out)
+        if t and out[:t.start()].count('"') % 2 == 0 and out[:t.start()].strip():
+            out = out[:t.start("name")] + _nit_case(t.group("name")) + out[t.end("name"):]
+    return out
+
+
+# HER NAME SHOWN AS TAKEN (b30 12-17, his 'Thanks, Chris.' / 'Hey, Krista.' on the Wall's log while she answered to them; the
+# foreman's rule): when the bridge's own rules TAKE a near spelling as her name (a wake, her name over her line, the ear's
+# name barge), the line shown and logged as his words says "Crissa"; the ear's spelling is kept beside it (heard_raw).
+# Decisions never read it: the wake, the cut and the stop already ran on the ear's text. Dark: CRISSA_NAME_SHOWN_TAKEN=1.
+_TAKEN_ALT = "|".join(re.escape(n) for n in sorted(set(_NIT_OTHERS) | set(BARGE_EXTRA) | set(n for n in CRISSA_HEARD if n != "crissa"),
+                                                   key=len, reverse=True))
+_TAKEN_WORD = re.compile(r"(?i)(?<![A-Za-z'])(?:%s)(?![A-Za-z'])" % _TAKEN_ALT)
+
+
+def name_shown_taken_on() -> bool:
+    return os.environ.get("CRISSA_NAME_SHOWN_TAKEN", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def taken_text(text: str) -> str:
+    """The line with the near spelling the rules took as her name written "Crissa": where it addresses her (the sent-text
+    rule, her_name_in_text's places), else its first near spelling (the rule took the line as calling her)."""
+    raw = text or ""
+    out = _NIT_OWN.sub(lambda m: _nit_case(m.group(0)), raw)
+    m = _NIT_START.match(out) or _NIT_START_DOT.match(out)
+    if m:
+        return out[:m.start("name")] + _nit_case(m.group("name")) + out[m.end("name"):]
+    t = _NIT_TAIL.search(out)
+    if t and out[:t.start()].strip():
+        return out[:t.start("name")] + _nit_case(t.group("name")) + out[t.end("name"):]
+    if out != raw:
+        return out
+    w = _TAKEN_WORD.search(out)
+    return out[:w.start()] + _nit_case(w.group(0)) + out[w.end():] if w else raw

@@ -98,6 +98,40 @@ def read_enroll(path: Path | None = None) -> dict:
         return {}
 
 
+# THE ENROLLED VECTORS STAY IN MEMORY (b30, 12-22): a look re-read and re-parsed enroll.json every time. The parsed file
+# is kept per path and reloaded when its mtime or size changes. Kill: CRISSA_PRESENCE_ENROLL_CACHE=0 (read every look).
+_CACHE: dict = {}
+DISK_READS = 0          # reads that went to the disk through read_enroll_cached (a test and /health read it)
+
+
+def enroll_cache_on(env=None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_PRESENCE_ENROLL_CACHE", "1")).strip().lower() not in ("0", "off", "false", "no")
+
+
+def read_enroll_cached(path: Path | None = None) -> dict:
+    """read_enroll, remembered until the file's mtime or size changes. A missing file is never remembered."""
+    global DISK_READS
+    from . import paths as _paths
+    p = Path(path or _paths.ENROLL_FILE)
+    if not enroll_cache_on():
+        DISK_READS += 1
+        return read_enroll(p)
+    try:
+        st = p.stat()
+        key = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        _CACHE.pop(str(p), None)
+        return {}
+    hit = _CACHE.get(str(p))
+    if hit is not None and hit[0] == key:
+        return hit[1]
+    DISK_READS += 1
+    doc = read_enroll(p)
+    _CACHE[str(p)] = (key, doc)
+    return doc
+
+
 def write_enroll(home: Path, owner: str, faces: list[list[float]]) -> dict:
     """enroll.json, mode 0600. The owner slug and number-lists. No picture."""
     home = Path(home)

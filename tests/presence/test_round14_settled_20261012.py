@@ -79,6 +79,6 @@ def test_an_empty_room_still_rests_and_the_switch_keeps_the_old_full_rate():
 def test_presence_tells_the_gate_of_each_voice_turn():
     from pathlib import Path
     src = (Path(__file__).resolve().parents[2] / "modules" / "presence" / "crissa_presence" / "service.py").read_text()
-    body = src[src.index("    def run_door_once(self)"):src.index("    def _idle_gate(self)")]
+    body = src[src.index("    def run_door_once(self"):src.index("    def _idle_gate(self)")]
     i = body.index("self._idle_gate().turn(float(lv[\"ts\"]))")
     assert i < body.index("scan = self._idle_gate().pick(frames, now)")

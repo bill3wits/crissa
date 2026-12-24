@@ -47,9 +47,11 @@ def test_menu_offers_face_only_and_open_the_wall_on_the_glass(monkeypatch):
             ("item", "Open the Wall", "wall_open", True, False), ("item", "Agent only", "agent_only", True, False),
             ("item", "Close Agent", "agent_close", True, False)]
     verbs = lambda st: [r[2] for r in MENU.black_rows(rows, st)]
-    assert verbs("home") == ["mic", "face", "agent_close"]            # Face only, no Open the Wall at HOME
+    assert verbs("home") == ["mic", "face", "wall_black", "agent_close"]   # Face only + Wall off, no Open the Wall at HOME
     assert verbs("black") == ["mic", "face", "wall_open", "agent_close"]
-    assert verbs("face") == ["mic", "wall_open", "agent_close"]       # a way back, no second Face only
+    assert verbs("face") == ["mic", "wall_open", "wall_black", "agent_close"]       # a way back, no second Face only
+    monkeypatch.setenv("CRISSA_WALL_FACE_TOGGLE", "0")                 # the switch at 0: today's rows
+    assert verbs("home") == ["mic", "face", "agent_close"]
     assert [r[1] for r in MENU.black_rows(rows, "home")][1] == "Face only (toggles Wall off)" == MENU.FACE_ONLY_LABEL
     assert [r[1] for r in MENU.black_rows(rows, "face")] == ["Mic", "Open the Wall", "Close Agent"]    # no Face only row at all in FACE
 
@@ -77,6 +79,7 @@ def _host(monkeypatch, tmp_path, *, background="1"):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     monkeypatch.setenv("HOUSE_WALL_QT_BLACK_MODES", "1")
     monkeypatch.setenv("HOUSE_WALL_QT_BACKGROUND", background)
+    monkeypatch.setenv("HOUSE_WALL_QT_CLOSE_FADE_MS", "0")          # build 30: the slow close is tested in test_wall_qt_round_window_20261216
     from PySide6.QtGui import QImage
     from PySide6.QtWidgets import QApplication, QWidget
     app = QApplication.instance() or QApplication([])
@@ -141,7 +144,23 @@ def test_a_compositor_close_goes_home_and_never_ends_the_glass(monkeypatch, tmp_
     assert win.close() is False and ui.state == "home"
 
 
+def test_the_wall_chip_is_gone_and_the_menu_stands_alone(monkeypatch, tmp_path):
+    app, win, ui, host, log = _host(monkeypatch, tmp_path)
+    host.press("black")                                             # the Menu's Wall off
+    assert ui.state == "black"
+    ui.wake(10, 10)
+    host.tick()
+    assert ui.showing() and host.wall_key.isHidden()                # no chip beside the Menu
+    host.press("home")                                              # Open the Wall (a Menu row)
+    assert ui.state == "home"
+    host.press("toggle")
+    assert ui.state == "face"
+    host.press("toggle")
+    assert ui.state == "home"
+
+
 def test_the_keys_appear_on_movement_in_black(monkeypatch, tmp_path):
+    monkeypatch.setenv("CRISSA_WALL_FACE_TOGGLE", "0")              # today's chip beside the Menu
     app, win, ui, host, log = _host(monkeypatch, tmp_path)
     host.press("wall")
     ui.until = 0                                                    # idle: keys hidden
@@ -202,7 +221,7 @@ def test_face_window_hover_looks_and_size_proof(tmp_path):
     in tests/wall_qt_face_hover_proof_20261204.py on the real BlackHost and Panel (offscreen)."""
     import subprocess
     root = Path(__file__).resolve().parents[1]
-    env = dict(os.environ, PROOF_HOME=str(tmp_path), QT_QPA_PLATFORM="offscreen",
+    env = dict(os.environ, PROOF_HOME=str(tmp_path), QT_QPA_PLATFORM="offscreen", HOUSE_WALL_QT_CLOSE_FADE_MS="0",
                PYTHONPATH=(os.environ.get("WALL_QT_PYSIDE_PATH", "") + ":" + str(root / "lib")).lstrip(":"))
     r = subprocess.run([sys.executable, str(root / "tests" / "wall_qt_face_hover_proof_20261204.py")],
                        env=env, capture_output=True, text=True, timeout=240)
@@ -285,7 +304,7 @@ def test_the_host_sets_the_glass_state_tag(monkeypatch):
     import wall_qt_black as B
     calls = []
     win = types.SimpleNamespace(layers={"ft": 1}, LAYER_ORDER=("bg", "ft"), width=lambda: 1920, height=lambda: 1080, _glass_state="home")
-    panel = types.SimpleNamespace(slot="face", anchor=None, _key=None, resize=lambda *a: None, place=lambda: None, show=lambda: None,
+    panel = types.SimpleNamespace(slot="face", anchor=None, _key=None, resize=lambda *a: None, place=lambda: None, show=lambda: None, show_soft=lambda: None, hide_soft=lambda: calls.append("hide"),
                                   raise_=lambda: None, hide=lambda: calls.append("hide"))
     h = object.__new__(B.BlackHost)
     h.win, h.panel, h.full, h.fill, h._uni, h._full_order, h.menu = win, panel, False, False, None, ("bg", "ft"), None

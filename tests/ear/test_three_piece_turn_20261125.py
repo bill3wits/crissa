@@ -30,6 +30,7 @@ def pack(monkeypatch):
     monkeypatch.setattr(crissa_home, "is_house", lambda manifest=None: False)
     for k in ("CRISSA_EAR_SPECULATE", "CRISSA_SPEAK_GAP_S", "CRISSA_EAR_END_S", "CRISSA_TURN_FINAL_S"):
         monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("CRISSA_TURN_FINAL_S", "1.0")    # timings below are read against a 1.0 s dial; the shipped default is 2.0 (no gap, 12-18)
     monkeypatch.setenv("CRISSA_CONSIDER", "off")
     speculate.reset()
     speculate.finished()
