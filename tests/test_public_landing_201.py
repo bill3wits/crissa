@@ -52,7 +52,7 @@ def test_home_carries_201_privacy_and_brain_limits():
     assert "CRISSA_LIBRARY_TELEMETRY" in text
     assert "ships no brain" in text
     assert "Qwen4 as the default in the kit's lists" in text
-    assert "https://github.com/bill3wits/crissa/releases/tag/v2.0.1" in text
+    assert "crissa-2.0.1-linux-x86_64.tar.gz" in text
     assert SKOOL in text
 
 
