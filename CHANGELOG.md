@@ -9,7 +9,7 @@ release's own notes and its record test, before the release is cut: the docs che
 installing it will notice, in plain words, then what is known not to work; a number in it carries its date. Versions
 that were built but never published are named, not described one by one.
 
-## 2.0.1 (2026-12)
+## 2.0.1 (2026-12-30)
 
 Build 31. This release is about being plain with the person: who Crissa talks to, what leaves the computer, which papers a job read and which it did not, and what a brain switch will and will not do on a given computer. Where a part is built but ships in report mode, that means it writes down what it would do and changes nothing the person sees or hears until its switch is set to 1.
 
@@ -24,7 +24,7 @@ Build 31. This release is about being plain with the person: who Crissa talks to
 - **The Control Panel's brain card follows what is stored for each brain.** It shows, per brain, the stored start and stop commands, which brain a boot starts and what a press of Switch would run. A press that cannot be carried out is refused in plain words and changes nothing. A tile for each stored brain shows that brain's live log; in Office with a document open it shows the shape of the lines, not their words. (`CRISSA_PANEL_BRAIN_LOG_TILE`, shipped 1.) The check that tests a new brain now asks its side questions the way the bridge asks them (`CRISSA_BRAIN_TEST_AS_BRIDGE`, shipped 1), which cured a false failure seen on one brain.
 - **What is true on a fresh install.** Crissa's installer does not store start and stop commands for any brain, and the switch road ships in report mode (`CRISSA_BRAIN_SWAP_ROAD`). So on a fresh install the Switch key acts on nothing: it refuses with words and the brain keeps serving. Switching is for a computer where a person has stored a start and a stop command for each brain (`docs/INSTALL.md` says how). With the road on, a switch that fails puts the old brain back and says so.
 - **What was tried.** On the maker's test computer, Qwen4 and Nemotron 3.5 Lightning were switched to and back through the kit's own road, several times, including one press of the card's own key by the owner; one failed check on 2026-12-27 put the old brain back by itself. That is the whole of what has been tried.
-- **Brains in the kit's lists.** Qwen4 is the default. **Nemotron 3.5 Lightning 30B (NVIDIA). Licence OpenMDW 1.1 (its text is in the notices). Switched to and back on the maker's test computer, 2026-12-27.** It is listed on the card only when `CRISSA_BRAIN_ROWS_EXTRA` is set to 1 (shipped 0). That one switch also lists Muse Glimmer 1.5 (Meta), which has never been switched to through the card, whose thinking cannot be turned off and which comes under Meta's usage policy; it is not offered. **Inkling-2-Mini (Thinking Machines)** is tested alongside Qwen4; its repository states Apache-2.0 and links to Thinking Machines' Model Acceptable Use Policy, so its pull row requires the licence tick (`use_restriction: true`). Qwen 3.8 27B and Inkling have a row but no stored commands here, so a press is refused; with commands stored the switch's own speed rule (the new brain must reach half the old one's speed) would probably put either back.
+- **Brains in the kit's lists.** Qwen4 is the default. **Nemotron 3.5 Lightning 30B (NVIDIA). Licence OpenMDW 1.1 (its text is in the notices). Switched to and back on the maker's test computer, 2026-12-27.** It is listed on the card only when `CRISSA_BRAIN_ROWS_EXTRA` is set to 1 (shipped 0). That one switch also lists Muse Glimmer 1.5 (Meta), which has never been switched to through the card, whose thinking cannot be turned off and which comes under Meta's usage policy; it is not offered. **Inkling-2-Mini (Thinking Machines)** is tested alongside Qwen4 (measured 6/6 talk and 8/8 documents on 2026-12-29); its repository states Apache-2.0 and links to Thinking Machines' Model Acceptable Use Policy, so its pull row requires the licence tick (`use_restriction: true`). Qwen 3.8 27B and Inkling have a row but no stored commands here, so a press is refused; with commands stored the switch's own speed rule (the new brain must reach half the old one's speed) would probably put either back.
 - **Dual (two brains at once) is not part of this release.**
 
 **Render**
@@ -35,32 +35,29 @@ Build 31. This release is about being plain with the person: who Crissa talks to
 **Documents**
 
 - **Open-loop document jobs and independent check.** A document-filling job now runs as one working session of the brain with the papers, the template's labels, local tools (read-only spreadsheet SQL, the calculator, picture inspection) and editable plain-words skill pages (`CRISSA_JOB_OPEN_LOOP`, shipped 1; set to 0 for the earlier job road). The output is written as a DRAFT and checked by an independent blind second pass, comparison, and a third pass for rows that differ; nothing the brain writes is run as code.
-- **Workspace pages and Work-on-screen.** Editable workspace skill pages (`workspace`, `agent-notes`, `finance-workspace`, `legal-workspace`), per-project `AGENT.md` notes, relative project paths, and an example office scaffold ship enabled (`CRISSA_WORKSPACE_PAGES`, shipped 1; set to 0 to turn off). Work-on-screen displays live job steps including `Pace: Live`.
+- **Workspace pages and Work-on-screen.** Editable workspace skill pages (`workspace`, `agent-notes`, `finance-workspace`, `legal-workspace`), per-project `AGENT.md` notes, relative project paths, and an example office scaffold ship enabled (`CRISSA_WORKSPACE_PAGES`, shipped 1; set to 0 to turn off). Work-on-screen displays live job steps including `Pace: Live` and strips raw template placeholder braces.
 - **A matter with a later paper.** When a later document, such as an amendment, replaces a clause of an earlier one, the fill and the review are now shown which text is in force: the later clause is put ahead of the earlier one, a quotation from it is accepted, and the fix lines name it. The brain is asked once per job whether each later clause is a term the parties set or only a paper reporting what the earlier document says, so a reminder letter or an estoppel certificate is not treated like the amendment. Where no later paper ties to a clause, nothing changes. (`CRISSA_FILL_IN_FORCE_SHOWN`, `CRISSA_FILL_LATER_EFFECT`, both shipped 1.) A talk turn's job facts mark a replaced clause the same way (`CRISSA_TALK_FACTS_IN_FORCE`, report).
 - **Papers that were not read are said.** A fill or review job records each paper it left unread, with a one-word reason (a limit, unreadable, a kind no reader takes); the filled draft carries a footnote naming them, the done line says how many, and the review will not stamp the draft CHECKED while any is recorded. (`CRISSA_FILL_NOT_READ_SAID`, shipped 1.) A scanned page that holds no text is counted as not read. Reading every paper of a large folder, each with its own share of the facts, is built and ships on (`CRISSA_READ_EVERY_PAPER`, shipped 1); with it set to 0 a job reads at most eight papers.
 - **Open projects.** Every file of an open project can be listed with one line of what it is (report mode, `CRISSA_PROJECT_FOLDER_FACTS`); a tool call that arrives cut short is never run and the brain is told so (`CRISSA_CUT_TOOL_CALL_NOT_RUN`, shipped 1); the work page draws one table for each sheet of a workbook it read.
 - **The screen and the notes tell the truth.** A note Crissa's own program wrote is never read as the person's words, and a web page whose only text is its title is not shown as a document. (`CRISSA_DISPLAY_TRUTH`, shipped plain.)
 - **More checks on the finished file, mostly in report mode.** The check that a row marked Not stated is proved by a search of the papers, a rule for sums across rent periods, a rule against a clause called missing that the papers state, the reader's reply kept as a record (its shape only; its text only if the person chooses), and plainer fix lines. Each of these ships off or in report mode, so on a fresh install they write down what they would do and do not change a file.
 - **Talk and screen.** A short listening film is now warmed when the player starts, so the opening line is less likely to fall back to tiles (`CRISSA_LISTEN_WARM_AT_START`, shipped 1); a late answer from the player is no longer taken for no drawn head, and the player keeps a short record of the drawn head's state (report). Three further features ship on: the avatar's heads-down working pose now follows the same shared tool, job and thinking signals as the Wall globe (`HOUSE_POSE_FOLLOWS_GLOBE`, shipped 1; needs `HOUSE_TOOL_WORK_DOWN=1`); sentence yield swallows the next sentence before it starts when another voice is heard on the microphone and resumes once the speaker finishes (`EAR_BRIDGE_SENTENCE_YIELD`, shipped 1); and after a session ends, each line from the recognised person gets one short local ask of the brain (1.5 s limit) to judge whether it is meant for Crissa (`EAR_BRIDGE_AFTER_END_BRAIN`, shipped 1; busy, down or slow falls back to the word rule).
-- **Room camera `look` tool.** A local-only `look` tool reads one fresh still frame in memory from the existing camera grabber for live turns of the identified person when the serving brain is local on this computer, paused while documents are open in Office mode (`CRISSA_CAMERA_TOOL`, shipped 0, off by default as safest; the Qwen4 vision fix ships in 2.0.1 so turning it on works cleanly on Qwen4).
+- **Room camera `look` tool.** A local-only `look` tool reads one fresh still frame in memory from the existing camera grabber for live turns of the identified person when the serving brain is local on this computer, paused while documents are open in Office mode (`CRISSA_CAMERA_TOOL`, shipped 0, off by default as safest; the Qwen4 vision architecture entry ships in 2.0.1 so turning it on works cleanly on Qwen4).
 
 ### Known not to work yet
 
 - **A file marked CHECKED can still hold a wrong figure or a wrong call.** CHECKED means each figure was traced to a paper or a sum and the checklist was complete; it does not mean the figure is right. In rehearsals of invented deals the filled sheets and issue lists were sometimes wrong while marked CHECKED: a figure taken from a note cell in place of the cell it belongs to, a figure placed against the wrong row, and a clause called met when a dated sum showed otherwise. Several checks that would catch these are built and ship in report mode only. Treat every deliverable as a draft for a person to read.
-- **In rehearsals on an invented set of papers, run on the default brain at the shipped values, no run came out clean on every check the rehearsal sets.** The sheet of a small deal was right in most runs; a folder of many papers lost papers from the fill (the cure, `CRISSA_READ_EVERY_PAPER`, now ships 1; it was off in those runs); an issue list was sometimes wrong; spoken answers were often longer than a person would want, and the rows were not put on the screen. <RECORD-TEST> shows this release's figures.
+- **In rehearsals on an invented set of papers, run on the default brain at earlier build values, not every check passed cleanly.** The finance underwriting sheet came out clean in live rehearsals after the open-loop and talk-fix updates (2026-12-29); a folder of many papers lost papers before `CRISSA_READ_EVERY_PAPER` was switched on (now shipped 1); an issue list can still need a lawyer's review; spoken answers can still be longer than desired.
 - **Nemotron 3.5 Lightning is less reliable than Qwen4 for document work so far.** On one rehearsal sheet it filled several figures wrongly and the sheet was still marked CHECKED, and its answers to a helper's read can be cut short without a warning. The document rehearsals were run on Qwen4.
 - **Asked how the jobs stand, Crissa can name an older finished job instead of the one that is running.** On the earlier job road the cure is built and ships in report mode (`CRISSA_JOB_STATUS_RUNNING`). On open-loop lists (`CRISSA_JOB_OPEN_LOOP`, shipped 1), status lines read the open-loop check's own record.
 - **The guards of the people-and-privacy group have not been seen working by the person.** The unrecognised-person name flow, the camera-less export, the strike hold and the password brake ship in report mode and have not been tried live; the brake has not been tried with real wrong passwords. Whether an owner's own voice on a computer with no camera is always recognised, so that the no-tools rule never meets the owner, has not been shown with a real voice on a clean install.
 - **The brain card has been tried on one computer.** A switch to Muse Glimmer, Qwen 3.8 27B or Inkling through the card has never passed (Inkling-2-Mini has been tested as a brain alongside Qwen4, not switched through stored card commands). Two brains at once has not been measured beside the drawn head.
 - **Render has never drawn a picture through this release's code.** A press on the Render page of an installed kit has not drawn a picture in any record test. A pull of a picture engine takes the newest runner by default, which has not been tried with this release; a fall back to the tested runner has not been watched. The rest key has never run on a real card.
-- **The drawn head's quick-wake fault**, the cure for a cold listening film, and Setup on a clean install have not been re-measured on the record test. <RECORD-TEST>
-- **Everything 2.0.0 listed as not yet seen on a real screen** still stands unless <RECORD-TEST> says otherwise: no real mailbox has been tried, Office has not been tried live end to end, a spoken what-if is not traced by the check that clears a file, and the dark features (the share watcher, the knees loops, the timed Secure hold) are off.
-- **The record test of 2.0.1 is not yet written here.** <RECORD-TEST>
+- **No separate 2.0.1 record test has been run yet.** The README carries the measurements of the 2.0.0 record test of 2026-12-24 (`cf1f5b03`). The drawn head's quick-wake fault, the cure for a cold listening film, and Setup on a clean install have not been re-measured on 2.0.1.
+- **Everything 2.0.0 listed as not yet seen on a real screen** still stands: no real mailbox has been tried, Office has not been tried live end to end, a spoken what-if is not traced by the check that clears a file, and the dark features (the share watcher, the knees loops, the timed Secure hold) are off.
 
-## 2.0.0 (2026-12)
 
-Build 30. The number moves to 2.0.0 because this is the release whose main use is finished office work: a deal's
-documents in, a checked file out, all on the one computer.
+## 2.0.0 (2026-12-24)
 
 - **Document jobs from start to finish.** Crissa works a deal's folder: opens a project, lists and reads the documents (Word clause numbers, headers and footers, scanned pages by a local reader), fills a template from them as a background job with its real steps on the work page, and says when it is done. Every worked-out figure comes from the calculator, which refuses an input that is in no document and no earlier sum, reads "1,234" as a thousand and "1,5" as not understood, and writes percentages the way the cell shows them. Typed numbers go into spreadsheet cells as numbers, and a spreadsheet with stale totals is recalculated first. A practice deal (an invented package) can be made to try it on. (`CRISSA_LOCAL_DOCS`, `CRISSA_CALCULATE_TOOL`, `CRISSA_TEMPLATE_TOOL`.)
 - **A check on every deliverable.** A finished file is marked DRAFT in bold red until a separate check has traced its figures. A figure that is worked out, or has no document behind it, carries a star and a footnote that names the calculation and the places it came from, and a line says in words what was checked and what was not. An issue list whose findings only repeat the checklist's own text stays a DRAFT. (`CRISSA_DRAFT_MARKS`, `CRISSA_REVIEW_COPIED`.)
@@ -75,7 +72,7 @@ documents in, a checked file out, all on the one computer.
 - **A day-end and a greeting.** "Out for the day" is ended by the wake word or a typed turn only; a short greeting follows an entry.
 - **Setup and first run.** Setup's start-at-login box starts ticked; the brain starts after the drawn head is ready; a card-fan step is offered as one step the person says yes to; one door joins the core to krew.
 - **A cooler processor, now on by default.** The drawn head's service keeps its work on the cooler half of the chip and waits on the graphics card instead of spinning, and the glass splits its picture work onto a sibling core. On the one computer measured, the processor's peak during a long reading fell from 85.6 C to 81.9 C (2026-12-16). On a chip with one core group nothing is pinned. Each can be turned off with `=0` (`HOUSE_FLASHHEAD_COOL_HALF`, `HOUSE_FLASHHEAD_BLOCKING_SYNC`, `HOUSE_WALL_QT_SPLIT_FRAMES`).
-- **One settings file.** The switches that had run only as override files on the reference machine are now the shipped defaults (`config/crissa-wall-defaults.json`), and a machine's own values live in one file (`~/.crissa/tuning.local.json`). `config/crissa-switches.json` lists every switch.
+- **One settings file.** The switches that had run only as override files on the reference machine are now the shipped defaults (`config/crissa-wall-defaults.json`), and a machine's own values live in one file (`~/.crissa/tuning.local.json`).
 - **Control Panel.** Plain names on the first screen, a grey lamp for a lane held in standby, a quieter poll, and a model row for krew.
 - **Rich pages and a blackboard.** The display can show a page Crissa builds, and a blackboard the person and Crissa both write on; scripts in such a page stay stripped. (`CRISSA_HTML_ARTIFACT`, `CRISSA_BLACKBOARD`.)
 - **Safer stops.** Every place that stops a group of programs goes through one helper, and a test refuses a raw group kill.
@@ -87,12 +84,17 @@ documents in, a checked file out, all on the one computer.
 - **The contract-review issue list is not reliable yet.** In rehearsals of an invented law-office matter the filled issue list was sometimes wrong while reading well: findings copied from the firm's own checklist (now held as a DRAFT), the firm's own insurance cover set down as a requirement on the other side, and once a clause called missing that the draft states. The main cause was found and corrected late in this build (the fill had been shown each row's label without the cells already printed beside it); four rehearsals after the correction came out right, which is too few to call it reliable. Treat an issue list as a first pass to be read by a lawyer. The finance sheet (an invented apartment deal) came out right in every rehearsal of this build: 24 fields filled, none wrong (2026-12-23).
 - **A spoken what-if is not checked.** A figure Crissa works out aloud in conversation ("if that unit leases…") comes from the calculator but is not traced by the check that clears a file.
 - **No real mailbox has been tried.** Mail is proved with stand-ins.
-- **Not yet seen working on a real screen by the person:** the Control Panel's outside-reads and mail keys, the newest document checks, the report-first ear steps, the full-decoder-first ladder under load, and a first Setup on a clean install.
+- **Not yet seen working on a real screen by the person:** the Control Panel's mail keys, the newest document checks, the report-first ear steps, the full-decoder-first ladder under load, and a first Setup on a clean install.
 - **Office has not been tried live end to end** (see 1.0.29); a turn already running at a close is not covered.
 - **The drawn head's quick-wake fault** has not been re-measured on the record test.
 - **Dark features** (the share watcher, the knees loops, the timed Secure hold) have not been seen working by the person; they are off.
+- **The record test of 2.0.0 is a fail with named rows, as 1.0.28's and 1.0.29's were.** All eight drawn-head cases ran. The README in the repository shows this test's measurements; the README inside the download shows those of 1.0.26.
+- **Its red rows.** In the ten-minute reading, one tool turn after the lead-in was counted without the heads-down move. In the web-search case Crissa did not search: the reply repeated the request and asked the person to look at the camera, on an install that has no camera; the same request a minute earlier had searched. In the story case the slowest drawn piece took 1.20 s for 1.12 s of picture (1.0.29: 2.20 s). The talk-over matrix has 14 red cells of 570, 13 of them one side-talk phrase ("Did you feed the cat?") taken as a request (1.0.29: 26 red cells). A wake with the request in the same breath took 3.41 s at the median against a 3.0 s line, as in 1.0.29. The start pictures hold two more files (the knees pose) than the older list the checker compares.
+- **The test machine's heat.** Two tries of this record test stopped at the default processor limit (85 C). The third ran with the stop raised to 93 C; it read 82.9 C at most in the ten-minute reading (1.0.29: 85.2 C) and 88.8 C once, when the kit restarted right after that reading.
+- **The new Priority line under Tasks ships log-only.** It writes down what it would say and says nothing; it is planned to be switched on in 2.0.1.
 
-## 1.0.29 (2026-12)
+
+## 1.0.29 (2026-12-16)
 
 - **Document work.** Crissa can list the documents in a folder, read them, and fill a template from them (a Word or spreadsheet file). A calculator tool does sums and finance maths without guessing: the answer comes from the calculator, not from the model. A job that runs several tools is now held while it works, so more talking does not throw it away, and the done line says whether the whole job finished. A spreadsheet whose totals were not recalculated after it was last changed is recalculated on a copy first, and the answer says so; a spreadsheet that reaches outside the computer (links, connections, macros) is never handed to the office program (`CRISSA_DOC_FRESH_TOTALS`, `CRISSA_DOC_RECALC_LIBREOFFICE`; plain formulas are recalculated by the kit itself and LibreOffice Calc is used for the rest; without LibreOffice the answer names the cells whose saved values may be out of date). Opening a filled Word file needs an office program with a word processor, such as LibreOffice Writer. All of it runs on this computer; a document is never sent anywhere by these tools. These tools are on in a fresh install; each has a switch to turn it off (`CRISSA_LOCAL_DOCS`, `CRISSA_TEMPLATE_TOOL`, `CRISSA_CALCULATE_TOOL`, `EAR_BRIDGE_JOB_HOLD`). The crissa-tools pack carries the matching tool descriptions and a skill for turning documents into a finished deliverable.
 - **Show your work.** A page on the display shows the steps of a job as they happen, with partner view and narration off to begin with (`CRISSA_WORK_ON_SCREEN`).
@@ -106,24 +108,46 @@ documents in, a checked file out, all on the one computer.
 - **Crissa can name the model behind the brain.** The prompt passes the brain's own model type, read from the engine, so a brain served under another label is described plainly. (`EAR_BRIDGE_SERVING_CLARITY`.)
 - **Crissa's own answers come first in the look-up** when a pack brings a large reference library (`CRISSA_KNOWLEDGE_REFERENCE_TIER`).
 - **A smoother glass.** The glass rests after 300 s into a spoken session, Crissa's short memory of recent exchanges lasts two hours or eight exchanges, the tile pre-bake no longer re-walks clips it already finished (`HOUSE_MOUTH_PREBAKE_PROBE`), and the glass builds the pictures of the library it wears while idle, so a new clip's first plays are not drawn fresh (`HOUSE_WALL_ASCII_PREFILL_WORN_LIBRARY`).
-- **One list of every switch.** `config/crissa-switches.json` names every switch, its default and where it is read; a test keeps it current.
 - **Two random test failures are fixed.** A rounding race in the face-first signal and a reaper race in the team tool were fixed, and their tests now ship.
+- **The hug-knees casual pose.** Way up, a listening, reading or multitasking loop, way down, and a drawn head that speaks from the pose (`CRISSA_CASUAL_KNEES_LOOPS`, `CRISSA_FLASHHEAD_POSE_SET`). The films ship in the default skin. The pose is a casual clip, so it plays only with Casual clips On (a fresh install has it Off). Its way up, loops and way down are joined so the drawn face stays on through each join (`CRISSA_FLASHHEAD_POSE_SEAM`).
+- **A draft stamp and a check before work is called done.** A deliverable Crissa fills is saved marked DRAFT. A separate check reads its figures back against the sources and clears it to CHECKED only when every figure traces. One untraced figure keeps it a draft. (`CRISSA_REVIEW_LOOP`.)
+- **A working board.** A list Crissa keeps for a job is shown on the sheet and carried into each turn until it is cleared (`CRISSA_BOARD`).
+- **Words said over Crissa are logged.** What a person says while Crissa is speaking now appears in the on-screen log, marked as heard over Crissa's voice, and is given to Crissa's next reply as context. It never becomes a turn of its own and never interrupts. Crissa's own echo is dropped.
+- **Look-alike words read right.** Rules now settle words spelled alike but said differently (read / read, live / live, lead / lead) by the words around them before the voice speaks.
+- **The log can be held and dragged.** A press-and-drag holds the on-screen log; it glides back to live 5 s after it is let go, and a double-click returns at once (`HOUSE_WALL_QT_LOG_RETURN_S`). The log scrolls smoothly (`HOUSE_WALL_QT_LOG_SMOOTH`).
+- **Showing something no longer takes the pointer.** A page Crissa shows or brings to the front leaves the keyboard and mouse where the person had them.
+- **The drawn head's four guards are on by default** (`HOUSE_FLASHHEAD_AHEAD_GUARD`, `HOUSE_FLASHHEAD_REPLY_LIGHT`, `HOUSE_FLASHHEAD_LIGHT_LOSING`, `HOUSE_FLASHHEAD_DECODER_SYNC`), as they ran on the reference machine.
+- **A long reading keeps its pieces.** A piece made ready while the one before plays is spoken as made, instead of being cut again under load and thrown away (`EAR_BRIDGE_READ_ARMED_EXACT`).
+- **A reply's first piece gets a pause clip before tiles** on a loaded card (`HOUSE_RELIEF_VALVE_FIRST_PIECE`).
+- **The done line comes after a whole sentence.** Crissa's own words end at a sentence before a job's done line (`EAR_BRIDGE_DONE_LINE_LAST`).
+
+### In this release, new and off by default
+
+These are built, tested with stand-ins, and switched off. Nothing here is claimed to work on a real computer yet.
+
 - **New, off by default. A cooler processor.** The drawn head's service can keep its work on the cooler half of the chip (`HOUSE_FLASHHEAD_COOL_HALF`), and the glass can split its picture work across sibling cores (`HOUSE_WALL_QT_SPLIT_FRAMES`). Measured on one computer only.
 - **New, off by default. The ready window.** An alert sequence of the head-up work films while Crissa waits for the next word (`HOUSE_ALERT_WINDOW`).
-- **New, off by default. The hug-knees casual pose.** Way up, a listening, reading or multitasking loop, way down, and a drawn head that speaks from the pose (`CRISSA_CASUAL_KNEES_LOOPS`, `CRISSA_FLASHHEAD_POSE_SET`). It does nothing without its five films.
 - **New, off by default. Enquiry drafts.** Crissa drafts a reply to an enquiry that arrives by email, with a requirements template; drafts only, nothing is sent (`CRISSA_ENQUIRY_DRAFTS`).
 - **New, off by default. A phone hand-off that counts.** A claimed QR hand-off counts as one use of the phone (`CRISSA_PHONE_HANDOFF_USE`).
+- **New, off by default. The file skill.** Crissa can make a folder and write new files only, in places the person names; secrets are never read; nothing is ever overwritten (`CRISSA_FILE_SKILL`). Built and tested with stand-ins; off.
 
 ### Known not to work yet
 
+- **The record test of 1.0.29 is a fail with named rows, as 1.0.28's was.** None of the rows comes from a change made in 1.0.29 (read from the saved logs).
+  - A ten-minute reading went quiet for 13.5 s. The brain thought for 18 s beside the drawn head, then returned an empty reply, and Crissa's short fallback line followed.
+  - The slowest drawn chunk was 2.20 s in one reply, once. The cause is not proven; the card had less free room than in 1.0.28's test.
+  - The words-over-Crissa table had 26 cells judged wrongly (1.0.28: 18). This is the brain's variation: the code is unchanged.
+  - A slow outside search left a 28 s silence, as in 1.0.26 to 1.0.28.
+  - The bowed-head start was not exercised by this test.
+- **The test machine's heat.** The record test ran with the processor stop raised to 93 C. Under the defaults (85 C) it stops in the ten-minute reading on the reference machine. The cooler-processor switches are off by default.
 - **Office has not been tried live end to end.** The Privacy row's Office mode, its close and the clearing of what Crissa holds are proved with stand-in tests and on a copy, not on a person's real turn. A turn already running at the moment of a close, and an agent gateway that keeps its own conversation, are not covered.
 - **Fresh totals have limits.** The recalculation is proved on plain formulas; shared and array formulas are not proved, and the no-network wrapper around the office program has been run on one computer only. A filled Word file has been opened in LibreOffice Writer on one computer.
-- **The look-up row and the bow guard** have been felt and tested but a drawn-head fault on a quick wake has not been re-measured on the record test.
-- **Dark features** (the ready window, the hug-knees pose, enquiry drafts, the phone hand-off) have not been seen working by the person; they are off.
+- **The wake and bowed-wake cases pass; a line that starts on a bowed head was not exercised** by the record test.
+- **Dark features** (the ready window, enquiry drafts, the phone hand-off, the file skill) have not been seen working by the person; they are off. The hug-knees pose has been seen once on one computer and is not yet judged right.
 - **A first-sentence flash** some people see after Crissa's first sentence is not explained; which of two faults it is has not been settled.
 
 
-## 1.0.28 (2026-12)
+## 1.0.28 (2026-12-11)
 
 - **Safe updates.** The Render page's Update builds the new version beside the old one, smoke-tests it, then switches. The new version is on trial: it counts as working after its first finished job, and goes back by itself if it does not come up or its first job fails. A Go back key stays.
 - **Clean House.** A Control Panel card lists older versions, unfinished downloads, older update files, old logs and models with their sizes, and removes only what the person ticks and confirms.
@@ -141,7 +165,7 @@ documents in, a checked file out, all on the one computer.
 - **An update on open.** The kit can install a newer release when it is opened; `CRISSA_UPDATE_ON_OPEN` switches it off.
 - **install.sh says** when the system library the Qt Wall needs (`libxcb-cursor.so.0`) is missing, and gives the one command to add it. It installs nothing itself.
 - **A faster start for the drawn head.** The kit keeps the encoded start pictures and the compiled code between starts, so a restart takes about a minute instead of about three. The kept pictures give the same result as a fresh start; the kept compile gives pictures that differ very slightly (measured, not yet judged by eye). `HOUSE_FLASHHEAD_COLD_CACHE_LATENTS=0` and `HOUSE_FLASHHEAD_COLD_CACHE_COMPILE=0` turn each half off; `HOUSE_FLASHHEAD_COLD_CACHE=0` turns both off.
-- **A new ear.** Speech recognition is now Cohere Transcribe 2.0 nano (Apache-2.0) on the CPU, with no card memory. A fresh install pulls it (about 284 MB, every file checked by size and sha256) instead of the older ear. An install made before keeps hearing with the older ear until you press Pull on the Control Panel's "A faster ear is available (284 MB)" line; nothing is downloaded without that press. `CRISSA_ASR_ENGINE` is `auto` (default), `cohere` or `ark`. The new ear writes Crissa's name as Chrissa, Krissa or Krista, writes digits ("Genesis 1"), and drops a leading "Okay"; the wake rules and the reading parser were taught to cope.
+- **A new ear.** Speech recognition is now Cohere Transcribe 2.0 nano (Apache-2.0) on the CPU, with no card memory. A fresh install pulls it (about 284 MB, every file checked by size and sha256) instead of the older ear. An install made before keeps hearing with the older ear until you press Pull on the Control Panel's "A faster ear is available (284 MB)" line; nothing is downloaded without that press. `CRISSA_ASR_ENGINE` is `auto` (default), `cohere` or `ark`. The new ear writes her name as Chrissa, Krissa or Krista, writes digits ("Genesis 1"), and drops a leading "Okay"; the wake rules and the reading parser were taught to cope.
 - **The agent's update tool** (`update_item`: status, update, go back) is built and ships switched off (`CRISSA_AGENT_UPDATES`).
 - **The newest ComfyUI, by default.** The Render page has a choice, "Use the newest ComfyUI (not tested by the kit)", ticked unless you untick it. With it on, the Pull key builds the newest ComfyUI release first and uses it only if it passes the kit's checks on your computer; if it does not, the version the kit tested is installed instead, and one plain sentence says so. The Update key takes the newest release the same careful way: it is built beside the working one, the working one is never touched before the new one has passed its checks, and the new one goes back by itself if its first picture fails. It happens only when you press, never by itself and never in a kit update. The kit has not tested that version and says so wherever it is named. Untick the choice to stay on the tested version.
 - **A newest ComfyUI that does not draw.** If the first Pull took the newest release and its first picture fails, there is nothing to go back to. The page says that release did not draw on this computer and that the Pull key now installs the tested version; the release is never taken again by itself, Clean House lists its folder as removable, and nothing is downloaded until you press. Offline mode stops that Pull as it stops every other.
@@ -156,9 +180,9 @@ documents in, a checked file out, all on the one computer.
 - "Primary Crew, backup Ops" is routed by settings and proved with stand-in servers; it has not been run with two real brains on one card. A Crew that is not loaded steps down to Ops at once; nothing here loads or starts Crew.
 - Priority (Speech | Tasks) holds only an add-on pack's work that lands on Ops, through a small hop the Wall starts while such a pack is installed. Work on Crew's own brain is not held.
 - The agent's update tool ships switched off.
-- The new ear was measured on recorded clips and on synthetic voices only. A bare "Stop!" in a synthetic voice is heard less reliably than before; it has not been tried with a real voice on a real install, and the spellings of Crissa's name have not been re-measured across the voices. Audio is cut at 30 seconds. It has not been run on macOS or on an Arm computer.
+- The new ear was measured on recorded clips and on synthetic voices only. A bare "Stop!" in a synthetic voice is heard less reliably than before; it has not been tried with a real voice on a real install, and her name's spellings have not been re-measured across the voices. Audio is cut at 30 seconds. It has not been run on macOS or on an Arm computer.
 
-## 1.0.27 (2026-12)
+## 1.0.27 (2026-12-09)
 
 - **Desktop Qt glass and browser Wall match by default.** The pinned Qt glass, the new Wall menu, and the browser Wall's
   matching menu and states are now on by default (`0` switches any piece back off). When PySide6 or `libxcb-cursor0` is
@@ -184,7 +208,7 @@ documents in, a checked file out, all on the one computer.
   reading (`EAR_BRIDGE_READ_VOICE_OVER`, `EAR_BRIDGE_READ_GLANCE_S`); hardened door request/reply framing (`CRISSA_DOOR`);
   slim Qt tile cache (`HOUSE_WALL_QT_TILE_SLIM`); tiles ghost cache (`HOUSE_FLASHHEAD_TILES_GHOST`).
 
-## 1.0.26 (2026-12-06)
+## 1.0.26 (2026-12-07)
 
 - **A pause instead of a stutter when the drawing falls behind.** When other work on the same graphics card slows the
   drawn face, Crissa takes one short silent pause at the end of a sentence (a sip of water, a swallow, a hair tuck, a
@@ -220,7 +244,7 @@ documents in, a checked file out, all on the one computer.
   coming back from work, Crissa finishes the look-up pose before speaking. One recorder serves the ear instead of one
   per frame, which removes a steady load from the desktop.
 - **Voice ID.** A voice-registration run that keeps no print now says so.
-- **Krew 1.0.26** shipped alongside 1.0.26: it marries a fresh Crissa install (no engine tiles or stack members beside
+- **Krew 1.0.26** ships with this release: it marries a fresh Crissa install (no engine tiles or stack members beside
   Crissa's brain; panel tiles kept), and its own version file now says 1.0.26.
 - **Known not to work yet.** Leaving Render returns Crissa to work at once, without letting the look-around loop reach
   its rest pose first. Keeping the camera lease under Secure is untried on a
@@ -238,15 +262,15 @@ documents in, a checked file out, all on the one computer.
     then "Got it." and the answer; after 8 seconds it is answered as a guest's) (`EAR_BRIDGE_HELD_RESEND=0`). Only
     when a camera is working (`EAR_BRIDGE_HELD_NEEDS_CAMERA=0`). With Security off or ID-only, as on a laptop by
     default, nothing waits.
-  - A question about a pause ("why did you stop?") is no longer taken as a request to stop; Crissa says Crissa was
+  - A question about a pause ("why did you stop?") is no longer taken as a request to stop; she says she was
     catching up and goes on from the start of that sentence (`EAR_BRIDGE_STOP_QUESTION=0`).
-  - Words you speak in a gap between Crissa's pieces, with no interrupt word, are kept: Crissa finishes, then answers them and
-    says what Crissa heard (`EAR_BRIDGE_SIDE_TALK_KEEP_USER=0`).
-  - When unsure, Crissa says what Crissa understood first (`EAR_BRIDGE_SAY_BACK=0`); a clock line in Crissa's prompt stops invented
+  - Words you speak in a gap between her pieces, with no interrupt word, are kept: she finishes, then answers them and
+    says what she heard (`EAR_BRIDGE_SIDE_TALK_KEEP_USER=0`).
+  - When unsure, she says what she understood first (`EAR_BRIDGE_SAY_BACK=0`); a clock line in her prompt stops invented
     times (`EAR_BRIDGE_CLOCK_LINE=0`); a saved town with the weather service down says so instead of asking for the
     town (`EAR_BRIDGE_WEATHER_SAVED_DOWN=0`).
-  - "And", "so", "but", "well" or "oh" before Crissa's name still wakes Crissa (`EAR_BRIDGE_WAKE_LEAD_FILLER=0`); a bare "read
-    it" or "chapter one" reads the last thing Crissa read in the conversation (`EAR_BRIDGE_READ_LAST_TITLE=0`).
+  - "And", "so", "but", "well" or "oh" before her name still wakes her (`EAR_BRIDGE_WAKE_LEAD_FILLER=0`); a bare "read
+    it" or "chapter one" reads the last thing she read in the conversation (`EAR_BRIDGE_READ_LAST_TITLE=0`).
   - A reopened conversation looks at you again once on your next spoken turn, and a matched voice with an out-of-date
     face waits for that look (`EAR_BRIDGE_LOOK_ON_REOPEN=0`, `EAR_BRIDGE_HELD_STALE_FACE=0`).
   - A piece asked right after a declined drawing keeps its sound for its pictures
@@ -260,24 +284,31 @@ documents in, a checked file out, all on the one computer.
     (`CRISSA_PANEL_PARKED_GREY=0`). The brain card, on a kit with no brain switcher, greys and disables its keys, says
     so in one line and says what the model server answers (`CRISSA_PANEL_BRAIN_NOPICKER=0`).
 
-## 1.0.25 (2026-12-05)
+## 1.0.25 (2026-12-04)
 
-- **Crissa answers to its name at once.** Say Crissa's name and Crissa answers with a short "Hey" or "Hang on" (chosen at random)
-  within about a second, before Crissa has worked out who is speaking; a name said with a request gets the same short
+- **The Wall is the Qt glass on a desktop with a card.** Where Setup chose the drawn face, the Wall is a Qt window that sits
+  as the desktop's background; her face window and the opened menu stay in front of everything. A laptop install keeps
+  the Tk Wall, and the Tk Wall draws by itself if the Qt glass cannot start (`install.sh --no-qt` leaves PySide6 out).
+- **The same controls on her opened face** wherever it is the centre: on the Wall, in Face only, and when she shows a page.
+- **A document she shows appears once,** in her own page window; the Wall no longer paints a second copy under it.
+- **Asked to read something, she fetches it** instead of reciting it from memory.
+
+- **She answers her name at once.** Say her name and she answers with a short "Hey" or "Hang on" (chosen at random)
+  within about a second, before she has worked out who is speaking; a name said with a request gets the same short
   answer and then the request. The only wait left is the dial you set. Who is speaking is checked alongside and only
-  limits what Crissa does, never when Crissa answers. Crissa's own "Hang on" never cuts Crissa off.
-- **Crissa's tools are easier to find.** The skills loader is on: a short list of Crissa's skills is known on every turn and a
-  matching skill is read when needed. Things you ask Crissa to remember can be recalled straight away, and Crissa's own
-  changelog is part of what Crissa can look up, so "what is new in this version" is answered from this file. The
+  limits what she does, never when she answers. Her own "Hang on" never cuts her off.
+- **Her tools are easier to find.** The skills loader is on: a short list of her skills is known on every turn and a
+  matching skill is read when needed. Things you ask her to remember can be recalled straight away, and her own
+  changelog is part of what she can look up, so "what is new in this version" is answered from this file. The
   release-docs reader takes a tagged release's documents only. The to-do tool ships switched off.
-- **Fewer repeats and drops after a tool.** A reply is no longer spoken twice after a tool call, Crissa's scripted lead-in
+- **Fewer repeats and drops after a tool.** A reply is no longer spoken twice after a tool call, her scripted lead-in
   no longer swallows the rest of the answer, and a claim that something was saved with no save made is replaced by an
   honest line.
 - **The Wayland glass.** The menu's rows act when clicked (they did nothing before), the Store row reads Website and
   opens crissa.ai, and Krew is listed only where it has a page of its own. The glass has an all-black mode and a Face
-  only mode with Crissa's face in one small window (keys appear on hover, four looks, sizes, a frame, lower-left anchor). The Brave Wall page's Wall chip and
+  only mode with her face in one small window (keys appear on hover, four looks, sizes, a frame, lower-left anchor). The Brave Wall page's Wall chip and
   menu line up with the same controls.
-- **Setup asks your town** so Crissa's weather row shows your weather.
+- **Setup asks your town** so her weather row shows your weather.
 - **A smaller install.** The mediapipe package is gone (the drawn face never ran it), and krew's source no longer
   carries machine paths.
 - **Off by default:** the stop-dissolve of the drawn square, demo mode in your own voice, the to-do tool, the card pop
@@ -286,102 +317,102 @@ documents in, a checked file out, all on the one computer.
 ## 1.0.24 (2026-12-04)
 
 - **The drawn face installs again.** PyPI removed a package version its installer pinned (mediapipe 0.10.9; the drawn
-  face's code loads that package but does not run it while Crissa speaks); the kit now carries that wheel and installs it from the kit. New installs of 1.0.23 on a computer
+  face's code loads that package but does not run it while she speaks); the kit now carries that wheel and installs it from the kit. New installs of 1.0.23 on a computer
   with a card get the painted mouth until they update.
-- **A request said over Crissa's line stops Crissa, and is answered once.** When you ask for something new while Crissa speaks
-  ("what time is it", "look up the weather"), Crissa stops and your request runs as your own turn, wherever Crissa
-  is in a sentence. Crissa's brain now chooses only stop, pause or ignore; in 1.0.23 it could also choose to finish the
+- **A request said over her line stops her, and is answered once.** When you ask for something new while she speaks
+  ("what time is it", "look up the weather"), she stops herself and your request runs as your own turn, wherever she
+  is in a sentence. Her brain now chooses only stop, pause or ignore; in 1.0.23 it could also choose to finish the
   line and answer after it, and early in a sentence it often did (`EAR_BRIDGE_OVER_LINE_NO_CONTINUE=0` brings that
-  back). The quick line Crissa's brain
+  back). The quick line her brain
   used to say first is no longer spoken: asked the time, it could give a made-up clock time before the real answer.
   A pause ("hang on") still gets its short reply. `EAR_BRIDGE_OVER_LINE_SAY_DISPATCH=1` brings the old line back.
 - **A reply that repeats itself is ended, and the turn still gets an answer.** A reply that says the same one to
-  three sentences three times in a row, or writes a tool call as bracketed text, is stopped at its first copy; Crissa is
-  then asked once more for the same turn, and if that fails too Crissa says one plain line that Crissa could not get that
+  three sentences three times in a row, or writes a tool call as bracketed text, is stopped at its first copy; she is
+  then asked once more for the same turn, and if that fails too she says one plain line that she could not get that
   answer (`EAR_BRIDGE_RUNAWAY_GUARD=0` turns all of this off; `EAR_BRIDGE_RUNAWAY_RETRY=0` keeps only the stop).
-- **A reading cut early carries on.** When a reading is interrupted before Crissa's brain has sent all of it and Crissa then
-  picks it back up, Crissa reads the part that had arrived and carries on past it, instead of ending there.
+- **A reading cut early carries on.** When a reading is interrupted before her brain has sent all of it and she then
+  picks it back up, she reads the part that had arrived and carries on past it, instead of ending there.
 
 ## 1.0.23 (2026-12-02)
 
-The public release that followed 1.0.7. Versions 1.0.8 to 1.0.22 were built and tested but not published; everything
+The first public release since 1.0.7. Versions 1.0.8 to 1.0.22 were built and tested but not published; everything
 they added is here.
 
-- **Crissa's face drawn live.** On an NVIDIA card with room, Setup times SoulX-FlashHead on your card and, where it
-  passes, fetches it (about 7 GB, checked by sha256): Crissa's whole face is then drawn from Crissa's voice while Crissa speaks.
+- **Her face drawn live.** On an NVIDIA card with room, Setup times SoulX-FlashHead on your card and, where it
+  passes, fetches it (about 7 GB, checked by sha256): her whole face is then drawn from her voice while she speaks.
   Every other computer keeps the painted mouth. Measured figures are in the README's specs.
-- **Pocket beside the drawn head.** With the drawn head Crissa's voice is Pocket TTS on the processor, so the card only
-  draws Crissa's face. Chatterbox-Turbo is Crissa's voice only with the painted mouth on an NVIDIA card.
-- **Crissa's looks.** The pack carries the desk Crissa and Crissa Mobile; the older office library is no longer shipped.
+- **Pocket beside the drawn head.** With the drawn head her voice is Pocket TTS on the processor, so the card only
+  draws her face. Chatterbox-Turbo is her voice only with the painted mouth on an NVIDIA card.
+- **Her looks.** The pack carries the desk Crissa and Crissa Mobile; the older office library is no longer shipped.
 - **Warm starts, made at Setup.** Right after the machine check picks the drawn head, Setup draws the first moments
   of every start picture once and keeps them (66 pictures in 50 s on the reference desktop). They change how the
-  first second of a line looks; they do not make Crissa's first word come sooner (measured 2026-12-03).
-- **The quiet wait is a dial.** Crissa answers after one second of quiet once you stop (it was two). The Control
+  first second of a line looks; they do not make her first word come sooner (measured 2026-12-03).
+- **The quiet wait is a dial.** She answers after one second of quiet once you stop (it was two). The Control
   Panel's Ears and mouth lane has a dial from 1 to 3 seconds for people who pause longer as they speak.
 - **Long answers and readings, piece by piece.** Each piece of a reply is named before its sound exists; the next is
   drawn while the one before is heard; the first line after a restart is drawn.
-- **Crissa reads what Crissa shows.** Asked to read a page Crissa put up, Crissa reads that text; Crissa's brain no longer writes it
-  out again. A page Crissa fetches goes on Crissa's screen and is read from there.
-- **Stalls instead of glitches.** When Crissa's face needs a moment, Crissa plays a short film of Crissa's own (a glance, a
-  smile) and is back the moment you speak. Crissa works heads-down through every tool call, and asks before stopping
-  Crissa's work when you speak to Crissa.
+- **She reads what she shows.** Asked to read a page she put up, she reads that text; her brain no longer writes it
+  out again. A page she fetches goes on her screen and is read from there.
+- **Stalls instead of glitches.** When her face needs a moment, she plays a short film of her own (a glance, a
+  smile) and is back the moment you speak. She works heads-down through every tool call, and asks before stopping
+  her work when you speak to her.
 - **Words said by their context.** "Read" and "live" are said right for their sentence.
-- **Lip sync holds its setting.** The lead between Crissa's voice and Crissa's lips no longer follows the Wall's display lag,
+- **Lip sync holds its setting.** The lead between her voice and her lips no longer follows the Wall's display lag,
   which drifted under a busy card; `CRISSA_LIPSYNC_GLASS_FOLLOW=1` restores the follow.
-- **Crissa's knowledge.** One local index over Crissa's docs, Crissa's memories and, only after you say yes in Setup, your folders.
+- **Her knowledge.** One local index over her docs, her memories and, only after you say yes in Setup, your folders.
 - **Licence.** The source code is now under the Apache License 2.0, with a NOTICE naming Crissa (1.0.0 to 1.0.7 were
-  MIT). Crissa's films, pictures and voices stay under `MEDIA-LICENSE.md`.
+  MIT). Her films, pictures and voices stay under `MEDIA-LICENSE.md`.
 - **Docs.** Install, architecture, configuration (generated from the shipped files), troubleshooting and plugins
   pages, and this changelog. The README's brain table shows our suggested setup beside two other brains, measured on
   one card, so you can choose your own.
 
-Known not to work: see [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) (Crissa sometimes reads out a tool call; the
+Known not to work: see [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) (she sometimes reads out a tool call; the
 cure is built and off).
 
 ## 1.0.7 (2026-11-02)
 
-- Crissa knows what Crissa runs on: a small local knowledge index over Crissa's own docs and memories.
+- She knows what she runs on: a small local knowledge index over her own docs and memories.
 - All OS Off stops the whole install; All OS On brings back what was running.
 - A clean first word on the Pocket voice.
-- Steadier lips at bows and turns; Crissa's own face shows on the pauses.
+- Steadier lips at bows and turns; her own face shows on the pauses.
 - Crissa Mobile's mouth re-made on the desk's rules.
 - krew 1.0.7: local memory, vector search and web search, a skill builder and a tool builder.
 
 ## 1.0.6 (2026-11-01)
 
-- Looks from the Store install, checked against the Store's seal; one tap changes Crissa's look.
-- A bought look wears its own tune and its own mouths; Crissa's phone follows Crissa's look.
+- Looks from the Store install, checked against the Store's seal; one tap changes her look.
+- A bought look wears its own tune and its own mouths; her phone follows her look.
 - Remove a look.
 
 ## 1.0.5 (2026-10-31)
 
 - Choose your camera in Setup, with a quick camera check; fixed cameras watch the door too.
-- Choose Crissa's look.
+- Choose her look.
 
 ## 1.0.4 (2026-10-31)
 
 - Secure ends when you walk in.
-- Crissa's chin stays Crissa's own while Crissa talks.
+- Her chin stays her own while she talks.
 - krew on a cloud brain works on the first call.
 
 ## 1.0.3 (2026-10-31)
 
-- "Hey Crissa" is answered wherever Crissa is; Secure sees the door.
+- "Hey Crissa" is answered where she is; Secure sees the door.
 - A changed look draws fresh; krew installs in one go.
 
 ## 1.0.2 (2026-10-30)
 
 - New mouth shapes on both looks; the camera stays on you while you talk.
-- Crissa keeps your screen tidy; your first "Hey Crissa" is heard.
+- She keeps your screen tidy; your first "Hey Crissa" is heard.
 
 ## 1.0.1 (2026-10-29)
 
-- Crissa's new desk; Choose skin; a steadier mouth.
+- Her new desk; Choose skin; a steadier mouth.
 - Setup measures your room and runs on the first start; the Control Panel is laid out by lanes; one menu on both
-  Walls; Crissa starts after a reboot.
-- Crissa's voice at your speakers' level; krew connects.
+  Walls; she starts after a reboot.
+- Her voice at your speakers' level; krew connects.
 
 ## 1.0.0 (2026-10-24)
 
-Release 1.0.0: Setup with Lila, Voice ID, the Wall on your desktop, Crissa's voice picked for your computer,
-documents beside Crissa, your phone.
+The first public release: Setup with Lila, Voice ID, the Wall on your desktop, her voice picked for your computer,
+documents beside her, your phone.
