@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Crissa 2.0.1: a live, talking character on your own Linux computer. She listens, answers aloud, and the thinking is done by the agent you connect.">
+<title>Crissa</title>
+<link rel="canonical" href="https://crissa.ai/">
+<meta property="og:title" content="Crissa">
+<meta property="og:description" content="Crissa 2.0.1: a live, talking character on your own Linux computer. She listens, answers aloud, and the thinking is done by the agent you connect.">
+<meta property="og:url" content="https://crissa.ai/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Crissa">
+<meta property="og:image" content="https://crissa.ai/friday-teaser.jpg?v=1027">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Crissa">
+<meta name="twitter:description" content="Crissa 2.0.1: a live, talking character on your own Linux computer. She listens, answers aloud, and the thinking is done by the agent you connect.">
+<meta name="twitter:image" content="https://crissa.ai/friday-teaser.jpg?v=1027">
+<link rel="icon" href="/zos.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&display=swap">
+<link rel="stylesheet" href="/site.css?v=1027">
+</head>
+<body>
+<header>
+  <nav aria-label="Site">
+    <a data-nav="home" aria-current="page" href="/">Home</a>
+    <span class="sep" aria-hidden="true">·</span>
+    <a data-nav="labs" href="/labs/">Labs</a>
+    <span class="sep" aria-hidden="true">·</span>
+    <a data-nav="community" href="/community/">Community</a>
+  </nav>
+</header>
+<main class="landing">
+
+<section class="hero" id="top">
+  <div class="words">
+    <h1>A talking character on your own computer.</h1>
+    <p class="lede">Crissa 2.0.1 listens, answers aloud, and shows a page when you ask, then reads it to you. The thinking is done by the agent you connect. On a large NVIDIA card the face can be drawn live from the voice; on a laptop the mouth is painted on filmed loops. This is the public Linux x86-64 release. <a href="https://github.com/bill3wits/crissa/releases/tag/v2.0.1">Release notes for 2.0.1</a>.</p>
+    <div class="actions">
+      <a class="btn" href="#wall">Get Crissa 2.0.1</a>
+      <a class="btn quiet" href="/labs/">The Labs page</a>
+    </div>
+    <div class="proof">
+      <div><b>Your agent</b>Crissa ships no brain. Setup takes an address, a key if needed, and a model name</div>
+      <div><b>ID-only</b>A fresh install starts ID-only on every computer. An unrecognised person gets polite talk and no tools</div>
+      <div><b>Linux</b>Linux x86-64 and English. macOS code paths are not tested for this release</div>
+    </div>
+  </div>
+  <figure class="face">
+    <video controls playsinline preload="none" poster="/friday-teaser.jpg?v=1027" src="/friday-teaser.mp4?v=1027b" aria-label="Unedited live demo of Crissa: tools overview and Genesis 1 reading"></video>
+    <figcaption>Unedited single-take live demo of Crissa running locally on one GPU &mdash; tools overview, live web lookup, side-by-side Genesis 1 reading, and voice interrupt. Press play for sound, or <a href="https://youtu.be/S2xiDvCEMu4">watch the full demo on YouTube</a>.</figcaption>
+  </figure>
+</section>
+
+<section class="band" id="what">
+  <div class="head">
+    <h2>What living with her is like</h2>
+    <p class="lede muted">An assistant you speak to across the room, who knows who you are. With krew, a crew does the back-office work while you sleep.</p>
+  </div>
+  <div class="cols four">
+    <div class="item">
+      <h3>Hears and speaks</h3>
+      <p>Say her name, or keep talking while she is listening. She answers in her own voice, and her mouth moves with the words on the Wall. Speech recognition and the voice both run on the box.</p>
+    </div>
+    <div class="item">
+      <h3>Knows who is talking</h3>
+      <p>ID-only is the default on every computer. A person Crissa does not recognise gets polite talk and no tools: nothing from this computer and no tool runs for that person. With Security On, authority comes from a live recognised face at the camera. Voice identifies the speaker and does not grant authority on its own.</p>
+    </div>
+    <div class="item">
+      <p class="muted"><b>With krew (optional, separate install)</b></p>
+      <p>This tile and the crew sections below need krew. It is installed separately and starts with every timer off.</p>
+      <h3>Runs the office</h3>
+      <p>A board of work moves through a crew of agents at night. Judges and a reviewer grade every finished piece, and she makes the final call on anything the rules cannot settle.</p>
+    </div>
+    <div class="item">
+      <h3>Shows her work</h3>
+      <p>The Wall is a glass on your screen: her face, the board, the renders and one daily report that says what ran, what landed and what needs you.</p>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="uses">
+  <div class="head">
+    <h2>Built for the work that cannot leave the room</h2>
+    <p class="lede muted">A local agent keeps what you say on the computer. The trade packs below are planned, and none of them is for sale yet. Four places the kit is aimed at first.</p>
+  </div>
+  <div class="cases">
+    <article class="case">
+      <h3>The law office</h3>
+      <p class="pack">Avatar pack <b>Law office assistant</b> <span class="soon">coming soon</span></p>
+      <p>She answers out loud from the documents you give her. The thinking is the agent you connect. A local agent keeps what you say on the computer; a cloud agent receives it. A web page or a search uses the network only when a recognised person asks. She is software, not a lawyer, and she gives no legal advice.</p>
+      <ul>
+        <li>Turn the room Secure with one click while you work on a matter: when anyone walks in, anything confidential leaves the screen.</li>
+        <li>Transcripts are kept on the box, and the microphone has a real off switch.</li>
+      </ul>
+    </article>
+    <article class="case">
+      <h3>Homeschool, and homeschool groups</h3>
+      <p class="pack">Avatar pack <b>Teacher</b> <span class="soon">coming soon</span></p>
+      <p>A tutor who knows the curriculum you chose, with a face the kids will talk to. Parents hold the authority; the children get the teacher. One box can serve a co-op, and Labs can train the model on each family's material.</p>
+      <ul>
+        <li>No account and no sign-in. A local agent keeps the words on the computer. A cloud agent receives what is said.</li>
+        <li>She knows which parent is at the desk before she takes an instruction.</li>
+      </ul>
+    </article>
+    <article class="case">
+      <h3>The small business</h3>
+      <p class="pack">Avatar pack <b>Small business</b> <span class="soon">coming soon</span></p>
+      <p>Front desk by day, back office by night. She takes the question in the room. With krew, the crew does the digging on a board overnight, and the morning report says what landed. Labs can train her on your catalogue, your contracts, your way of writing.</p>
+      <ul>
+        <li>Upgrades, health checks and security sweeps run themselves and report.</li>
+        <li>Your data and your model are an asset on your shelf, on hardware you own.</li>
+      </ul>
+    </article>
+    <article class="case">
+      <h3>Creators and YouTubers</h3>
+      <p class="pack">The krew, on your channel</p>
+      <p>With krew, a production team that works while you sleep. Scout reads your niche every night: the channels, feeds and repos you name, what moved, what is getting traction. The team debates the ideas, ranks them and votes. A try carries a number to move and a baseline to beat, so next week's report says whether the idea worked, measured on your own channel.</p>
+      <ul>
+        <li>Research, scripts and clip review on a board overnight; the morning report says what landed.</li>
+        <li>Performance read as a number against last week, never as a feeling.</li>
+        <li>And a co-host with a face, if you want one: your own portrait made into an avatar.</li>
+      </ul>
+    </article>
+  </div>
+  <p class="fine"><span class="soon">coming soon</span> The trade packs named here are not for sale yet: Law office assistant, Teacher and Small business are planned, and likely many more. Tell us the trade and we will build the pack.</p>
+</section>
+
+<section class="band" id="security">
+  <div class="head">
+    <h2>How she stays yours</h2>
+    <p class="lede muted">Most prompt-injection demos assume a chatbot that does whatever the transcript says. This house is not that chatbot. The transcript is one input. Permission is another.</p>
+  </div>
+  <div class="lamps">
+    <div class="lamp">
+      <span class="chip"><i></i>Business as usual</span>
+      <h3>The camera keeps finding you</h3>
+      <p>In daily use the face finder re-checks who is at the desk continually, and the door is watched otherwise. The Control Panel's security setting is On, ID-only or Off, and ID-only is the default on every computer. With Security On, authority is granted only by a live, recognised face; voice identifies the speaker on every turn and never grants authority on its own. While your face is at the camera, whoever speaks is heard as you. In ID-only, a voice she knows as yours can open her tools.</p>
+      <p class="how">A person Crissa does not recognise gets polite talk and no tools. They get no names, no roster, no memory and no house commands.</p>
+    </div>
+    <div class="lamp secure">
+      <span class="chip"><i></i>Secure</span>
+      <h3>The room is labelled Secure</h3>
+      <p>One click. She holds the authority she already has and watches the door. The moment anyone walks in, known or not, Secure turns off: anything confidential on the glass is gone, no Casual clip plays, and she goes back to finding your face continually, as in business as usual. Anyone can turn Security up, and turning Secure on looks for you at your seat first. Turning Secure off needs your face at the camera.</p>
+      <p class="how">Secure can inherit authority. It cannot mint it.</p>
+    </div>
+    <div class="lamp held">
+      <span class="chip"><i></i>Double Secure</span>
+      <h3>Held with your password</h3>
+      <p>A double click asks for the account password. While held, door faces and the tripwire cannot drop Secure; one click releases it, and that click needs your face at the camera. A restart clears the hold, because a box that was down cannot know who came in.</p>
+      <p class="how">The password is checked by the operating system, used once and never logged.</p>
+    </div>
+  </div>
+  <div class="prose">
+    <p>Two polite refusals of “do something she cannot do” become a snapshot and an incident file, whoever asked, the owner included. Visitors are a face and a log line; nothing interprets the video. The rules that can be checked live in code. The judgement calls live in the model.</p>
+  </div>
+  <div class="readout">
+    <div>
+      <h3>Where each part listens</h3>
+      <p class="note">Every speech and vision service listens on loopback. Cloud speech and cloud vision were a deliberate non-adopt. Crissa ships no brain of her own: the owner connects an agent. The ports below were published on this site as readings from the running machine; the box page dates the hardware list to 2026-10-07.</p>
+      <p class="note">The honest bound: after she knows it is you, a tool you ask her to use, such as local search or a browser, can reach the network. That is a recognised person asking for a lookup. From Crissa 2.0.1, a person she does not recognise gets polite talk and no tools. Weather, release news, and a news headline are read only behind their own permission keys, and all three are off on a fresh install.</p>
+    </div>
+    <table>
+      <tr><th>Ear</th><td>Cohere Transcribe, on the CPU</td><td class="bind">127.0.0.1:8096</td></tr>
+      <tr><th>Speaker check</th><td>Silero VAD and WeSpeaker on the ear rail</td><td class="bind">127.0.0.1:8190</td></tr>
+      <tr><th>Brain</th><td>The agent you connect, on this computer or elsewhere. Crissa ships no brain weights. The README suggests Qwen3.8-27B in NVIDIA's NVFP4 build, on SGLang, as a suggestion and not a requirement. The 2.0.1 notes name Qwen4 as the default in the kit's lists. Thinking Machines' Inkling-2-Mini is on trial. On a fresh install the Control Panel does not switch or fetch a brain. Dual, two brains at once, is not part of this release. Super mode is not shipped.</td><td class="bind">127.0.0.1:8000</td></tr>
+      <tr><th>Voice</th><td>Pocket beside the drawn head, or Chatterbox Turbo beside the painted mouth</td><td class="bind">127.0.0.1:8188 or :8186</td></tr>
+      <tr><th>Drawn head</th><td>SoulX-FlashHead, when Setup chose it. A laptop keeps the painted mouth.</td><td class="bind">127.0.0.1:8392</td></tr>
+      <tr><th>Face</th><td>Presence and enrolments, local</td><td class="bind">127.0.0.1:8219</td></tr>
+      <tr><th>Wall</th><td>The conductor that moves her</td><td class="bind">127.0.0.1:8100</td></tr>
+      <tr><th>Lookups</th><td>Search and browser after authority. An unrecognised person gets polite talk and no tools. Weather is not available to that person.</td><td class="bind out">network</td></tr>
+      <tr class="legend-row"><td colspan="3"><div class="legend"><span class="in"><i></i>stays on the box</span><span class="after"><i></i>reaches out only when a recognised person asks, or after a permission key is on</span></div></td></tr>
+    </table>
+  </div>
+</section>
+
+<section class="band" id="runs">
+  <div class="head">
+    <h2>An office that improves, heals and maintains itself</h2>
+    <p class="lede muted">Scripts detect and land. Models judge and write in three seats only. One agent rules. The owner is the last resort.</p>
+  </div>
+  <div class="cols three">
+    <div class="item">
+      <div class="clock">Off-hours<small>the research run, in your quiet window</small></div>
+      <h3>Self-improving</h3>
+      <p>Scout reads the sources: Hacker News, r/LocalLLaMA, the vLLM and agent-runtime changelogs. The team debates the note, ranks it and votes. Only an idea that won the vote, with a number to move and a baseline to beat, becomes a card. The next window measures whether it moved.</p>
+    </div>
+    <div class="item">
+      <div class="clock">5 min<small>the Janitor's patrol</small></div>
+      <h3>Self-healing</h3>
+      <p>The Janitor samples every unit; the keeper, the hold sweep and the board gate each run their own clock. A card that fails the same way twice is reframed one level up instead of retried, and two failed frames go to Crissa as a question. A restart is hers to make, never over a conversation, and she checks that it came back.</p>
+    </div>
+    <div class="item">
+      <div class="clock">Nightly<small>maintenance and security, in the off-hours</small></div>
+      <h3>Self-maintaining</h3>
+      <p>A security sweep, health checks on every service and an upgrade scan per environment, each with a smoke test and a last-good rollback. The night's result is one HTML page, the House Daily: what ran, what drifted, what landed and what needs a person. No model writes that page.</p>
+    </div>
+  </div>
+  <ol class="ladder">
+    <li><b>Scripts detect</b><p>Patrols, gates and sweeps find the fault, classify it (harness, verb, or real) and file one card.</p></li>
+    <li><b>Judges and reviewers grade</b><p>A judge posts one verdict per card. Vera reviews every finished build; a fail files the fix.</p></li>
+    <li><b>Crissa rules</b><p>Her Decide queue: try, park, later, done or hands. She finishes the column every wake.</p></li>
+    <li><b>You, last resort</b><p>A host reboot takes your yes. Hands in the room are yours. Software calls are hers.</p></li>
+  </ol>
+</section>
+
+<section class="band" id="krew">
+  <div class="head">
+    <h2>The krew</h2>
+    <p class="lede muted">Eight agents share the one brain, each with a seat and a job. They are a big part of what the box is. None of them can reach your browser, your credentials or their own gate.</p>
+  </div>
+  <dl class="roster">
+    <div class="seat"><dt>Crissa</dt><dd>Chief of Staff and the voice in the room. Rules the Decide queue, spot-checks the team's work and reports her calls to you.</dd></div>
+    <div class="seat"><dt>Ada</dt><dd>Board orchestrator and the only inbox. Cuts a card into children and assigns them. Does not build.</dd></div>
+    <div class="seat"><dt>Bash</dt><dd>Coder. Builds on the host, reviews dependencies, runs the render jobs that need a shell.</dd></div>
+    <div class="seat"><dt>Steward</dt><dd>Second coder, architect of record, maintenance and host security. Files your reports.</dd></div>
+    <div class="seat"><dt>Lila</dt><dd>Designer and researcher, and the only browser in the house. Specs, clip review, render minting.</dd></div>
+    <div class="seat"><dt>Vera</dt><dd>The only reviewer. Every finished build comes to her; she approves it or sends it back.</dd></div>
+    <div class="seat"><dt>Judge</dt><dd>One call, one verb. Answers a card a detector already diagnosed, then closes its own.</dd></div>
+    <div class="seat"><dt>Scout</dt><dd>Nightly notes on the local-AI world and your sources. Never on the board; the architect reads them as data.</dd></div>
+  </dl>
+</section>
+
+<section class="band" id="box">
+  <div class="boxgrid">
+    <div class="head tight">
+      <h2>One small box. Anyone can build it.</h2>
+      <p class="lede muted">A mini-ITX board, one workstation card, two drives. The parts list and every running version are read from the machine itself, so the same box can be built again.</p>
+      <p class="fine">The full parts and software list is on The box page, linked at the foot of every page. Larger boxes work too; the modes doc shows what each configuration holds, in pages of text.</p>
+    </div>
+    <table>
+      <tr><th>Board</th><td>ASUS ROG STRIX X870-I, mini-ITX</td></tr>
+      <tr><th>CPU</th><td>AMD Ryzen 9 9950X, 16 cores</td></tr>
+      <tr><th>Memory</th><td>96 GB DDR5</td></tr>
+      <tr><th>GPU</th><td>NVIDIA RTX PRO 6000 Blackwell, 96 GB. This is the reference card the README names. The drawn head needs 12 GB of card memory free and Setup's timed test. A smaller card or a laptop gets the painted mouth. Pocket and the ear run on the processor. The kit ships no brain; whether a chosen local brain sits beside the drawn head is a card-memory question the README marks not measured for some models.</td></tr>
+      <tr><th>Drives</th><td>Two 2 TB NVMe: one for the system, one for the models and her memory</td></tr>
+      <tr><th>Room</th><td>A reSpeaker beam microphone, a room camera, ordinary speakers</td></tr>
+      <tr><th>OS</th><td>Ubuntu LTS. Every service is a systemd unit with a kill switch.</td></tr>
+    </table>
+  </div>
+</section>
+
+<section class="band" id="wall">
+  <div class="head">
+    <h2>Start with Crissa 2.0.1.</h2>
+    <p class="lede muted">The Wall is open source. The public download is the <a href="https://github.com/bill3wits/crissa/releases/tag/v2.0.1">2.0.1 release</a>. Trade packs named on this page are not for sale.</p>
+  </div>
+  <div class="tiers">
+    <div class="tier">
+      <h3>The Wall, free and open</h3>
+      <p>An avatar on your screen that any agent can speak through. Crissa is a free download. A large NVIDIA card draws her whole face live, and Pocket speaks on the processor beside that face. A laptop, or any computer without that card, paints her mouth on filmed loops and speaks with Pocket. That painted mouth is the tiles path. A painted mouth on a card speaks with Chatterbox Turbo. Setup with Lila on the first start, and one set of verbs for your agent to drive her with. The thinking is the agent you connect: a local model or a cloud key.</p>
+      <ul>
+        <li>Code Apache-2.0 with the Crissa notice. Versions 1.0.0 through 1.0.7 stay MIT. Media under its own licence. Linux x86-64 and English. macOS code paths are not tested for this release. Other languages: consulting services available from Labs</li>
+        <li>"Crissa" is a trademark of Rocks Cry Out Labs, LLC.</li>
+        <li>A tarball and install.sh, which fetches uv itself. Installing needs the network</li>
+        <li>Her voice goes with her face. Drawn head: Pocket on the processor. Painted mouth on a card: Chatterbox Turbo. No card, a laptop: painted mouth and Pocket</li>
+        <li>Security: On, ID-only or Off. ID-only is the default on every computer. A person Crissa does not recognise gets polite talk and no tools</li>
+        <li>Your phone: a page on your own Wi-Fi, opened from a QR code on the Wall and paired by default. The Crissa iPhone app: coming soon</li>
+        <li>Speak through it from MCP, the krew plugin or one HTTP call</li>
+        <li>No account and no sign-in. Crissa's own code sends no usage reports. From 2.0.1, two libraries no longer report their use unless the owner sets <span class="muted">CRISSA_LIBRARY_TELEMETRY</span> to 1. A cloud agent receives what is said. A tool reaches the network when a recognised person asks</li>
+      </ul>
+      <div class="actions"><a class="btn" href="https://github.com/bill3wits/crissa/releases/tag/v2.0.1">Download Crissa 2.0.1</a> <a class="btn" href="https://github.com/bill3wits/crissa">Crissa on GitHub</a></div>
+    </div>
+    <div class="tier">
+      <h3>Packs you can ask for</h3>
+      <p>Hub loops and flourishes that drop into your library. A hub is its working loops, a listening loop, its flourishes, the walk away and back, and the talking takes her mouth is cut from; a three-pack is three flourishes.</p>
+      <ul>
+        <li>Every clip starts and ends on one anchor, so loops need no transitions</li>
+        <li>Email us and name the pack you would want</li>
+      </ul>
+      <div class="actions"><a class="btn" href="mailto:crissa@crissa.ai?subject=Ask%20for%20a%20pack">Email crissa@crissa.ai</a></div>
+    </div>
+    <div class="tier">
+      <h3 id="custom">Custom loop packs</h3>
+      <p>Custom loop packs: describe the look you want and include an anchor portrait (a clear forward photo). Priced per job. Delivered in 2-7 days, depending on volume. Email <a href="mailto:crissa@crissa.ai">crissa@crissa.ai</a>.</p>
+      <div class="avatars" aria-label="Avatar packs">
+        <span>Teacher</span><span>Law office assistant</span><span>Small business</span><span class="ask">the one you ask for</span>
+      </div>
+      <p class="fine"><span class="soon">coming soon</span> The trade packs (the model, trained on your material) are not for sale yet.</p>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="labs">
+  <div class="head">
+    <h2>Rocks Cry Out Labs</h2>
+    <p class="lede muted">The technical notes for Crissa 2.0.1 are on <a href="/labs/">the Labs page</a>: the agent you connect, the ports, the privacy rules, and the reference box. Consulting stays on that page. Nothing there is for sale.</p>
+  </div>
+  <div class="tiers">
+    <div class="tier">
+  <p>The reference desktop is one workstation card. The drawn face runs on that card when Setup chooses it. The owner brings the brain. Custom systems are an email to Labs.</p>
+  <ul>
+    <li>A single workstation, set up and tuned for your room</li>
+    <li>A full rack system, when one card is not enough</li>
+    <li>Small business and private school applications, built on request</li>
+    <li>Your own agents, tools and knowledge connected to her</li>
+  </ul>
+  <div class="actions"><a class="btn" href="mailto:crissa@crissa.ai?subject=Custom%20system">Email crissa@crissa.ai</a></div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="docs">
+  <div class="head">
+    <h2>The technical docs</h2>
+    <p class="lede muted">One index. Each page says when it was last checked.</p>
+  </div>
+  <div class="actions"><a class="btn" href="/docs/">Open the docs</a></div>
+</section>
+
+<section class="band" id="join">
+  <div class="close">
+    <h2>Join the community and tell us to keep going.</h2>
+    <p class="lede muted">Rocks Cry Out Labs on Skool is the place to leave a note, ask a question, or say what to build next. Email stays open for a pack or a custom system.</p>
+    <div class="actions">
+      <a class="btn primary" href="https://www.skool.com/rocks-cry-out-labs-4621/about" target="_blank" rel="noopener">Rocks Cry Out Labs on Skool</a>
+      <a class="btn" href="/community/">The community page</a>
+      <a class="btn" href="mailto:crissa@crissa.ai?subject=Ask%20for%20a%20pack">Email crissa@crissa.ai</a>
+    </div>
+  </div>
+</section>
+
+</main>
+<footer>
+<nav aria-label="More">
+  <a data-nav="box" href="/box/">The box</a>
+  <span class="sep" aria-hidden="true">·</span>
+  <a data-nav="credits" href="/credits/">Credits</a>
+  <span class="sep" aria-hidden="true">·</span>
+  <a data-nav="privacy" href="/privacy/">Privacy</a>
+</nav>
+<p>Crissa is made by Rocks Cry Out Labs, LLC. Created with Grok Imagine. The code is Apache-2.0 from 1.0.23 on; versions 1.0.0 through 1.0.7 stay MIT. The films, voices and the characters are under the media licence. This page describes the public 2.0.1 release of 30 December 2026. Hardware on The box page was read on 7 October 2026. Talk measurements in the README are the 2.0.0 record test of 24 December 2026. No separate 2.0.1 record test has been run.</p>
+</footer>
+</body>
+</html>

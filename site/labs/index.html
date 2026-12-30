@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Labs · Crissa</title>
+<meta name="description" content="Technical notes for Crissa 2.0.1 from Rocks Cry Out Labs: the agent you connect, the ports, the privacy rules, and the reference box. Consulting stays on this page. Nothing here is for sale.">
+<link rel="canonical" href="https://crissa.ai/labs/">
+<meta property="og:title" content="Labs · Crissa">
+<meta property="og:description" content="Technical notes for Crissa 2.0.1 from Rocks Cry Out Labs: the agent you connect, the ports, the privacy rules, and the reference box.">
+<meta property="og:url" content="https://crissa.ai/labs/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Crissa">
+<meta property="og:image" content="https://crissa.ai/friday-teaser.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Labs · Crissa">
+<meta name="twitter:description" content="Technical notes for Crissa 2.0.1 from Rocks Cry Out Labs: the agent you connect, the ports, the privacy rules, and the reference box.">
+<meta name="twitter:image" content="https://crissa.ai/friday-teaser.jpg">
+<link rel="icon" href="/zos.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/site.css">
+</head>
+<body>
+<header>
+  <nav aria-label="Site">
+    <a data-nav="home" href="/">Home</a>
+    <span class="sep" aria-hidden="true">·</span>
+    <a data-nav="labs" aria-current="page" href="/labs/">Labs</a>
+    <span class="sep" aria-hidden="true">·</span>
+    <a data-nav="community" href="/community/">Community</a>
+  </nav>
+</header>
+<main>
+<p class="wordmark">Crissa</p>
+<h1>Rocks Cry Out Labs</h1>
+<p class="lead">Technical notes for the public Crissa 2.0.1 release. Consulting is lower on this page. Nothing on this page is for sale.</p>
+<p>This is release 2.0.1, published 30 December 2026. Linux x86-64. English. macOS code paths are not tested for this release. Download and checksums are on the <a href="https://github.com/bill3wits/crissa/releases/tag/v2.0.1">2.0.1 release page</a>. The <a href="/docs/">docs</a> carry the longer account.</p>
+
+<h2>What Crissa is</h2>
+<p>Crissa is a live, talking character on your own computer. She listens, answers aloud, and shows a page when you ask, then reads it to you. On a computer with a large NVIDIA graphics card the whole face can be drawn live from the voice. On a laptop the mouth is painted on filmed loops. The thinking is done by the agent you connect, on your machine or anywhere else.</p>
+<p>2.0.1 is the release that says who she talks to, what leaves the computer, and which papers a document job read. It is not a new speed test. The README figures are the 2.0.0 record test of 24 December 2026 on the reference desktop. No separate 2.0.1 record test has been run.</p>
+
+<h2>The brain you connect</h2>
+<p>Crissa ships no brain of her own, and the kit ships no brain weights. Setup's first step, Connect an agent, takes any server that speaks the OpenAI chat-completions API: an address, a key if it needs one, and a model name. A local brain keeps the words on the computer. A cloud brain receives what is said to Crissa.</p>
+<p>The README suggests Qwen3.8-27B in NVIDIA's NVFP4 build, served by SGLang, and says that is a suggestion, not a requirement. The 2.0.1 notes name Qwen4 as the default in the kit's lists. Either way the owner brings the model. Thinking Machines' Inkling-2-Mini is on trial. On a fresh install the installer stores no brain start commands, and the Control Panel does not switch or fetch a brain. Dual, two brains at once, is not part of this release. Super mode is not shipped.</p>
+<p>The Qwen4 card-memory row in the README was measured with the brain alone on the 96 GB reference card. Beside the drawn head, that row says not measured. A fresh install still needs the owner to connect the brain.</p>
+
+<h2>Who she talks to</h2>
+<p>The Control Panel's security setting is On, ID-only or Off. ID-only is the default on every computer. A person Crissa does not recognise gets polite talk and no tools: nothing from this computer and no tool runs for that person. In 2.0.0 and earlier, that person could still get public things such as the weather and a reading. That is no longer the rule.</p>
+
+<h2>What stays on the computer, and what goes out</h2>
+<ul>
+  <li>Hearing, the voice, and the face are made on the computer. Settings, voice prints, and face data stay in <span class="muted">~/.crissa</span>.</li>
+  <li>There is no account and no sign-in. Crissa's own code sends no usage reports.</li>
+  <li>From 2.0.1, two libraries inside the programs no longer report their use to their makers unless the owner sets <span class="muted">CRISSA_LIBRARY_TELEMETRY</span> to 1. Releases before 2.0.1 send both. Neither library was known to send documents, audio, or pictures.</li>
+  <li>A cloud agent receives what is said. A tool reaches the network when a recognised person asks: a web page, a search through an address the owner set, the weather from wttr.in when asked or after its key is on, and the search link on the display.</li>
+  <li>Weather, release news, and a news headline repeat only behind their own permission keys. All three are off on a fresh install.</li>
+</ul>
+
+<h2>Where each part listens</h2>
+<p class="note">Every speech and vision service listens on loopback. These ports were already published on the Crissa home page as readings from the running machine. The hardware list on <a href="/box/">The box</a> was read on 7 October 2026.</p>
+<table>
+  <tr><th>Ear</th><td>Cohere Transcribe, on the CPU</td><td class="bind">127.0.0.1:8096</td></tr>
+  <tr><th>Speaker check</th><td>Silero VAD and WeSpeaker on the ear rail</td><td class="bind">127.0.0.1:8190</td></tr>
+  <tr><th>Brain</th><td>The agent the owner connects. The kit ships none.</td><td class="bind">127.0.0.1:8000</td></tr>
+  <tr><th>Voice</th><td>Pocket beside the drawn head, or Chatterbox Turbo beside the painted mouth</td><td class="bind">127.0.0.1:8188 or :8186</td></tr>
+  <tr><th>Drawn head</th><td>SoulX-FlashHead, when Setup chose it. The drawn square ships at 448. A laptop keeps the painted mouth.</td><td class="bind">127.0.0.1:8392</td></tr>
+  <tr><th>Face</th><td>Presence and enrolments, local</td><td class="bind">127.0.0.1:8219</td></tr>
+  <tr><th>Wall</th><td>The conductor that moves her</td><td class="bind">127.0.0.1:8100</td></tr>
+  <tr><th>Lookups</th><td>Search and browser after authority. An unrecognised person gets polite talk and no tools.</td><td class="bind out">network</td></tr>
+</table>
+<p>The drawn head needs an NVIDIA card with at least 12 GB of its memory free, and Setup's timed test. The 96 GB RTX PRO 6000 on the reference box is the measured card, not a minimum. A smaller card or a laptop gets the painted mouth. No laptop frame rates are measured in this release.</p>
+
+<h2>The reference box</h2>
+<p>The computer Crissa was read on, so the same box can be built again. The full list is on <a href="/box/">The box</a>.</p>
+<table>
+  <tr><th>Board</th><td>ASUS ROG STRIX X870-I, mini-ITX</td></tr>
+  <tr><th>CPU</th><td>AMD Ryzen 9 9950X, 16 cores</td></tr>
+  <tr><th>Memory</th><td>96 GB DDR5</td></tr>
+  <tr><th>GPU</th><td>NVIDIA RTX PRO 6000 Blackwell, 96 GB. This is the reference card. Pocket and the ear run on the processor.</td></tr>
+  <tr><th>Drives</th><td>Two 2 TB NVMe</td></tr>
+  <tr><th>OS</th><td>Ubuntu LTS. The box page names the reading of 7 October 2026.</td></tr>
+</table>
+<p>If a figure is needed for talk speed, use the README and keep the 24 December 2026 date and the reference card in the same sentence. This page does not add a new measurement.</p>
+
+<h2>Consulting</h2>
+<p class="lead">We tailor an agent to your business processes.</p>
+<p>There is no automated store yet. Rocks Cry Out Labs builds an agent around the way a company already works: the steps, the tools, and the knowledge that work uses.</p>
+<ul>
+  <li>We learn the process with you, then build the agent around it</li>
+  <li>A single workstation, or a full rack when one machine is not enough</li>
+  <li>Small businesses and private schools, on request</li>
+  <li>Your own tools and knowledge, connected to her</li>
+</ul>
+<h2>What you can retain us to do</h2>
+<p>A custom model, a custom avatar, or both, as you specify. We train the model with Unsloth on your material. The agent gets its own tools and skills, its name and mission (its SOUL.md), and its avatar: set up as an agent employee for your office. Name the pack when you write, or name a trade that is not on the list.</p>
+<ol>
+  <li><b>Teacher pack.</b> <span class="soon">coming soon</span> A schoolteacher for a homeschool or a class. For a school, the model, the curriculum, and the target state specify the custom model. A school with a waitlist is an example: the families on it are the customers.</li>
+  <li><b>Law office assistant.</b> <span class="soon">coming soon</span> An agent for a law office, working under its lawyers. She is software, not a lawyer, and she gives no legal advice. With a local agent, the matter is not sent to a vendor.</li>
+  <li><b>Small business.</b> <span class="soon">coming soon</span> Front desk by day and the back office at night, on your own catalogue and contracts.</li>
+  <li><b>Crissa outfits pack.</b> New looks and new agents in one pack: simple loop packs for her look. A day of the week is an idea for a graphical order. Denim and Friday are looks we already have names for, each assigned to a day you choose. The first extra set is the long-sleeve crop top and black leggings.
+    <div class="portraits">
+      <figure>
+        <img src="/labs/bash.jpg" alt="Bash" width="720" height="1280">
+        <figcaption>Bash. One portrait.</figcaption>
+      </figure>
+      <figure>
+        <img src="/labs/lila.jpg" alt="Lila" width="720" height="1280">
+        <figcaption>Lila. One portrait.</figcaption>
+      </figure>
+    </div>
+    <p>A new agent pack starts from a clear forward photo. Or describe the Crissa loops to add, such as a day of the week. Otherwise we train Crissa for the work and make the graphic for that process. For a divorce-attorney office she is trained on divorce law material (a LoRA), and her look is made to suit the office. Their users, the office setup, and the avatar are tailored to the business.</p>
+  </li>
+</ol>
+<p><span class="soon">coming soon</span> The trade packs named here are not for sale yet.</p>
+<p>Name the pack, and what the work is, to <a href="mailto:crissa@crissa.ai?subject=Tailor%20an%20agent">crissa@crissa.ai</a>.</p>
+</main>
+<footer>
+<nav aria-label="More">
+  <a data-nav="box" href="/box/">The box</a>
+  <span class="sep" aria-hidden="true">·</span>
+  <a data-nav="credits" href="/credits/">Credits</a>
+  <span class="sep" aria-hidden="true">·</span>
+  <a data-nav="privacy" href="/privacy/">Privacy</a>
+</nav>
+<p>Crissa is made by Rocks Cry Out Labs, LLC. This page describes the public 2.0.1 release. Hardware was read on 7 October 2026. Talk measurements in the README are the 2.0.0 record test of 24 December 2026.</p>
+</footer>
+</body>
+</html>
