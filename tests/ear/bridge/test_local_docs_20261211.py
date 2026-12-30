@@ -50,7 +50,7 @@ def _make_minimal_docx(path: Path) -> None:
     doc_xml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
   <w:body>
-    <w:p><w:r><w:t>Stockdale Plaza Deal Memo</w:t></w:r></w:p>
+    <w:p><w:r><w:t>Larkmoor Plaza Deal Memo</w:t></w:r></w:p>
     <w:p><w:r><w:t>Cap rate is 6.25% on Year 1 NOI.</w:t></w:r></w:p>
     <w:tbl>
       <w:tr><w:tc><w:p><w:r><w:t>Metric</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Value</w:t></w:r></w:p></w:tc></w:tr>
@@ -136,7 +136,7 @@ def test_reads_real_docx_paragraphs_and_tables(tmp_path):
     assert "2 paragraphs, 1 tables" in meta
 
     body = local_docs.run("read_document", {"path": str(p)}, roots=[tmp_path])
-    assert "Stockdale Plaza Deal Memo" in body
+    assert "Larkmoor Plaza Deal Memo" in body
     assert "| NOI | $1,420,000 |" in body
 
 
@@ -192,9 +192,9 @@ def test_d1_default_allowlist_is_documents_only_never_whole_home(tmp_path, monke
 
     # Inside <HOME>/documents succeeds
     ok_doc = fake_home / "documents" / "memo.txt"
-    ok_doc.write_text("Stockdale deal summary", encoding="utf-8")
+    ok_doc.write_text("Larkmoor deal summary", encoding="utf-8")
     res_in = local_docs.run("read_document", {"path": str(ok_doc)})
-    assert "Stockdale deal summary" in res_in
+    assert "Larkmoor deal summary" in res_in
 
     # Explicit CRISSA_DOCS_ROOTS adds that folder while keeping the blocklist as second fence
     extra = tmp_path / "deals"
@@ -219,8 +219,14 @@ def test_d2_single_cap_preserves_truncation_notice_through_display_call(tmp_path
     calls = type("FakeCalls", (), {
         "done": lambda self: [{"id": "c1", "name": "read_document", "args": json.dumps({"path": str(big), "max_chars": 24000})}]
     })()
+    # build 31 (word-reader, CRISSA_DOC_PARTS): a long text file now comes by part with the way to read on; the old cut and its
+    # notice are what the kill switch gives back. Both stay under the one cap.
     out = display_call.run(calls, "")
     res = out[0]["result"]
+    assert len(res) <= local_docs.HARD_MAX_CHARS
+    assert "part 1 of" in res and "part=2" in res and "truncated" not in res
+    monkeypatch.setenv("CRISSA_DOC_PARTS", "0")
+    res = display_call.run(calls, "")[0]["result"]
     assert len(res) <= local_docs.HARD_MAX_CHARS
     assert "truncated" in res and "more characters" in res and res.endswith("...]")
 

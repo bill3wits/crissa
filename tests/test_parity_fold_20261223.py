@@ -27,7 +27,8 @@ OUT_OF_THE_FILE = ("RAIL_VOICE_MATCH_SIM", "EAR_BRIDGE_BARE_WAKE_TEXT", "HOUSE_G
 # 12-24, his rulings at the screen ("1y 2n- ship it works great 3y"): the three ear steps ship ACTING, at his Wall's values; his
 # voice bar stays his only (RAIL_VOICE_MATCH_SIM, above). The steps still report-first stay out of the file.
 EAR_ACTING = {"EAR_OWN_VERDICT": "1", "EAR_BRIDGE_OVER_LINE_FACTS": "1", "EAR_BRIDGE_OVER_LINE_ASK_WORDS": "0"}
-STILL_REPORT_FIRST = ("EAR_BRIDGE_OWN_TO_JUDGE", "EAR_BRIDGE_SENTENCE_YIELD", "EAR_BRIDGE_PRIORITY_LINE")
+EAR_ACTING_20261229 = {"EAR_BRIDGE_SENTENCE_YIELD": "1"}
+STILL_REPORT_FIRST = ("EAR_BRIDGE_OWN_TO_JUDGE", "EAR_BRIDGE_PRIORITY_LINE")
 
 # names the file sets that the scanner (scripts/crissa-switches.py) cannot see: read through a table (flashhead-service.py ENV_KEYS and
 # the like). The list may only SHRINK: a name that the registry learns to see comes OUT of it.
@@ -195,6 +196,9 @@ def test_the_three_ear_steps_ship_acting_and_the_report_first_ones_do_not():
     for k, v in EAR_ACTING.items():
         assert env.get(k) == v, (k, env.get(k))
         assert "12-24" in f["why"].get(k, ""), k
+    for k, v in EAR_ACTING_20261229.items():
+        assert env.get(k) == v, (k, env.get(k))
+        assert "2026-12-29" in f["why"].get(k, ""), k
     assert own_verdict.mode(env) == "1"
     assert [k for k in STILL_REPORT_FIRST if k in env] == []
 

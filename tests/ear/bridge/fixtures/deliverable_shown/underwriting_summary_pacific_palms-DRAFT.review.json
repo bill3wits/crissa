@@ -1,0 +1,154 @@
+{
+"template": "template_underwriting_summary.xlsx",
+"output": "underwriting_summary_pacific_palms-DRAFT.xlsx",
+"status": "DRAFT (checked copy: underwriting_summary_pacific_palms-CHECKED.xlsx)",
+"made_at": 1798396285.7482674,
+"reviews": 1,
+"deals": [
+"/x/Projects/Deal"
+],
+"deal": "/x/Projects/Deal",
+"last_flags": [],
+"last_reasons": [],
+"fields": [
+{
+"name": "annual_debt_service",
+"value": "$461,049.04",
+"origin": "calculation",
+"starred": true,
+"mark": "worked"
+},
+{
+"name": "cash_on_cash_t12",
+"value": "2.731%",
+"origin": "calculation",
+"starred": true,
+"mark": "worked"
+},
+{
+"name": "dscr_t12",
+"value": "1.199x",
+"origin": "document",
+"starred": true,
+"mark": "worked"
+},
+{
+"name": "going_in_cap_rate_t12",
+"value": "5.7583%",
+"origin": "calculation",
+"starred": true,
+"mark": "worked"
+},
+{
+"name": "interest_rate_and_term",
+"value": "6.25% fixed / 30-year amortization (360 monthly payments) / 5-year term (60-month balloon maturity)",
+"origin": "document"
+},
+{
+"name": "key_risks_and_open_questions",
+"value": "The T-12 DSCR of 1.199x falls below the 1.20x minimum covenant by 0.001x, creating a potential covenant breach at closing. The OM states annual rent of $831,000 and 95.8% occupancy, but the rent roll shows actual annual rent of $792,000 and 91.67% occupancy \u2014 a rent discrepancy of $39,000 and an occupancy gap of 4.13 percentage points. The actual T-12 NOI of $552,800 is $20,200 below the broker-stated NOI of $573,000, and the going-in cap rate on actual T-12 figures (5.7583%) is below the broker-stated 5.97%. The roof inspection notice was scanned but no warranty expiration date was found in the documents.",
+"origin": "calculation",
+"starred": true,
+"mark": "worked"
+},
+{
+"name": "lender_name",
+"value": "Harbor Bridge Commercial Bank (Invented)",
+"origin": "document"
+},
+{
+"name": "loan_amount",
+"value": "$6,240,000",
+"origin": "document"
+},
+{
+"name": "ltv_pct",
+"value": "65.0%",
+"origin": "document"
+},
+{
+"name": "om_stated_annual_rent",
+"value": "$831,000 / year",
+"origin": "document"
+},
+{
+"name": "om_stated_occupancy",
+"value": "95.8%",
+"origin": "document"
+},
+{
+"name": "price_per_unit",
+"value": "$400,000",
+"origin": "document"
+},
+{
+"name": "property_address",
+"value": "4820 Pacific Palms Way, Culver City, CA 90232",
+"origin": "document"
+},
+{
+"name": "property_name",
+"value": "Pacific Palms Courtyard Apartments",
+"origin": "document"
+},
+{
+"name": "purchase_price",
+"value": "$9,600,000",
+"origin": "document"
+},
+{
+"name": "rent_discrepancy_summary",
+"value": "The OM states in-place annual rent of $831,000 and occupancy of 95.8%, while the rent roll shows actual annual rent of $792,000 and actual occupancy of 91.67% (22 of 24 units). The rent discrepancy is $39,000 and the occupancy discrepancy is 4.13 percentage points. The actual T-12 NOI of $552,800 is below the broker-stated NOI of $573,000.",
+"origin": "calculation",
+"starred": true,
+"mark": "worked"
+},
+{
+"name": "rent_roll_actual_annual_rent",
+"value": "792000",
+"origin": "document"
+},
+{
+"name": "rent_roll_actual_occupancy",
+"value": "91.67%",
+"origin": "document"
+},
+{
+"name": "rentable_sqft",
+"value": "21,600 SF",
+"origin": "document"
+},
+{
+"name": "roof_warranty_expiration",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "t12_egi",
+"value": "820800",
+"origin": "document"
+},
+{
+"name": "t12_noi",
+"value": "552800",
+"origin": "document"
+},
+{
+"name": "t12_operating_expenses",
+"value": "268000",
+"origin": "document"
+},
+{
+"name": "unit_count",
+"value": "24",
+"origin": "document"
+},
+{
+"name": "year_built_renovated",
+"value": "Built 1986 / Renovated 2022",
+"origin": "document"
+}
+]
+}

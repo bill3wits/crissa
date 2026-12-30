@@ -53,7 +53,20 @@ def good(path: Path, row: dict) -> bool:
         return False
 
 
+def _one_question(url: str, what: str) -> str:
+    """Build 31: the one outbound question (lib/crissa_egress.refusal): "" = go, else the plain sentence. Opens nothing."""
+    import pathlib as _pl  # noqa: PLC0415
+    _lib = str(_pl.Path(__file__).resolve().parent.parent / "lib")
+    if _lib not in sys.path:
+        sys.path.insert(0, _lib)
+    import crissa_egress  # noqa: PLC0415
+    return crissa_egress.refusal(url, what)
+
+
 def fetch(url: str, to: Path, opener=urllib.request.urlopen) -> None:
+    _no = _one_question(url, "the drawn head's model files")      # build 31: asked before the first byte
+    if _no:
+        raise PermissionError(_no)
     to.parent.mkdir(parents=True, exist_ok=True)
     req = urllib.request.Request(url, headers={"User-Agent": "crissa-flashhead-weights/1"})
     with opener(req, timeout=60) as r, open(to, "wb") as f:

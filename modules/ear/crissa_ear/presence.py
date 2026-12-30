@@ -170,11 +170,14 @@ def post_user_voice(
     *,
     source: str = "crissa_ear",
     timeout: float | None = None,
+    match: bool | None = None,
 ) -> dict[str, Any]:
     """POST {op: user.voice} so presence can close user_auth on voice.
 
     Presence derives match (person_id == user AND sim >= HOUSE_USER_VOICE_MIN_SIM)
-    and ages the stamp out after 30 s — hence per-utterance, fail open."""
+    and ages the stamp out after 30 s — hence per-utterance, fail open.
+    match (build 31, the one bar; own_verdict.stamp_match): the ear's own verdict, sent only when given; presence then
+    takes it and asks no second bar. None = the body as it always was."""
     if not POST_VOICE_STAMP:
         return {"ok": False, "skipped": True, "reason": "disabled"}
     body = json.dumps(
@@ -183,6 +186,7 @@ def post_user_voice(
             "person_id": person_id,
             "voice_emb_sim": sim,
             "source": source,
+            **({"match": bool(match)} if match is not None else {}),
         }
     ).encode()
     t = INSTRUCT_TIMEOUT if timeout is None else timeout

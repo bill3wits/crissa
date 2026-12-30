@@ -332,6 +332,50 @@ def unfinished_why(text: str, env=None) -> str:
     return ""
 
 
+def named_stop_on(env=None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get("EAR_BRIDGE_NAMED_STOP", "1")).strip().lower() not in ("0", "false", "no", "off")
+
+
+def judged_text(rec: dict | None) -> str:
+    """The words of the turn in flight as the quiet wait must read them. The wake matcher takes Crissa's name off and strips
+    the sentence's own full stop with it ('Crissa, read me Genesis one.' -> 'read me Genesis one'); the meta still carries the
+    raw heard text, so when those words ended a sentence the mark is put back here (EAR_BRIDGE_NAMED_STOP=0: as before).
+    Only when the turn's words are the tail of that heard text: words gathered after it are judged on their own."""
+    rec = rec or {}
+    text = str(rec.get("text") or "")
+    if not named_stop_on():
+        return text
+    t = text.rstrip()
+    raw = str(((rec.get("meta") or {}).get("text")) or "").strip()
+    if not t or not raw or t.endswith(_ENDS + ("\u2026",)) or raw[-1] not in ".?!\u2026":
+        return text
+    body = raw.rstrip(" .?!\u2026\"')]}")
+    mark = raw[len(body):].strip()
+    core = t.rstrip(" ,.-")
+    if mark and core and body.lower().endswith(core.lower()):
+        return t + mark
+    return text
+
+
+def carry_end_mark(raw: str, rebuilt: str) -> str:
+    """The name-interrupt road rebuilds 'Hey Crissa, ' + the ask after the name and so loses the heard text's own end mark
+    (. ? ! ...). Put it back when the rebuilt words are the tail of what was heard and end no sentence themselves
+    (EAR_BRIDGE_NAMED_STOP=0: as before)."""
+    if not named_stop_on():
+        return rebuilt
+    raw = str(raw or "").strip()
+    out = str(rebuilt or "").rstrip()
+    if not raw or not out or raw[-1] not in ".?!…" or out.endswith(_ENDS + ("…",)):
+        return rebuilt
+    body = raw.rstrip(" .?!…\"')]}")
+    mark = raw[len(body):].strip()
+    ask = out.split(",", 1)[1].strip(" ,.-") if "," in out else ""
+    if mark and ask and body.lower().endswith(ask.lower()):
+        return out + mark
+    return rebuilt
+
+
 def turn_final_s(text: str | None = None) -> float:
     """The quiet wait for this turn: turn.final_s, or at least UNFINISHED_S (capped at UNFINISHED_CAP_S) when its words
     stop mid-sentence. `text` None = the turn in flight."""
@@ -339,8 +383,7 @@ def turn_final_s(text: str | None = None) -> float:
     if not unfinished_on():
         return base
     if text is None:
-        rec = _CUR["rec"]
-        text = str((rec or {}).get("text") or "")
+        text = judged_text(_CUR["rec"])
     if not unfinished(text):
         return base
     # (b30 grammar) the wait rides on the owner's dial: his Wall's quiet wait read 2.0 s on all 67 of his 12-16 turns, so the

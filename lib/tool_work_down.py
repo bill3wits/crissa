@@ -56,7 +56,12 @@ import time
 import wave
 from pathlib import Path
 
+import globe_tools
+
 SWITCH = "HOUSE_TOOL_WORK_DOWN"
+GLOBE_ENV = "HOUSE_POSE_FOLLOWS_GLOBE"
+GLOBE_VOICE_HOLD_S = 2.0
+GLOBE_RETRY_BACKOFF_S = 5.0
 ROLE_FIRST = "tool_heads_down"     # a library may name its heads-down film(s) for a tool round
 ROLE_LAST = "tool_work"            # the classic tool moment (work-multitask's role)
 FPS = 24.0
@@ -65,6 +70,13 @@ FPS = 24.0
 def on(env=None) -> bool:
     env = os.environ if env is None else env
     return str(env.get(SWITCH, "0")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def pose_follows_globe_on(env=None) -> bool:
+    """(build 31, 2026-12-29) HOUSE_POSE_FOLLOWS_GLOBE: her pose follows the Wall globe's gold tool/job signal.
+    Ships 0: byte-for-byte today's player (no globe reads in tick, no warm hook, /v1/stall untouched)."""
+    env = os.environ if env is None else env
+    return str(env.get(GLOBE_ENV, "0")).strip().lower() in ("1", "true", "yes", "on")
 
 
 def hold_on(env=None) -> bool:
@@ -515,11 +527,20 @@ class ToolWork:
         self._rewant = False                # the current DOWN is the hold's own return, not an asked one
         self.hold_by = ""
         self.seam: dict | None = None       # (DOWN_AT_SEAM) the working film queued for the seam of the loop she is on
+        self._globe_down = False            # (HOUSE_POSE_FOLLOWS_GLOBE) current DOWN came from the globe signal
+        self._globe_cache: dict = {}        # cached reads shared with globe_tools
+        self._globe_voice_until = 0.0       # hold-off after wake/voice before globe may send her down again
+        self._globe_warmed = False          # warm() called at most once per globe spell
+        self._globe_backoff_until = 0.0     # back-off after a failed globe-initiated _down()
 
     # ---- asked (HTTP thread) ------------------------------------------------
     def ask_down(self, by: str = "", tool: str = "") -> dict:
         with self.lock:
+            was_globe = self._globe_down
+            self._globe_down = False
             if self.film is not None or self.land is not None:
+                if was_globe and self.film is not None and self.land is None:
+                    self.since = self.clock()
                 return self.status(why="already down")
             self.want, self.since, self.by = True, self.clock(), str(by or tool or "tool")[:60]
             self.off_air_at, self._rewant = None, False
@@ -533,6 +554,7 @@ class ToolWork:
             if not hold_on():
                 return self.status(why="no hold op")
             self.held, self.hold_by = True, str(by or "hold")[:60]
+            self._globe_down = False
             if self.film is not None and self.land is None:
                 self.since = self.clock()
                 self.last = "held (%s)" % self.hold_by
@@ -554,6 +576,9 @@ class ToolWork:
     def ask_up(self, ph, why: str, anchors=()) -> dict:
         """The answer is coming (or anything else that ends the round): she comes up now."""
         with self.lock:
+            if pose_follows_globe_on() and str(why or "") in ("wake", "voice"):
+                self._globe_voice_until = max(self._globe_voice_until, self.clock() + GLOBE_VOICE_HOLD_S)
+                self._globe_down = False
             if self.held:
                 return self.status(why="held")
             self.want = False
@@ -594,58 +619,108 @@ class ToolWork:
             return dict(self.land)
 
     # ---- the render thread --------------------------------------------------
-    def tick(self, ph, busy: bool = False, anchors=(), ready=None) -> None:
+    def tick(self, ph, busy: bool = False, anchors=(), ready=None, home=None, warm=None) -> None:
         """Once a render pass: go down when asked and off the air; finish a landing; stand aside if moved. ready(key):
-        is that film decoded already (the route warms them on its own thread; the render thread never decodes one)."""
+        is that film decoded already (the route warms them on its own thread; the render thread never decodes one).
+        home / warm: used only when HOUSE_POSE_FOLLOWS_GLOBE is on."""
         now = self.clock()
-        with self.lock:
-            if self.land is not None:
-                self._landing(ph, now, anchors)
-                return
-            if self.film is not None:
-                cam = getattr(ph, "_cam", None)
-                fading_down = bool(cam and cam.get("to") in (self.film, self.via) and cam.get("to"))
-                if ph.key not in (self.film, self.via) and not fading_down:
-                    self._clear("stood aside: %s moved her" % (ph.key or "something"))
+        globe_snap = None
+        if pose_follows_globe_on() and home is not None:
+            # Read disk outside self.lock so HTTP handlers never wait on glob/JSON reads.
+            gt = globe_tools.tools_state(
+                home, now, tool_min_s=globe_tools.tool_min_s(),
+                cache=self._globe_cache, read_tool=globe_tools.working_turn_on())
+            th_on = globe_tools.thinking_active(home, now, cache=self._globe_cache)
+            globe_snap = (gt, th_on)
+        do_warm = False
+        try:
+            with self.lock:
+                if self.land is not None:
+                    self._landing(ph, now, anchors)
                     return
-                if self._on_air(ph, busy):
-                    self._up(ph, "on air", anchors)            # she never speaks from the working film
+                globe_want_down = False
+                if globe_snap is not None:
+                    gt, th_on = globe_snap
+                    globe_want_down = (gt["tool"] is not None) or (gt["job"] is not None and not th_on)
+                    suppressed = (self._on_air(ph, busy) or (now < self._globe_voice_until)
+                                  or (now < self._globe_backoff_until) or bool(getattr(ph, "_cam", None)))
+                    if globe_want_down:
+                        if (not suppressed and self.film is None and self.land is None
+                                and self.seam is None and not self.want):
+                            self.want = True
+                            self._globe_down = True
+                            self.since = now
+                            self.off_air_at = None
+                            self._rewant = False
+                            self.by = "globe: " + (gt["job_id"] or gt["tool_name"] or "tools")
+                            self.last = "globe down (%s)" % self.by
+                            self.note("tool-work", self.last)
+                            if warm is not None and not self._globe_warmed:
+                                do_warm = True
+                                self._globe_warmed = True
+                    else:
+                        self._globe_warmed = False
+                        self._globe_backoff_until = 0.0
+                        if self._globe_down and not self.held:
+                            self._globe_down = False
+                            self._seam_drop("globe turn" if th_on else "globe clear")
+                            if self.film is not None and self.land is None:
+                                self._up(ph, "globe turn" if th_on else "globe clear", anchors)
+                                return
+                            if self.want:
+                                self.want = False
+                                self.off_air_at = None
+                if self.film is not None:
+                    cam = getattr(ph, "_cam", None)
+                    fading_down = bool(cam and cam.get("to") in (self.film, self.via) and cam.get("to"))
+                    if ph.key not in (self.film, self.via) and not fading_down:
+                        self._clear("stood aside: %s moved her" % (ph.key or "something"))
+                        return
+                    if self._on_air(ph, busy):
+                        self._up(ph, "on air", anchors)            # she never speaks from the working film
+                        return
+                    if now - self.since > max_s() and not self.held and not (self._globe_down and globe_want_down):
+                        self._up(ph, "no answer in %.0f s" % max_s(), anchors)
+                    elif self.held and self.hold_by == JOB_HOLD_BY and now - self.since > JOB_HOLD_MAX_S:
+                        self.held = False                           # a document job's hold the bridge never released (it died)
+                        self._up(ph, "job hold: no release in %.0f s" % JOB_HOLD_MAX_S, anchors)
                     return
-                if now - self.since > max_s() and not self.held:
-                    self._up(ph, "no answer in %.0f s" % max_s(), anchors)
-                elif self.held and self.hold_by == JOB_HOLD_BY and now - self.since > JOB_HOLD_MAX_S:
-                    self.held = False                           # a document job's hold the bridge never released (it died)
-                    self._up(ph, "job hold: no release in %.0f s" % JOB_HOLD_MAX_S, anchors)
-                return
-            if self.seam is not None and self._seam_pass(ph, now, busy, ready):
-                return
-            if not self.want:
-                if not (self.held and not getattr(getattr(ph, "seq", None), "conversation", False)):
+                if self.seam is not None and self._seam_pass(ph, now, busy, ready):
                     return
-                self.want, self.since, self.off_air_at = True, now, None     # held: back down once off the air
-                self.last = "held: going back down"
-                self._rewant = True
-            if self._rewant and getattr(getattr(ph, "seq", None), "conversation", False):
-                self.want, self._rewant = False, False                     # a conversation opened: its own rules
-                self.last = "held: a conversation is open, she stays up"
-                return
-            if now - self.since > max_s() and not self.held:
-                self.want = False
-                self.last = "let go: never off the air in %.0f s" % max_s()
-                return
-            if self.held and self.hold_by == JOB_HOLD_BY and now - self.since > JOB_HOLD_MAX_S:
-                self.want, self.held = False, False
-                self.last = "let go: a document job's hold, never off the air in %.0f s" % JOB_HOLD_MAX_S
-                self.note("tool-work", self.last)
-                return
-            if self._on_air(ph, busy) or getattr(ph, "_cam", None):
-                self.off_air_at = None
-                return
-            if self.off_air_at is None:
-                self.off_air_at = now
-            if now - self.off_air_at < settle_s():
-                return
-            self._down(ph, now, ready)
+                if not self.want:
+                    if not (self.held and not getattr(getattr(ph, "seq", None), "conversation", False)):
+                        return
+                    self.want, self.since, self.off_air_at = True, now, None     # held: back down once off the air
+                    self.last = "held: going back down"
+                    self._rewant = True
+                if self._rewant and getattr(getattr(ph, "seq", None), "conversation", False):
+                    self.want, self._rewant = False, False                     # a conversation opened: its own rules
+                    self.last = "held: a conversation is open, she stays up"
+                    return
+                if now - self.since > max_s() and not self.held and not (self._globe_down and globe_want_down):
+                    self.want = False
+                    self._globe_down = False
+                    self.last = "let go: never off the air in %.0f s" % max_s()
+                    return
+                if self.held and self.hold_by == JOB_HOLD_BY and now - self.since > JOB_HOLD_MAX_S:
+                    self.want, self.held = False, False
+                    self.last = "let go: a document job's hold, never off the air in %.0f s" % JOB_HOLD_MAX_S
+                    self.note("tool-work", self.last)
+                    return
+                if self._on_air(ph, busy) or getattr(ph, "_cam", None):
+                    self.off_air_at = None
+                    return
+                if self.off_air_at is None:
+                    self.off_air_at = now
+                if now - self.off_air_at < settle_s():
+                    return
+                self._down(ph, now, ready)
+        finally:
+            if do_warm:
+                try:
+                    warm()
+                except Exception:  # noqa: BLE001 - a warm ask never stops a paint
+                    pass
 
     def holds(self, ph) -> bool:
         """At a loop's seam: keep looping the working film (no core turn, no deal) while she works."""
@@ -694,6 +769,8 @@ class ToolWork:
 
     def _clear(self, why: str) -> None:
         self.want, self.film, self.left, self.land, self.off_air_at = False, None, None, None, None
+        self._globe_down = False
+        self._globe_warmed = False
         self._seam_drop(why)
         self._scripted_done()
         self.last = why
@@ -782,7 +859,10 @@ class ToolWork:
         hub = g.start(ph.key)
         pool = films(g, hub)
         if not pool:
+            if self._globe_down:
+                self._globe_backoff_until = now + GLOBE_RETRY_BACKOFF_S
             self.want = False
+            self._globe_down = False
             self.last = "no working film in this library: she stays"
             self.note("tool-work", self.last)
             return
@@ -820,14 +900,20 @@ class ToolWork:
                     return
         rec = seq.insert(film, now, ttl=0, front=True, by="tool-work")
         if not rec.get("taken"):
+            if self._globe_down:
+                self._globe_backoff_until = now + GLOBE_RETRY_BACKOFF_S
             self.want = False
+            self._globe_down = False
             self.last = "refused: %s" % rec.get("why")
             self.note("tool-work", self.last)
             return
         cued = seq.take_cue(now)
         if cued != film:
             seq._q = [r for r in seq._q if r.get("id") != rec.get("id")]
+            if self._globe_down:
+                self._globe_backoff_until = now + GLOBE_RETRY_BACKOFF_S
             self.want = False
+            self._globe_down = False
             self.last = "not taken now (%s): she stays" % (cued or seq.reason)
             self.note("tool-work", self.last)
             return
@@ -839,6 +925,7 @@ class ToolWork:
 
     def _up(self, ph, why: str, anchors) -> None:
         """Arm the way back to the plate and say where and when she lands."""
+        self._globe_down = False
         g = ph.seq.graph
         hub = g.start(self.film) or ph.seq.here
         plate = plate_for(g, hub, anchors, self.left)

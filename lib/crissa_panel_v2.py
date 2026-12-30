@@ -175,12 +175,19 @@ def _item(cfg, row, unit_dirs, root, lookup=None):
     why_off = str(row.get("attn_why") or row.get("note") or "").strip() if quiet else ""
     if standby and not why_off:
         why_off = "it is on standby, installed and started when it is needed"
-    return {"kind": "service", "unit": unit, "short": short, "shown": shown, "label": row.get("label") or short,
+    if row.get("brain_log"):             # b31 12-27 (CRISSA_PANEL_BRAIN_LOG_TILE): the brain's own log tile, named by the brain's menu name
+        shown = str(row.get("label") or short)
+        unit_sentence = "The log of this brain (the model server itself), live. Its tile comes first while it runs."
+    item = {"kind": "service", "unit": unit, "short": short, "shown": shown, "label": row.get("label") or short,
             "icon": s.get("icon") or "dot", "station": s["id"], "col": s.get("col") or ("keep" if s.get("path") == "support" else ""), "tab": s["tab"], "sorted": sorted_,
             "health": "off" if quiet else health, "active": row.get("active") or "", "port": row.get("port"),
             "hover": {"name": s.get("full") or short, "internal": short,
                       "sentence": (unit_sentence or s["sentence"]) + ((" Off now, nothing failed: %s." % why_off) if why_off else ""),
                       "file": fil, "unit_file": unit_file}}
+    if row.get("brain_log"):
+        item.update(brain_log=True, brain_live=bool(row.get("brain_live")))
+        item["hover"]["name"] = shown
+    return item
 
 
 _PIECE = ("lane:", "proc:", "build:")
@@ -444,7 +451,7 @@ def view(cfg: dict, rows: list, *, unit_dirs=(), root: str = "", settings=None, 
             if want not in {p.get("id") for p in plugins if isinstance(p, dict)} or (has_card is False and needs_card(want, home)):
                 continue
         items = fold(by_tab.get(t["id"], []))
-        items.sort(key=lambda i: (i["kind"] == "tool", stations.get(i["station"], {}).get("path") == "support", stations.get(i["station"], {}).get("stage", 0), i["short"]))
+        items.sort(key=lambda i: (not i.get("brain_live"), i["kind"] == "tool", stations.get(i["station"], {}).get("path") == "support", stations.get(i["station"], {}).get("stage", 0), i["short"]))
         deps = []
         for d in t.get("depends") or []:
             s = stations.get(d)

@@ -87,6 +87,7 @@ def test_drop_kills_and_the_kill_switch(monkeypatch):
 def test_the_bridge_wires_it():
     src = (ROOT / "modules" / "ear" / "crissa_bridge" / "ear_bridge.py").read_text()
     assert "_pre = None if not_before else prespeak.PRE.take(spoken, token)" in src
-    assert src.count("prespeak.PRE.drop()") == 2                        # abort_mouth and the turn's end
+    assert "prespeak.PRE.drop()                       # round 26: a rest started during her clause goes unheard too" in src   # abort_mouth
+    assert "prespeak.PRE.drop()    # round 26: a rest started for this turn and never said is not said later" in src     # the turn's end (b30 added five more drops: holds, yields)
     assert "prespeak_rest(rest_after_clause(reply, first[\"clause\"]), gw[\"voice\"], token," in src
     assert "clause=first[\"clause\"], floor=turn_t)" in src          # 2026-11-25: her clause's own line

@@ -414,6 +414,8 @@ def kit_presets() -> list:
     try:
         root = Path(__file__).resolve().parents[1] / "config"
         data = json.loads((root / "crissa-brain-presets.json").read_text(encoding="utf-8")).get("presets") or {}
+        if str(os.environ.get("CRISSA_BRAIN_ROWS_EXTRA", "0")).strip().lower() not in ("1", "true", "yes", "on"):   # 0 (shipped) | 1: the further brains marked "extra" are listed only at 1
+            data = {k: v for k, v in data.items() if not (isinstance(v, dict) and v.get("extra"))}
         tested = {r.get("id"): r for r in (json.loads((root / "tested-pulls.json").read_text(encoding="utf-8")).get("pulls") or [])
                   if isinstance(r, dict) and r.get("kind") == "brain"}
     except Exception:  # noqa: BLE001

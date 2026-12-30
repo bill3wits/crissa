@@ -116,7 +116,13 @@ def test_the_runner_view_carries_the_pinned_versions_page(tmp_path):
     p = rr.pin()
     want = "%s/tree/%s" % (p["repo"], p["tag"])
     assert want.startswith("https://github.com/") and rr.source_url(p) == want
+    # build 31 (render faults J13 B): with the "newest ComfyUI" choice off, the line names the tested pin's page; with it on and the
+    # newest not yet read, the line names the project's releases page, where the press will really fetch from (rr.press_source)
+    import crissa_render_newest as nw
+    nw.set_chosen(tmp_path, False)
     assert rr.status(tmp_path)["source"] == want
+    nw.set_chosen(tmp_path, True)
+    assert rr.status(tmp_path)["source"] == p["repo"].rstrip("/") + "/releases"
 
 
 def test_the_runner_view_has_no_source_with_the_switch_at_0(tmp_path, monkeypatch):

@@ -81,7 +81,10 @@ def test_the_switch_and_the_house(monkeypatch):
     assert display_call.tools() == []
     monkeypatch.delenv("CRISSA_BRIDGE_DISPLAY")
     monkeypatch.setenv("CRISSA_DISPLAY_TOOL", "0")
-    assert display_call.tools() == []
+    # (b31 12-24; an older red since b30) the display tool is off; what is still offered is on by its OWN switch, each shipped on:
+    # the board (CRISSA_BOARD), projects (CRISSA_PROJECTS), the practice deal (CRISSA_PRACTICE_DEAL), the desk (CRISSA_DESK)
+    left = [t["function"]["name"] for t in display_call.tools()]
+    assert "display" not in left and set(left) <= {"board", "project", "make_practice_deal", "desk"}, left
 
 
 def test_calls_fold_from_stream_lines_and_whole_messages():

@@ -49,6 +49,8 @@ def load() -> dict:
         return {"presets": {}, "default": "", "unit": LANE["unit"]}
     if not isinstance(d, dict) or not isinstance(d.get("presets"), dict):
         return {"presets": {}, "default": "", "unit": LANE["unit"]}
+    if str(os.environ.get("CRISSA_BRAIN_ROWS_EXTRA", "0")).strip().lower() not in ("1", "true", "yes", "on"):   # 0 (shipped) | 1: the further brains marked "extra" are listed only at 1
+        d = dict(d, presets={k: v for k, v in d["presets"].items() if not (isinstance(v, dict) and v.get("extra"))})
     return d
 
 
@@ -136,8 +138,11 @@ def presets(lane: str = "ops") -> list[dict]:
         env = {str(k): str(v) for k, v in (p.get("env") or {}).items()}
         if ln["model_env"] in env:
             env[ln["model_env"]] = resolve_model(env[ln["model_env"]])
-        out.append({"key": key, "label": str(p.get("label") or key), "short": str(p.get("short") or key),
-                    "notes": str(p.get("notes") or ""), "env": env, "default": key == str(d.get("default") or "")})
+        item = {"key": key, "label": str(p.get("label") or key), "short": str(p.get("short") or key),
+                "notes": str(p.get("notes") or ""), "env": env, "default": key == str(d.get("default") or "")}
+        if isinstance(p.get("thinking"), dict):      # (build 31) a brain whose thinking cannot be switched off says so: the card reads this
+            item["thinking"] = p["thinking"]
+        out.append(item)
     return out
 
 

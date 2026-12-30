@@ -564,13 +564,60 @@ class Service:
         pub.update(via="release")
         return pub
 
-    def visit_lamp_hold(self, password: str) -> dict:
-        """A password holds Secure for this process. An empty password is refused. The password is not kept."""
+    def _hold_lockout(self):
+        """The password hold's count (lib/crissa_hold_lockout.py, the file the presence module reaches too): None at 0 or when it
+        cannot be built. Never raises: a raise is one log line and the check goes on as before the brake."""
+        try:
+            hl = _hold_lockout_module()
+            if hl.mode() == "0":
+                return None
+            lk = getattr(self, "_hold_lockout_obj", None)
+            if lk is None:
+                lk = self._hold_lockout_obj = hl.Lockout(self.home)
+            return lk
+        except Exception as e:  # noqa: BLE001
+            self._hold_lockout_error("lockout", e)
+            return None
+
+    def _hold_lockout_error(self, what: str, e: BaseException) -> None:
+        seen = getattr(self, "_hold_lockout_seen", None)
+        if seen is None:
+            seen = self._hold_lockout_seen = set()
+        if what not in seen:
+            seen.add(what)
+            print("hold lockout error (%s): %s; the check goes on without it" % (what, type(e).__name__), flush=True)
+
+    def visit_lamp_hold(self, password: str, caller: str = "", origin: str = "") -> dict:
+        """A password holds Secure for this process. An empty password is refused. The password is not kept.
+        CRISSA_PASSWORD_HOLD_LOCKOUT: five wrong in a row shut it for ten minutes before the check is asked. Every call into the
+        lockout is guarded: at 1 a raise is a fail-open for that check, and a right password never fails."""
         if not secure_offered():
             return {"ok": False, "error": "secure_not_offered", "code": 403}
         secret = str(password or "")
         if not secret:
             return {"ok": False, "error": "a password is required", "code": 400}
+        hl = _hold_lockout_module()
+        try:
+            mode_ = hl.mode()
+            t = hl.now()
+        except Exception as e:  # noqa: BLE001
+            self._hold_lockout_error("mode", e)
+            mode_, t = "0", time.time()
+        lk = self._hold_lockout() if mode_ != "0" else None
+        if lk is not None:
+            try:
+                if mode_ == "1":
+                    shut, left = lk.locked(t)
+                    if shut:
+                        lk.row("refused_locked", caller=caller, origin=origin, mode_=mode_, would_refuse=True,
+                               why="the ten minutes are not over (%d s left)" % left)
+                        return {"ok": False, "held": False, "locked": True, "wait_s": left, "error": hl.REASON, "code": 403}
+                else:
+                    wr, why = lk.would_refuse(t)
+                    if wr:
+                        lk.row("would_refuse", caller=caller, origin=origin, mode_=mode_, would_refuse=True, why=why)
+            except Exception as e:  # noqa: BLE001
+                self._hold_lockout_error("check", e)
         now = self._now()
         if self._hold_fail and now - self._hold_try_at < 2.0:
             return {"ok": False, "error": "wait", "code": 403}
@@ -582,8 +629,18 @@ class Service:
         if not ok:
             self._hold_try_at = now
             self._hold_fail = True
+            if lk is not None:
+                try:
+                    lk.wrong(t, caller=caller, origin=origin, mode_=mode_)
+                except Exception as e:  # noqa: BLE001
+                    self._hold_lockout_error("wrong", e)
             return {"ok": False, "error": "refused", "code": 403}
         self._hold_fail = False
+        if lk is not None:
+            try:
+                lk.right()
+            except Exception as e:  # noqa: BLE001
+                self._hold_lockout_error("right", e)
         self._visit_hold = True
         self._visit_secure = True
         self._guest_until_secure = False
@@ -640,7 +697,7 @@ class Service:
         self.drop_to_guest(reason="restart", burn_token=False)
         return self.visit_secure_from_token(reason="restart")
 
-    def handle(self, method: str, path: str, body: dict | None) -> tuple[int, dict]:
+    def handle(self, method: str, path: str, body: dict | None, caller: str = "", origin: str = "") -> tuple[int, dict]:
         body = body or {}
         if method == "GET" and path == "/health":
             return 200, {"ok": True, "service": "presence"}
@@ -688,11 +745,33 @@ class Service:
                 return 200, self.visit_lamp_pub()
             if op == "hold":
                 # The password is used once inside visit_lamp_hold and is not copied into the answer.
-                out = self.visit_lamp_hold(str(body.get("password") or ""))
+                out = self.visit_lamp_hold(str(body.get("password") or ""), caller=caller, origin=origin)
                 code = int(out.pop("code", 200 if out.get("ok") else 403))
                 return code, out
             return 400, {"ok": False, "error": "unknown op"}
         return 404, {"ok": False, "error": "no such path"}
+
+
+_HL: dict = {}
+
+
+def _hold_lockout_module():
+    """lib/crissa_hold_lockout.py, loaded once. If it cannot be (the file missing in a lay, a stale copy, anything raised while it
+    loads) a stand-in answers as mode 0 (the hold is exactly as before the brake) and ONE line says
+    `hold lockout not loaded: <why>`. Never raises."""
+    if "m" in _HL:
+        return _HL["m"]
+    try:
+        import crissa_hold_lockout as m
+        if not callable(getattr(m, "mode", None)):
+            raise ImportError("no mode()")
+    except Exception as e:  # noqa: BLE001
+        import types
+        m = types.SimpleNamespace(LOADED=False, mode=lambda env=None: "0", now=time.time,
+                                  header_verdict=lambda headers, port: ("", ""), REASON="", Lockout=None)
+        print("hold lockout not loaded: %s: %s" % (type(e).__name__, str(e)[:120]), flush=True)
+    _HL["m"] = m
+    return m
 
 
 def _pam_ok(password: str) -> bool:
@@ -747,7 +826,30 @@ def _handler(svc: Service):
             doc = self._body()
             if doc is None:
                 return
-            code, payload = svc.handle("POST", self.path.split("?")[0], doc)
+            caller = "%s:%s" % (self.client_address[0], self.client_address[1])
+            origin = str(self.headers.get("Origin") or "")
+            if self.path.split("?")[0] == "/v1/visit_lamp" and str(doc.get("op") or "").strip() == "hold":
+                refuse = None
+                try:
+                    hl = _hold_lockout_module()
+                    hmode = hl.mode()
+                    if hmode != "0":
+                        why, words = hl.header_verdict(self.headers, self.server.server_address[1])
+                        if why:
+                            lk = svc._hold_lockout()
+                            if lk is not None:
+                                lk.row("refused_" + why if hmode == "1" else "would_refuse", caller=caller, origin=origin,
+                                       mode_=hmode, would_refuse=True, why=words)
+                            if hmode == "1":
+                                refuse = (415 if why == "content_type" else 403,
+                                          {"ok": False, "held": False, "refused": why, "error": words})
+                except Exception as e:  # noqa: BLE001
+                    refuse = None
+                    svc._hold_lockout_error("door", e)
+                if refuse:
+                    self._send(*refuse)
+                    return
+            code, payload = svc.handle("POST", self.path.split("?")[0], doc, caller=caller, origin=origin)
             self._send(code, payload)
 
     return Handler

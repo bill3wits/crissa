@@ -17,6 +17,7 @@ from crissa_bridge import job_hold, tool_work as tw, wake_state  # noqa: E402
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch):
     monkeypatch.delenv("EAR_BRIDGE_JOB_HOLD", raising=False)
+    monkeypatch.setenv("EAR_BRIDGE_WAKE_HANG_ON_SPOKEN", "1")   # S26: these rows test the spoken line
     job_hold.reset()
     job_hold.turn_begin()
     yield

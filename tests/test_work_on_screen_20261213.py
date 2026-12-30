@@ -35,6 +35,7 @@ def _env(monkeypatch, tmp: Path, on: bool):
         monkeypatch.setenv(k, "1")
     monkeypatch.setenv("CRISSA_DOCS_ROOTS", str(docs))
     monkeypatch.setenv("CRISSA_TEMPLATE_OUT_DIR", str(out))
+    monkeypatch.setenv("CRISSA_PDF_OCR", "0")                 # the scanned roof notice is the no-text-layer case: this computer's tesseract (read since build 30) must not read it
     monkeypatch.setenv("CRISSA_WORK_ON_SCREEN", "1" if on else "0")
     monkeypatch.setenv("CRISSA_WORK_ON_SCREEN_AUTO", "0")     # these cases are the phrase road; the automatic road has its own file (14 Dec)
     from crissa_bridge import calculate_call, local_docs, template_fill
@@ -346,7 +347,7 @@ def test_page_defaults_partner_view_and_has_no_narration_control():
     assert not re.search(r"narrat", h, re.I)
     for must in ("btnPlay", "btnPrev", "btnNext", "btnReset", "selDwell", "drawn-pointer", "stepList", "flagsAll"):
         assert must in h
-    assert 'value="3000" selected' in h and 'value="1500"' in h and 'value="5000"' in h and 'value="0"' in h
+    assert 'value="1500" selected' in h and 'value="3000"' in h and 'value="5000"' in h and 'value="0"' in h
 
 
 def test_the_pointer_is_drawn_inside_the_page_and_no_desktop_control():

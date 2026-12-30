@@ -95,8 +95,9 @@ def _args(deals, **k):
     return a
 
 
-def test_two_deals_side_by_side_to_a_checked_compare_memo(cj):
+def test_two_deals_side_by_side_to_a_checked_compare_memo(cj, monkeypatch):
     h, deals = cj
+    monkeypatch.setenv("CRISSA_REVIEW_NOT_STATED_CLAIM", "0")   # b31 S107: this fake reader states the rent only; the hold has its own row below
     jid = job_queue.enqueue("helpers", _args(deals))
     job_queue.drain()
     j = job_queue.status(jid)
@@ -116,6 +117,20 @@ def test_two_deals_side_by_side_to_a_checked_compare_memo(cj):
     assert checked.is_file() and review_stamp.read_stamp(checked).startswith("CHECKED")
     assert not list((h / "documents").rglob(job_chain.COMPARE_NAME))                      # the kit's template never in a documents folder
     assert (h / "jobs" / "compare-template" / job_chain.COMPARE_NAME).read_text() == job_chain.COMPARE_TEMPLATE
+
+
+def test_a_compare_memo_saying_not_stated_for_figures_the_papers_hold_stays_a_draft(cj):
+    """b31 S107 (CRISSA_REVIEW_NOT_STATED_CLAIM ships 1): the papers state the units, the NOI and the rent roll's occupancy, the memo
+    says Not stated for them: never CHECKED."""
+    h, deals = cj
+    jid = job_queue.enqueue("helpers", _args(deals))
+    job_queue.drain()
+    assert job_queue.status(jid)["state"] == "done"
+    stem = h / "outputs" / "compare-and-recommend-Alpha-Court-INVENTED-vs-Beta-Place-INVENTED"
+    assert not Path(str(stem) + "-CHECKED.md").is_file()
+    rec = json.loads(Path(str(stem) + "-DRAFT.review.json").read_text())
+    assert any(f.startswith("NOT STATED CLAIM: deal_a_units") for f in rec["last_flags"]), rec["last_flags"]
+    assert not any("figs" in r for r in rec["reads"])                  # a record never holds a paper's figures
 
 
 def test_a_figure_the_brain_made_up_is_not_cleared(cj, monkeypatch):

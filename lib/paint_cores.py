@@ -448,6 +448,25 @@ def cool_half_cpus(env=None, root: Path | None = None, *, min_cores: int = 2) ->
     return set().union(*map(set, avail_cores))
 
 
+def cool_one_core_cpus(env=None, root: Path | None = None) -> set[int] | None:
+    """(b31 start-burst) ONE physical core (all its threads) of the cool half, for background work that must not heat the
+    chip (the player's tile build): the lowest-ranked core there by the same kernel figure cool_half_cpus ranks the halves
+    with, the highest-numbered one among equals or when no figure is readable. The scheduler puts a waking thread on the
+    best-ranked free core first, so the lowest-ranked core of the half is also the one the drawn head uses last.
+    None wherever cool_half_cpus pins nothing (one cache group, a small or non-Linux machine)."""
+    half = cool_half_cpus(env=env, root=root, min_cores=1)
+    if not half:
+        return None
+    sys_root = _SYS if root is None else Path(root)
+    best = None
+    for i, core in enumerate(c for c in physical_cores(root=sys_root) if set(c).issubset(half)):
+        r = _l3_group_rank(tuple(core), sys_root)
+        key = (r[1] if r is not None else float("inf"), -i)
+        if best is None or key < best[0]:
+            best = (key, core)
+    return set(best[1]) if best else None
+
+
 def pin_cool_half(role: str, log=print, env=None, root: Path | None = None) -> str:
     """(b29 part B1) Pin the calling thread onto the machine's cool L3 group (minus reserved paint cores).
     Returns '' and pins nothing on single-CCD, small, or non-Linux machines. Never raises."""

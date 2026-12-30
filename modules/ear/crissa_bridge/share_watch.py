@@ -70,7 +70,7 @@ def _skip(name: str) -> bool:
 
 def _supported() -> tuple:
     from . import local_docs
-    return tuple(getattr(local_docs, "SUPPORTED_EXT", ()))
+    return tuple(local_docs.supported_ext())
 
 
 def _shape(p: Path, cap: int, now: float) -> dict:

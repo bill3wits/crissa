@@ -17,6 +17,7 @@ Kill: CRISSA_BRIDGE_DISPLAY=0 (no tool offered, no line added).
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 import os
 import time
@@ -160,10 +161,12 @@ def tools(url: str = "") -> list:
     from . import helpers_call                          # build 30 T3/T4 (CRISSA_HELPERS=1, dark): helpers read whole documents
     from . import practice_deal                         # build 30 (CRISSA_PRACTICE_DEAL, on; Home only): an INVENTED practice deal
     from . import mail_call                             # build 31 (CRISSA_MAIL_TOOL / the panel's Tools row, dark): her mail
+    from . import camera_call                           # build 31 (CRISSA_CAMERA_TOOL=1, dark): room camera still frame
+    from . import desk_round                            # build 29 the desk, merged in build 31 (CRISSA_DESK, default on): work the tray folder, show the page, set the nightly pass
     out = (out + own_tools.tools() + team.tools() + todo.tools() + skills.tools()
            + render_call.tools() + update_item_call.tools() + local_docs.tools() + template_fill.tools() + review_call.tools()
            + calculate_call.tools() + file_skill_call.tools() + board_call.tools() + blackboard_call.tools() + projects.tools()
-           + impress_call.tools() + helpers_call.tools() + job_queue.tools() + judge_call.tools() + practice_deal.tools() + mail_call.tools())
+           + impress_call.tools() + helpers_call.tools() + job_queue.tools() + judge_call.tools() + practice_deal.tools() + mail_call.tools() + camera_call.tools() + desk_round.tools())
     if str(os.environ.get("CRISSA_TOOL_LOADER", "0")).strip().lower() in ("1", "true", "yes", "on"):
         # build 27 (DARK, CRISSA_TOOL_LOADER=1): a tool whose manifest says this computer cannot run it is not offered
         try:
@@ -861,6 +864,158 @@ def run(calls: Calls, conductor_url: str, *, timeout: float = 20.0, post=None) -
     return out
 
 
+# A CUT OR UNPARSEABLE TOOL CALL IS NEVER RUN (b31 12-27, S100 part B; CRISSA_CUT_TOOL_CALL_NOT_RUN, default 1, 0 = as before).
+# His live legal-demo try (10:35): the brain's 42-value fill_template call came back cut short (no valid JSON). The kit parsed it as {}, ran
+# the tool with nothing (the answer named the wrong tool: 'read_document needs a file path.'), and sent the broken string back as the call's
+# arguments, so the brain server refused the next request (400 'Assistant tool call function.arguments must be valid JSON.'). Now: the tool
+# is not run; the brain gets ONE plain fact as the result (how many characters came, the finish reason when it is known, that nothing ran);
+# the call goes back into the history as a well-formed call (arguments {}); one 'tool_call_cut' row keeps the facts.
+CUT_ENV = "CRISSA_CUT_TOOL_CALL_NOT_RUN"
+
+
+def cut_call_on(env=None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get(CUT_ENV, "1")).strip().lower() not in ("0", "off", "false", "no", "")
+
+
+def cut_call_row(c: dict, calls) -> dict:
+    """The result row of a call whose arguments are not valid JSON: not run, one fact line, a well-formed call for the history."""
+    raw = str(c.get("args") or "")
+    fin = str(getattr(calls, "finish_reason", None) or "")
+    line = ("The call to %s arrived incomplete: its arguments stop after %d characters and are not valid JSON%s, so it was not run and nothing "
+            "was changed." % (c.get("name") or "the tool", len(raw), (" (the brain's answer ended with the finish reason \"%s\")" % fin) if fin else ""))
+    try:
+        fn = _JWLOG["fn"]
+        if fn is not None:
+            fn({"event": "tool_call_cut", "name": str(c.get("name") or ""), "args_chars": len(raw), "finish": fin or None, "tail": raw[-60:]})
+    except Exception:  # noqa: BLE001 - a log row is never worth a failed turn
+        pass
+    return dict(c, args="{}", result=line, cut_call=True)
+
+
+COULD_NOT_FINISH = "I couldn't finish that."       # the kit's existing could-not-finish line (the stream ask's error road says the same words)
+
+
+def _cut_fill_short(c: dict, calls, row: dict) -> dict:
+    """S100 mend 1 point 1 (CRISSA_FILL_SHORT_CALL): a cut fill_template call whose template path can be read from its arguments so far starts
+    the job the short call starts (1), or is logged as would (report). Anything else: the cut row as it is."""
+    try:
+        if c.get("name") != "fill_template":
+            return row
+        from . import job_chain, template_fill
+        mode = template_fill.short_call_mode()
+        if mode == "0":
+            return row
+        p = calls.partial_arg("fill_template", "template_path") if hasattr(calls, "partial_arg") else ""
+        if not p:
+            return row
+        if mode == "report":
+            fn = _JWLOG["fn"]
+            if fn is not None:
+                fn({"event": "fill_cut_short_would", "template": os.path.basename(p)})
+            return row
+        res = job_chain.short_to_job({"template_path": p})
+        if res:
+            fn = _JWLOG["fn"]
+            if fn is not None:
+                fn({"event": "fill_cut_short_started", "template": os.path.basename(p)})
+            return dict(row, result=res, cut_call=False, cut_job=True)
+    except Exception:  # noqa: BLE001
+        pass
+    return row
+
+
+def cut_names(ran) -> list:
+    """The tools whose call was cut in these rows (a cut fill that started the job is not one)."""
+    return [str(c.get("name") or "") for c in ran or [] if isinstance(c, dict) and c.get("cut_call")]
+
+
+def cut_twice(names) -> str:
+    """The name of a tool cut twice in one turn, else ''."""
+    seen: set = set()
+    for n in names or []:
+        if n in seen:
+            return n
+        seen.add(n)
+    return ""
+
+
+# ONE ROW FOR EVERY BRAIN ANSWER (b31 12-27, S100 part B; CRISSA_BRAIN_FINISH_LOG, default 1, 0 = no row): the finish reason, the answer's
+# length and the calls' argument lengths, so a call cut at the token cap is read off the log, not guessed (his 10:35 trace could not tell a cap
+# from a stop). The finish reason is also set on the Calls object, where the cut-call line reads it.
+FINISH_LOG_ENV = "CRISSA_BRAIN_FINISH_LOG"
+
+
+def finish_log_on(env=None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get(FINISH_LOG_ENV, "1")).strip().lower() not in ("0", "off", "false", "no", "")
+
+
+def answer_row(payload: dict, kw: dict, out, err, ms: int) -> None:
+    """Never raises; never changes the answer."""
+    try:
+        if not finish_log_on():
+            return
+        m = kw.get("meta")
+        c = kw.get("calls")
+        fin = (m or {}).get("finish_reason") if isinstance(m, dict) else None
+        if c is not None:
+            try:
+                c.finish_reason = fin
+            except Exception:  # noqa: BLE001
+                pass
+        fn = _JWLOG["fn"]
+        if fn is None:
+            return
+        tools = []
+        try:
+            tools = [{"name": str(x.get("name") or ""), "args_chars": len(str(x.get("args") or ""))} for x in (c.done() if c is not None else [])]
+        except Exception:  # noqa: BLE001
+            pass
+        row = {"event": "brain_answer", "finish": fin if isinstance(m, dict) else "unknown (no meta)", "max_tokens": (payload or {}).get("max_tokens"),
+               "chars": len(str(out or "")), "tools": tools, "ms": ms,
+               "thinking": ((payload or {}).get("chat_template_kwargs") or {}).get("enable_thinking")}
+        if err is not None:
+            row["error"] = "%s: %s" % (type(err).__name__, str(err)[:160])
+        fn(row)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def precall(name: str, args, out: list, mark_turn: bool = True) -> str | None:
+    """THE DISPLAY TOOL'S OWN GATE, ONE FUNCTION (b31 12-27, S109 mend 7: moved out of _run unchanged, so the kit's own show of a finished
+    deliverable (deliverable_shown) runs exactly the checks a tool call runs). None = the call may go; else the plain sentence that is its
+    result. In order: the file skill's turn fence, the Office pause and its note rule, the desk pass pause, the tool pack's gate (a
+    document read earlier in this round counts for a display), then the reader's lock and the secure mark on args (changed in place).
+    `out` is this round's finished calls."""
+    from . import file_skill_call as _fsk          # her file skill's turn fence (CRISSA_FILE_SKILL_TURN_FENCE): a private file and an outside call never share a turn
+    _fence = _fsk.fence_check(name, args, mark_turn)
+    if _fence is not None:
+        return _fence
+    if privacy_calls.on():                         # part Q: an outbound road pauses while Office holds documents open
+        _paused = privacy_calls.gate(name, args)
+        if _paused is not None:
+            return _paused
+        from . import office_clean
+        _np = office_clean.gate_note_tools(name)           # part Q2: no note of an open document's text in Office
+        if _np is not None:
+            return _np
+    from . import desk_round                       # (the desk) while a desk pass runs the outside roads are paused, with one plain sentence
+    _dp = desk_round.outside_paused(name, args)
+    if _dp is not None:
+        return _dp
+    from . import tool_gate_call                   # (12-14) the tools pack's Office gate: ONE decision from the tool's own declaration,
+    if name == "display":
+        tool_gate_call.note_local_text(out)        # b30 RULE 1: a document read earlier in this same round counts
+    _tg = tool_gate_call.decide_call(name, args, "user" if _is_user_now() else "guest")   # for every tool round; report-only until armed
+    if _tg is not None:                            # (CRISSA_TOOL_GATE=enforce): an undeclared tool is refused, a declared one paused
+        return _tg
+    privacy_calls.note_reader(name, args)          # build 31: in Office a declared reader of local text starts the lock (CRISSA_OFFICE_LOCK_ON_READ)
+    if isinstance(args, dict):
+        tool_gate_call.mark_secure(name, args)     # b30 RULE 1: his document on the card is marked; the Wall hides it if the room drops
+    return None
+
+
 def _run(calls: Calls, conductor_url: str, *, timeout: float = 20.0, post=None) -> list[dict]:
     """Run each call at the conductor; [{id, name, args, result}]. A failure is a NOT DONE result, never raised."""
     from . import own_tools, skills, team, todo
@@ -873,31 +1028,14 @@ def _run(calls: Calls, conductor_url: str, *, timeout: float = 20.0, post=None) 
         try:
             args = json.loads(c["args"] or "{}")
         except ValueError:
+            if cut_call_on():                           # b31 12-27 (S100 B): a call cut short is never run as {} and never sent back as it came
+                out.append(_cut_fill_short(c, calls, cut_call_row(c, calls)))
+                continue
             args = {}
-        from . import file_skill_call as _fsk          # her file skill's turn fence (CRISSA_FILE_SKILL_TURN_FENCE): a private file and an outside call never share a turn
-        _fence = _fsk.fence_check(c["name"], args)
-        if _fence is not None:
-            out.append(dict(c, result=_fence, paused=True))
+        _pre = precall(c["name"], args, out)           # b31 12-27 (S109 mend 7): the per-call checks are ONE function, the kit's own show of a deliverable calls it too
+        if _pre is not None:
+            out.append(dict(c, result=_pre, paused=True))
             continue
-        if privacy_calls.on():                         # part Q: an outbound road pauses while Office holds documents open
-            _paused = privacy_calls.gate(c["name"], args)
-            if _paused is not None:
-                out.append(dict(c, result=_paused, paused=True))
-                continue
-            from . import office_clean
-            _np = office_clean.gate_note_tools(c["name"])      # part Q2: no note of an open document's text in Office
-            if _np is not None:
-                out.append(dict(c, result=_np, paused=True))
-                continue
-        from . import tool_gate_call                   # (12-14) the tools pack's Office gate: ONE decision from the tool's own declaration,
-        if c["name"] == "display":
-            tool_gate_call.note_local_text(out)        # b30 RULE 1: a document read earlier in this same round counts
-        _tg = tool_gate_call.decide_call(c["name"], args, "user" if _is_user_now() else "guest")   # for every tool round; report-only until armed
-        if _tg is not None:                            # (CRISSA_TOOL_GATE=enforce): an undeclared tool is refused, a declared one paused
-            out.append(dict(c, result=_tg, paused=True))
-            continue
-        if isinstance(args, dict):
-            tool_gate_call.mark_secure(c["name"], args)   # b30 RULE 1: his document on the card is marked; the Wall hides it if the room drops
         if own_tools.wants_show(c["name"], args):      # 2026-11-29 (EAR_BRIDGE_WEB_READ_SHOW): the kit shows what it read
             out.append(_web_read_show(c, args, conductor_url, timeout=timeout, post=post))
             continue
@@ -956,14 +1094,32 @@ def _run(calls: Calls, conductor_url: str, *, timeout: float = 20.0, post=None) 
         from . import template_fill
         if template_fill.handles(c["name"]):           # build 29: bounded template fill (cap enforced in tool)
             from . import job_chain
-            _hand = job_chain.bulk_to_job(args)        # b30 12-18: a whole template from documents is the background job (one road)
+            _tr = job_chain.talk_refill(args)             # b31 talk-refill (CRISSA_TALK_REFILL_ONE_ROAD): a list a job made is not re-written in talk; this road runs FIRST
+            if _tr is not None and "result" in _tr:
+                out.append(dict(c, result=_tr["result"]))
+                continue
+            _hand = job_chain.bulk_to_job(args) if _tr is None else None        # b30 12-18: a whole template from documents is the background job (one road)
+            if _hand is None and _tr is None:
+                _hand = job_chain.short_to_job(args)      # b31 12-27 (S100 C, CRISSA_FILL_SHORT_CALL): a template and no values is the same job; the kit reads the sources
             if _hand is not None:
                 out.append(dict(c, result=_hand))
                 continue
             privacy_calls.note_open(c["name"], args)
             from . import office_clean
             office_clean.note_open()
-            out.append(dict(c, result=str(template_fill.run(c["name"], args if isinstance(args, dict) else {}))))
+            _tf_args = (_tr["args"] if _tr is not None else args) if isinstance(args, dict) else {}
+            _tf_roots = _tr.get("roots") if _tr is not None else None
+            out.append(dict(c, result=str(template_fill.run(c["name"], _tf_args, roots=_tf_roots) if _tf_roots is not None else template_fill.run(c["name"], _tf_args))))
+            if _tr is not None:
+                job_chain.talk_refill_done(_tr)
+                out[-1]["result"] = _tr["prefix"] + out[-1]["result"]
+            try:                                          # b31 12-29: a fix of an open-loop draft keeps to the open-loop check, never the row review
+                from . import open_loop
+                if open_loop.on() and template_fill.WRITTEN.get("name"):
+                    from . import open_loop_check
+                    open_loop_check.carry_talk_fix(template_fill.WRITTEN["name"], template_fill.WRITTEN["out_dir"], _tr.get("rec") if _tr is not None else None)
+            except Exception as exc:  # noqa: BLE001
+                logging.getLogger(__name__).warning("talk fix: the new draft could not be marked (%s)", type(exc).__name__)
             _tf = template_fill.take_detail()
             from . import job_hold
             job_hold.note_fill(_tf)                       # part S item 4: the file's name and counts for the done line (dark)
@@ -1067,6 +1223,15 @@ def _run(calls: Calls, conductor_url: str, *, timeout: float = 20.0, post=None) 
         from . import mail_call
         if mail_call.handles(c["name"]):               # build 31: her mail (identified User only; Office pauses it; never the secret)
             out.append(dict(c, result=str(mail_call.run(c["name"], args if isinstance(args, dict) else {}))))
+            continue
+        from . import camera_call
+        if camera_call.handles(c["name"]):             # build 31 (CRISSA_CAMERA_TOOL): room camera still frame, User only, nothing kept
+            _cr = camera_call.run_with_meta(c["name"], args if isinstance(args, dict) else {})
+            out.append(dict(c, result=str(_cr["result"]), camera_shape=dict(_cr.get("shape") or {})))
+            continue
+        from . import desk_round
+        if desk_round.handles(c["name"]):              # build 29 the desk: identified User only (the tool checks); the pass is its own process
+            out.append(dict(c, result=str(desk_round.run(c["name"], args if isinstance(args, dict) else {}, player=_work_base(conductor_url) or None))))
             continue
         from . import calculate_call
         if calculate_call.handles(c["name"]):          # build 29: safe local math/finance (cap enforced in tool)

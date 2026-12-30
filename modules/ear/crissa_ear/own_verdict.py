@@ -43,6 +43,45 @@ def mode(env=None) -> str:
     return "report"
 
 
+def print_fact_mode(env=None) -> str:
+    """EAR_PRINT_IS_FACT = report (default; any unknown value) | 1 | 0 (build 31): the one switch that makes the voice print a
+    fact everywhere. The bridge reads the same name the same way (crissa_bridge/own_verdict.py says what each value does)."""
+    e = os.environ if env is None else env
+    # report (default) | 1 | 0: at 1 the voice print is a fact told to the judge at every place and never a gate
+    v = str(e.get("EAR_PRINT_IS_FACT", "report")).strip().lower()
+    if v in ("1", "on", "true", "yes"):
+        return "1"
+    if v in ("0", "off", "false", "no"):
+        return "0"
+    return "report"
+
+
+def print_fact_on(place: str, env=None) -> bool:
+    """Does the one switch act at this place of the ear ("pre_decode", "learner")? Only at 1, and only for a place
+    EAR_PRINT_FACT_PLACES names (all by default)."""
+    if print_fact_mode(env) != "1":
+        return False
+    e = os.environ if env is None else env
+    # all (default) | a comma list of places: with EAR_PRINT_IS_FACT at 1, only the places named act
+    raw = str(e.get("EAR_PRINT_FACT_PLACES", "all")).strip().lower()
+    if raw in ("", "all"):
+        return True
+    return str(place) in {p.strip() for p in raw.split(",")}
+
+
+def stamp_match(stamp, env=None):
+    """ONE BAR, THE EAR'S END (build 31, 12-24; EAR_PRINT_IS_FACT at 1, place "one_bar"). The ear decides once whether a
+    voice is the User's (id_matrix: 0.45 with its margin) and writes it on the stamp as `is_user`; its post to the camera
+    side then left that verdict out, and the camera side asked the same score again at its own 0.48. Returns True when the
+    one bar is armed and the stamp carries the ear's own yes: the post then says `match` and no second bar is asked. None in
+    every other case (report, 0, a place not named, "not sure", "no"): the post is today's and the camera side reads the
+    score as before, so nothing that passed before is refused."""
+    if not print_fact_on("one_bar", env):
+        return None
+    st = stamp if isinstance(stamp, dict) else {}
+    return True if st.get("is_user") is True else None
+
+
 def low_sim(env=None) -> float:
     """EAR_OWN_LOW_SIM (default 0.15): 'clearly low against every person'. A provisional dial; the bench sets it."""
     e = os.environ if env is None else env

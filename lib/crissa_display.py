@@ -358,6 +358,13 @@ def search_url(query: str, env=None) -> str:
     return tpl.replace("{q}", urllib.parse.quote_plus(str(query).strip()))
 
 
+def _one_question(url: str, what: str, env=None) -> str:
+    """Build 31: the one outbound question (lib/crissa_egress.refusal) for a page the sheet window's browser would open:
+    "" = go, else the plain sentence. An address on this computer or this network is never refused. Opens nothing."""
+    import crissa_egress  # noqa: PLC0415
+    return crissa_egress.refusal(url, what, env=env)
+
+
 def plan(args: dict, env=None) -> dict:
     """What one call asks for: {"what", "card" (the /v1/screen body), "url" (the sheet's address, None = /letter)} or
     {"error"}. Pure: nothing shown."""
@@ -429,10 +436,16 @@ def plan(args: dict, env=None) -> dict:
         if not q:
             return {"error": "a lookup needs the words to search for"}
         u = search_url(q, env)
+        _no = _one_question(u, "a web look-up in the sheet window", env)
+        if _no:
+            return {"error": _no}
         return {"what": what, "url": u, "card": {"clear": "all", "by": NAME, "title": title or q[:80], "url": u}}
     u = str(a.get("url") or "").strip()
     if not u.lower().startswith(("http://", "https://")):
         return {"error": "a page needs an address that starts with http:// or https://"}
+    _no = _one_question(u, "a web page in the sheet window", env)
+    if _no:
+        return {"error": _no}
     return {"what": what, "url": u, "card": {"clear": "all", "by": NAME, "title": title or u[:80], "url": u}}
 
 

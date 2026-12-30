@@ -31,6 +31,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Callable
@@ -136,7 +137,7 @@ SESSION_ONLY = frozenset((
     "TERM_PROGRAM_VERSION", "VTE_VERSION", "GNOME_TERMINAL_SCREEN", "GNOME_TERMINAL_SERVICE", "KONSOLE_DBUS_SERVICE",
     "KONSOLE_DBUS_SESSION", "KONSOLE_DBUS_WINDOW", "KONSOLE_VERSION", "PYTEST_CURRENT_TEST"))
 # the launcher's service sets these itself (unit_text); the hand values do not cross
-LAUNCHER_SETS = ("CRISSA_SERVICE", "PYTHONUNBUFFERED")   # CRISSA_OPEN is the person's, and crosses (finding T)
+LAUNCHER_SETS = ("CRISSA_SERVICE", "PYTHONUNBUFFERED", "ORT_DISABLE_TELEMETRY")   # CRISSA_OPEN is the person's, and crosses (finding T)
 LAUNCHER_ENV_KEYS = "CRISSA_LAUNCHER_ENV_KEYS"     # the person's names, handed to the player for Init's install
 
 # THE LIVE SESSION'S DISPLAY KEYS (the User 2026-10-24, .101 on 1.0.0: after a reboot `systemctl --user start
@@ -252,6 +253,24 @@ def secret_name(name: str) -> bool:
     return any(m in up for m in SECRET_MARKS)
 
 
+# NOTHING PHONES OUT BY ITSELF (b31 S45, 12-26; the User: "nothing phones out by itself"; "Can we disable those in MIT code? ... Let User
+# enable them if they need what they unlock?"). onnxruntime 1.29+ reports to mobile.events.data.microsoft.com at every start of every
+# process that loads it, from inside the library, where the kit's own offline question cannot see it. Its own documented switch,
+# ORT_DISABLE_TELEMETRY=1, must be in the environment BEFORE the process starts. This is the one place the kit decides it: every
+# child (a unit or a Popen), the launcher's own unit, the login-window unit and the nightly unit take it from here. Only the User's
+# own CRISSA_LIBRARY_TELEMETRY=1 lets the library report (ships 0).
+LIBRARY_TELEMETRY_SWITCH = "CRISSA_LIBRARY_TELEMETRY"
+LIBRARY_TELEMETRY_VAR = "ORT_DISABLE_TELEMETRY"
+
+
+def library_env(env: dict | None = None) -> dict:
+    """{ORT_DISABLE_TELEMETRY: "1"} unless the User turned CRISSA_LIBRARY_TELEMETRY to exactly "1"; then {}."""
+    e = os.environ if env is None else env
+    if str(e.get(LIBRARY_TELEMETRY_SWITCH, "0")).strip() == "1":
+        return {}
+    return {LIBRARY_TELEMETRY_VAR: "1"}
+
+
 def child_launch(argv: list, kid_env: dict | None, base: dict | None = None, session: dict | None = None) -> dict:
     """THE one record of how a child starts, in process mode (Popen) and in service mode (its unit): argv, the working
     directory and the whole environment - the launcher's own, then the LIVE session's display keys (live_session_env;
@@ -263,6 +282,7 @@ def child_launch(argv: list, kid_env: dict | None, base: dict | None = None, ses
     merged = dict(base)
     merged.update(session or {})
     merged.update(kid_env or {})
+    merged.update(library_env(merged))
     env = {str(k): str(v) for k, v in merged.items() if v is not None}
     return {"argv": [str(a) for a in argv], "cwd": str(ROOT), "env": env}
 
@@ -384,6 +404,7 @@ def unit_text(argv: list, home: Path | None = None, env=None, env_file: Path | N
     <home>/run/launcher-stops.log after every end of the main process - a stop, a crash, an out-of-memory kill, a stop
     that timed out - and the next start reads it (launcher_started)."""
     pairs = dict(_env_pairs(home, env), CRISSA_SERVICE="systemd")
+    pairs.update(library_env(pairs))
     inline, secret = unit_env_split(pairs)
     envs = "".join("Environment=%s\n" % _sd_quote("%s=%s" % kv, exec_=False) for kv in inline.items())
     if secret and env_file is not None:
@@ -537,11 +558,41 @@ def window_unit_text(python: str | None = None) -> str:
             "[Service]\n"
             "Type=oneshot\n"
             "WorkingDirectory=%s\n"
+            "%s"
             "ExecStart=%s\n\n"
             "[Install]\n"
             "WantedBy=graphical-session.target\n") % (
         UNIT, str(ROOT).replace("%", "%%"),
+        "".join("Environment=%s\n" % kv for kv in ("%s=%s" % (k, v) for k, v in library_env().items())),
         " ".join(_sd_quote(a) for a in [python or sys.executable, str(ROOT / "scripts" / "crissa.py"), "--attach-session"]))
+
+
+def _write_desk_timer(unit_folder: Path, python: str | None = None) -> list:
+    """(the desk, 12-14) the nightly desk's timer and its service, the same two units for every install; the timer does nothing until the User's setting
+    (tools settings, key `desk`) says on. Kill CRISSA_DESK=0 (nothing written). Returns the step that enables the timer."""
+    if os.environ.get("CRISSA_DESK", "1").strip().lower() in ("0", "off", "false", "no"):
+        return []
+    try:
+        import crissa_desk_units as DU
+        unit_folder.joinpath(DU.TIMER).write_text(DU.timer_text(), encoding="utf-8")
+        unit_folder.joinpath(DU.SERVICE).write_text(DU.service_text(str(ROOT / "scripts" / "desk-round.py"), python or sys.executable), encoding="utf-8")
+    except (OSError, ImportError):
+        return []
+    return [_sd("enable", "--now", DU.TIMER)]
+
+
+def _remove_desk_timer(unit_folder: Path, run) -> None:
+    try:
+        import crissa_desk_units as DU
+    except ImportError:
+        return
+    if unit_folder.joinpath(DU.TIMER).exists():
+        run(_sd("disable", "--now", DU.TIMER), 30.0)
+    for n in (DU.TIMER, DU.SERVICE):
+        try:
+            unit_folder.joinpath(n).unlink()
+        except OSError:
+            pass
 
 
 def _window_steps(on: bool, env=None) -> list:
@@ -648,6 +699,7 @@ def set_login(on: bool, *, home: Path | None = None, run: Runner = default_run, 
 
 def plist_bytes(argv: list, home: Path | None = None, env=None) -> bytes:
     pairs = dict(_env_pairs(home, env), CRISSA_SERVICE="launchd")
+    pairs.update(library_env(pairs))
     logs = Path(home or HOME) / "logs"
     return plistlib.dumps({"Label": LABEL, "ProgramArguments": [str(a) for a in argv],
                            "WorkingDirectory": str(ROOT), "EnvironmentVariables": pairs,
@@ -1199,6 +1251,83 @@ def manager_unreachable(text: str) -> bool:
                                   "system has not been booted with systemd", "connection refused"))
 
 
+# ONE QUESTION FOR EVERY UNIT (build 31, 2026-12-24): the watch loop asks every child unit twice a second, and each ask was
+# two `systemctl` programs (is-active, then show MainPID): 75-100 programs a second for ever, and `systemd --user` at 12-20 %
+# of a core. Now ONE `systemctl --user show -p ... u1 u2 ...` answers for all the units, and the answer is kept for a short
+# time (CRISSA_UNIT_POLL_TTL_S, 2 s); every UnitProc reads from it. The same meaning as before for every state (poll() below).
+# Kill: CRISSA_UNIT_BATCH_POLL=0 puts the per-unit road back. A batch that cannot be read (the manager answered nothing, a
+# unit missing from the answer) falls back to the per-unit road for that unit, never to a guessed state.
+BATCH_PROPS = ("Id", "ActiveState", "SubState", "MainPID", "Result", "ExecMainStatus")
+
+
+def batch_poll_on(env=None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_UNIT_BATCH_POLL", "1")).strip().lower() not in ("0", "off", "false", "no")
+
+
+def batch_ttl(env=None) -> float:
+    e = os.environ if env is None else env
+    try:
+        return max(0.0, float(e.get("CRISSA_UNIT_POLL_TTL_S", "2.0")))
+    except (TypeError, ValueError):
+        return 2.0
+
+
+def parse_show_blocks(text: str) -> dict:
+    """{unit: {property: value}} from `systemctl show -p Id,... u1 u2` (blocks split by a blank line, keyed by Id). Pure."""
+    out = {}
+    for block in (text or "").replace("\r", "").split("\n\n"):
+        kv = dict(ln.split("=", 1) for ln in block.splitlines() if "=" in ln)
+        if kv.get("Id"):
+            out[kv["Id"]] = kv
+    return out
+
+
+class _UnitBoard:
+    """The kept answer for one runner: every unit a UnitProc was made for, read in ONE systemctl program."""
+
+    def __init__(self, run: Runner):
+        self.run = run
+        self.units: set = set()
+        self.blocks: dict = {}
+        self.ts = 0.0
+        self.lock = threading.Lock()
+
+    def invalidate(self) -> None:
+        self.ts = 0.0
+
+    def read(self, unit: str, now: float | None = None):
+        """The unit's block, or None (off, unreadable, or the unit not in the answer: the caller asks per unit)."""
+        if not batch_poll_on():
+            return None
+        with self.lock:
+            now = time.time() if now is None else now
+            self.units.add(unit)
+            if not (unit in self.blocks and 0.0 <= now - self.ts < batch_ttl()):
+                names = sorted(self.units)
+                rc, so, _se = self.run(["systemctl", "--user", "show", "-p", ",".join(BATCH_PROPS)] + names, 10.0)
+                self.blocks = parse_show_blocks(so) if (so or "").strip() else {}
+                self.ts = now if self.blocks else 0.0
+            return self.blocks.get(unit)
+
+
+_boards: dict = {}
+_boards_lock = threading.Lock()
+
+
+def _board_for(run: Runner) -> _UnitBoard:
+    with _boards_lock:
+        b = _boards.get(id(run))
+        if b is None or b.run is not run:
+            b = _boards[id(run)] = _UnitBoard(run)
+        return b
+
+
+def invalidate_units(run: Runner) -> None:
+    """A start or a stop by this launcher: the next poll asks again."""
+    _board_for(run).invalidate()
+
+
 class UnitProc:
     """A child that is a user unit. poll() follows systemctl, so a restart by systemd stays one child."""
 
@@ -1208,23 +1337,40 @@ class UnitProc:
         self.pid = int(pid or 0)
         self.returncode = None
         self.stopped_clean = False
+        b = _board_for(run)
+        b.units.add(unit)
+        b.invalidate()
 
     def poll(self):
-        rc, so, _se = self._run(["systemctl", "--user", "is-active", self.unit], 10.0)
-        state = (so or "").strip().splitlines()[-1] if (so or "").strip() else ""
+        blk = _board_for(self._run).read(self.unit)
+        if blk is not None:
+            state = (blk.get("ActiveState") or "").strip()
+            rc = 0 if state in ("active", "reloading") else 3          # what `is-active` answers
+            batch_res = (blk.get("Result") or "").strip()
+            try:
+                batch_pid = int(blk.get("MainPID") or 0)
+            except ValueError:
+                batch_pid = 0
+        else:
+            rc, so, _se = self._run(["systemctl", "--user", "is-active", self.unit], 10.0)
+            state = (so or "").strip().splitlines()[-1] if (so or "").strip() else ""
+            batch_res = None
+            batch_pid = None
         # ONE UNIT OWNS EACH PORT (the User 2026-10-10, .101 finding I): `systemctl --user restart crissa-stt` passes
         # through "deactivating" and "activating"; read as a crash, the launcher stopped and started the unit over
         # systemd's own restart, its start lost the race, and a by-hand copy took the port - the unit then looped on
         # "port 8190 is already in use". A unit on its way down or up is the manager's business, not a crash.
         if state in ("active", "activating", "reloading", "deactivating") or (not state and rc == 0):
-            self.pid = main_pid(self.unit, run=self._run) or self.pid
+            self.pid = (batch_pid if batch_pid is not None else main_pid(self.unit, run=self._run)) or self.pid
             self.returncode = None
             self.stopped_clean = False
             return None
         # A UNIT STOPPED ON PURPOSE IS NOT A CRASH (2026-10-10, .101): `is-active` answers 3 for any inactive unit, so
         # a `systemctl stop` read as exit 1 and the watch started the Wall again. systemd's own Result says which.
         res = ""
-        if state == "inactive":
+        if state == "inactive" and batch_res is not None:
+            res = batch_res
+        elif state == "inactive":
             rc2, so2, _se2 = self._run(["systemctl", "--user", "show", self.unit, "-p", "Result", "--value"], 10.0)
             res = (so2 or "").strip().splitlines()[-1] if (so2 or "").strip() else ""
         self.stopped_clean = state == "inactive" and res == "success"
@@ -1241,6 +1387,7 @@ class UnitProc:
 
     def stop_service(self) -> None:
         self._run(["systemctl", "--user", "stop", self.unit], 30.0)
+        _board_for(self._run).invalidate()
         self.poll()
 
 
@@ -1293,9 +1440,11 @@ def install(args: list | None = None, *, home: Path | None = None, start: bool |
         wf = f.with_name(WINDOW_UNIT)
         if os.environ.get("CRISSA_BOOT_HEADLESS", "1").strip().lower() not in ("0", "off", "false", "no"):
             wf.write_text(window_unit_text(python), encoding="utf-8")
+        desk_steps = _write_desk_timer(f.parent, python)
         steps = ([_sd("daemon-reload"), _sd("enable" if login else "disable", UNIT)]
                  + (_window_steps(login, env))
-                 + ([_sd("start", UNIT)] if start else []))
+                 + ([_sd("start", UNIT)] if start else [])
+                 + desk_steps)
     else:
         (home / "logs").mkdir(parents=True, exist_ok=True)
         f.write_bytes(plist_bytes(argv, home, env))
@@ -1351,6 +1500,7 @@ def uninstall(*, run: Runner = default_run, platform: str | None = None, env=Non
                 wf.unlink()
             except OSError:
                 pass
+        _remove_desk_timer(f.parent, run)
         out["pieces"] = _remove_own_desk_units(run, env)
     out["dock"] = _remove_dock(env, home)
     if m == "systemd":

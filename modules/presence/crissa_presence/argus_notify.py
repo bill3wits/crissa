@@ -413,7 +413,35 @@ def _write_sent_sheet(jpegs: list[Path], dest: Path) -> None:
         return
 
 
+def _one_question(url: str, what: str) -> None:
+    """Build 31: the one outbound question (crissa_egress.refusal) before a room picture is sent to a describer: an address on
+    this computer or this network goes as before; one elsewhere raises PermissionError with the plain sentence while offline
+    mode, kill-search or the Office lock says no. The gate is the copy a pack puts beside this file, else the kit's lib/;
+    with neither, offline mode still refuses any address but this computer. Opens nothing."""
+    try:
+        try:
+            from . import crissa_egress as E
+        except ImportError:
+            import sys
+            if str(_paths.PACK / "lib") not in sys.path:
+                sys.path.insert(0, str(_paths.PACK / "lib"))
+            import crissa_egress as E
+    except ImportError:
+        import urllib.parse
+        host = (urllib.parse.urlsplit(str(url or "")).hostname or "").lower()
+        if (str(os.environ.get("CRISSA_OFFLINE") or "").strip().lower() in ("1", "on", "true", "yes")
+                and str(os.environ.get("CRISSA_ONE_QUESTION", "1")).strip().lower() not in ("0", "off", "false", "no", "report")
+                and host not in ("127.0.0.1", "localhost", "::1")):
+            raise PermissionError("Offline mode is on (CRISSA_OFFLINE) and its check could not be loaded, so %s was not sent."
+                                  % what) from None
+        return
+    no = E.refusal(str(url or ""), what)
+    if no:
+        raise PermissionError(no)
+
+
 def _post_argus(content: Any, *, timeout: float = 90.0) -> dict[str, Any]:
+    _one_question(ARGUS_URL, "the room describer")
     if not ARGUS_KEY:
         return {"ok": False, "error": "no_api_key"}
     body = {
@@ -570,6 +598,7 @@ def _post_glimmer_video(
     body.update(video_sampling_kwargs(n_frames, duration_s))
     if cache_salt:
         body["cache_salt"] = str(cache_salt)
+    _one_question(VIDEO_URL, "the room describer")      # build 31: the one outbound question
     req = urllib.request.Request(
         VIDEO_URL,
         data=json.dumps(body).encode(),

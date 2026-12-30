@@ -1,0 +1,16 @@
+This page is laid over the general documents page for entry-level finance and analyst work in any kind of business. The firm may edit it by hand at any time.
+- Build every figure from the source records: statements, ledgers, schedules, invoices, bank records. A summary, a sales piece or an "adjusted" figure is someone's claim. Compare it with yours and show the difference.
+- When your figure and a summary's differ, give both and say where the gap comes from, if you can tell.
+- Say whether each figure is actual, budgeted or forecast, and whose forecast it is. Actual results come first.
+- Name the basis of every ratio: which income, which costs, which payment, which period.
+- When the template does not set the basis, use the more careful one, the one a lender or an auditor would use, and show the other in a note.
+- Look for one-time items, such as the sale of an asset, an insurance payout, a settlement, a catch-up payment or a fee waived for a time. Say whether you left each one in or took it out, and why.
+- Watch the period: a month, a quarter, a year, the last twelve months, a part year. Turn monthly into yearly, or the reverse, with the tool, and say that you did.
+- Before you use a payment figure, check what it includes: principal, interest, fees, reserves, taxes.
+- Tie totals back: the parts add to the total, the schedule agrees with the statement, each period's closing balance leads to the next one's opening. Say where they do not.
+- Keep signs and units straight: costs, credits and refunds; thousands against whole amounts; currency.
+- For a covenant, threshold or test in an agreement, quote what it requires and how the agreement defines its terms. Compute it on that basis and say plainly whether it is met.
+- If the agreement's definitions are not in the folder, say the result rests on your own reading of the terms.
+- Keep full figures in the working. Round only in what you show, the way the template asks.
+- When a figure depends on a choice you made, state the choice in one line beside the figure.
+- A number said aloud or written in a note must be the same number as in the finished file.

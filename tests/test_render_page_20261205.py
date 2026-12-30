@@ -62,11 +62,11 @@ def test_the_card_check_marks_each_engine(env):
     assert rows["sdxl"]["fit"] == "fits"                 # 10 + 4 <= 21
     assert rows["qwen-image-2512"]["fit"] == "face"      # 30 + 4 <= 21 + 13
     assert rows["wan22-t2i"]["fit"] == "no" and "the agent's brain off the card" in rows["wan22-t2i"]["why"]
-    assert "the agent's face on tiles" in rows["qwen-image-2512"]["why"]
+    assert "cannot step them down yet" in rows["qwen-image-2512"]["why"]      # b31 J13 A: no promise nothing keeps
     big = {e["id"]: e for e in rp.engines(42.1, env={"CRISSA_RENDER_HOUSE_ENGINES": "1", "CRISSA_RENDER_FACE_GIB": "10.9"})["engines"]}
     assert big["nemotron-labs-image"]["fit"] == "no" and "the agent's brain off the card" in big["nemotron-labs-image"]["why"]
     assert big["wan22-t2i"]["fit"] == "face"             # 40 + 4 headroom > 42.1: with her face on tiles (53 free)
-    assert big["wan22-t2i"]["why"] == "Fits with the agent's face on tiles while it draws."
+    assert big["wan22-t2i"]["why"].startswith("Not enough room on the card now")
     assert big["sdxl"]["fit"] == "fits"                  # 10 + 4 <= 42.1
     edge = {e["id"]: e for e in rp.engines(13.9, env={"CRISSA_RENDER_FACE_GIB": "0"})["engines"]}
     assert edge["sdxl"]["fit"] == "no"                   # 13.9 < 10 + 4: the headroom counts

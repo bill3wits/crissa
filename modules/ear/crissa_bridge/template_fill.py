@@ -22,6 +22,7 @@ import io
 import math
 import os
 import re
+import threading
 import time
 import xml.etree.ElementTree as ET
 import zipfile
@@ -124,8 +125,152 @@ def set_origins(o) -> None:
     _ORIGINS["set"] = dict(o) if isinstance(o, dict) else None
 
 
+_READERS: dict = {"set": None}   # b31: what each document's reader reported as not found, as field names (job_chain.readers_of); the review reads it
+
+
+def set_readers(readers) -> None:
+    _READERS["set"] = [dict(r) for r in readers if isinstance(r, dict)] if readers else None
+
+
+_CLAUSE_SHOWN: dict = {"set": None}   # b31 clause-whole: {file: [numbered-line labels]} that stood whole among what the fill was shown (job_chain.clause_whole_for_job)
+
+
+def set_clause_shown(shown) -> None:
+    _CLAUSE_SHOWN["set"] = {str(k): [str(x) for x in v] for k, v in shown.items() if isinstance(v, (list, tuple))} if isinstance(shown, dict) and shown else None
+
+
+_LATER_EFFECT: dict = {"set": None}   # b31 S33 (CRISSA_FILL_LATER_EFFECT): what the job's brain judged each later clause to do to the clause it names (job_chain)
+
+
+_LATER_UNJUDGED: dict = {"set": None}   # b31 S35: the later clauses the job's readers met with no judgement (data only)
+
+
+def set_later_effect(records, unjudged=None) -> None:
+    _LATER_EFFECT["set"] = [dict(r) for r in records if isinstance(r, dict)] if records else None
+    _LATER_UNJUDGED["set"] = [dict(r) for r in unjudged if isinstance(r, dict)] if unjudged else None
+
+
+_SUBJECT_PAIRS: dict = {"set": None}   # b31 12-28 (CRISSA_FILL_SUBJECT_PAIRS): the subject records of the chain, their cost and the limit would-lines (job_chain); data only
+
+
+def set_subject_pairs(records, cost=None, limit_would=None, card=None, card_cost=None) -> None:
+    _SUBJECT_PAIRS["set"] = ({"row_card_subject": [dict(r) for r in card or [] if isinstance(r, dict)], "row_card_subject_cost": dict(card_cost) if isinstance(card_cost, dict) else None,
+                              "later_effect_subject": [dict(r) for r in records if isinstance(r, dict)] if records else [],
+                              "later_effect_subject_cost": dict(cost) if isinstance(cost, dict) else None,
+                              "limit_source_subject_would": [dict(r) for r in limit_would or [] if isinstance(r, dict)]}
+                             if (records or limit_would or card) else None)
+
+
+_ROW_CARD: dict = {"set": None}     # b31 S43 (CRISSA_FILL_ROW_CARD): what the brain said each checklist row is about (job_chain); data only
+
+
+def set_row_card(records, unjudged=None, cost=None) -> None:
+    _ROW_CARD["set"] = ({"row_card": [dict(r) for r in records if isinstance(r, dict)], "row_card_unjudged": [dict(r) for r in unjudged or [] if isinstance(r, dict)],
+                         "row_card_cost": dict(cost) if isinstance(cost, dict) else None}
+                        if (records or unjudged) else None)
+
+
+_LIMIT_DIRECTION: dict = {"set": None}     # b31 S55 (CRISSA_FILL_LIMIT_DIRECTION): which way the brain's examples say each row's limit runs (job_chain); data only
+
+
+def set_limit_direction(records, unjudged=None, cost=None) -> None:
+    _LIMIT_DIRECTION["set"] = ({"limit_direction": [dict(r) for r in records or [] if isinstance(r, dict)], "limit_direction_unjudged": [dict(r) for r in unjudged or [] if isinstance(r, dict)],
+                                "limit_direction_cost": dict(cost) if isinstance(cost, dict) else None}
+                               if (records or unjudged) else None)
+
+
+_ABSENCE: dict = {"set": None}     # b31 S71 (CRISSA_FILL_ABSENCE_CLAIMS): the points each finding says the documents do not address, as the brain answered (job_chain); the checker reads them
+
+
+def set_absence(records, unjudged=None, cost=None, judged=None) -> None:
+    _ABSENCE["set"] = ({"absence_asked": [dict(r) for r in records or [] if isinstance(r, dict)], "absence_unjudged": [dict(r) for r in unjudged or [] if isinstance(r, dict)],
+                        "absence_cost": dict(cost) if isinstance(cost, dict) else None,
+                        "absence_judged": [dict(r) for r in judged or [] if isinstance(r, dict)]}
+                       if (records or unjudged) else None)
+
+
+_MADE_BY: dict = {"set": None}   # b31 talk-refill (CRISSA_TALK_REFILL_ONE_ROAD): who made the list ('job'), set by job_chain, never by an argument
+
+
+def set_made_by(who) -> None:
+    _MADE_BY["set"] = str(who) if who else None
+
+
+_PAPERS: dict = {"set": None}   # b31 S108: the papers (as the job's own list names them, in its order) the job read, set by job_chain, never by an argument; a fix round reads the same set
+
+
+def set_papers(names) -> None:
+    _PAPERS["set"] = [str(n) for n in names if str(n).strip()] if names else None
+
+
+_FIXNOTES: dict = {"removed": None, "stale": None}   # b31 S108 mend 1: set by job_chain only. removed = held rows whose held value the round tried to drop (the held value was kept); stale = rows worked out from a figure of a row the round changed
+
+
+def set_fix_notes(removed, stale) -> None:
+    _FIXNOTES["removed"] = [dict(r) for r in removed if isinstance(r, dict)] if removed else None
+    _FIXNOTES["stale"] = [dict(r) for r in stale if isinstance(r, dict)] if stale else None
+
+
+_TYPED_VERDICT: dict = {"set": None}   # b31 G1b (CRISSA_FILL_TYPED_ROWS): typed rows + span provenance, set by job_chain only
+
+
+def set_typed_verdict(meta) -> None:
+    _TYPED_VERDICT["set"] = dict(meta) if isinstance(meta, dict) and meta else None
+
+
+_TALK_EDITED: dict = {"set": None}   # b31 talk-refill: {field: 'YYYY-MM-DD'} the rows a conversation turn changed on a job's list, set by job_chain, never by an argument
+
+
+def set_talk_edited(rows) -> None:
+    _TALK_EDITED["set"] = {str(k): str(v) for k, v in rows.items()} if isinstance(rows, dict) and rows else None
+
+
+_OPEN_ROWS: dict = {"set": None}   # b31 12-28 (the check after the open loop): {field: plain-words note} the rows that stay starred with all answers, or were settled by a third pass
+
+
+def set_open_rows(rows) -> None:
+    _OPEN_ROWS["set"] = {str(k): str(v) for k, v in rows.items() if str(v).strip()} if isinstance(rows, dict) and rows else None
+
+
+_LIMIT_CONTRADICTED: dict = {"set": None}   # b31 S25: [{row, label, kinds, figures}] the job's limit sums that contradicted each other, set by job_chain, never by an argument
+
+
+def set_limit_contradicted(rows) -> None:
+    _LIMIT_CONTRADICTED["set"] = [dict(r) for r in rows if isinstance(r, dict)] if rows else None
+
+
+_LIMIT_SOURCE: dict = {"set": None}   # b31 S44 (CRISSA_FILL_LIMIT_SOURCE): [{row, limit_key, value, unit, found_in, verdict, why}] one per limit sum, set by job_chain; data only
+
+
+def set_limit_source(rows) -> None:
+    _LIMIT_SOURCE["set"] = [dict(r) for r in rows if isinstance(r, dict)] if rows else None
+
+
+_FACE: dict = {"set": None}      # b31 law-quote: lines for the filled file's face (its Notes block), set by job_chain, never by an argument:
+                                 # a Word file read with its tracked changes accepted ('<file>: read as accepted; N tracked changes, M comments not shown.')
+
+
+def set_face_notes(lines) -> None:
+    _FACE["set"] = [" ".join(str(x).split())[:300] for x in lines if str(x).strip()][:8] if lines else None
+
+
+_NOT_READ: dict = {"set": None, "note": ""}   # S100 mend 1 point 6 (CRISSA_FILL_NOT_READ_SAID): the papers a job did not read, set by job_chain, never by an argument
+
+
+def set_not_read(rows, note: str = "") -> None:
+    _NOT_READ["set"] = [dict(r) for r in rows if isinstance(r, dict)] if rows else None
+    _NOT_READ["note"] = " ".join(str(note or "").split())[:600] if rows else ""
+
+
 _BLANK_OK: dict = {"set": None}  # fields that may be written EMPTY (a field that is room for a remark, nothing to add): set by job_chain, never by an argument
 BLANK_SOURCE = "left blank: room for a remark, nothing to add"
+
+
+_ITEM_NOTES: dict = {"set": None}   # b31 12-28 (open loop): {field: the brain's own source / work for it}, appended to that field's footnote when it has one
+
+
+def set_item_notes(notes) -> None:
+    _ITEM_NOTES["set"] = {str(k): str(v) for k, v in notes.items() if str(v).strip()} if isinstance(notes, dict) and notes else None
 
 
 def set_blank_ok(names) -> None:
@@ -209,8 +354,63 @@ def xlsx_typed_on(env=None) -> bool:
     return str(e.get(XLSX_TYPED_ENV, "1")).strip().lower() not in ("0", "false", "no", "off", "")
 
 
+TALK_EDIT_TOOL_SAYS = (" A note or a changed value on a list a job made is one call here: fill_template with only that row's field and its new value, "
+                       "said by the User in conversation (at most 3 rows in all on a list); the list is written as a new copy beside the old one, and the old one is kept."
+                       " A new list made from the documents by a job carries none of these notes, and a list takes 3 of them at most.")
+
+
+# THE SHORT CALL (b31 12-27, S100 part C; CRISSA_FILL_SHORT_CALL, 0 | report | 1, ships report): fill_template called with a template and NO values
+# (optionally the file name of the checklist the ask is to be reviewed against) is the background job of the typed road: the kit reads every
+# document beside the template (job_chain.short_to_job). report = the call is answered as before and a row logs what the job would have been;
+# 1 = the job starts, and the tool's description also says so (below); 0 = as before.
+SHORT_ENV = "CRISSA_FILL_SHORT_CALL"
+SHORT_TOOL_SAYS = (" To fill a whole template from the documents beside it, call this with only template_path (and output_name) and no values: the kit "
+                   "reads every document in the template's folder and starts the background job. For a review against a checklist or standard "
+                   "that is in the same folder, also pass checklist, that file's name.")
+SHORT_CHECKLIST_PROP = {"type": "string", "description": "Optional: the file name of the checklist or standard, in the template's folder, that the review is made against"}
+_SHORT_SAID = {"v": False}
+
+
+def short_call_mode(env=None) -> str:
+    e = os.environ if env is None else env
+    v = str(e.get(SHORT_ENV, "report")).strip().lower()
+    if v in ("0", "off", "false", "no", ""):
+        return "0"
+    return "1" if v in ("1", "true", "yes", "on") else "report"
+
+
+def _short_tool(desc: str, fn: dict) -> dict:
+    props = dict(fn["parameters"]["properties"], checklist=SHORT_CHECKLIST_PROP)
+    return dict(fn, description=desc + SHORT_TOOL_SAYS, parameters=dict(fn["parameters"], properties=props))
+
+
 def tools() -> list:
-    return [TOOL] if on() else []
+    """(b31 S24 round 2) With CRISSA_TALK_REFILL_ONE_ROAD on, the tool's description also says how a change to a finished list is made; off = the description as it was.
+    (b31 12-27, S100 C) With CRISSA_FILL_SHORT_CALL at 1 it also says how a whole template is filled by a short call; at report the row
+    'fill_short_tool_text_would' (once) holds that text and the description is as it was."""
+    if not on():
+        return []
+    fn = TOOL["function"]
+    try:
+        from . import job_chain
+        if job_chain.talk_refill_on():
+            fn = dict(fn, description=fn["description"] + TALK_EDIT_TOOL_SAYS)
+    except Exception:  # noqa: BLE001
+        pass
+    sm = short_call_mode()
+    if sm == "1":
+        fn = _short_tool(fn["description"], fn)
+    elif sm == "report" and not _SHORT_SAID["v"]:
+        _SHORT_SAID["v"] = True
+        try:
+            from . import display_call
+            lf = display_call._JWLOG["fn"]
+            if lf is not None:
+                lf({"event": "fill_short_tool_text_would", "text": (fn["description"] + SHORT_TOOL_SAYS)[-700:],
+                    "new_property": "checklist"})
+        except Exception:  # noqa: BLE001
+            pass
+    return [TOOL] if fn is TOOL["function"] else [dict(TOOL, function=fn)]
 
 
 def handles(name: str) -> bool:
@@ -302,20 +502,90 @@ def _is_own(dst: Path) -> bool:
     return bool(t and time.time() - t[0] <= OWN_WINDOW_S and t[1] == _epoch())
 
 
+_CALL = threading.local()    # this call's own set-aside list (never one list for the process) and whether this call's write went through
+_ASIDE_LIVE: set = set()     # set-aside paths of calls in flight: a start-of-call heal never touches another call's
+_ASIDE_LOCK = threading.Lock()
+_ASIDE_SUFFIX = ".replaced"
+
+
+def _stash() -> list:
+    """[(original path, aside path)] of THIS call: this job's own earlier pair, set aside until the new write has succeeded."""
+    st = getattr(_CALL, "stash", None)
+    if st is None:
+        st = _CALL.stash = []
+    return st
+
+
+def heal_asides(folder: Path) -> list:
+    """Run at the start of every fill and every check, for the draft's folder: a set-aside file whose real file is missing is put back (a kill or a
+    power loss in the middle of a write leaves exactly that); one whose real file exists is left for the person and logged, never removed.
+    A set-aside of a call in flight is not touched. -> the names put back."""
+    import logging
+    back = []
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return back
+    for n in names:
+        if not (n.startswith(".") and n.endswith(_ASIDE_SUFFIX) and len(n) > 1 + len(_ASIDE_SUFFIX)):
+            continue
+        aside, real = Path(folder) / n, Path(folder) / n[1:-len(_ASIDE_SUFFIX)]
+        with _ASIDE_LOCK:
+            if str(aside) in _ASIDE_LIVE:
+                continue
+            try:
+                if not aside.is_file():
+                    continue
+                if real.exists():
+                    logging.getLogger(__name__).warning("fill: %s was set aside and %s exists; left for the person", n, real.name)
+                    continue
+                os.replace(aside, real)
+                back.append(real.name)
+            except OSError as exc:
+                logging.getLogger(__name__).warning("fill: %s could not be put back (%s)", n, type(exc).__name__)
+    return back
+
+
 def _drop_pair(out_root: Path, dst: Path) -> None:
-    """This job's own earlier draft, its record and its checked copy (with its record) are replaced, nothing else."""
+    """This job's own earlier draft, its record and its checked copy (with its record) are replaced, nothing else. They are set aside under a
+    hidden name first and removed only when the new write has gone through (run); a write that fails puts them back as they were."""
     from . import review_call, review_stamp
-    stem = dst.name[: -len(dst.suffix)] if dst.suffix else dst.name
     victims = [dst, review_call.record_path(dst)]
     chk = out_root / review_stamp.tag_name(dst.name, "CHECKED")
     victims += [chk, review_call.record_path(chk)]
     for v in victims:
         try:
             if v.is_file() and v.parent == out_root:
-                v.unlink()
+                aside = v.with_name("." + v.name + _ASIDE_SUFFIX)
+                with _ASIDE_LOCK:
+                    _ASIDE_LIVE.add(str(aside))
+                    _stash().append((v, aside))
+                os.replace(v, aside)
         except OSError:
             pass
     _OWN.pop(str(dst), None)
+
+
+def _settle_stash(ok: bool) -> None:
+    """ok: the set-aside files are removed. Not ok: the old ones are put back as they were (an atomic replace over any new file)."""
+    import logging
+    items = list(_stash())
+    _stash().clear()
+    for orig, aside in items:
+        try:
+            if ok:
+                if aside.exists():
+                    aside.unlink()
+            elif aside.exists():
+                os.replace(aside, orig)
+        except OSError as exc:
+            logging.getLogger(__name__).warning("fill: %s could not be settled (%s); it stays for the next touch", aside.name, type(exc).__name__)
+        else:
+            with _ASIDE_LOCK:
+                _ASIDE_LIVE.discard(str(aside))
+    with _ASIDE_LOCK:                              # a failed settle stays on disk for the next heal, no longer "in flight"
+        for _o, aside in items:
+            _ASIDE_LIVE.discard(str(aside))
 
 
 def _next_free_name(out_root: Path, dst: Path) -> str:
@@ -497,6 +767,7 @@ def _fill_xlsx(
     values: dict[str, str],
     meta: dict | None = None,
     marks: dict | None = None,
+    face: list | None = None,
 ) -> tuple[set[str], set[str]]:
     """marks (CRISSA_DRAFT_MARKS) = {field: {"note": footnote text, ...}}: a field in it is a worked-out or a missing value. A number cell
     keeps its number and shows the '*' through its number format (a copy of its own style; the template's styles are only appended
@@ -740,12 +1011,13 @@ def _fill_xlsx(
             members["xl/sharedStrings.xml"] = _serialize_preserving_ns(members["xl/sharedStrings.xml"], sst_root)
 
     # Pass 3b (CRISSA_DRAFT_MARKS): the Notes block, below the last row of the sheet of the first marked field
-    if marks and dst is not None:
+    if (marks or face) and dst is not None:
         try:
             from . import review_stamp
-            lines = [m["note"] for m in marks.values() if m.get("note")]
+            lines = list(face or []) + [m["note"] for m in marks.values() if m.get("note")]
             sheets = [f for f in order if f.startswith("xl/worksheets/") and f.endswith(".xml")]
-            target = next((key_sheet[k] for k in sorted(marks) if k in key_sheet), sheets[0] if sheets else "")
+            target = next((key_sheet[k] for k in sorted(marks) if k in key_sheet),
+                          next((key_sheet[k] for k in sorted(key_sheet)), sheets[0] if sheets else "") if face else (sheets[0] if sheets else ""))
             if lines and target in members:
                 tstyle = None
                 try:
@@ -834,6 +1106,9 @@ def _run_inner(name: str, args: dict, *, roots: list[Path] | None = None, out_di
 
     out_root = out_dir.resolve() if out_dir is not None else output_dir()
     asked_name = str(a.get("output_name") or "")
+    if asked_name.strip():
+        from . import review_stamp as _rs_mark
+        asked_name = _rs_mark.strip_mark(asked_name, "fill_template")        # b31 S108: only the review's own write puts CHECKED in a file name
     clean_note = ""
     if asked_name.strip() and not ("/" in asked_name or "\\" in asked_name or ".." in asked_name or asked_name.strip().startswith(".")):
         cleaned = clean_output_name(asked_name)
@@ -843,6 +1118,8 @@ def _run_inner(name: str, args: dict, *, roots: list[Path] | None = None, out_di
     dst, oerr = _validate_output_path(out_root, asked_name, ext)
     if oerr or dst is None:
         return oerr
+    if str(os.environ.get("CRISSA_JOB_OPEN_LOOP", "0")).strip().lower() in ("1", "true", "yes", "on"):   # only the open loop's check sets a draft aside: at 0 no folder is scanned, no file renamed
+        heal_asides(out_root)                                 # a kill in the middle of an earlier write is healed at the next touch
     from . import review_call, review_stamp
     review = review_call.loop_on()                        # (build 29 review loop) a filled file is born DRAFT
     if review and one_pair_on():
@@ -890,22 +1167,28 @@ def _run_inner(name: str, args: dict, *, roots: list[Path] | None = None, out_di
     if review and origin_check_on():
         fill_meta["origins"] = origins_of(values, pre_found)
     marks: dict = {}
-    if review and _rs.marks_on() and fill_meta.get("origins"):
+    if review and _rs.marks_on() and (fill_meta.get("origins") or _TALK_EDITED["set"] or _OPEN_ROWS["set"]):
         try:
             marks = _marks_plan(values, fill_meta["origins"], pre_found, str(a.get("template_path") or ""), roots)
         except Exception:  # noqa: BLE001
             marks = {}
+    face = list(_FACE["set"] or []) if review else []        # a redline read as accepted: said in the file's Notes block
+    face_read = list(face)
+    if review and _NOT_READ["set"] and _NOT_READ["note"]:
+        face = face + [_NOT_READ["note"]]                       # S100 mend 1 point 6: the papers not read, named in the Notes block
     if ext == ".xlsx":
-        found, replaced = _fill_xlsx(src, dst, values, meta=fill_meta, marks=marks)
+        found, replaced = _fill_xlsx(src, dst, values, meta=fill_meta, marks=marks, face=face)
     else:
         found, replaced = filler(src, dst, {k: (v + "*" if k in marks else v) for k, v in values.items()} if marks else values)
-        if marks and dst.exists():
+        if (marks or face) and dst.exists():
             try:
-                dst.write_bytes(_rs.add_notes_bytes(dst.read_bytes(), ext, [m["note"] for m in marks.values()]))
+                dst.write_bytes(_rs.add_notes_bytes(dst.read_bytes(), ext, face + [m["note"] for m in marks.values()]))
             except Exception:  # noqa: BLE001
                 pass
     if marks:
         fill_meta["marks"] = marks
+    if face_read:
+        fill_meta["read_as"] = face_read
     _OWN[str(dst)] = (time.time(), _epoch())
     missing = sorted(found - replaced)
     stamp_note = ""
@@ -1232,7 +1515,9 @@ def _marks_plan(values: dict, origins: dict, found, template: str, roots) -> dic
                 todo[k] = "calculation"
     except Exception:  # noqa: BLE001 - never worse than the label alone
         pass
-    if not todo:
+    talk = {k: d for k, d in (_TALK_EDITED["set"] or {}).items() if k in found and str(values.get(k) or "").strip()}
+    opened = {k: n for k, n in (_OPEN_ROWS["set"] or {}).items() if k in found}      # an empty cell keeps its note: every answer stays in the file
+    if not todo and not talk and not opened:
         return {}
     labels: dict = {}
     try:
@@ -1262,6 +1547,15 @@ def _marks_plan(values: dict, origins: dict, found, template: str, roots) -> dic
         else:
             out[k] = {"kind": "missing", "label": lab,
                       "note": "* %s: Not stated: no document read for this job gives it." % lab}
+    for k, day in sorted(talk.items()):                    # b31 talk-refill: a cell a conversation turn changed on the job's list says so
+        lab = _label_of(k, labels)
+        out[k] = {"kind": "talk", "label": lab, "note": "* %s: changed in conversation on %s; the job wrote the other rows." % (lab, day)}
+    for k, note in sorted(opened.items()):                  # the check after the open loop: starred, with the answers in plain words
+        lab = _label_of(k, labels)
+        out[k] = {"kind": "open", "label": lab, "note": "* %s: %s" % (lab, note)}
+    for k, own in (_ITEM_NOTES["set"] or {}).items():        # the open loop: the brain's own source and work, beside the kit's own note
+        if k in out:
+            out[k]["note"] = out[k]["note"].rstrip() + " (" + own[:300] + ")"
     return out
 
 
@@ -1302,10 +1596,63 @@ def _draft_it(dst: Path, src: Path, values: dict, replaced: set, fill_meta: dict
                 rec["typed_xlsx"] = fill_meta["typed_xlsx"]
             if fill_meta.get("recalc"):
                 rec["recalc"] = fill_meta["recalc"]
+        if _READERS["set"]:
+            rec["readers"] = [dict(r) for r in _READERS["set"]]
+        if _CLAUSE_SHOWN["set"]:
+            rec["clause_shown"] = {k: list(v) for k, v in _CLAUSE_SHOWN["set"].items()}
+        if _LATER_EFFECT["set"]:
+            rec["later_effect"] = [dict(r) for r in _LATER_EFFECT["set"]]
+        if _LATER_UNJUDGED["set"]:
+            rec["later_effect_unjudged"] = [dict(r) for r in _LATER_UNJUDGED["set"]]
+        if _SUBJECT_PAIRS["set"]:
+            rec["later_effect_subject"] = _SUBJECT_PAIRS["set"]["later_effect_subject"]
+            if _SUBJECT_PAIRS["set"]["row_card_subject"]:
+                rec["row_card_subject"] = _SUBJECT_PAIRS["set"]["row_card_subject"]
+                if _SUBJECT_PAIRS["set"]["row_card_subject_cost"] is not None:
+                    rec["row_card_subject_cost"] = _SUBJECT_PAIRS["set"]["row_card_subject_cost"]
+            if _SUBJECT_PAIRS["set"]["later_effect_subject_cost"] is not None:
+                rec["later_effect_subject_cost"] = _SUBJECT_PAIRS["set"]["later_effect_subject_cost"]
+            if _SUBJECT_PAIRS["set"]["limit_source_subject_would"]:
+                rec["limit_source_subject_would"] = _SUBJECT_PAIRS["set"]["limit_source_subject_would"]
+        if _ROW_CARD["set"]:
+            rec["row_card"] = _ROW_CARD["set"]["row_card"]
+            rec["row_card_unjudged"] = _ROW_CARD["set"]["row_card_unjudged"]
+            if _ROW_CARD["set"]["row_card_cost"] is not None:
+                rec["row_card_cost"] = _ROW_CARD["set"]["row_card_cost"]
+        if _LIMIT_DIRECTION["set"]:
+            rec["limit_direction"] = _LIMIT_DIRECTION["set"]["limit_direction"]
+            rec["limit_direction_unjudged"] = _LIMIT_DIRECTION["set"]["limit_direction_unjudged"]
+            if _LIMIT_DIRECTION["set"]["limit_direction_cost"] is not None:
+                rec["limit_direction_cost"] = _LIMIT_DIRECTION["set"]["limit_direction_cost"]
+        if _ABSENCE["set"]:
+            rec["absence_asked"] = _ABSENCE["set"]["absence_asked"]
+            rec["absence_unjudged"] = _ABSENCE["set"]["absence_unjudged"]
+            rec["absence_judged"] = _ABSENCE["set"]["absence_judged"]
+            if _ABSENCE["set"]["absence_cost"] is not None:
+                rec["absence_cost"] = _ABSENCE["set"]["absence_cost"]
+        if (fill_meta or {}).get("read_as"):
+            rec["read_as"] = list(fill_meta["read_as"])
+        if _LIMIT_CONTRADICTED["set"]:
+            rec["limit_contradicted"] = [dict(r) for r in _LIMIT_CONTRADICTED["set"]]
+        if _LIMIT_SOURCE["set"]:
+            rec["limit_source"] = [dict(r) for r in _LIMIT_SOURCE["set"]]
+        if _MADE_BY["set"]:
+            rec["made_by"] = _MADE_BY["set"]
+        if _NOT_READ["set"]:
+            rec["not_read"] = [dict(r) for r in _NOT_READ["set"]]      # S100 mend 1 point 6: the review cannot stamp CHECKED while this is set
+        if _FIXNOTES["removed"]:
+            rec["fix_removed"] = list(_FIXNOTES["removed"])
+        if _FIXNOTES["stale"]:
+            rec["stale_rows"] = list(_FIXNOTES["stale"])
+        if _PAPERS["set"]:
+            rec["papers"] = list(_PAPERS["set"])                      # b31 S108: data only; read by the road's fix-round start
+        if _TYPED_VERDICT["set"]:
+            rec["typed_verdict"] = dict(_TYPED_VERDICT["set"])
         import json
         with open(review_call.record_path(dst), "x", encoding="utf-8") as f:
             json.dump(rec, f, indent=1)
         WRITTEN.update(name=dst.name, out_dir=str(dst.parent))
+        _CALL.wrote = True
         note = (f" It is a DRAFT (stamp: {where}). The check of every figure runs by itself right after this line and its "
                 "result follows; say plainly that the file is a draft until it is checked.")
         mk = (fill_meta or {}).get("marks") or {}
@@ -1331,8 +1678,11 @@ def run(name: str, args: dict, *, roots: list[Path] | None = None, out_dir: Path
     """One call. Never raises; every return path passes through cap_tool_output (D-5)."""
     LAST_DETAIL.clear()
     WRITTEN.clear()
+    _CALL.stash, _CALL.wrote = [], False                     # this call's own list; no other call's is touched
     try:
         raw = _run_inner(name, args, roots=roots, out_dir=out_dir)
     except Exception as exc:  # noqa: BLE001
         raw = f"fill_template stopped: {exc}"
+    finally:
+        _settle_stash(bool(getattr(_CALL, "wrote", False)))      # written: the set-aside files go; any failure (or a stop): they are put back
     return cap_tool_output(raw, MAX_RESULT_CHARS)

@@ -92,7 +92,9 @@ def _stream(monkeypatch, armed: bool):
     monkeypatch.setattr(eb, "_log", lambda rec: seen.append(rec))
     seen: list = []
     r = _R(_lines(343))
-    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=None: r)
+    # a response per reader: card_plan's sender thread also calls urlopen (since e87272c7e) and used to eat the one shared response
+    monkeypatch.setattr(urllib.request, "urlopen",
+                        lambda req, timeout=None: r if "http://x/" in str(getattr(req, "full_url", req)) else _R([]))
     deltas: list = []
     meta: dict = {}
     out = eb._stream_chat_text("http://x/v1/chat/completions", {}, meta=meta, on_delta=deltas.append)

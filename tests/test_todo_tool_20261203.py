@@ -42,7 +42,9 @@ def test_off_the_bridge_offers_nothing_new(monkeypatch):
     monkeypatch.setenv("CRISSA_TODO", "1")
     on = [t["function"]["name"] for t in display_call.tools("")]
     if off or on:                                         # the display tool may be off in this tree: then both are []
-        assert on == off + ["todo"]
+        # (b31 12-24; an older red since b30) the switch adds the one tool and nothing else; tools that ship on by their own switch
+        # (the board, projects, the practice deal, the desk) ride after it, so the order is not compared at the end of the list
+        assert [n for n in on if n != "todo"] == off and on.count("todo") == 1
 
 
 def test_add_list_done_round_trip_in_a_plain_file(world):

@@ -284,7 +284,8 @@ def _zip_of(src: Path, dest: Path) -> bytes:
 
 def test_the_wall_names_create_and_learn_and_connect_fetches_the_sale():
     wall = (ROOT / "display" / "crissa-wall.html").read_text()
-    assert 'id="create"' in wall and 'href="https://store.zoeyos.dev/store/"' in wall and ">Store</a>" in wall
+    # the store stays closed (store doors go to the website): the Wall's first link is the website, not the store
+    assert 'id="create"' in wall and 'href="https://crissa.ai/"' in wall and ">Website</a>" in wall
     assert 'id="learn"' in wall and "https://www.skool.com/rocks-cry-out-labs-4621/about" in wall
     assert 'target="_blank"' in wall and 'rel="noopener"' in wall
     assert 'id="director"' not in wall

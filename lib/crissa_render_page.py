@@ -57,6 +57,12 @@ update (today ComfyUI): installed (the copy already on this computer), the newes
 (cached 6 hours; never read per poll), upgrade / mark / words. POST action "update" {"id"} fetches, clones and starts
 nothing: it answers ok false and one sentence (the latest tag; the kit's tested install is still the pin).
 
+REST THE FACE AND THE BRAIN FOR ONE DRAW (build 31; lib/crissa_render_rest.py; CRISSA_RENDER_REST_FOR_DRAW = 0, the
+shipped value | report | 1): on a Draw that does not fit the page shows ONE key. A person's press (action "rest_draw")
+stops the drawn face, then the brain, each by its own road, draws the one picture, then starts the face first and the
+brain LAST; the job holds the page until both are back; what did not come back is said in the view's "rest" block, with
+the key "Bring them back" (action "rest_back"). 0 = no key, no action, no "rest" in the view or on a row: as before.
+
 Switch: CRISSA_RENDER_PAGE=1 (default off: no button, no tool, no route answers). Pure stdlib.
 """
 from __future__ import annotations
@@ -75,12 +81,13 @@ import crissa_item_update
 import crissa_render_comfy
 import crissa_render_newest
 import crissa_render_pull
+import crissa_render_rest
 import crissa_render_runner
 import crissa_render_updates
 
 ROOT = Path(__file__).resolve().parent.parent
 ENGINES_FILE = ROOT / "config" / "crissa-render-engines.json"
-ACTIONS = ("make", "again", "change", "keep", "pick", "engine", "brief", "arm", "file", "use", "pull", "runner", "update", "check_updates", "go_back", "clear_lock", "dismiss_rollback", "newest_runner")
+ACTIONS = ("make", "again", "change", "keep", "pick", "engine", "brief", "arm", "file", "use", "pull", "runner", "update", "check_updates", "go_back", "clear_lock", "dismiss_rollback", "newest_runner", "rest_draw", "rest_back")
 STATES = ("open", "full", "left")
 BEAT_S = 2.0
 STALE_S = 6.0
@@ -128,6 +135,12 @@ def face_hold_wait_s(env=None) -> float:
         return max(0.0, float(_flag("CRISSA_RENDER_FACE_HOLD_WAIT_S", env, "20")))
     except ValueError:
         return 20.0
+
+
+def face_chip_honest(env=None) -> bool:
+    """b31 J13 A (kill switch CRISSA_RENDER_FACE_CHIP_HONEST, default on): nothing on this page can rest the drawn face yet, so
+    a row that only fits 'if the face rests' is not offered as a press. Off: the old promise."""
+    return _flag("CRISSA_RENDER_FACE_CHIP_HONEST", env, "1") in ("1", "true", "yes", "on")
 
 
 def house_engines_on(env=None) -> bool:
@@ -281,6 +294,9 @@ def engines(free_gib: float | None, env=None, path=None, h=None, wait: bool = Tr
             fit, why = "fits", ""
         elif need + room <= free_gib + face_gib(env):
             fit, why = "face", "Fits with the agent's face on tiles while it draws."
+            if face_chip_honest(env):
+                why = ("Not enough room on the card now: the local brain and the agent's face hold it, and this page "
+                       "cannot step them down yet.")
         else:
             fit, why = "no", "Needs the agent's brain off the card (%g GB; %g GB free with the agent's face on tiles)." % (
                 need, free_gib + face_gib(env))
@@ -315,9 +331,16 @@ def engines(free_gib: float | None, env=None, path=None, h=None, wait: bool = Tr
         beside = bool(e.get("beside_her")) and not face_hold_on(env)     # the hold: no engine is beside her for speech
         if not e.get("stub") and not (wired and comfy and beside):
             hover = (hover + " " + tiles_words(env)).strip()
+        can_rest = wired and comfy and fit in ("face", "no") and crissa_render_rest.mode(env) != "off"
+        if can_rest:
+            # (CRISSA_RENDER_REST_FOR_DRAW) the page CAN step them down now: the row is selectable and names the key
+            why = ("Not enough room on the card now: the local brain and the agent's face hold it. Select this row, then "
+                   "press '%s'." % crissa_render_rest.KEY_LABEL)
         row = {"id": e["id"], "label": str(e.get("label") or e["id"]), "group": str(e.get("group") or "light"),
                "vram_gib": need, "license": str(e.get("license") or ""), "hover": hover,
-               "fit": fit, "why": why, "wired": wired}
+               "fit": fit, "why": why, "wired": wired, "can_rest": fit != "face" or not face_chip_honest(env)}
+        if can_rest:
+            row["rest"] = True
         if comfy:
             row.update({"kind": "comfy", "beside_her": beside, "workflow": e.get("workflow"),
                         "port": e.get("port")})
@@ -440,7 +463,9 @@ def image_bytes(n, h=None) -> bytes | None:
 
 
 # ---- the actions ---------------------------------------------------------------------------------------------------------
-def _engine_ok(d: dict, env=None, free=None, h=None) -> tuple[dict | None, str]:
+def _engine_ok(d: dict, env=None, free=None, h=None, rest_press: bool = False) -> tuple[dict | None, str]:
+    """The engine in use, or (None, why it cannot draw). `rest_press` = the press of the rest key: a row that only lacks
+    room on the card comes back as it is (fit not 'fits'), for the rest to make the room."""
     rows = engines(free, env, h=h)["engines"]
     want = str(d.get("engine") or "")
     row = next((r for r in rows if r["id"] == want), None) or next((r for r in rows if r["wired"]), None)
@@ -451,8 +476,12 @@ def _engine_ok(d: dict, env=None, free=None, h=None) -> tuple[dict | None, str]:
     if row.get("kind") == "comfy" and row["fit"] != "fits":
         if row["fit"] == "nocard":
             return None, "%s needs a graphics card." % row["label"]
-        return None, "Not enough room on the card now: %s needs %g GB + %g GB headroom, %s GB free." % (
-            row["label"], row["vram_gib"], RENDER_HEADROOM_GIB, "no" if free is None else "%g" % free)
+        if rest_press and row.get("rest"):
+            return row, ""
+        return None, "Not enough room on the card now: %s needs %g GB + %g GB headroom, %s GB free.%s" % (
+            row["label"], row["vram_gib"], RENDER_HEADROOM_GIB, "no" if free is None else "%g" % free,
+            (" The key '%s' on the Render page makes the room (a person's press)." % crissa_render_rest.KEY_LABEL)
+            if row.get("rest") else "")
     return row, ""
 
 
@@ -628,8 +657,11 @@ def medium_first(brief: str) -> str:
     return b
 
 
-def _comfy_draw(row: dict, brief: str, seed: int, by: str, base, count: int, h, env, src: str = "") -> None:
-    """The job's own thread: draw on the comfy engine, land the pictures, clear the job (and say why on a failure)."""
+def _comfy_draw(row: dict, brief: str, seed: int, by: str, base, count: int, h, env, src: str = "",
+                keep_job: bool = False) -> str:
+    """The job's own thread: draw on the comfy engine, land the pictures, clear the job (and say why on a failure).
+    `keep_job` (the rest for a draw): the pictures land and the error is written, but the job stays set, so the page takes
+    no second job until the caller has brought the face and the brain back and cleared it. Returns the error ('' = drew)."""
     stopped = False
     work = (os.environ if env is None else env).get("CRISSA_RENDER_COMFY_WORK") or str(folder(h) / "comfy")
     logf = folder(h) / "comfy.log"
@@ -672,10 +704,175 @@ def _comfy_draw(row: dict, brief: str, seed: int, by: str, base, count: int, h, 
                 v = _new_version(d, row, brief, seed, by, base, h, png=pics[0], src=src)
                 d["versions"].append(v)
                 d["versions"] = d["versions"][-STRIP_MAX:]
-        d["job"] = None
+        if not keep_job:
+            d["job"] = None
         d["error"] = err
         save(d, h)
     _trial_after_job(h, bool(pics), err, stopped)
+    return err
+
+
+# ---- rest the face and the brain for one draw (CRISSA_RENDER_REST_FOR_DRAW; lib/crissa_render_rest.py) -----------------------
+REST_SAID_S = 600.0      # "... are back." (and a report's line) stay on the page this long; what is still down stays until it is back
+
+
+def _rest_world(h=None, env=None):
+    return crissa_render_rest.world(h or home(), env, card_free_gib)
+
+
+def _rest_log(h=None):
+    logf = folder(h) / "comfy.log"
+
+    def say(line):
+        try:
+            logf.parent.mkdir(parents=True, exist_ok=True)
+            with open(logf, "a", encoding="utf-8") as fh:
+                fh.write("%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), line))
+        except OSError:
+            pass
+    return say
+
+
+def _rest_record(h, **kw) -> dict:
+    rec = dict(crissa_render_rest.read_record(h or home(), folder(h)), session=SESSION, pid=os.getpid())
+    rec.update(kw)
+    return crissa_render_rest.write_record(h or home(), rec, folder(h))
+
+
+def _rest_draw(row: dict, brief: str, seed: int, by: str, base, count: int, h, env, src: str, plan: dict, w) -> None:
+    """The rest's own thread. Wait for the line on the air; stop the face, then the brain; wait for the room; draw; start
+    the face first, the brain last; clear the job only then. Every way out brings back what was stopped and says what did
+    not come back (the record, read by the view)."""
+    rr = crissa_render_rest
+    say = _rest_log(h)
+    hold = face_hold_on(env)
+    down: list = []
+
+    def phase(words, still_down=None):
+        _rest_record(h, state="resting", words=words, down=list(down if still_down is None else still_down))
+
+    err = ""
+    back = {"ok": True, "down": [], "words": ""}
+    try:
+        say("rest: asked t=%.3f engine=%s (%s)" % (_now(), row.get("id") or "", rr.report_words(plan, row.get("label") or "")))
+        phase("Waiting for the line on the air to end.")
+        wait_for_line_end(ON_AIR, face_hold_wait_s(env), log=say)
+        if hold:
+            set_face_hold(h, row.get("id") or "", env)      # every new line is tiles, whole, from the stop to the face's return
+        got = rr.stop_all(plan, w, say, phase, down)
+        if not got["ok"]:
+            err = got["words"]
+        else:
+            phase("Waiting for the card to clear.")
+            need = float(row.get("vram_gib") or 0)
+            ok, free = rr.wait_room(lambda f: _fits_now(row, f, env, h), w, rr.room_wait_s(env))
+            say("rest: room %s (%s GB free; %g GB + headroom wanted)" % ("ok" if ok else "NOT MADE", "no" if free is None else "%g" % free, need))
+            if not ok:
+                err = ("Even with %s resting the card has %s GB free, and %s needs %g GB + headroom. Nothing was drawn."
+                       % (rr._both(plan), "no" if free is None else "%g" % free, row.get("label") or "the engine", need))
+            else:
+                phase("Drawing on %s." % (row.get("label") or "the engine"))
+                err = _comfy_draw(row, brief, seed, by, base, count, h, env, src, keep_job=True)
+    except Exception as e:  # noqa: BLE001  never a face and a brain left down by a fault in the rest itself
+        err = err or "The rest for this draw was cut short (%s)." % type(e).__name__
+        say("rest: fault %s: %s" % (type(e).__name__, e))
+    finally:
+        try:
+            if hold and down:
+                set_face_hold(h, row.get("id") or "", env)  # the draw cleared its own hold: held again until the face is back
+            back = rr.bring_back(plan, down, w, env, say, phase, face_back=lambda: clear_face_hold(h) if hold else None)
+        except Exception as e:  # noqa: BLE001
+            back = {"ok": False, "down": list(down), "words": "The bring-back was cut short (%s). Press %s." % (
+                type(e).__name__, rr.BACK_LABEL)}
+            say("rest: bring-back fault %s: %s" % (type(e).__name__, e))
+        if hold:
+            clear_face_hold(h)
+        with _LOCK:
+            d = load(h)
+            d["job"] = None
+            if err:
+                d["error"] = err
+            save(d, h)
+        _rest_record(h, state="back" if back["ok"] else "failed", words=back["words"], down=list(back["down"]))
+        say("rest: ended t=%.3f (%s)" % (_now(), back["words"]))
+
+
+def _fits_now(row: dict, free, env=None, h=None) -> bool:
+    """The page's own fit check for one row, on a fresh card reading (no file is read for it)."""
+    if free is None:
+        return False
+    got = next((r for r in engines(free, env, h=h, wait=False)["engines"] if r["id"] == row.get("id")), None)
+    return bool(got) and got["fit"] == "fits"
+
+
+def _rest_back(h=None, env=None) -> dict:
+    """The key "Bring them back": what a rest left down is started again, the face first, the brain last."""
+    rr = crissa_render_rest
+    rec = rr.read_record(h or home(), folder(h))
+    down = [x for x in rec.get("down") or [] if x in ("face", "brain")]
+    if _rest_running(rec):
+        return {"ok": False, "error": "The rest is still going: one moment."}
+    if not down:
+        return {"ok": False, "error": "Nothing is resting: there is nothing to bring back."}
+    w = _rest_world(h, env)
+    plan = rec.get("plan") if isinstance(rec.get("plan"), dict) else None
+    if not plan or any(not plan.get(x) for x in down):
+        plan = rr.roads(h or home(), env, w, back=True)
+    _rest_record(h, state="resting", words="Bringing them back.", down=down, plan=plan)
+
+    def job():
+        say = _rest_log(h)
+        try:
+            back = rr.bring_back(plan, down, w, env, say,
+                                 lambda words, left=None: _rest_record(h, state="resting", words=words, down=list(left or down)))
+        except Exception as e:  # noqa: BLE001
+            back = {"ok": False, "down": down, "words": "The bring-back was cut short (%s). Press %s." % (
+                type(e).__name__, rr.BACK_LABEL)}
+        _rest_record(h, state="back" if back["ok"] else "failed", words=back["words"], down=list(back["down"]))
+        say("rest: bring-back ended (%s)" % back["words"])
+    return {"ok": True, "note": "Bringing them back: the face first, the brain last.", "_job": job}
+
+
+def _rest_running(rec: dict) -> bool:
+    return rec.get("state") == "resting" and rec.get("session") == SESSION and _pid_alive(rec.get("pid"))
+
+
+def _rest_view(d: dict, rows: list, h=None, env=None) -> dict | None:
+    """The view's "rest" block, or None with the switch off (the view then carries no such key). offer = the key can be
+    pressed now; why = the one sentence when it cannot; words = what the rest is doing or what did not come back."""
+    rr = crissa_render_rest
+    m = rr.mode(env)
+    if m == "off":
+        return None
+    rec = rr.read_record(h or home(), folder(h))
+    running = _rest_running(rec)
+    down = [x for x in rec.get("down") or [] if x in ("face", "brain")]
+    words = str(rec.get("words") or "")
+    if rec.get("state") in ("back", "report") and (rec.get("session") != SESSION
+                                                   or time.time() - float(rec.get("at") or 0) > REST_SAID_S):
+        words = ""                                   # good news and a report are said for a while, not for ever
+    if rec.get("state") == "resting" and not running:
+        words = ("%s resting for a draw when the player restarted, and %s still down. Press %s."
+                 % ({("face",): "The drawn face was", ("brain",): "The brain was"}.get(tuple(down), "The drawn face and the brain were"),
+                    "is" if len(down) == 1 else "are", rr.BACK_LABEL)) if down else ""
+    want = str(d.get("engine") or "")
+    row = next((r for r in rows if r["id"] == want), None) or next((r for r in rows if r["wired"]), None)
+    out = {"mode": m, "label": rr.KEY_LABEL, "back_label": rr.BACK_LABEL, "offer": False, "hover": "", "why": "",
+           "words": words, "running": running, "back_key": bool(down) and not running}
+    if row is not None and row.get("rest") and not running:
+        plan = rr.roads_kept(h or home(), env, _rest_world(h, env))
+        if plan["problem"]:
+            out["why"] = plan["problem"]
+        elif (d.get("job") or {}).get("engine"):
+            out["why"] = "One picture at a time: a job is still drawing."
+        elif down:
+            out["why"] = "Press %s first." % rr.BACK_LABEL
+        else:
+            out["offer"] = True
+            out["brain_source"] = (plan.get("brain") or {}).get("source", "")
+            out["hover"] = rr.hover(plan, _agent_name(), row["label"]) + (
+                " Report only now: a press says what it would do and stops nothing." if m == "report" else "")
+    return out
 
 
 def _trial_after_job(h, ok: bool, err: str, stopped: bool = False) -> None:
@@ -755,6 +952,9 @@ def _update_runner(uid: str, h=None, env=None) -> dict | None:
         return None
     if crissa_item_update.offline(item):
         return {"ok": False, "error": "Offline mode is on (CRISSA_OFFLINE), so nothing is fetched or built."}
+    _no = crissa_item_update.outside_refusal(item)      # build 31: the one question (kill-search, the Office lock)
+    if _no:
+        return {"ok": False, "error": _no}
     busy = item.busy()
     if busy:
         return {"ok": False, "error": "%s. Update waits until it is done." % busy.rstrip(".")}
@@ -790,6 +990,9 @@ def _runner_pull(body: dict, h=None, env=None) -> dict:
         return {"ok": False, "error": "A pull is already running."}
     if str((env if env is not None else os.environ).get("CRISSA_OFFLINE", "0")).strip().lower() in ("1", "true", "yes", "on"):
         return {"ok": False, "error": "Offline mode is on (CRISSA_OFFLINE), so nothing is fetched or built."}
+    _no = crissa_render_pull._one_question("", "the runner pull", env)      # build 31: the one question (kill-search, the Office lock)
+    if _no:
+        return {"ok": False, "error": _no}
     hh = Path(h or home())
     try:
         need = float(crissa_render_runner.pin().get("need_gb", 12))
@@ -830,6 +1033,17 @@ def _act(action: str, body: dict | None = None, h=None, env=None, free=None) -> 
     if action not in ACTIONS:
         return {"ok": False, "error": "unknown render action"}
     by = "crissa" if str(body.get("by") or "") == "crissa" else "user"
+    rest_press = False
+    if action in ("rest_draw", "rest_back"):
+        # (CRISSA_RENDER_REST_FOR_DRAW) off = no such action, as before; a person's press only: the agent's own tool would
+        # stop the brain that is answering
+        if crissa_render_rest.mode(env) == "off":
+            return {"ok": False, "error": "unknown render action"}
+        if by == "crissa":
+            return {"ok": False, "error": "Resting the face and the brain is a person's press on the Render page."}
+        if action == "rest_back":
+            return _rest_back(h, env)
+        rest_press, action = True, "make"
     if action == "update":
         # the Updates section's key: on the kit's own runner the governed path (build 28: build beside, test, switch on a
         # pass); everything else keeps build 27's one sentence, which fetches, clones and starts nothing
@@ -935,9 +1149,10 @@ def _act(action: str, body: dict | None = None, h=None, env=None, free=None) -> 
             return {"ok": False, "ask": True, "error": "May I make pictures on my own this session? Say yes and I will."}
         if dark:
             return {"ok": False, "error": dark}
-        row, why = _engine_ok(d, env, free, h)
+        row, why = _engine_ok(d, env, free, h, rest_press)
         if row is None:
             return {"ok": False, "error": why}
+        need_rest = rest_press and row.get("kind") == "comfy" and row["fit"] != "fits"
         last = d["versions"][-1] if d["versions"] else None
         if action == "again":
             if last is None:
@@ -958,10 +1173,27 @@ def _act(action: str, body: dict | None = None, h=None, env=None, free=None) -> 
             return {"ok": False, "error": "One picture at a time: a job is still drawing."}
         count = max(1, min(SAMPLES, int(body.get("samples") or 1)))
         seed = int(time.time() * 1000) % 1_000_000
+        rest_plan = rest_w = None
+        if need_rest:
+            rr = crissa_render_rest
+            if [x for x in rr.read_record(h or home(), folder(h)).get("down") or [] if x in ("face", "brain")]:
+                return {"ok": False, "error": "Press %s first: an earlier rest has not come back." % rr.BACK_LABEL}
+            rest_w = _rest_world(h, env)
+            rest_plan = rr.roads(h or home(), env, rest_w)
+            if rest_plan["problem"]:
+                return {"ok": False, "error": rest_plan["problem"]}
+            if rr.mode(env) == "report":
+                words = rr.report_words(rest_plan, row["label"])
+                _rest_log(h)("rest: report t=%.3f engine=%s: %s" % (_now(), row["id"], words))
+                _rest_record(h, state="report", words=words, down=[], engine=row["id"])
+                save(d, h)
+                return {"ok": True, "report": True, "engine": row["label"], "note": words}
         if row.get("kind") == "comfy":
             # a real engine: the job on its own thread; ComfyUI is started for it and stopped after it
-            d["job"] = {"engine": row["id"], "face": "" if row.get("beside_her") else JOB_FACE,
+            d["job"] = {"engine": row["id"], "face": "" if row.get("beside_her") and not need_rest else JOB_FACE,
                         "started": time.time(), "session": SESSION, "brief": brief}
+            if need_rest:
+                d["job"]["rest"] = True
             d["error"] = ""
             if use_id:
                 d["used"] = (list(d.get("used") or []) + [use_id])[-INBOX_MAX * 2:]
@@ -974,6 +1206,13 @@ def _act(action: str, body: dict | None = None, h=None, env=None, free=None) -> 
             save(d, h)
             job_env = dict(os.environ) if env is None else env
             job_env = comfy_env(h, job_env)      # the runner (hand-set, render.json or pulled) + models (switches off: as is)
+            if need_rest:
+                _rest_record(h, state="resting", words="Resting %s for this draw." % crissa_render_rest._both(rest_plan),
+                             down=[], engine=row["id"], plan=rest_plan)
+                return {"ok": True, "queued": True, "rest": True, "engine": row["label"],
+                        "_job": lambda: _rest_draw(row, brief, seed, by, base, count, h, job_env, use_id, rest_plan, rest_w),
+                        "note": "Resting %s, then drawing on %s: what rests comes back after the draw." % (
+                            crissa_render_rest._both(rest_plan), row["label"])}
             return {"ok": True, "queued": True, "engine": row["label"],
                     "_job": lambda: _comfy_draw(row, brief, seed, by, base, count, h, job_env, use_id),
                     "note": "Drawing on %s: one job, then the engine stops." % row["label"]}
@@ -1017,7 +1256,8 @@ def view(h=None, env=None, free="read", updates=None, engine_updates=None) -> di
                 save(dd, h)
     f = card_free_gib() if free == "read" else free
     eng = engines(f, env, h=h, wait=False, job_engine=str((d.get("job") or {}).get("engine") or ""))
-    return {"ok": True, "versions": d["versions"], "samples": d["samples"], "brief": d["brief"],
+    rest = _rest_view(d, eng["engines"], h, env)     # None with CRISSA_RENDER_REST_FOR_DRAW off: the view carries no such key
+    return {**({} if rest is None else {"rest": rest}), "ok": True, "versions": d["versions"], "samples": d["samples"], "brief": d["brief"],
             "reason": d["reason"], "engine": d["engine"] or next((e["id"] for e in eng["engines"] if e["wired"]), ""),
             "groups": eng["groups"], "engines": eng["engines"], "card": eng["card"], "agent": _agent_name(), "presence": presence(d),
             "beat_s": BEAT_S, "draws_her": True, "job": d.get("job"), "tiles_words": tiles_words(env),
@@ -1026,6 +1266,7 @@ def view(h=None, env=None, free="read", updates=None, engine_updates=None) -> di
             "engine_updates": crissa_render_updates.engine_rows(h, env=env) if engine_updates is None else engine_updates,
             "updates_control": crissa_render_updates.control(h, env),
             "newest_runner": _newest_view(h, env),
+            "keep_dir": str(folder(h) / "kept") if _flag("CRISSA_RENDER_KEEP_HOVER", env, "1") in ("1", "true", "yes", "on") else "",
             "runner_item": dict(crissa_item_update.status(_runner_item(h)), align=_align_view(h, env))}
 
 

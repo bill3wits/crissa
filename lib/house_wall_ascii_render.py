@@ -29,6 +29,7 @@ from pathlib import Path
 
 import crissa_home  # the state directory, resolved once (2026-09-26)
 import wall_frame  # her film's frame, kiosk | whole (2026-10-12)
+import globe_tools  # shared tool/job/thinking reader for the globe and player pose (2026-12-29)
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
@@ -1453,7 +1454,7 @@ def render_orb(S: float, color, A: float) -> Image.Image:
 # the log roll since `since` - so when the pulse stops her line is already on screen (gap 0 by construction,
 # within one 0.2 s lobe tick). A file older than THINK_MAX_S never pulses. HOUSE_WALL_THINKING_PULSE=1.
 THINK_PERIOD_S = 1.6   # one breath, a chat app's thinking dot
-THINK_MAX_S = 180.0
+THINK_MAX_S = globe_tools.THINK_MAX_S_DEFAULT
 
 
 def thinking_pulse(th: dict | None, line_ts: float, now: float) -> float | None:
@@ -1550,33 +1551,9 @@ _JOBS_CACHE: dict = {"at": -1e9, "home": None, "since": None, "id": None}
 
 def jobs_work_since(home, now: float) -> float | None:
     """Start time of the oldest running or queued job under <home>/jobs, or None. Cached one second; never raises."""
-    try:
-        if _JOBS_CACHE["home"] == str(home) and 0.0 <= now - _JOBS_CACHE["at"] < WORKING_JOBS_EVERY_S:
-            return _JOBS_CACHE["since"]
-        import glob
-        import os
-        got = None
-        gid = None
-        for f in glob.glob(os.path.join(str(home), "jobs", "job-*.json")):
-            try:
-                with open(f, encoding="utf-8") as fh:
-                    d = json.load(fh)
-            except (OSError, ValueError):
-                continue
-            if not isinstance(d, dict) or d.get("state") not in ("running", "queued"):
-                continue
-            try:
-                t = float(d.get("started") or d.get("created") or 0.0)
-            except (TypeError, ValueError):
-                continue
-            if t <= 0 or not (0.0 <= now - t <= WORKING_JOB_MAX_S):
-                continue
-            if got is None or t < got:
-                got, gid = t, str(d.get("id") or os.path.basename(f))
-        _JOBS_CACHE.update(at=now, home=str(home), since=got, id=gid)
-        return got
-    except Exception:  # noqa: BLE001
-        return None
+    since, _gid, _stale = globe_tools.read_job(
+        home, now, job_max_s=WORKING_JOB_MAX_S, job_every_s=WORKING_JOBS_EVERY_S, cache=_JOBS_CACHE)
+    return since
 
 
 def _busy_since(home, now: float) -> float | None:
@@ -1621,44 +1598,19 @@ _STATE: dict = {"kind": None}
 
 
 def working_turn_on(env=None) -> bool:
-    import os
-    e = os.environ if env is None else env
-    return str(e.get("CRISSA_WORKING_DOT_TURN", "1")).strip().lower() not in ("0", "false", "no", "off")
+    return globe_tools.working_turn_on(env=env)
 
 
 def tool_min_s(env=None) -> float:
     """12-20 (his live take: six quick calc rounds never showed gold): the least time a tool round stays gold on the glass,
     so the eye can catch a call that took 80 ms. The log keeps the machine's real time. 0 = no floor."""
-    import os
-    e = os.environ if env is None else env
-    try:
-        return max(0.0, min(30.0, float(str(e.get("CRISSA_WORKING_DOT_TOOL_MIN_S", TOOL_MIN_S_DEFAULT)).strip())))
-    except (TypeError, ValueError):
-        return TOOL_MIN_S_DEFAULT
+    return globe_tools.tool_min_s(env=env, default=TOOL_MIN_S_DEFAULT)
 
 
 def _tool_mark(home, now: float):
     """(since, token, name, ended) of the bridge's tool-round mark (ended = None while the round runs), or None. Cached
     0.2 s; never raises. The age cap and the show window are the caller's."""
-    try:
-        if _TOOL_CACHE["home"] == str(home) and 0.0 <= now - _TOOL_CACHE["at"] < WORKING_TOOL_EVERY_S:
-            return _TOOL_CACHE["val"]
-        import os
-        val = None
-        try:
-            with open(os.path.join(str(home), "run", "tool-round.json"), encoding="utf-8") as fh:
-                d = json.load(fh)
-            t = float(d.get("since") or 0.0)
-            if t > 0:
-                en = d.get("ended")
-                en = float(en) if en not in (None, "", False) else None
-                val = (t, d.get("token"), str(d.get("name") or ""), en)
-        except (OSError, ValueError, TypeError, AttributeError):
-            val = None
-        _TOOL_CACHE.update(at=now, home=str(home), val=val)
-        return val
-    except Exception:  # noqa: BLE001
-        return None
+    return globe_tools.read_tool_mark(home, now, tool_every_s=WORKING_TOOL_EVERY_S, cache=_TOOL_CACHE)
 
 
 def _note_mark(tm, now: float) -> None:
@@ -1691,20 +1643,16 @@ def _globe_signs(th: dict | None, home, now: float, voice: bool | None) -> dict:
         except (TypeError, ValueError):
             pass
     busy = _busy_since(home, now)
-    job = jobs_work_since(home, now)
-    tool = None
-    tool_stale = False
-    tm = _tool_mark(home, now) if working_turn_on() else None
-    if tm is not None:
-        if tm[3] is None:                                        # no "ended": the round is running now
-            if 0.0 <= now - tm[0] <= TOOL_MARK_MAX_S:
-                tool = tm[0]
-            else:
-                tool_stale = True
-        elif 0.0 <= now - tm[0] and now <= max(tm[3], tm[0] + tool_min_s()):
-            tool = tm[0]                                         # an ended round shows to its floor, then is ignored
-        if tool is not None:
-            _note_mark(tm, now)
+    gt = globe_tools.tools_state(
+        home, now, tool_min_s=tool_min_s(), job_max_s=WORKING_JOB_MAX_S, tool_max_s=TOOL_MARK_MAX_S,
+        job_every_s=WORKING_JOBS_EVERY_S, tool_every_s=WORKING_TOOL_EVERY_S,
+        cache={"jobs": _JOBS_CACHE, "tool": _TOOL_CACHE}, read_tool=working_turn_on())
+    job = gt["job"]
+    tool = gt["tool"]
+    tool_stale = gt["tool_stale"]
+    tm = gt["tool_mark"]
+    if tool is not None and tm is not None:
+        _note_mark(tm, now)
     vs = None
     if working_turn_on():
         if voice:
@@ -1969,14 +1917,39 @@ def draw_working_dot(img: Image.Image, margin: int, phase: float | None, kind: s
 def with_working_dot(ft, margin: int = 0, now: float | None = None):
     """`ft` = (image, (x, y)), her picture as the glass is handed it. The same object when the switch is off; else a
     COPY with the orb (a kept tile is never written on): dull gold at rest, breathing while she works.
-    margin: FT_SHADOW_M for the Wall tile, 0 for Face only."""
-    if not working_dot_on() or not isinstance(ft, tuple) or len(ft) != 2 or ft[0] is None:
+    margin: FT_SHADOW_M for the Wall tile, 0 for Face only.
+    The Office lamp's chip (below) is drawn here too, on the same copy, whenever it is lit: with or without the orb."""
+    if not isinstance(ft, tuple) or len(ft) != 2 or ft[0] is None:
+        return ft
+    dot = working_dot_on()
+    lamp = office_lamp_bucket(now) == 1
+    if not dot and not lamp:
         return ft
     now = time.time() if now is None else now
-    ph = working_phase(now)
     im = ft[0].copy() if ft[0].mode == "RGBA" else ft[0].convert("RGBA")
-    draw_working_dot(im, margin, ph, working_state(now))
+    if dot:
+        draw_working_dot(im, margin, working_phase(now), working_state(now))
+    if lamp:
+        _office_lamp().draw(im, margin)
     return im, ft[1]
+
+
+# THE OFFICE LAMP (build 31, 12-24; lib/crissa_office_lamp.py): Office with a local document open = the outside roads are
+# closed, shown as one small steady chip at the top of the picture, and nothing there otherwise. It rides with_working_dot,
+# the ONE place every picture path of both glasses already passes (the Wall's tile, Face only, Face only beside a page), so
+# no path can show the picture without it. Its own mark with no colour: the globe keeps its three looks.
+# CRISSA_OFFICE_LAMP=0 = no chip (the picture is then the very object it was).
+def _office_lamp():
+    import crissa_office_lamp
+    return crissa_office_lamp
+
+
+def office_lamp_bucket(now: float | None = None):
+    """What a painter compares beside working_bucket: None = the lamp's switch is off, 0 = dark, 1 = lit. Never raises."""
+    try:
+        return _office_lamp().bucket(now)
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def render_lobe(sound: dict | None, ear: dict | None, t: float, oracle_scale: float = 1.0,

@@ -13,7 +13,15 @@ So this does two things, from the launcher, in the background, once per start:
    log and the record say so in plain words ('start the brain after Crissa's face').
 
 The record: <state home>/logs/brain-order.json (the last start) + a line in the launcher's log. Kill CRISSA_BRAIN_AFTER_FACE=0.
-A brain on another machine is never started from here."""
+A brain on another machine is never started from here.
+
+THE STORED PAIRS (build 31; lib/crissa_brain_roads.py, <state home>/brain-roads.json: a stop / start pair per brain and the
+brain a boot starts). brain-start.json above stays readable as THE OLD FORM (old_settings()). settings() is what a boot runs:
+  CRISSA_BRAIN_START (the person's one-off) wins over everything, as before;
+  with CRISSA_BRAIN_SWAP_ROAD at 1 and a boot brain named in the store, that brain's stored start is the command
+  ("from": "roads", "brain": its key), so the brain the Control Panel's Switch last switched to is the one a boot starts;
+  otherwise the old form. With the switch at report (shipped) the old form is run and the record's `swap_road_would` says
+  the command the store names when it is another one; at 0 the store is not read."""
 from __future__ import annotations
 
 import json
@@ -49,8 +57,38 @@ def _read(p: Path) -> dict:
     return d if isinstance(d, dict) else {}
 
 
+def _roads():
+    try:
+        import crissa_brain_roads  # noqa: PLC0415
+        return crissa_brain_roads
+    except Exception:  # noqa: BLE001  a kit without the stored pairs: the old form alone
+        return None
+
+
 def settings(home, env=None) -> dict:
-    """{"command": [argv] or [], "wait_face_s": float, "from": "env" | "file" | ""}."""
+    """What a boot runs: {"command": [argv] or [], "wait_face_s": float, "from": "env" | "roads" | "file" | ""}, plus
+    "brain" (the stored boot brain's key) when the command is the store's, and "would" ({"brain", "command"}) when the
+    store names another command that is not used (the swap road at report)."""
+    s = old_settings(home, env)
+    rm = _roads()
+    if rm is None or s.get("from") == "env" or s.get("problem"):
+        return s
+    try:
+        m = rm.mode(env)
+        b = rm.boot_start(home) if m != "off" else None
+    except Exception:  # noqa: BLE001  the store never breaks a start
+        return s
+    if b is None:
+        return s
+    if m == "act":
+        return {"command": list(b["command"]), "wait_face_s": s["wait_face_s"], "from": "roads", "brain": b["key"]}
+    if b["command"] != s["command"]:
+        s["would"] = {"brain": b["key"], "command": list(b["command"])}
+    return s
+
+
+def old_settings(home, env=None) -> dict:
+    """THE OLD FORM: {"command": [argv] or [], "wait_face_s": float, "from": "env" | "file" | ""}."""
     e = os.environ if env is None else env
     raw = str(e.get(COMMAND_ENV) or "").strip()
     f = _read(Path(home) / CONFIG_FILE)
@@ -127,7 +165,9 @@ def order(home, face_url: str = "", *, env=None, get=_get_json, run=_run, sleep=
     s = settings(home, env)
     url = brain_url(home)
     rec = {"at": time.strftime("%Y-%m-%dT%H:%M:%S"), "face": bool(face_url), "command": s["command"], "brain": url,
-           "action": "", "words": ""}
+           "action": "", "words": "", "from": s.get("from", ""), "boot_brain": s.get("brain", "")}
+    if s.get("would"):                               # the stored pairs name another start; the swap road is not on, so it is not run
+        rec["swap_road_would"] = shlex.join(s["would"]["command"])
     if not on(env):
         rec.update(action="off", words="%s=0: the brain's start order is not watched" % SWITCH_ENV)
         return rec

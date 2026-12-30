@@ -122,6 +122,13 @@ def offline(item: Item) -> bool:
     return str(item.world.env.get("CRISSA_OFFLINE", "0")).strip().lower() in _TRUE
 
 
+def outside_refusal(item: Item, what: str = "this update") -> str:
+    """Build 31: the one outbound question (lib/crissa_egress.refusal) in the item's world: "" = go, else the plain sentence
+    (offline mode, kill-search, or Office with a document open). Asked after offline() at every place that fetches or builds."""
+    import crissa_egress  # noqa: PLC0415
+    return crissa_egress.refusal("", what, env=item.world.env)
+
+
 def record(item: Item) -> dict:
     try:
         d = json.loads((item.base / RECORD).read_text(encoding="utf-8"))
@@ -232,6 +239,9 @@ def build_beside(item: Item, target: str) -> dict:
         target = str(target or "")
         if offline(item):
             return _fail("Offline mode is on (CRISSA_OFFLINE), so nothing is fetched or built.")
+        _no = outside_refusal(item)
+        if _no:
+            return _fail(_no)
         row = _row(item, target)
         if not row:
             tested = ", ".join(str(r.get("version")) for r in item.rows()) or "none"
@@ -1072,6 +1082,9 @@ def align(aw: AlignWorld) -> dict:
     try:
         if offline(item):
             return _fail("Offline mode is on (CRISSA_OFFLINE), so nothing is fetched or built.", steps=steps)
+        _no = outside_refusal(item)
+        if _no:
+            return _fail(_no, steps=steps)
         item.base.mkdir(parents=True, exist_ok=True)
         la = open(item.base / ALIGN_LOCK, "a+")                       # noqa: SIM115  held for the whole alignment
         lu = open(item.base / "update.lock", "a+")                    # noqa: SIM115  an update and an alignment never overlap

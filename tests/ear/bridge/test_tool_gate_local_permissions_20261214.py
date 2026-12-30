@@ -60,22 +60,24 @@ def test_the_report_line_for_an_undeclared_tool_says_how_to_declare_it():
     assert d.why == "undeclared: add it to the tools settings"
 
 
+# b31 12-25 (the foreman): the helper is asked about a name NO manifest declares (`creative` has had its own manifest since c83ef9e37,
+# so it stopped being an example of an undeclared tool and this file went red).
 def _run(home, *extra):
     import os
     env = dict(os.environ, CRISSA_HOME=str(home))
-    return subprocess.run([sys.executable, str(ROOT / "scripts" / "tools-gate-undeclared.py"), "--names", "creative,read_document,mystery", *extra],
+    return subprocess.run([sys.executable, str(ROOT / "scripts" / "tools-gate-undeclared.py"), "--names", "local_overlay_tool,read_document,mystery", *extra],
                           capture_output=True, text=True, env=env)
 
 
 def test_the_helper_lists_undeclared_names_and_exits_1(tmp_path):
     r = _run(tmp_path)
     assert r.returncode == 1
-    assert "creative" in r.stdout and "mystery" in r.stdout and "read_document" not in r.stdout
+    assert "local_overlay_tool" in r.stdout and "mystery" in r.stdout and "read_document" not in r.stdout
     assert "enforce" in r.stdout and "refused" in r.stdout.lower()
 
 
 def test_the_helper_reads_the_local_map_and_exits_0_when_all_are_declared(tmp_path):
     (tmp_path / "tools").mkdir()
-    (tmp_path / "tools" / "settings.json").write_text(json.dumps({"tool_permissions": {"creative": CREATIVE, "mystery": CREATIVE}}))
+    (tmp_path / "tools" / "settings.json").write_text(json.dumps({"tool_permissions": {"local_overlay_tool": CREATIVE, "mystery": CREATIVE}}))
     r = _run(tmp_path)
     assert r.returncode == 0, r.stdout + r.stderr

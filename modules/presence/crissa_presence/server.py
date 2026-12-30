@@ -1801,7 +1801,30 @@ def make_handler():
                     return self._json(200, svc.visit_lamp_scan())
                 if op == "hold":
                     # The password is read once and never echoed or logged.
-                    out = svc.visit_lamp_hold(str(body.get("password") or ""))
+                    _caller = "%s:%s" % (self.client_address[0], self.client_address[1])
+                    _origin = str(self.headers.get("Origin") or "")
+                    _refuse = None
+                    try:
+                        # every call into the lockout is guarded: a raise there is a log line and the password check goes on
+                        from . import hold_lockout as _hl
+                        _hmode = _hl.mode()
+                        if _hmode != "0":
+                            _why, _words = _hl.header_verdict(self.headers, self.server.server_address[1])
+                            if _why:
+                                _lk = svc._hold_lockout()
+                                if _lk is not None:
+                                    _lk.row("refused_" + _why if _hmode == "1" else "would_refuse", caller=_caller, origin=_origin,
+                                            mode_=_hmode, would_refuse=True, why=_words)
+                                if _hmode == "1":
+                                    _refuse = (415 if _why == "content_type" else 403,
+                                               {"ok": False, "held": False, "refused": _why, "error": _words})
+                    except Exception as _e:  # noqa: BLE001
+                        _refuse = None
+                        svc._hold_lockout_error("door", _e)
+                    if _refuse:
+                        body.pop("password", None)
+                        return self._json(*_refuse)
+                    out = svc.visit_lamp_hold(str(body.get("password") or ""), caller=_caller, origin=_origin)
                     body.pop("password", None)
                     return self._json(200 if out.get("ok") else 403, out)
                 if op == "release":

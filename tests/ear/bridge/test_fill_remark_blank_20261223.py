@@ -89,7 +89,11 @@ def _text(path: Path) -> str:
 
 def test_mode_1_the_named_note_fields_are_written_empty_with_no_star_and_the_record_says_why(jc, monkeypatch):
     _issue(jc)
-    r, side = _fill(jc, monkeypatch, "1", _brain(remark=["note_1", "note_2"]))
+    RL._xlsx(jc / "documents" / "src.xlsx", {"S": [["Fee", 12500]]})      # one figure the review can trace, so the file reaches CHECKED (a file with nothing traced stays a draft)
+    RL._bridge("read_document", {"path": str(jc / "documents" / "src.xlsx")})
+    fill = {"clause_1": "Clause B", "clause_2": "Clause C", "finding_1": "Longer term than the standard, fee 12,500", "finding_2": "Matches the standard"}
+    monkeypatch.setitem(globals(), "DOCS", DOCS + [{"file": "src.xlsx", "facts": [{"fact": "Fee", "figure": "12,500", "place": "S!B1", "quote": "12500"}]}])
+    r, side = _fill(jc, monkeypatch, "1", _brain(remark=["note_1", "note_2"], fill=fill))
     assert len(ASKS) == 1 and ASKS[0][2] == 400 and ASKS[0][0] == job_chain.REMARK_SYSTEM
     assert "- note_1: " in ASKS[0][1] and "- note_2: " in ASKS[0][1] and "TEMPLATE: " in ASKS[0][1]
     assert "- finding_1" not in ASKS[0][1]                                  # only the fields with no answer are asked
@@ -273,7 +277,7 @@ def test_an_empty_field_that_is_not_a_blank_remark_is_treated_as_today(jc, monke
     (jc / "outputs" / "z-DRAFT.review.json").write_text(json.dumps(rec))
     res = RL._bridge("review_deliverable", {"deliverable": "z-DRAFT.xlsx"})
     assert "LEFT BLANK" not in res and "note_2" in res                     # an empty value with no 'left blank' source is a plain text row, as before
-    assert "PLACEHOLDER" not in res and "NOT TRACED" not in res
+    assert "PLACEHOLDER" not in res and "NOT TRACED" not in res.replace("NOT TRACED: the file", "")      # (27 Dec) the nothing-traced reason of a words-only list is its own
 
 
 # ---- the foreman's additions (12-23 13:1x), from rehearsal rb23-law-2: three FINDINGS and the memo's Recommendation came out blank

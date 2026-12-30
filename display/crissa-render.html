@@ -61,6 +61,8 @@ textarea{width:100%;box-sizing:border-box;background:#1b222a;border:1px solid #2
 .up .m{width:auto;white-space:nowrap}.up{cursor:default;flex-wrap:wrap}
 .upgo{display:flex;align-items:center;gap:6px}.upgo .btn{padding:3px 12px;font-size:12px}
 .upmsg{flex:1 0 100%;color:#e6c07a;font-size:12px}
+#restrow{flex-wrap:wrap;gap:8px}#restrow .btn{font-size:12px}#restrow .btn:disabled{opacity:.4;cursor:default}
+#restsay{flex:1 0 100%;color:#e6c07a;font-size:12px}
 </style></head><body>
 <div class="page">
  <div class="hdr">
@@ -88,11 +90,12 @@ textarea{width:100%;box-sizing:border-box;background:#1b222a;border:1px solid #2
     <div class="why" id="why" title="Why the agent wrote it this way."></div>
     <div class="row" style="margin-top:8px"><span class="sp"></span>
      <button class="k" id="samples" style="flex:0 0 auto;padding:7px 12px" title="Make four small candidates to choose from."><svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/></svg></button>
-     <button class="btn" id="send" title="Send this prompt now.">Send</button></div></div>
+     <button class="btn" id="send" title="Send this prompt now.">Send</button></div>
+    <div class="row" id="restrow" hidden style="margin-top:8px"><button class="btn" id="rest" hidden title="Rests the agent's drawn face and the brain on this computer for one draw. Both come back after it.">Rest the face and the brain for this draw</button><button class="btn" id="restback" hidden title="Starts again what the rest left down: the face first, then the brain."></button><span id="restsay"></span></div></div>
    <div><h3>Critique</h3>
     <textarea id="crit" rows="2" title="What is right or wrong with the version in view. Change uses it for the next prompt."></textarea>
     <div class="row" style="margin-top:8px">
-     <button class="k keep" id="keep" title="Keep the version in view. Saved to your renders folder."><svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg>Keep</button>
+     <button class="k keep" id="keep" title="Keep the version in view."><svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg>Keep</button>
      <button class="k" id="again" title="Same prompt, a new try."><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-3-6.2M20 4v5h-5"/></svg>Again</button>
      <button class="k" id="change" title="Add your critique to the prompt and make the next version."><svg viewBox="0 0 24 24"><path d="M4 20l4-1 11-11-3-3L5 16zM14 6l3 3"/></svg>Change</button></div></div>
   </div>
@@ -169,14 +172,26 @@ function paint() {
   $("smempty").hidden = (v.samples || []).length > 0;
   if (!R.briefDirty && document.activeElement !== $("brief")) $("brief").value = v.brief || "";
   $("why").textContent = v.reason ? "why: " + v.reason : "";
+  $("keep").title = "Keep the version in view." + (v.keep_dir ? " A copy is saved in " + v.keep_dir + "." : " A copy goes to the kept folder inside the render folder.");
+  // REST THE FACE AND THE BRAIN FOR THIS DRAW (CRISSA_RENDER_REST_FOR_DRAW). With the switch off the view carries no "rest"
+  // and nothing of this shows. ONE key, only when the engine in use does not fit; grey with its reason when it cannot be pressed
+  const rs = v.rest || null, rk = $("rest"), rb = $("restback");
+  const restKey = !!rs && (rs.offer || !!rs.why);
+  rk.hidden = !restKey; rb.hidden = !(rs && rs.back_key);
+  $("restrow").hidden = !(rs && (restKey || rs.back_key || rs.words));
+  if (rs) {
+    rk.textContent = rs.label; rk.disabled = !rs.offer; rk.title = rs.offer ? rs.hover : rs.why;
+    rb.textContent = rs.back_label;
+    $("restsay").textContent = rs.words || (rs.offer ? "" : rs.why) || "";
+  }
   const eng = $("eng"); eng.textContent = "";
-  const words = {fits: "fits now", face: "fits if the agent's face rests", no: "does not fit", nocard: "no card"};
+  const words = {fits: "fits now", face: "needs more room on the card", no: "does not fit", nocard: "no card"};
   for (const g of v.groups || []) {
     const rows = (v.engines || []).filter(e => e.group === g.id);
     if (!rows.length) continue;
     const h = document.createElement("div"); h.className = "grp"; h.textContent = g.title; h.title = g.hover || ""; eng.appendChild(h);
     for (const e of rows) {
-      const usable = e.wired && (e.fit === "fits" || e.fit === "face");
+      const usable = e.wired && (e.fit === "fits" || (e.fit === "face" && e.can_rest !== false) || e.rest === true);
       const r = document.createElement("div");
       r.className = "eng" + (usable ? "" : " off") + (v.engine === e.id ? " sel" : ""); r.id = "e-" + e.id;
       r.title = [e.label + ".", e.hover, e.license ? "Licence: " + e.license + "." : "", e.why].filter(Boolean).join(" ");
@@ -503,6 +518,8 @@ $("retry").onclick = () => getView();
 $("brief").addEventListener("input", () => { R.briefDirty = true; });
 $("send").onclick = () => act("make", {brief: $("brief").value});
 $("samples").onclick = () => act("make", {brief: $("brief").value, samples: 4});
+$("rest").onclick = () => act("rest_draw", {brief: $("brief").value});
+$("restback").onclick = () => act("rest_back");
 $("keep").onclick = () => { const c = inView(); if (c) act("keep", {n: c.n}); else $("say").textContent = "No version yet."; };
 $("again").onclick = () => act("again");
 $("change").onclick = async () => { const t = $("crit").value.trim(); const got = await act("change", {change: t, brief: $("brief").value}); if (got && got.ok) $("crit").value = ""; };
@@ -519,6 +536,6 @@ $("close").onclick = leavePage;
 getView(); beat(); setInterval(getView, 3000);
 // while a runner pull runs, its row's motion (bytes so far or the clock) is read every 2 s
 // the same 2 s while an update (build beside, test, switch) runs
-setInterval(() => { const v = R.view; if (v && ((v.engines || []).some(e => e.runner && e.runner.state === "pulling") || (v.runner_item && v.runner_item.running))) getView(); }, 2000);
+setInterval(() => { const v = R.view; if (v && ((v.engines || []).some(e => e.runner && e.runner.state === "pulling") || (v.runner_item && v.runner_item.running) || (v.rest && v.rest.running))) getView(); }, 2000);
 </script>
 </body></html>

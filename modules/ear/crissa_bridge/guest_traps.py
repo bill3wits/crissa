@@ -36,6 +36,7 @@ import time
 RESULT = "Not available to a guest."
 VISITOR_LINE = "Visitor recorded."
 FLASH_TITLE = "Visitor recorded"
+UNNAMED_PLATE = "an unnamed visitor"       # build 31 S84: the plate's name line when none was given
 
 # The tools that read or keep his data (the "private" setting). One place: a name is private when it is listed here or
 # carries one of PRIVATE_WORDS.
@@ -289,11 +290,13 @@ class Flash:
         self.key = ""
         self.jpeg = b""
         self.until = 0.0
+        self.plate = None
 
-    def start(self, jpeg: bytes, hold_s: float) -> str:
+    def start(self, jpeg: bytes, hold_s: float, plate: dict | None = None) -> str:
         with self.lock:
             self.key = secrets.token_urlsafe(12)
             self.jpeg = bytes(jpeg or b"")
+            self.plate = dict(plate) if isinstance(plate, dict) and plate else None   # build 31 S84: name, incident line, time
             self.until = self.clock() + float(hold_s) + 5.0       # the page may still be loading as it comes down
             return self.key
 
@@ -303,7 +306,18 @@ class Flash:
             if not self.key or not key or not secrets.compare_digest(str(key), self.key) or self.clock() > self.until:
                 return None
             b64 = base64.b64encode(self.jpeg).decode("ascii")
+            plate = self.plate
         t = html.escape(FLASH_TITLE)
+        if plate:                                    # the plate: picture, the name, one line of the report, the time
+            return ("<!doctype html><html><head><meta charset='utf-8'><title>%s</title><style>html,body{margin:0;"
+                    "height:100%%;background:#111;color:#eee;font:22px system-ui,sans-serif}main{height:100%%;display:flex;"
+                    "flex-direction:column;align-items:center;justify-content:center;gap:14px}img{max-width:80%%;"
+                    "max-height:60%%;border-radius:8px}.n{font-size:34px;font-weight:600}.l{font-size:24px}"
+                    ".t{font-size:18px;color:#aaa}</style></head><body><main><img alt='' src='data:image/jpeg;"
+                    "base64,%s'><div class='n'>%s</div><div class='l'>%s</div><div class='t'>%s &middot; %s</div>"
+                    "</main></body></html>") % (t, b64, html.escape(str(plate.get("name") or UNNAMED_PLATE)),
+                                                html.escape(str(plate.get("line") or "")),
+                                                html.escape(str(plate.get("time") or "")), t)
         return ("<!doctype html><html><head><meta charset='utf-8'><title>%s</title><style>html,body{margin:0;"
                 "height:100%%;background:#111;color:#eee;font:22px system-ui,sans-serif}main{height:100%%;display:flex;"
                 "flex-direction:column;align-items:center;justify-content:center;gap:18px}img{max-width:80%%;"
@@ -312,7 +326,7 @@ class Flash:
 
     def end(self) -> None:
         with self.lock:
-            self.key, self.jpeg, self.until = "", b"", 0.0
+            self.key, self.jpeg, self.until, self.plate = "", b"", 0.0, None
 
 
 FLASH = Flash()
@@ -339,7 +353,7 @@ def restore_call(prior) -> tuple[str, dict]:
 
 
 def show(jpeg: bytes, *, post_tool, page_url: str, hold_s: float | None = None, sleep=None, get_screen=None,
-         post_screen=None) -> dict:
+         post_screen=None, plate: dict | None = None) -> dict:
     """Put the picture up as a page by her display tool's own call (what=page), hold it, then put back what was up
     before (restore_call; get_screen() -> the player's card, post_screen(body) -> its /v1/screen). A card that is not
     the flash's own when the hold ends was put up by someone else during it and is left alone. post_tool(body) ->
@@ -353,12 +367,13 @@ def show(jpeg: bytes, *, post_tool, page_url: str, hold_s: float | None = None, 
             return None
 
     prior = _screen()
-    key = FLASH.start(jpeg, hold)
+    key = FLASH.start(jpeg, hold, plate=plate)
     sep = "&" if "?" in page_url else "?"
     out = {"shown": "", "cleared": "", "prior": restore_call(prior)[1].get("what") or "card"}
     try:
         out["shown"] = str(post_tool({"name": "display", "arguments": {
-            "what": "page", "title": FLASH_TITLE, "url": "%s%sk=%s" % (page_url, sep, key)}}))[:200]
+            "what": "page", "title": (str(plate.get("title") or "")[:80] if plate else "") or FLASH_TITLE,
+            "url": "%s%sk=%s" % (page_url, sep, key)}}))[:200]
         (sleep or time.sleep)(hold)
         now = _screen()
         if get_screen is not None and isinstance(now, dict) and now.get("up") \

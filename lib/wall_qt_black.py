@@ -295,7 +295,7 @@ def pop_doc_edge_on(env=None) -> bool:
 # Face only (slot "face") the same rule runs while a page window of hers is really up (read from the window, never the
 # formula): her window's right edge sits on the page's left edge, keeping her lower edge, follows the page, stays above
 # it, and when the page closes she goes back to her kept Face only place. The kept place (qt-face-panel.json x / y / b)
-# is never written by the ride: a drag during it re-plants her until the page closes. Not while she is FULL or MAX size.
+# is never written by the ride: a drag during it re-plants her until the page closes. Every look and every size rides (B&W, blur, fade, FULL colour, MAX size: his 12-29 "let's unify that behavior for all modes", "seems to fit at full size too").
 # HOUSE_WALL_QT_FACE_DOC_EDGE=0 = her kept place all the time, as before.
 def face_doc_edge_on(env=None) -> bool:
     import os
@@ -1175,7 +1175,7 @@ class BlackHost:
         The window-tree read goes to a worker (at most one every 1.5 s); this call only acts on the last answer. A `read`
         given = (edge, how) is taken at once (tests). Two misses in a row end the ride (one slow read must not)."""
         p = self.panel
-        on = (face_doc_edge_on() and self.state == "face" and self._uni is None and not self.full and not self.fill
+        on = (face_doc_edge_on() and self.state == "face" and self._uni is None
               and p.isVisible())
         if not on:
             self._face_ride_end()
@@ -1197,7 +1197,7 @@ class BlackHost:
                         self._face_seen = (0, "formula")
                     finally:
                         self._face_busy = False
-                threading.Thread(target=work, name="her-face-edge-look", daemon=True).start()
+                threading.Thread(target=work, name="agent-face-edge-look", daemon=True).start()
             read, self._face_seen = getattr(self, "_face_seen", None), None
             if read is None:
                 return "waiting"
@@ -1261,7 +1261,7 @@ class BlackHost:
                         self._top_over = None
                     finally:
                         self._top_busy = False
-                threading.Thread(target=work, name="her-on-top-look", daemon=True).start()
+                threading.Thread(target=work, name="agent-on-top-look", daemon=True).start()
         else:
             over = self._top_over = self._top_look(int(p.winId()), run)
         if over is None:

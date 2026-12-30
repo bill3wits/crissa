@@ -89,6 +89,16 @@ def env_dir_from_config() -> str:
         return ""
 
 
+def _one_question(url: str, what: str) -> str:
+    """Build 31: the one outbound question (lib/crissa_egress.refusal): "" = go, else the plain sentence. Opens nothing."""
+    import pathlib as _pl  # noqa: PLC0415
+    _lib = str(_pl.Path(__file__).resolve().parent.parent / "lib")
+    if _lib not in sys.path:
+        sys.path.insert(0, _lib)
+    import crissa_egress  # noqa: PLC0415
+    return crissa_egress.refusal(url, what)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="build FlashHead's service environment from the lock")
     ap.add_argument("--dir", default="")
@@ -114,6 +124,11 @@ def main(argv=None) -> int:
     if a.dry_run:
         print("dry run: nothing done")
         return 0
+    if not a.offline:               # --offline builds from uv's own cache and reaches nothing
+        _no = _one_question("", "building the drawn head's environment")      # build 31: asked before uv is started
+        if _no:
+            print("refused: " + _no, file=sys.stderr)
+            return 2
     for c in cmds:
         r = subprocess.run(c)
         if r.returncode != 0:

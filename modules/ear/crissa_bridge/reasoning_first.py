@@ -83,9 +83,10 @@ def with_prefix(payload: dict, prefix: str) -> dict:
     return out
 
 
-def side_ask(send, payload: dict, prefix: str, *, ask: str, log, rejoin: str = "") -> str:
+def side_ask(send, payload: dict, prefix: str, *, ask: str, log, rejoin: str = "", retry: bool = True) -> str:
     """Run one side ask. send(body) -> reply text. `prefix` is the assistant text to continue ("{" or ""); `rejoin` is put
-    back in front of a prefixed reply that has text. Returns the text ("" when none)."""
+    back in front of a prefixed reply that has text. Returns the text ("" when none). retry False: one send only (an ask with
+    a hard time limit), no second try in 'auto' when the plain shape comes back empty."""
     mode = side_mode()
     use = not _STATE["prefix_dead"] and (mode == "1" or (mode == "auto" and _STATE["auto_on"]))
 
@@ -110,7 +111,7 @@ def side_ask(send, payload: dict, prefix: str, *, ask: str, log, rejoin: str = "
         return text
 
     text = one(use)
-    if mode == "auto" and not use and not _STATE["prefix_dead"] and not text.strip():
+    if retry and mode == "auto" and not use and not _STATE["prefix_dead"] and not text.strip():
         text = one(True)
         if not _STATE["prefix_dead"]:
             _STATE["auto_on"] = True

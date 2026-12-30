@@ -1,0 +1,33 @@
+{
+  "schema": "crissa-tool/v1",
+  "id": "desk-round",
+  "title": "Skill: do my desk / show my desk page / do my desk every night",
+  "version": "1.0.31",
+  "provides": [
+    "desk-round"
+  ],
+  "kind": "skill",
+  "needs": {
+    "wall": [],
+    "hardware": [],
+    "services": [],
+    "env": []
+  },
+  "switch": {
+    "env": "CRISSA_SKILLS",
+    "default": "on"
+  },
+  "test": "tests/ear/bridge/test_desk_round_20261214.py::test_the_skill_ships_and_names_the_tool",
+  "licence": "Apache-2.0",
+  "permissions": {
+    "reads_local": false,
+    "writes_local": false,
+    "calls_out": false,
+    "calls_local_service": false,
+    "shows": false,
+    "spends": false,
+    "delegates": true,
+    "office": "allowed",
+    "export_face": "none"
+  }
+}

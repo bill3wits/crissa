@@ -249,7 +249,7 @@ def test_the_lanes_get_refuses_offline_without_opening_anything(home, monkeypatc
     monkeypatch.setattr(E, "urlopen", lambda *a, **k: pytest.fail("opened"))
     with pytest.raises(KF.Refused) as e:
         KF.get("https://api.github.com/x", "the release tags")
-    assert "offline mode is on" in str(e.value)
+    assert "offline mode is on" in str(e.value).lower()     # build 31: the one question answers first, in its own sentence
 
 
 # 10 -- view()

@@ -181,6 +181,9 @@ def _pullable_why(preset_id: str, env=None, disk=None, home=None) -> tuple:
         return None, "This brain has no folder name in the kit's list, so it cannot be pulled."
     if offline(env):
         return row, "Offline mode is on (CRISSA_OFFLINE), so nothing is fetched."
+    _no = rp._one_question("", "the brain pull", _env(env))      # build 31: the one question (kill-search, the Office lock)
+    if _no:
+        return row, _no
     why = _need_why(row, brains_root(home, env), env, disk)
     return row, why
 

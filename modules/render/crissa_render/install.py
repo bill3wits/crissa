@@ -42,9 +42,26 @@ def installed(cfg: dict | None = None, run=subprocess.run) -> bool:
     return r.returncode == 0
 
 
+def _one_question(what: str, url: str = "") -> str:
+    """Build 31: the one outbound question (crissa_egress.refusal): "" = go, else the plain sentence. The gate is the copy a
+    pack puts beside this file, else the kit's own lib/ (this module ships with the player's lib). Opens nothing."""
+    try:
+        from . import crissa_egress as E
+    except ImportError:
+        for up in Path(__file__).resolve().parents:
+            if (up / "lib" / "crissa_egress.py").is_file():
+                sys.path.insert(0, str(up / "lib"))
+                break
+        import crissa_egress as E
+    return E.refusal(url, what)
+
+
 def install(cfg: dict | None = None, log=print, run=subprocess.run, lock: Path = LOCK) -> Path:
     """Build the env from the lock; idempotent. Returns the env's python."""
     cfg = cfg or settings.load()
+    _no = _one_question("the render module's Python package")      # build 31: asked before pip is started
+    if _no:
+        raise RuntimeError(_no)
     d = env_dir(cfg)
     if not python(cfg):
         d.parent.mkdir(parents=True, exist_ok=True)

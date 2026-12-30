@@ -38,7 +38,7 @@ from pathlib import Path
 GATE_ENV = "CRISSA_INTAKE"
 XLS_ENV = "CRISSA_INTAKE_XLS"
 MODES = ("report", "enforce", "off")
-TEXT_EXT = (".csv", ".tsv", ".txt", ".md", ".json", ".yaml", ".yml")
+TEXT_EXT = (".csv", ".tsv", ".txt", ".md", ".json", ".yaml", ".yml", ".eml")
 MAIN_PART = {".xlsx": "xl/workbook.xml", ".docx": "word/document.xml", ".pptx": "ppt/presentation.xml"}
 OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 PDF_SCAN_BYTES = 50 * 1024 * 1024

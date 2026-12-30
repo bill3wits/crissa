@@ -120,7 +120,7 @@ def test_not_found_a_recital_without_opener_is_dropped(rig):
     rig["web_ok"] = False
     rig["reply"] = RECITAL
     out, rm, more = _turn("Could you read from Genesis?")
-    assert "read Genesis" in out and "couldn't find that" in out
+    assert "could not find Genesis" in out and "I looked in" in out
     assert not (_runs(out) & _runs(GEN)) and not (_runs(" ".join(more)) & _runs(GEN))
     assert len(rig["asks"]) == 1 and rig["shown"] == []
     assert rs.NOT_FOUND_NOTE.split("%s")[0].strip() in rig["asks"][0]["messages"][0]["content"]

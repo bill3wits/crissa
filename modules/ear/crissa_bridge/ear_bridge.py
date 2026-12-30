@@ -39,6 +39,9 @@ from . import brain_signal                    # b30 12-18: brain starting / done
 from . import card_plan                        # b30 S1: turn events to the drawing service's card report (report only)
 from . import consider                         # step 3 (2026-11-12): her short think before she answers, REPORT-ONLY
 from . import reasoning_first                  # build 26: side-ask prefix + main-turn reasoning cap, both dark
+from . import empty_reply                     # b31 12-24: the empty-reply line, cured cause by cause (CRISSA_EMPTY_REPLY_CURES)
+from . import deliverable_shown                # b31 12-27 (CRISSA_DELIVERABLE_SHOWN): the kit puts the finished sheet or memo on the display; the reply's shape is measured
+from . import display_truth                   # b31 12-27: the bridge's own notes are not his words; the sheet's facts (CRISSA_DISPLAY_TRUTH)
 from . import quiet_state                     # b30 F1: when background brain work may start (CRISSA_QUIET_START)
 from . import spoken_source                 # b30 12-22: a spoken source is named by its publication alone (EAR_BRIDGE_SPOKEN_SOURCE_NAME)
 from . import held_over                      # 12-15: what he said over her that took no turn (visibility only)
@@ -52,6 +55,9 @@ from . import wind_down                       # build 30 12-22: a sustained, lou
 from . import announce_yield                  # b30 12-21: every line she speaks by herself obeys the mic (EAR_BRIDGE_MIC_ANNOUNCE_SCOPE)
 from . import judge_facts                     # b30 step B1 12-23: what the bridge knows at a 'to me?' ask, logged (EAR_BRIDGE_JUDGE_FACTS)
 from . import own_verdict                     # b30 12-22: the ear's one own-voice verdict on a pickup over her line (EAR_OWN_VERDICT, report)
+from . import asked_answered                  # b31 K1: a short reply right after Crissa's own question is its answer (EAR_BRIDGE_ASKED_ANSWERED, report)
+from . import echo_line                       # b31 M3: Crissa's own sound coming back (EAR_BRIDGE_OVER_LINE_ECHO, report)
+from . import who_addressed                   # b31 K1: who the words over a line were said to, for the judge (EAR_BRIDGE_OVER_LINE_WHO, report)
 from . import sentence_yield                  # build 30 12-19: a sentence of her answer is not started over his voice (report)
 from . import barge as asr_barge               # round 17: the first word over her line cuts her (crissa_ear/barge.py)
 from .home import HOME, EAR, pack_script
@@ -116,10 +122,12 @@ from . import tool_markup                     # cut 6: tool-call markup is never
 from . import prespeak                        # round 26: the rest of a reply starts while her clause plays
 from . import typed_turn                      # build 26 (B3): a typed turn on her own road (typed_turn.py)
 from . import guest_traps                     # build 26: a guest's tools are refusing stand-ins (guest_traps.py)
+from . import stranger_flow                   # build 31 S84: ask the name, count denials, the plate (CRISSA_STRANGER_ID_FLOW)
 from . import public_tools                    # build 26: what a non-User may reach (public_tools.py, dark)
 from . import update_item_call                # build 28: the governed update tool (dark); told who is asking on every turn
 from . import enquiry_drafts                  # build 29 part Y: enquiry drafts for the owner (CRISSA_ENQUIRY_DRAFTS=1, dark)
 from . import local_docs                      # build 29: local PDF/XLSX/DOCX reader (dark); User only
+from . import camera_call                     # build 31: room camera still frame (CRISSA_CAMERA_TOOL=1, dark); User only, nothing kept
 from . import template_fill                   # build 29: bounded template filler (dark); User only
 from . import job_facts                       # b30 12-18: the open job's working facts, built by code, in every turn
 from . import spoken_trace                    # b30 12-18 (saycheck): a spoken answer's figures are traced before the voice has the rest
@@ -136,6 +144,7 @@ from . import review_call                     # build 29 review loop (CRISSA_REV
 from . import read_from_here                  # b30 12-17: the letter sheet's 'Read from here' reads from that spot
 from . import library                         # b30 12-17: her library, bookmark and intake (CRISSA_LIBRARY)
 from . import projects                        # b30 12-17: her Projects folders and plans (CRISSA_PROJECTS)
+from . import project_current                 # b31 12-24: the current project and its keep-current job (CRISSA_PROJECT_CURRENT)
 from . import reading_source                  # build 26: a reading comes from a source (reading_source.py, dark)
 from . import prepare_hold                    # 2026-11-24: her first clause prepared while his turn may go on (dark)
 
@@ -188,6 +197,7 @@ def _set_hear_session(open_: bool) -> None:
     _hear_session["ts"] = time.time()
     if not open_:
         held_over.clear()                      # 12-15: his words over her are dropped with the session
+        export_no_camera_end("session_end")    # 12-27 S86: the login-password proof of a camera-less computer ends with the session
         id_gate.grace_end("session_end")       # round 20: the face grace lasts only while the session is open
         view_call_reset()                      # round 20: the next session opens on the close view again
 
@@ -850,6 +860,7 @@ def no_reply_line(name: str = "") -> str:
 
 def note_turn_answered() -> None:
     _ASKED["open"] = False
+    asked_answered.KEPT.answered()              # b31 K1: the kept question has its answer
 
 
 # A LATE ANSWER STILL COUNTS (round 27, .101 2026-10-16: she asked "What's your favorite thing to do on a sunny day?",
@@ -992,18 +1003,55 @@ SYSTEM_AUTH = ("AUTH: a camera glance (door entry ID) does not drop User AUTH. H
                "because the frame is empty or someone else is in the doorway.")
 
 
+def _desk_say(line: str) -> bool:
+    """(the desk) the ONE done line of an on-request pass; False = the next answer to the User carries it. (b31 12-24, CRISSA_DESK_PRIVATE,
+    default 1) It is said only while the identified User is in the room, and by the announcer's road every background line uses (it waits
+    for quiet and obeys the microphone like an answer line). Off: as built 12-14, said at once when no one is mid-sentence."""
+    try:
+        from . import desk_round
+        if desk_round.private_on():
+            if not _mail_user_in_room():
+                return False
+            _job_announce(line, tag="desk_done")
+            return True
+        if ear_still_hearing() or user_speaking_now() or _speaking or _speak_proc is not None or _speak_lock.locked():
+            return False
+        speak_blocking(line, voice=None, chalk_title="crissa")
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _desk_heard(token, began=None) -> None:
+    """(the desk, b31 12-24, CRISSA_DESK_REISSUE_S) an answer of the turn `token`, which began at `began`, reached the User: if that turn's
+    request carried the desk's page-ready sentence, the sentence is used up now; until then a request built within about 30 s carries it again
+    (a turn cut and sent again used to lose it). One comparison when nothing is carried. Never raises."""
+    try:
+        from . import desk_round
+        desk_round.sentence_heard(turn=token, began=began)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def system_text() -> str:
     """Her turn's system rules: SYSTEM, or with EAR_BRIDGE_PROMPT_CLEAN=1 the same rules without the house.
     (build 29 part Q: with CRISSA_PRIVACY_MODE=1 the Privacy row's lines follow; off, nothing is added.)"""
+    from . import desk_round                      # (the desk) the one edit of this file: its once-a-day sentence, and its one speaker
+    if desk_round.say_hook is None:
+        desk_round.say_hook = _desk_say
     return (_system_rules() + (privacy_calls.prompt_lines() if privacy_calls.on() else "")
-            + (" " + file_skill_call.prompt_line() + file_skill_call.matter_line() if file_skill_call.on() else ""))
+            + (" " + file_skill_call.prompt_line() + file_skill_call.matter_line() if file_skill_call.on() else "")
+            + desk_round.prompt_line(is_user=file_skill_call._is_user(), turn=_cancel_token))   # (the desk) ONE sentence, once: the page is ready; '' when off / nothing pending / not the User; carried again if this turn is cut before an answer is heard
 
 
 def _system_rules() -> str:
     if not prompt_clean_on():
         return SYSTEM
     route = READ_ROUTE_SHOW if own_tools.web_read_show_on() else READ_ROUTE_DISPLAY
-    return (SYSTEM_LANGUAGE + SYSTEM_PRESENCE + (SYSTEM_SPOKEN_OWN % route)
+    own = SYSTEM_SPOKEN_OWN % route
+    if own_tools.habit_on():                           # b31 12-27 (CRISSA_SPOKEN_ANSWER_HABIT): the system text and the habit line agree on what is said at length
+        own = own.replace("(a story, a poem, an answer)", "(a story or a poem)")
+    return (SYSTEM_LANGUAGE + SYSTEM_PRESENCE + own
             + (TOOL_ONLY_THIS_TURN.strip() + " " if TOOL_ONLY_THIS_TURN_ON else "") + SYSTEM_FIRST + SYSTEM_AUTH)
 
 
@@ -1060,10 +1108,107 @@ def _after_end_hear(t: dict, text: str, now: float, wake: bool) -> str:
     except Exception as e:  # noqa: BLE001 - never worse than today's skip
         _log({"event": "after_end_error", "where": "hear", "error": str(e)[:120]})
         return ""
+    if r.get("act") == "judge":                  # b31 12-29 (EAR_BRIDGE_AFTER_END_BRAIN = 1): the brain says whose the line is
+        _after_end_ask(t, text, now, r)
+        return ""
+    judge = r.pop("judge", None)                 # report: asked beside the word rule, nothing changes
+    if judge:
+        _after_end_ask(t, text, now, dict(judge, word=r.get("act")))
+    return _after_end_act(r, text, pid)
+
+
+def _this_machine(url: str) -> bool:
+    """Does a request to this address stay on this computer? A loopback host, no user@ part, and no proxy in the way."""
+    try:
+        u = urllib.parse.urlsplit(str(url or ""))
+        if "@" in u.netloc or not _guard.loopback_url(url):
+            return False
+        proxy = urllib.request.getproxies().get(u.scheme)
+        return not proxy or bool(urllib.request.proxy_bypass(u.netloc)) or _guard.loopback_url(proxy)
+    except Exception:  # noqa: BLE001 - unsure = no send
+        return False
+
+
+def _brain_busy() -> bool:
+    """A job or a turn has the brain: the after-end line is left to the word rule."""
+    try:
+        return bool(_dispatch_busy or job_hold._JOB.get("open")
+                    or any(str(j.get("state")) == "running" for j in job_queue._all()))
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def _after_end_row(tag: dict, verdict: str | None, locked: bool, **more) -> None:
+    """What the brain said beside what was (or would be) done. No words while Office holds a document open."""
+    would = {"to_me": "reopen", "unsure": "ask", "not_to_me": "quiet"}.get(verdict or "")
+    _log({"event": "after_end_brain", "mode": "report" if tag.get("report") else "on", "verdict": verdict, "would": would,
+          **({"word": tag["word"]} if tag.get("word") else {}),
+          **({} if locked else {"text": str(tag.get("text") or "")[:80]}), **more})
+
+
+def _after_end_ask(t: dict, text: str, now: float, j: dict) -> None:
+    """One short ask of the brain about this line, on its own thread; _after_end_due() takes the answer."""
+    locked = _office_locked()
+    tag = {"wid": j["wid"], "n": j["n"], "report": bool(j.get("report")), "word": j.get("word"), "text": text,
+           "locked": locked, "turn": dict(t)}
+    try:
+        gw = _gateway("crissa")                    # read once: the address checked is the address sent to
+        if not _this_machine(gw["url"]):
+            why = "not_this_machine"             # words said after a session never leave this machine
+        elif _brain_busy():
+            why = "busy"
+        else:
+            doc = bool(sheet_down.STATE.get("title"))
+            after_end.ask_start(lambda m: _consider_ask(m, ask="after_end", timeout=after_end.ASK_LIMIT_S, gw=gw,
+                                                        signal=not tag["report"],    # report: no 'brain starting'
+                                                        retry=False),                # one send: it has a time limit
+                                after_end.brain_messages(_last_reply, doc or _job_near(now)), **tag)
+            return
+    except Exception as e:  # noqa: BLE001 - never worse than today
+        _log({"event": "after_end_error", "where": "ask", "error": str(e)[:120]})
+        why = "error"
+    after_end.ask_clear()
+    if tag["report"]:
+        after_end.judged(tag["wid"], tag["n"])   # the word rule has handled these lines: the next ask carries only newer ones
+    if why != "not_this_machine" or after_end.first_refusal(tag["wid"]):
+        _after_end_row(tag, None, locked, fail=why)
+    if not tag["report"]:
+        _after_end_act(after_end.answer(tag["wid"], tag["n"], None, uid=user_id_from_mode(), now=now), text,
+                       t.get("person_id"))
+
+
+def _after_end_due(now: float, *, session: bool) -> dict | None:
+    """Takes a finished (or timed-out) ask. Returns the turn to hear when the brain says the lines were to her."""
+    try:
+        got = after_end.ask_due()
+        if not got:
+            return None
+        locked = _office_locked()
+        stale = "privacy" if locked != got["locked"] else "session" if session else \
+            "" if after_end.current(got["wid"], got["n"]) else "overtaken"
+        _after_end_row(got, got["verdict"], locked or got["locked"], ms=got["ms"],
+                       **({"fail": got["fail"]} if got["fail"] else {}), **({"stale": stale} if stale else {}))
+        if got["report"]:
+            after_end.judged(got["wid"], got["n"])
+            return None
+        if stale:
+            return None
+        r = after_end.answer(got["wid"], got["n"], got["verdict"], uid=user_id_from_mode(), now=now)
+        turn = got["turn"]
+        said = _after_end_act(r, got["text"], turn.get("person_id"))
+        return dict(turn, text=said) if said else None
+    except Exception as e:  # noqa: BLE001
+        _log({"event": "after_end_error", "where": "due", "error": str(e)[:120]})
+        return None
+
+
+def _after_end_act(r: dict, text: str, pid) -> str:
+    """Do what after_end said: log it, speak the check, or return the reopen's turn ('' = nothing to hear)."""
     act = r.get("act")
     if act == "none":
         return ""
-    _log({"event": "after_end", "act": act, "why": r.get("why"), "text": text[:80], "pid": pid,
+    locked = _office_locked()                    # Office with a document open: these rows hold shape, no words
+    _log({"event": "after_end", "act": act, "why": r.get("why"), **({} if locked else {"text": text[:80]}), "pid": pid,
           **({"report": True} if r.get("report") else {}), **({"lines": r["lines"]} if "lines" in r else {})})
     if act == "close":
         _after_end_cleared(r.get("why") or "")
@@ -1073,7 +1218,8 @@ def _after_end_hear(t: dict, text: str, now: float, wake: bool) -> str:
         threading.Thread(target=speak_blocking, args=(line,), name="after-end-check", daemon=True).start()
     if act == "reopen":
         _log({"event": "session_reopen", "why": "to_her_after_end", "lines": r.get("lines"),
-              **({"report": True} if r.get("report") else {}), "turn": (r.get("turn") or "")[:200]})
+              **({"report": True} if r.get("report") else {}),
+              **({} if locked else {"turn": (r.get("turn") or "")[:200]})})
         if not r.get("report"):
             return r.get("turn") or text
     return ""
@@ -1715,6 +1861,7 @@ def _post_json(
     hdr = connect.session_header()
     if session_id and hdr:
         headers[hdr] = session_id
+    privacy_calls.brain_gate(url)                   # build 31: in Office nothing is posted to a brain that is not on this computer
     req = urllib.request.Request(url, data=data, headers=headers, method="POST")
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read().decode())
@@ -2118,7 +2265,15 @@ def _debug_dump_dir() -> str:
 
 def _stream_chat_text(url: str, payload: dict, **kw) -> str:
     with brain_signal.working("brain request"):   # b30 12-18: the drawn head learns 'brain starting' first
-        return _stream_chat_text_dumped(url, payload, **kw)
+        _t0, _out, _err = time.time(), "", None
+        try:
+            _out = _stream_chat_text_dumped(url, payload, **kw)
+            return _out
+        except BaseException as _e:  # noqa: BLE001 - one row, then raised as before
+            _err = _e
+            raise
+        finally:
+            display_call.answer_row(payload, kw, _out, _err, int((time.time() - _t0) * 1000))   # b31 12-27 (S100 B): one row per brain answer, with its finish reason
 
 
 def _stream_chat_text_dumped(url: str, payload: dict, **kw) -> str:
@@ -2130,7 +2285,7 @@ def _stream_chat_text_dumped(url: str, payload: dict, **kw) -> str:
         n = _DUMP_SEQ["n"]
     t0 = time.time()
     rec: dict = {"seq": n, "t_sent": round(t0, 3), "url": url, "session_id": kw.get("session_id"),
-                 "request": json.loads(json.dumps(payload, default=str))}
+                 "request": json.loads(json.dumps(camera_call.sanitize_payload(payload), default=str))}
     try:
         out = _stream_chat_text_raw(url, payload, **kw)
         rec["reply"] = str(out)
@@ -2190,6 +2345,7 @@ def _stream_chat_text_raw(
     before the LAST such mark is what she said while reaching for a tool, the text
     after it is her answer (see AfterTool).
     """
+    privacy_calls.brain_gate(url)                   # build 31: in Office nothing is sent to a brain that is not on this computer
     body = dict(payload)
     body["stream"] = True
     claude_wire(body, url)                          # round 17: no temperature to Anthropic's compatibility layer
@@ -2386,7 +2542,7 @@ def _markup_reask(payload: dict, msgs: list, head: str, gw: dict, session_id, me
     _lost = meta.pop("tool_markup_lost", "")
     meta.pop("tool_markup", None)
     again = dict(payload, messages=list(msgs) + ([{"role": "assistant", "content": head}] if head else [])
-                 + [{"role": "user", "content": tool_markup.FINAL_NOTE}], tool_choice="none")
+                 + [{"role": "user", "content": display_truth.own_note(tool_markup.FINAL_NOTE)}], tool_choice="none")
     _log({"event": "tool_markup_reask", "profile": gw["profile"], "words_before": len(head), "lost": _lost})
 
     def _m(acc2: str) -> None:
@@ -2430,7 +2586,7 @@ def _job_hold_reply(content: str, raw: str, payload: dict, gw: dict, session_id,
         return content
     _log({"event": "fallback_raw", "where": "tools_ran", "raw": job_hold.raw_clip(raw)})
     for n in range(job_hold.CONTINUE_MAX):
-        note = job_hold.CONTINUE_NOTE + (job_hold.record_note(is_user=local_docs._is_user()) or "")
+        note = display_truth.own_note(job_hold.CONTINUE_NOTE + (job_hold.record_note(is_user=local_docs._is_user()) or ""))
         again = dict(payload, messages=list(payload["messages"]) + [{"role": "user", "content": note}])
         again.pop("tool_choice", None)
         c2 = display_call.Calls() if again.get("tools") else None
@@ -2446,6 +2602,8 @@ def _job_hold_reply(content: str, raw: str, payload: dict, gw: dict, session_id,
         line = job_hold.take_done_line()
         if line:
             return line
+        if not c2:
+            rm["last_round_words"] = more or ""        # b31 12-24 (empty_reply.py): this ask ended with no call: its words are the last
         more = spoken_from_reply(re.sub(r"<think>[\s\S]*?</think>", " ", more or "", flags=re.I))
         if more.strip():
             return more.strip()
@@ -2465,7 +2623,7 @@ def _spoken_trace_reply(content: str, user_text: str, payload: dict, gw: dict, s
 
     def _ask(note: str) -> str:
         again = dict(payload, messages=list(payload["messages"]) + [{"role": "assistant", "content": content},
-                                                                     {"role": "user", "content": note}])
+                                                                     {"role": "user", "content": display_truth.own_note(note)}])
         again.pop("tool_choice", None)
         c2 = display_call.Calls() if again.get("tools") else None
         more = _stream_chat_text(gw["url"], again, key=gw["key"], timeout=_env_http_timeout("EAR_BRIDGE_CRISSA_TIMEOUT", 0.0),
@@ -2490,7 +2648,7 @@ def _runaway_finish(payload: dict, head: str, gw: dict, session_id, meta: dict, 
     head = (head or "").strip()
     lead = runaway.lead_in_only(head)
     again = dict(payload, messages=list(payload["messages"]) + ([{"role": "assistant", "content": head}] if head else [])
-                 + [{"role": "user", "content": runaway.NOTE_LEAD if lead else runaway.NOTE}])
+                 + [{"role": "user", "content": display_truth.own_note(runaway.NOTE_LEAD if lead else runaway.NOTE)}])
     _log({"event": "runaway_retry", "profile": gw["profile"], "kept": len(head), "lead_in": lead})
 
     def _say(more: str) -> None:
@@ -2539,9 +2697,105 @@ def _named_title(user_text: str, title: str = "") -> str:
     return reading_source.display_title(n) if n else (title or "that")
 
 
-def _read_not_found(payload, name: str, gw, session_id, rm: dict, stop, on_delta) -> str:
+def empty_reply_cause(where: str, raw: str, before_plan: str, rm: dict) -> str:
+    """(b31 12-24, CRISSA_READ_NOT_FOUND_PLAIN) WHY a turn ended in the empty-reply line, from facts the turn holds. Roads that reach it
+    (crissa_reply, the two `return` sites): the brain sent nothing / only a think block (no_output / thinking_only); the planning-sentence
+    filter dropped the whole reply (planning_dropped; cured by EAR_BRIDGE_NEVER_EMPTIED / SAY_KEEPS when on); a later stage emptied it
+    (display clean, job hold, spoken trace: emptied_later); the callout trim emptied it (callout_trim); a reading whose text was not
+    found (reading_not_found: cured by the miss line when the switch is on)."""
+    if str(rm.get("reading_source") or "") == "none":
+        return "reading_not_found"
+    if where == "callout":
+        return "callout_trim"
+    if not (raw or "").strip():
+        return "no_output"
+    if not (before_plan or "").strip():
+        return "thinking_only"
+    try:
+        planned_away = not spoken_from_reply(before_plan).strip()
+    except Exception:  # noqa: BLE001
+        planned_away = False
+    return "planning_dropped" if planned_away else "emptied_later"
+
+
+def _log_empty_reply(where: str, raw: str, before_plan: str, rm: dict, gw: dict) -> None:
+    if not (reading_source.not_found_on() or empty_reply.on()):
+        return
+    try:
+        _log({"event": "empty_reply", "where": where, "cause": empty_reply_cause(where, raw, before_plan, rm),
+              "profile": (gw or {}).get("profile"), "raw_chars": len(raw or ""), "plan_chars": len(before_plan or "")})
+    except Exception:  # noqa: BLE001 - a log row never changes the turn
+        pass
+
+
+def _empty_reply_end(where: str, raw: str, before_plan: str, rm: dict, gw: dict, stop, *, tools: bool, after_tool: bool,
+                     reading: bool = False) -> tuple[str, str]:
+    """(b31 12-24, empty_reply.py, CRISSA_EMPTY_REPLY_CURES) A turn with nothing left to say: (what it says, how). A stopped turn owes
+    nothing (''); the words written after the last tool are the answer (how = 'after_tool_words': the caller sends them on through the
+    checks of any answer; never on a reading ask, whose own filter dropped them); else one plain line that says what happened, or the
+    old line where no cause is known. Switch off = the old line and the old row."""
+    if not empty_reply.on():
+        _log_empty_reply(where, raw, before_plan, rm, gw)
+        return empty_reply.OLD_LINE, "old_line"
+    try:
+        stopped = bool(rm.get("abandoned")) or bool(stop is not None and stop())
+        tail = ""
+        if tools and not stopped and not reading:
+            tail = empty_reply.after_tool_words(before_plan, last_round=rm.get("last_round_words"), after_tool=after_tool)
+            tail = _for_display(strip_tool_record(tail)) if tail else ""
+        line, cause, how = empty_reply.end(empty_reply_cause(where, raw, before_plan, rm), stopped=stopped,
+                                           asked_again=bool(rm.get("empty_asked_again")), written=str(rm.get("written_form") or ""),
+                                           tools=tools, tail=tail)
+        _log({"event": "empty_reply_cured" if how == "after_tool_words" else "empty_reply", "where": where, "cause": cause, "how": how,
+              "profile": (gw or {}).get("profile"), "raw_chars": len(raw or ""), "plan_chars": len(before_plan or ""),
+              "finish": rm.get("finish_reason"), "asked_again": bool(rm.get("empty_asked_again")), "tools": bool(tools),
+              "said_chars": len(line)})
+        return line, how
+    except Exception as e:  # noqa: BLE001 - the turn still ends in a line
+        _log({"event": "empty_reply_error", "error": str(e)[:200]})
+        return empty_reply.OLD_LINE, "old_line"
+
+
+def _said_in_sentences(written: str, payload: dict, gw: dict, session_id, rm: dict, stop) -> str:
+    """(b31 12-24, empty_reply.py) The reply was only a table or a code block, so the display clean removed every character of it. The
+    brain is handed its own reply and asked ONCE for the same answer as spoken sentences (empty_reply.SAY_IT_NOTE, no tool); '' when
+    that brought no words either: the turn then ends in the plain line that names what came (rm['written_form'])."""
+    rm["written_form"] = empty_reply.written_kind(written)
+    if not empty_reply.say_it_on():
+        return ""                                  # CRISSA_EMPTY_REPLY_CURES=plain: no new words to the brain; the line names what came
+    again = dict(payload, messages=list(payload["messages"]) + [{"role": "assistant", "content": written},
+                                                                 {"role": "user", "content": display_truth.own_note(empty_reply.SAY_IT_NOTE)}],
+                 tool_choice="none")
+    try:
+        more = _stream_chat_text(gw["url"], again, key=gw["key"], timeout=_env_http_timeout("EAR_BRIDGE_CRISSA_TIMEOUT", 0.0),
+                                 session_id=session_id, on_delta=None, meta=rm, stop=stop, calls=None)
+    except Exception as e:  # noqa: BLE001 - the turn still ends in a line
+        _log({"event": "empty_reply_say_it_error", "profile": gw["profile"], "error": str(e)[:200]})
+        return ""
+    more = _for_display(spoken_from_reply(empty_reply.words(more)))
+    if not more.strip() or (stop is not None and stop()):
+        return ""
+    _log({"event": "empty_reply_cured", "where": "display_clean", "cause": "written_form", "how": "said_in_sentences",
+          "profile": gw["profile"], "kind": rm.pop("written_form", ""), "raw_chars": len(written), "said_chars": len(more)})
+    return more
+
+
+def _read_not_found(payload, name: str, gw, session_id, rm: dict, stop, on_delta, rec: dict | None = None) -> str:
     """Nothing found: one ask, no tools; she may recite at her judgement only if she OPENS by saying it is from memory
-    (held until the opener is seen); a long answer without one is dropped for one line (never a silent recital)."""
+    (held until the opener is seen); a long answer without one is dropped for one line (never a silent recital).
+    (b31 12-24, CRISSA_READ_NOT_FOUND_PLAIN) `rec` = resolve()'s record: a chapter past the end of a known book is answered with the
+    book's length and NO brain ask (the brain cannot recite what does not exist); every other miss, whatever the brain's reply (empty, a
+    short line, a dropped recital, an error), ends in reading_source.not_found_line (the title understood, where it looked, the next
+    step), and a row `read_not_found` says why. Only a recital that OPENS from memory is spoken as the brain gave it."""
+    plain = reading_source.not_found_on() and rec is not None
+    if plain:
+        _nn = rec.get("named") or {}
+        _line = reading_source.not_found_line(name, _nn, rec)
+        _asked = list(_nn.get("chapters") or []) + ([_nn["chapter"]] if _nn.get("chapter") else [])
+        _total = reading_source.BIBLE_CHAPTERS.get(str(_nn.get("book") or ""))
+        if _total and _asked and max(_asked) > _total:
+            _log({"event": "read_not_found", "why": "past_the_end", "named": name[:80], "chapters_in_book": _total, "asked": _asked[:6]})
+            return _line
     ask = dict(payload, messages=[dict(payload["messages"][0], content=str(payload["messages"][0].get("content") or "")
                                        + reading_source.NOT_FOUND_NOTE % name)] + list(payload["messages"][1:]))
     ask.pop("tools", None)
@@ -2562,10 +2816,24 @@ def _read_not_found(payload, name: str, gw, session_id, rm: dict, stop, on_delta
                 return
         if box["ok"]:
             on_delta(acc)
-    out = _stream_chat_text(gw["url"], ask, key=gw["key"], timeout=_env_http_timeout("EAR_BRIDGE_CRISSA_TIMEOUT", 0.0),
-                            session_id=session_id, on_delta=_d, meta=rm,
-                            stop=lambda: box["ok"] is False or bool(stop is not None and stop()))
+    _err = False
+    try:
+        out = _stream_chat_text(gw["url"], ask, key=gw["key"], timeout=_env_http_timeout("EAR_BRIDGE_CRISSA_TIMEOUT", 0.0),
+                                session_id=session_id, on_delta=_d, meta=rm,
+                                stop=lambda: box["ok"] is False or bool(stop is not None and stop()))
+    except Exception as e:  # noqa: BLE001 - the miss line stands in (switch on); off = the error goes up as before
+        if not plain or (stop is not None and stop()):
+            raise
+        _err = True
+        out = ""
     out = str(out or "").strip()
+    if plain and not reading_source.opens_from_memory(out):
+        why = ("brain_error" if _err else "empty" if not out
+               else "recital_dropped" if (box["ok"] is False or len(out) >= READ_SHORT_CHARS) else "short_line_replaced")
+        if why == "recital_dropped":
+            _log({"event": "read_memory_caught", "where": "not_found", "chars": len(out)})
+        _log({"event": "read_not_found", "why": why, "named": name[:80], "tried": rec.get("tried") or []})
+        return _line
     if box["ok"] is False or (len(out) >= READ_SHORT_CHARS and not reading_source.opens_from_memory(out)):
         _log({"event": "read_memory_caught", "where": "not_found", "chars": len(out)})
         return reading_source.say_back_miss(name, "I couldn't find %s in your files, my knowledge or on the web." % name)
@@ -2593,8 +2861,10 @@ def _read_source_turn(payload, user_text: str, gw, session_id, rm: dict, stop, o
         _log({"event": "reading_source", "step": "none", "tried": rec.get("tried"), "named": rec.get("named"),
               "private": private, "ms": int((time.time() - t0) * 1000)})
         if payload is None or gw is None:
+            if reading_source.not_found_on():
+                return reading_source.not_found_line(name, rec.get("named"), rec)       # b31 12-24: what it looked for, where, what next
             return reading_source.say_back_miss(name, reading_source.NOT_FOUND_LINE % name)
-        return _read_not_found(payload, name, gw, session_id, rm, stop, on_delta)
+        return _read_not_found(payload, name, gw, session_id, rm, stop, on_delta, rec)
     dargs = display_call.reading_shape({"what": "document", "title": doc["title"], "text": doc["text"]})   # b30 12-17: the Reader
     if doc.get("step") in ("workspace", "knowledge") or doc.get("step") == "library":          # b30 RULE 1: HIS file, shown and said, needs the Secure room
         _wait = _secure_room_say("read_source", doc["text"])
@@ -2627,7 +2897,7 @@ def _read_source_turn(payload, user_text: str, gw, session_id, rm: dict, stop, o
     line, asks = "", 0
     if payload is not None and gw is not None:
         ask = dict(payload, messages=list(payload["messages"]) + [
-            {"role": "user", "content": reading_source.LEAD_NOTE % (doc["title"], doc["where"])}], max_tokens=40)
+            {"role": "user", "content": display_truth.own_note(reading_source.LEAD_NOTE % (doc["title"], doc["where"]))}], max_tokens=40)
         ask.pop("tools", None)
         ask.pop("tool_choice", None)
         reasoning_first.strip_cap(ask)
@@ -2701,6 +2971,18 @@ def _library_turn(user_text: str, payload, gw, session_id, rm: dict, stop, on_de
     _log({"event": "library", "op": op, "say": say[:120]})
     on_delta(say)
     return say
+
+
+def _project_current_note(payload) -> None:
+    """(b31 12-24, project_current.py, CRISSA_PROJECT_CURRENT) The project the User switched to rides the identified User's turns that
+    carry tools: its name, its folder, its state (Office: no file name). Nothing is added for anyone else or with no current project.
+    The log row holds the size only."""
+    if not (payload.get("tools") and projects.on()):
+        return
+    n = project_current.note()
+    if n:
+        payload["messages"][0]["content"] += " " + n
+        _log({"event": "project_current_note", "chars": len(n)})
 
 
 def _projects_turn(user_text: str, payload, rm: dict, on_delta) -> str | None:
@@ -2836,11 +3118,19 @@ def _display_round(payload: dict, said: str, calls, gw: dict, session_id, meta: 
     msgs = payload["messages"]
     asked = next((str(m.get("content") or "") for m in reversed(payload.get("messages") or [])
                   if isinstance(m, dict) and m.get("role") == "user"
+                  and not display_truth.skip_as_his_ask(m.get("content"))     # b31 12-27 (F1): a note the bridge made is never his ask
                   and not (ASKED_HIS_WORDS and str(m.get("content") or "") in _BRIDGE_ASKS)), "")
+    _vu = display_truth.value_unknown()
+    if _vu:
+        _log({"event": "display_truth_value_unknown", "value": _vu, "read_as": "plain"})     # b31 12-27: only "1" turns F3 on
+    _own = sum(1 for m in (payload.get("messages") or []) if isinstance(m, dict) and m.get("role") == "user" and display_truth.is_own(m.get("content")))
+    if _own and display_truth.on():
+        _log({"event": "own_note_skipped", "profile": gw["profile"], "notes": _own})     # b31 12-27 (F1): the bridge's own notes passed over
     asked_his = todo_carry.his_words(asked)        # 12-19 (EAR_BRIDGE_READ_HIS_WORDS): the rules below read his words, not the notes glued after them
     rounds, all_ran, more = 0, [], ""
     card_plan.note("tool_round", why=card_plan.names(calls))     # b30 S1: a tool round starts (report)
     display_call.work_begin(asked_his)             # build 29 part P: the User asked to see the work (dark, off by default)
+    camera_call.note_brain(gw.get("url") or "", gw.get("model") or "")   # build 31: look checks vision against this serving brain
     while True:
         # W3 (2026-11-29, his words "let's run it for all tool calls"): a later round of the same answer sends her
         # heads down again (round 1 is the call that already streamed in)
@@ -2872,11 +3162,15 @@ def _display_round(payload: dict, said: str, calls, gw: dict, session_id, meta: 
                 board_pin_new_page(str(c.get("args") or ""))   # a new page or a clear: the keep was for what was up before
             elif c.get("shown_doc"):
                 board_pin_new_page(str(c.get("display_args") or ""))   # web_read show=true put a new page up
-            _log({"event": "display_tool" if c.get("name") == "display" else "own_tool", "profile": gw["profile"],
-                  "name": c.get("name"), "args": str(c.get("args") or "")[:160],
-                  "result": str(c.get("result") or "")[:160],
-                  **({"shown": str(c.get("display_result") or "")[:160],
-                      "shown_chars": len(str((c.get("shown_doc") or {}).get("text") or ""))} if c.get("shown_doc") else {})})
+            if camera_call.handles(c.get("name")):
+                _log({"event": "own_tool", "profile": gw["profile"], "name": "look",
+                      "args": str(c.get("args") or "")[:160], **camera_call.shape_log_fields(c)})
+            else:
+                _log({"event": "display_tool" if c.get("name") == "display" else "own_tool", "profile": gw["profile"],
+                      "name": c.get("name"), "args": str(c.get("args") or "")[:160],
+                      "result": str(c.get("result") or "")[:160],
+                      **({"shown": str(c.get("display_result") or "")[:160],
+                          "shown_chars": len(str((c.get("shown_doc") or {}).get("text") or ""))} if c.get("shown_doc") else {})})
         # HIS ASK TO READ WINS OVER THE SHOWN NOTE (2026-11-27, todo_carry.py; live 16:11 "read for me from Genesis one and
         # put it on the screen" -> shown, never read: SHOWN_NOTE said "do not read it aloud" whatever he asked). Dark:
         # EAR_BRIDGE_SHOWN_READ_ASKED=1.
@@ -2945,14 +3239,38 @@ def _display_round(payload: dict, said: str, calls, gw: dict, session_id, meta: 
                                 _c["no_shown_note"] = True    # the empty line stands alone: "read it aloud now" would contradict it
                             _log({"event": "read_from_shown_said", "profile": gw["profile"], "chars": len(_voice)})
                             break
+        for _t in own_tools.take_title_only():
+            _log({"event": "title_only_page", "profile": gw["profile"], **_t})        # b31 12-27 (F2): nothing was shown
+        if _kit_shown and display_truth.mode() != "0" and own_tools.short_read_said_on():
+            # b31 12-27 (F3, CRISSA_DISPLAY_TRUTH): a kit-shown text that reached this line was NOT taken up for reading by the bridge (every
+            # reading road above returned): its line must not say "being read aloud" (12-27 10:20). Only the false words change; the guard
+            # sentence stays. plain = logged as what it would be; 1 = acts. The history line of the show is logged the same way.
+            for _c in ran:
+                if isinstance(_c.get("shown_doc"), dict) and str(_c.get("result") or "").startswith(display_truth.FALSE_WORDS):
+                    _nl = display_truth.unread_line(str(_c["result"]))
+                    _log({"event": "shown_line_plain", "profile": gw["profile"], "mode": display_truth.mode(), "line": _nl[:160],
+                          "history": display_truth.shown_record(_c)[:160]})
+                    if display_truth.f3_acts():
+                        _c["result"] = _nl
         from . import render_call                    # build 26: her Render tool's answer is said, as her own tools' are
         again = (rounds <= job_hold.rounds_limit(OWN_TOOL_ROUNDS) and any(own_tools.handles(c.get("name")) or render_call.handles(c.get("name"))
                                                    or local_docs.handles(c.get("name")) or template_fill.handles(c.get("name"))
                                                    or file_skill_call.handles(c.get("name")) or board_call.handles(c.get("name"))
                                                    or blackboard_call.handles(c.get("name")) or impress_call.handles(c.get("name")) or projects.handles(c.get("name"))
-                                                   or calculate_call.handles(c.get("name")) or job_hold.is_job_call(c)   # part S2: a document tool's round keeps the tools for the next ask
+                                                   or calculate_call.handles(c.get("name")) or camera_call.handles(c.get("name")) or job_hold.is_job_call(c)   # part S2: a document tool's round keeps the tools for the next ask
                                                    or (_queue_tools_again() and job_queue.handles(c.get("name")))   # 12-18: so does a queue tool's (job_status ...)
+                                                   or skills.read_goes_on(c)   # b31 12-24: a skill read is a step: the tool its steps name is called in this turn (CRISSA_SKILL_READ_GOES_ON)
                                                    for c in ran))
+        _cn = display_call.cut_names(ran)
+        if _cn:                                          # S100 mend 1 point 1: a tool cut twice in one turn ends the tool rounds (no third ask)
+            meta["cut_names"] = list(meta.get("cut_names") or []) + _cn
+            _ct = display_call.cut_twice(meta["cut_names"])
+            if _ct and display_call.cut_call_on():
+                _log({"event": "tool_rounds_ended_cut_twice", "profile": gw["profile"], "round": rounds, "name": _ct,
+                      "why": "the same tool's call arrived cut twice in one turn; the User hears the kit's own line"})
+                head = (head + " " + display_call.COULD_NOT_FINISH).strip() if head else display_call.COULD_NOT_FINISH
+                on_delta(head)
+                return head
         # HIS WHOLE ASK AFTER ANY TOOL (2026-11-27, his words: "she really should rememebr a compound request immediately
         # after her tool call"): the ask after the tool carries his ask again - every part not yet done, in this answer,
         # never said as a list. Dark: EAR_BRIDGE_AFTER_TOOL_TODO=1. It rides on the SYSTEM message of this one ask, not
@@ -2969,6 +3287,7 @@ def _display_round(payload: dict, said: str, calls, gw: dict, session_id, meta: 
         second = dict(payload, messages=msgs)
         if _todo and msgs and msgs[0].get("role") == "system":
             second["messages"] = [dict(msgs[0], content=str(msgs[0].get("content") or "") + _todo)] + list(msgs[1:])
+        second["messages"] = camera_call.attach_frame(second["messages"])
         if _read:
             _rb = reply_budget(reading=True)                      # the reading budget, never the shown cap
             if _rb:
@@ -2978,7 +3297,7 @@ def _display_round(payload: dict, said: str, calls, gw: dict, session_id, meta: 
         if again:
             second.pop("tool_choice", None)
             calls = display_call.Calls()
-        elif not meta.get("fill_push_done") and job_hold.turn_is_job() and template_fill.on() \
+        elif not meta.get("fill_push_done") and not meta.get("cut_names") and job_hold.turn_is_job() and template_fill.on() \
                 and _fill_push_decision(all_ran, rounds) == "push":
             # (EAR_BRIDGE_JOB_FILL_PUSH) the round cap cut the job before its fill: ONE more round that can only fill_template
             # (12-21: only when rounds really passed the limit; EAR_BRIDGE_JOB_FILL_PUSH_AT_CAP_ONLY=0 = whenever no fill ran)
@@ -3058,6 +3377,9 @@ def _display_round(payload: dict, said: str, calls, gw: dict, session_id, meta: 
                     else "I couldn't finish that.")
             _more(more)
             calls = None
+        finally:
+            second = {}                                       # b31 camera_call (fix 5): drop any attached frame as soon as the ask returns
+            camera_call.clear_pending()
         _mk_calls = calls
         if (tool_markup.on() and meta.get("tool_markup") and not calls and calls is None
                 and rounds <= job_hold.rounds_limit(OWN_TOOL_ROUNDS)):
@@ -3104,6 +3426,7 @@ def _display_round(payload: dict, said: str, calls, gw: dict, session_id, meta: 
                 on_delta((done_so_far + " " + more).strip() if done_so_far else more)
         head = (head + " " + more).strip() if head else more
         if not calls:
+            meta["last_round_words"] = more            # b31 12-24 (empty_reply.py): the words after the last tool, no call after them
             return head
         if OWN_TOOL_GUARD and not _all_public([str(c.get("name") or "") for c in calls.calls.values()]):
             speculate.tool_guard(id_gate.tool_guard(lambda n: None, lambda: _get(PRESENCE, timeout=1.0),
@@ -3230,10 +3553,12 @@ def privacy_close(why: str, *, board: bool = True) -> None:
         return
     job_hold.clear("privacy_close")      # part S: a close takes the job's kept results with it (dark)
     if r.get("mode") == "office":
+        export_no_camera_end("office_close")      # 12-27 S86: the camera-less login-password proof ends with an Office close
         _log({"event": "office_close_cleared", "why": why[:40], "cleared": office_clean.clear_holders()})   # part Q2
     _log({"event": "privacy_close", "why": why[:40], "n": len(r["closed"]), "mode": r.get("mode"), "buffer": r.get("buffer")})
     if r.get("mode") == "office":
         _CONVO.clear()
+        after_end.forget()               # b31 12-29: nor are the ended session's lines sent to the brain again
         if board:
             clear_session_board()
 
@@ -4224,6 +4549,145 @@ def _for_display(content: str) -> str:
     return re.sub(r"\s+", " ", content).strip()
 
 
+_MID_SWAP_PHASES = ("switching", "testing", "putting_back")
+_MID_SWAP_HEARTBEAT_S = 90.0
+_MID_SWAP_BRAIN_UP = None                    # tests may inject callable(sw_dict) -> bool
+_ACTIVE_JOBS_CACHE = {"ts": 0.0, "home": "", "n": 0}
+_ACTIVE_JOBS_TTL_S = 5.0
+
+
+def _mid_swap_mode(env=None) -> str:
+    """(build 31, G3; CRISSA_BRAIN_SWAP_WAIT): 'report' (shipped) | 'act' (1) | 'off' (0).
+    At shipped 'report', mid-swap turns only log mid_swap_would and proceed unchanged."""
+    e = os.environ if env is None else env
+    v = str(e.get("CRISSA_BRAIN_SWAP_WAIT", "report")).strip().lower()
+    if v in ("1", "on", "true", "yes", "act"):
+        return "act"
+    return "off" if v in ("0", "off", "false", "no") else "report"
+
+
+def _panel_brain_mod():
+    try:
+        from .home import PACK_ROOT  # noqa: PLC0415
+        lib_dir = str(PACK_ROOT / "lib")
+        if lib_dir not in sys.path:
+            sys.path.insert(0, lib_dir)
+        import crissa_panel_brain  # noqa: PLC0415
+        return crissa_panel_brain
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _mid_swap_info(home=None, *, brain_up=None) -> dict | None:
+    """(build 31, G3) Single source of truth for an active no-brain swap phase (delegates to
+    crissa_panel_brain.swap_in_flight with 90 s heartbeat limit and live brain check)."""
+    if _mid_swap_mode() == "off":
+        return None
+    h = Path(home or HOME)
+    probe = brain_up if brain_up is not None else _MID_SWAP_BRAIN_UP
+    pb = _panel_brain_mod()
+    if pb is not None:
+        if probe is None:
+            probe = lambda sw: pb.brain_answering_live(h, str((sw or {}).get("model") or ""))  # noqa: E731
+        return pb.swap_in_flight(h, brain_up=probe)
+    p = h / "brain-switch.json"
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(d, dict) or str(d.get("phase") or "") not in _MID_SWAP_PHASES:
+        return None
+    try:
+        hb = float(d.get("heartbeat") or d.get("at") or 0.0)
+    except (TypeError, ValueError):
+        hb = 0.0
+    age = time.time() - hb
+    if hb <= 0.0 or age > _MID_SWAP_HEARTBEAT_S or age < -60.0:
+        return None
+    if probe is not None:
+        try:
+            if probe(d):
+                return None
+        except Exception:  # noqa: BLE001
+            pass
+    return {"phase": str(d.get("phase")), "target": str(d.get("target") or "").strip(),
+            "age_s": int(max(0.0, age)), "at": float(d.get("at") or hb), "heartbeat": hb}
+
+
+def _mid_swap_line(info: dict | None) -> str:
+    """(build 31, G3) True, pronoun-free text notice (never 'Hang on', never 'a moment')."""
+    pb = _panel_brain_mod()
+    if pb is not None:
+        return pb.mid_swap_line(info)
+    ph = str((info or {}).get("phase") or "")
+    target = str((info or {}).get("target") or "").strip()
+    if ph == "putting_back":
+        if target:
+            return ("Putting the previous brain back right now after trying %s — this takes several minutes. "
+                    "Try again when the switch finishes." % target)
+        return "Putting the previous brain back right now — this takes several minutes. Try again when the switch finishes."
+    if target:
+        return "Switching brains to %s right now — this takes several minutes. Try again when the switch finishes." % target
+    return "Switching brains right now — this takes several minutes. Try again when the switch finishes."
+
+
+def _mid_swap_check(road: str, *, level: str = "", by: str = "") -> tuple[dict | None, str]:
+    """Check mid-swap under CRISSA_BRAIN_SWAP_WAIT:
+    returns (info, line) ONLY when acting ('1'); in 'report' logs mid_swap_would and returns (None, '')."""
+    mode = _mid_swap_mode()
+    if mode == "off":
+        return None, ""
+    info = _mid_swap_info()
+    if info is None:
+        return None, ""
+    line = _mid_swap_line(info)
+    if mode != "act":
+        _log({"event": "mid_swap_would", "road": road, "phase": info["phase"], "target": info["target"],
+              **({"level": level} if level else {}), **({"by": by[:40]} if by else {}), "line": line})
+        return None, ""
+    return info, line
+
+
+def _active_jobs_count(home=None, *, force: bool = False) -> int:
+    """(build 31, G3) Active background + in-turn jobs, cached (TTL 5 s) so /health never globs on every poll."""
+    h = Path(home or HOME)
+    now_t = time.monotonic()
+    hkey = str(h)
+    if not force and home is None and _ACTIVE_JOBS_CACHE["home"] == hkey and (now_t - _ACTIVE_JOBS_CACHE["ts"]) < _ACTIVE_JOBS_TTL_S:
+        base_n = _ACTIVE_JOBS_CACHE["n"]
+    else:
+        base_n = 0
+        try:
+            for p in (h / "jobs").glob("job-*.json"):
+                try:
+                    d = json.loads(p.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                if isinstance(d, dict) and str(d.get("state") or "") in ("queued", "running"):
+                    base_n += 1
+        except OSError:
+            pass
+        try:
+            for p in (h / "team" / "jobs").glob("*/job.json"):
+                try:
+                    d = json.loads(p.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                if isinstance(d, dict) and str(d.get("state") or "") == "running" and not d.get("ended_at"):
+                    base_n += 1
+        except OSError:
+            pass
+        if home is None:
+            _ACTIVE_JOBS_CACHE.update(ts=now_t, home=hkey, n=base_n)
+    extra = 0
+    try:
+        if home is None and job_hold.active():
+            extra = 1
+    except Exception:  # noqa: BLE001
+        pass
+    return base_n + extra
+
+
 def crissa_reply(
     user_text: str,
     *,
@@ -4245,10 +4709,12 @@ def crissa_reply(
     brief_reading: bool = False,
     pace_ahead=None,
     guest_trap: dict | None = None,
+    verdict: dict | None = None,
 ) -> str:
     """One turn to the agent. on_more(buf, tool_seen), when given, sees everything streamed so far (round 14: the
     reader that speaks a long answer as it arrives). brief_reading (round 17): a continue turn - her history's
-    readings as one line each, and no cancel note (the note in system_note says where she stopped)."""
+    readings as one line each, and no cancel note (the note in system_note says where she stopped).
+    verdict (build 31): the turn's own verdict (evaluate_turn's), for id_gate.stranger_turn under Security On."""
     if level in ("silent",):
         return ""
     if level == "deny":
@@ -4257,6 +4723,10 @@ def crissa_reply(
         user_text = held_over.prefix_user(user_text)
     if privacy_calls.on():                           # part Q: "close the documents", before this turn's request is built
         privacy_heard(user_text, is_user=(level in USER_LEVELS and bool(user_voice)))
+    _ms, _ms_line = _mid_swap_check("crissa_reply", level=level)
+    if _ms is not None:
+        _log({"event": "crissa_reply_mid_swap", "phase": _ms["phase"], "target": _ms["target"], "level": level, "spoken": False})
+        return ""
     # Guest: verbal banter only, homescreen stays. No tools, never the wall.
     # House commands still hunt at desk via schedule_dispatch + match_control.
     if level == "guest":
@@ -4265,7 +4735,15 @@ def crissa_reply(
         _wire = _traps_on and not guest_traps.shadow_on()  # (aa): with the shadow her guest words are the old ones
         sys_g = (guest_traps.GUEST_SYSTEM_TRAPS if _wire else guest_system()) + "\n" + facts_g
         sys_g += _overlay_for(http_profile, addressed)
-        if public_tools.on():
+        # build 31 (the User 12-24, id_gate.stranger_turn): the guest level's public things of 12-05 (the weather glance, a
+        # fetched reading) are closed for a person who is not recognised: ID-only as wave 1 built it, Security On by the
+        # turn's own verdict (the User at the guest level for a missed voice match keeps them)
+        _stranger_g = id_gate.stranger_turn(level, False, verdict)
+        if _stranger_g:
+            _log({"event": "stranger_no_tools", "profile": "guest", "level": level, "security": id_gate.mode(),
+                  "camera": id_gate.camera_answers(presence)})
+            sys_g += _flow_stranger_turn(user_text, presence, guest_trap, road="guest")      # S84 (=1): ask who they are, once; "" at 0 and report
+        if public_tools.on() and not _stranger_g:
             # his ruling 12-05 14:40: the weather is public for a non-User (the bridge's own glance, no tool)
             sys_g += weather_note(user_text, guest=True)
             if reading_source.on() and read_aloud_ask(user_text) and read_no_grant_road() == "fetch":
@@ -4274,16 +4752,22 @@ def crissa_reply(
                     return _g
         return crissa_guest_complete(
             user_text, system=sys_g, on_first_clause=on_first_clause,
-            **({"trap": dict(guest_trap or {}, presence=presence)} if _traps_on else {})
+            **({"trap": dict(guest_trap or {}, presence=presence, stranger=bool(_stranger_g))} if _traps_on else {})
         )
+    # A PERSON WHO IS NOT RECOGNISED: POLITE TALK, NO TOOLS (build 31, the User 12-24; id_gate.stranger_turn,
+    # CRISSA_STRANGER_NO_TOOLS): Security ID-only and this turn's person is not recognised as the User. The note says so and
+    # how the User is recognised on this computer; the request carries no tool and the bridge fetches no reading. Never on
+    # the bridge's own "Go on." (nobody spoke: today's request). Security On (wave 3): the same decision on the turn's own
+    # verdict; the held session's own words stand ("do NOT use tools this turn"), the web tools are not offered.
+    _stranger = id_gate.stranger_turn(level, user_voice, verdict) and not _TURN_FLAGS.get("resume")
     facts = presence_facts_line(presence, person_id=person_id, level=level)
-    if level in OWNER_LEVELS:
+    if level in OWNER_LEVELS and not stranger_flow.strip_owner_notes(_stranger):   # S84 (=1): a stranger gets none of the owner's days
         try:
             facts += own_tools.recent_days_note()     # cut 15: the last days, one line each (mid-term memory)
         except Exception:  # noqa: BLE001
             pass
     bullets = _today_memory_bullets()
-    if level in ("bau", "allow") and bullets and "no house day events" not in bullets:
+    if level in ("bau", "allow") and bullets and "no house day events" not in bullets and not stranger_flow.strip_owner_notes(_stranger):
         facts += ("\nToday so far (short-term memory):\n%s" if prompt_clean_on()
                   else "\nToday so far (short-term house memory):\n%s") % bullets
     if level == "guest":
@@ -4293,7 +4777,9 @@ def crissa_reply(
         if level == "soft":
             sys += " Soft ID — help carefully; say if you're unsure who is speaking."
         if level in ("bau", "allow") and not id_gate.gating():
-            sys = id_gate.reply_line(user_voice) + sys + id_gate.label_note(text=user_text)   # round 17/20
+            _id_line = (id_gate.stranger_note(id_gate.camera_answers(presence))
+                        if _stranger else id_gate.reply_line(user_voice))
+            sys = _id_line + sys + id_gate.label_note(text=user_text)   # round 17/20
         elif level in ("bau", "allow"):
             if user_voice and prompt_clean_on():
                 # 2026-11-29 (EAR_BRIDGE_PROMPT_CLEAN): the same rule without "house service", the wall or the board
@@ -4385,8 +4871,11 @@ def crissa_reply(
         # tool_choice=none suppresses tools at the API layer.
         payload["tool_choice"] = "none"
     _public_only = False
+    if _stranger:
+        _log({"event": "stranger_no_tools", "profile": gw["profile"], "level": level, "security": id_gate.mode(),
+              "camera": id_gate.camera_answers(presence), "ways": id_gate.recognised_by(id_gate.camera_answers(presence))})
     if ("tool_choice" in payload and public_tools.on() and level not in ("guest", "silent", "deny")
-            and read_no_grant_road() == "fetch"):
+            and read_no_grant_road() == "fetch" and not _stranger):
         # EAR_BRIDGE_PUBLIC_FOR_NON_USER (his ruling 12-05 14:40): a turn without his ID may reach only what is public
         _pub = public_tools.only_public(display_call.tools(gw["url"]))
         if _pub:
@@ -4398,8 +4887,14 @@ def crissa_reply(
                   "level": level, "user_voice": bool(user_voice)})
     # HER DISPLAY TOOL (round 26, display_call.py): offered on a turn whose tools are allowed, else she is told she
     # cannot show anything this turn (.101: "pulling it up now" three times with no tool)
+    try:
+        from . import job_queue as _jq_turn
+        _jq_turn.reset_turn_starts()                   # b31 S108 mend 1: the bound on job starts is per USER turn (this function runs once a turn, spoken or typed)
+    except Exception:  # noqa: BLE001
+        pass
     update_item_call.note_asker(level, user_voice)     # build 28: update_item runs only for the identified User
     local_docs.note_asker(level, user_voice)           # build 29: read_document runs only for the identified User
+    camera_call.note_asker(level, user_voice)          # build 31: look runs only for the identified User
     template_fill.note_asker(level, user_voice)        # build 29: fill_template runs only for the identified User
     calculate_call.note_asker(level, user_voice)       # build 29: calculate runs only for the identified User
     practice_deal.note_asker(level, user_voice)        # build 30: the INVENTED practice deal, only for the identified User
@@ -4411,10 +4906,17 @@ def crissa_reply(
     review_call.note_asker(level, user_voice)          # build 29 review loop: the check runs only for the identified User
     job_queue.note_asker(level, user_voice)            # build 30: a background job starts only for the identified User
     judge_call.note_asker(level, user_voice, person_id or "")   # build 30: the judge's queue and APPROVED, the identified User only
+    try:
+        from . import tool_gate_call
+        tool_gate_call.note_turn(verdict, user_text)   # build 31 (CRISSA_APPROVAL_NAMES_RISK): this turn's own proof of the person, for an approval
+    except Exception:  # noqa: BLE001
+        pass
     from . import helpers_call
     helpers_call.note_asker(level, user_voice)         # build 30 T3/T4: helpers run only for the identified User
-    _d_tools = display_call.tools(gw["url"]) if level not in ("guest", "silent", "deny") and not _public_only else []
+    _d_tools = (display_call.tools(gw["url"])
+                if level not in ("guest", "silent", "deny") and not _public_only and not _stranger else [])
     _job_turn = bool(_d_tools) and job_hold.on() and job_hold._flag("EAR_BRIDGE_JOB_NO_BOARD") and job_hold.job_ask(user_text)
+    _dsn = ""                                          # b31 mend 5: the kit-shown deliverable fact of this turn (set below, said next to the ask)
     if _job_turn:
         _d_tools = _job_turn_tools(_d_tools, user_text)
     if _d_tools and "tool_choice" not in payload and prompt_clean_on():
@@ -4458,8 +4960,12 @@ def crissa_reply(
         if _brd:
             payload["messages"][0]["content"] += _brd
             _log({"event": "board_note", "chars": len(_brd)})
+    if payload.get("tools") and level in USER_LEVELS and local_docs._is_user() and not _job_turn:
+        deliverable_shown.show_pending(_log)                   # a skeleton kept ready (nobody was checked in the room) is shown now: this turn is the User's, recognised
+        _dsn = deliverable_shown.note(None, _log)       # b31 12-27 (CRISSA_DELIVERABLE_SHOWN, acts at 1): ONE fact while the kit's skeleton is on the display; said next to the ask (mend 5), with the length line
     if payload.get("tools") and projects.on() and projects._is_user() and not _job_turn:
         payload["messages"][0]["content"] += " " + projects.prompt_line()      # b30 12-17: offer a project when work is talked through
+    _project_current_note(payload)                     # b31 12-24: the current project, the User's turns only
     _bb_line = blackboard_call.prompt_line() if (payload.get("tools") and blackboard_call._is_user()) else ""
     if _bb_line:
         payload["messages"][0]["content"] += " " + _bb_line
@@ -4484,8 +4990,11 @@ def crissa_reply(
         if _eq_text:
             payload["messages"][0]["content"] += _eq_text
             _log({"event": "enquiry_drafts_note", "chars": len(_eq_text)})
-    if payload.get("tools") and level in USER_LEVELS and local_docs._is_user():
-        _sn = own_tools.spoken_turn_note([((t or {}).get("function") or {}).get("name") for t in payload["tools"]])
+    if (payload.get("tools") or own_tools.habit_on()) and level in USER_LEVELS and local_docs._is_user():
+        # b31 12-27 (CRISSA_SPOKEN_ANSWER_HABIT, ships 0): at 1 the habit line is said on every turn of the User, tools or none
+        if _dsn:                                    # mend 5 (27 Dec): the fact was in the system text, where a long text loses its middle; the 18-run round saw it fired 57 times and still read rows aloud
+            payload["messages"][-1]["content"] = str(payload["messages"][-1]["content"]) + "\n\n[Bridge note:" + _dsn + "]"     # the bridge's own mark (todo_carry.NOTE_MARKERS): not the User's words
+        _sn = own_tools.spoken_turn_note([((t or {}).get("function") or {}).get("name") for t in payload.get("tools") or []])
         if _sn:                                     # b30 12-18: a spoken answer has a length (item 3); next to the ask, where it is read
             payload["messages"][-1]["content"] = str(payload["messages"][-1]["content"]) + _sn
     if job_facts.on() and level in USER_LEVELS and local_docs._is_user():
@@ -4497,19 +5006,24 @@ def crissa_reply(
                 payload["messages"][-1]["content"] = str(payload["messages"][-1]["content"]) + "\n\n" + job_facts.turn_wrap(_jf)
             else:
                 payload["messages"][0]["content"] += _jf
-            _log({"event": "job_facts", "chars": len(_jf), "n": job_facts.LAST["reads"], "count": len(job_facts.LAST["dropped"])})
+            _log(dict({"event": "job_facts", "chars": len(_jf), "n": job_facts.LAST["reads"], "count": len(job_facts.LAST["dropped"])},
+                      **job_facts.log_counts()))   # b31 S81: counts only (marks = the brackets in the shown text, worked_out beside it)
     _d_calls = {"c": None}
     _d_offered = bool(payload.get("tools"))
     _read_first = READ_ASK_NOTE in (system_note or "")
     _rs_private = bool(payload.get("tools")) and not _public_only     # his files and the lane: the User's turn only
-    _rs_fetch = (reading_source.on() and _read_first and not payload.get("tools") and read_no_grant_road() == "fetch")
-    if (read_retry_needs_tools() or reading_source.on()) and _read_first and not payload.get("tools") and not _rs_fetch:
+    _rs_fetch = (reading_source.on() and _read_first and not payload.get("tools") and read_no_grant_road() == "fetch"
+                 and not _stranger)
+    if ((_stranger or read_retry_needs_tools() or reading_source.on()) and _read_first and not payload.get("tools")
+            and not _rs_fetch):
         # EAR_BRIDGE_READ_RETRY_NEEDS_TOOLS: an ask to read on a turn with no tools never reaches the brain (14:07)
         _road = read_no_grant_road()
         _log({"event": "read_no_grant", "profile": gw["profile"], "road": "see", "dial": _road, "level": level,
-              "user_voice": bool(user_voice), "user": (user_text or "")[:80]})
+              "user_voice": bool(user_voice), "user": (user_text or "")[:80], **({"stranger": True} if _stranger else {})})
         if reply_meta is not None:
             reply_meta["read_no_grant"] = "see"
+        if _stranger:                               # build 31: the line follows this computer's facts, names no camera where none answers
+            return id_gate.stranger_line(id_gate.camera_answers(presence))
         return READ_NO_GRANT_LINE
     t0 = time.time()
     kicked = {"v": False}
@@ -4711,6 +5225,18 @@ def crissa_reply(
                 _log({"event": "gateway_repair", "profile": gw["profile"], "error": str(e0)[:200],
                       "body": logged_body(e0), "dropped": _fixed, "ms": int((time.time() - t0) * 1000)})
                 content = _call()
+        if (empty_reply.on() and _rs_out is None and not _read_first and not _d_calls["c"] and not tool_mark["seen"]
+                and not kicked["v"] and empty_reply.no_words(content) and not rm.get("abandoned") and not rm.get("runaway")
+                and not rm.get("tool_markup") and not finish_refused(rm) and not (stop is not None and stop())):
+            # b31 12-24 (empty_reply.py; the record, 12-16 16:09, 'Yes, please.': 14 s of work, then the empty line aloud): the brain
+            # sent no word and no call. The SAME request is asked ONCE more (no new words to the brain); silent twice ends in the
+            # plain line that says so (_empty_reply_end). A reading ask keeps its own retries. Kill CRISSA_EMPTY_REPLY_CURES=0.
+            _fin0, _raw0 = rm.get("finish_reason"), len(content or "")
+            rm["empty_asked_again"] = True
+            content = _call()
+            _log({"event": "empty_reply_reask", "profile": gw["profile"], "finish": _fin0, "raw_chars": _raw0,
+                  "got": "call" if _d_calls["c"] else ("nothing" if empty_reply.no_words(content) else "words"),
+                  "ms": int((time.time() - t0) * 1000)})
         if _d_calls["c"]:
             # HER OWN CALLS PASS THE SAME GATES (cut 15, 2026-10-29): a plain chat endpoint (Claude, xAI, a local server)
             # sends her tool calls as `tool_calls` deltas, never the gateway's tool event, so on_tool's guards - no tool
@@ -4776,7 +5302,7 @@ def crissa_reply(
             # (H1) a long reading with no source and no from-memory opener: ONE retry asks her to say so or to fetch
             _log({"event": "read_memory_caught", "where": "first_answer", "chars": len(content)})
             _p3 = dict(payload, messages=list(payload["messages"]) + [{"role": "assistant", "content": content},
-                                                                       {"role": "user", "content": reading_source.SAY_OR_FETCH}])
+                                                                       {"role": "user", "content": display_truth.own_note(reading_source.SAY_OR_FETCH)}])
             _c3 = display_call.Calls() if _p3.get("tools") else None
             rm["h1_held"] = 0
             _more3 = _stream_chat_text(gw["url"], _p3, key=gw["key"], timeout=_env_http_timeout("EAR_BRIDGE_CRISSA_TIMEOUT", 0.0),
@@ -4799,7 +5325,7 @@ def crissa_reply(
         if _retry_due and not rm.get("read_short_said"):
             _head = "" if (READ_HOLD_ON and reading_ask) else content       # held, so never spoken: the retry's text REPLACES a short first answer
             _p2 = dict(payload, messages=list(payload["messages"]) + ([{"role": "assistant", "content": content}] if content else [])
-                       + [{"role": "user", "content": READ_RETRY_NOTE}])
+                       + [{"role": "user", "content": display_truth.own_note(READ_RETRY_NOTE)}])
             _log({"event": "read_short_retry", "profile": gw["profile"], "chars": len(content)})
             _c2 = display_call.Calls() if _p2.get("tools") else None
             _forced_done = False
@@ -4846,6 +5372,10 @@ def crissa_reply(
             _log({"event": "tool_refused_no_face", "profile": gw["profile"], "why": str(e),
                   "ms": int((time.time() - t0) * 1000)})
             return id_gate.act_line(str(e))
+        if isinstance(e, privacy_calls.BrainNotHere):   # build 31: Office is on and the brain is elsewhere - nothing was sent
+            _log({"event": "brain_not_here", "profile": gw["profile"], "why": str(e)[:200],
+                  "ms": int((time.time() - t0) * 1000)})
+            return getattr(e, "say", "") or privacy_calls.BRAIN_NOT_HERE_SAY      # build 31: offline mode and kill-search speak their own sentence
         if model_refused(e):                      # round 17: the model declined it - not a reach error
             _log({"event": "gateway_refusal", "profile": gw["profile"], "error": str(e)[:200],
                   "code": _http_code(e), "key_refused": False, "body": logged_body(e),
@@ -4890,6 +5420,7 @@ def crissa_reply(
     )
     # Speak answer only — never reasoning/thinking fields (the User: none spoken)
     # Drop leaked think blocks if parser left them in content
+    _raw_reply = content or ""
     content = re.sub(r"<think>[\s\S]*?</think>", " ", content, flags=re.I)
     content = re.sub(r"</?think>", " ", content, flags=re.I)
     _before_plan = content
@@ -4922,7 +5453,12 @@ def crissa_reply(
     # Strip accidental markdown / tool-ish dumps / long IDs for the typed
     # reply + logs. Name phonetics (Ada→ā′də) stay in house-speak / Cosy —
     # never in the logged/typed string (the User 2026-08-13).
+    _pre_display = content
     content = _for_display(content)
+    if (empty_reply.on() and not content.strip() and not empty_reply.no_words(_pre_display)
+            and not (stop is not None and stop())):
+        # b31 12-24 (empty_reply.py): only a table or code: asked once for sentences, with the reply as the brain wrote it (its lines kept)
+        content = _said_in_sentences(_before_plan.strip() or _pre_display, payload, gw, session_id, rm, stop)
     # Drop CJK if model slips into Chinese (Cosy will speak whatever we pass)
     if re.search(r"[\u4e00-\u9fff]", content):
         content = re.sub(r"[\u4e00-\u9fff]+", " ", content)
@@ -4935,7 +5471,14 @@ def crissa_reply(
     if not content:
         if job_hold.on():
             _log({"event": "fallback_raw", "where": "empty", "raw": job_hold.raw_clip(_before_plan)})
-        return "I heard you, but I have nothing useful to say."
+        # b31 12-24 (empty_reply.py): by its cause. A stopped turn owes nothing; the words after the last tool are the answer and go
+        # on through the checks below; else one plain line that says what happened (the old line where no cause is known)
+        _end_line, _end_how = _empty_reply_end("empty", _raw_reply, _before_plan, rm, gw, stop, after_tool=bool(after_tool),
+                                               tools=bool(rm.get("tools_ran") or _d_calls.get("c") or tool_mark.get("seen")),
+                                               reading=bool(_read_first))
+        if _end_how != "after_tool_words":
+            return _end_line
+        content = _end_line
     # An answer speaks in full (the User 2026-10-02); the callout trim is for tool-result callouts only, and
     # a model answer is not one - so no cap here.
     _pre_callout = content
@@ -4943,12 +5486,15 @@ def crissa_reply(
     if not content:
         if job_hold.on():
             _log({"event": "fallback_raw", "where": "callout", "raw": job_hold.raw_clip(_pre_callout)})
+        _log_empty_reply("callout", _raw_reply, _pre_callout, rm, gw)
         return "I heard you, but I have nothing useful to say."
     content = claim_checked(content, session_id=session_id, profile=gw["profile"], after_tool=after_tool)
     content, _sc = rehearsal_fixes.check_save_claim(content, rm.get("tools_ran"))
     if _sc:
         _log({"event": "save_claim_unbacked", "profile": gw["profile"], "tools": list(rm.get("tools_ran") or []),
               "spoken": content[:160]})
+    if level in USER_LEVELS and local_docs._is_user():
+        deliverable_shown.reply_row(content, job_done=bool(rm.get("job_done")), log=_log, get_screen=None)     # b31 12-27: one shape row per spoken reply (never cuts it)
     return AfterTool(content) if after_tool else content
 
 
@@ -5964,6 +6510,203 @@ def _ask_rule_log(got: dict) -> None:
         pass
 
 
+def _asked_line_end(text: str, said: bool, token) -> None:
+    """b31 K1 (asked_answered.py; EAR_BRIDGE_ASKED_ANSWERED = report | 1 | 0): a line of Crissa's left the air. How it ended (with a
+    question to the listener or not) is kept with its time; every later line replaces it. A reading's own text is not a question
+    to the listener (the go-on question after a reading is); a cut line (`said` False) is no question asked. Data only; 0 = nothing
+    kept. Never raises: a kept fact never costs a line."""
+    try:
+        if asked_answered.mode() == "0":
+            return
+        reading = bool(held_act.reading_turn(token) or (_TURN_READING.get("token") == token and _TURN_READING.get("on")))
+        if reading and str(text or "").strip() == GO_ON_ASK:
+            reading = False
+        asked_answered.KEPT.line_ended(text, said=bool(said), reading=reading, at=float(_SPOKE.get("end") or time.time()))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _asked_answered_turn(text: str, now: float) -> dict | None:
+    """b31 K1: an in-session turn the listener's-word list is about to skip. The kept fact is asked: did Crissa's last line end
+    with a question to the listener, inside the window (the bridge's own wait for an answer, QUESTION_SEC)? One `asked_answered`
+    row says what WOULD be decided and why. Mode 1 inside the window: the fact is returned and the turn goes to the brain as the
+    answer (no word of it is read here). report, 0, no question open, or any failure: None = the list's skip stands."""
+    try:
+        m = asked_answered.mode()
+        if m == "0":
+            return None
+        fact = asked_answered.KEPT.fact(now, speaking=bool(_speaking), line_end=float(_SPOKE.get("end") or 0.0))
+        window = asked_answered.window_s(QUESTION_SEC)
+        would, why = asked_answered.decide(fact, window)
+        act = "answer" if (m == "1" and would == "answer") else "skip"
+        _log({"event": "asked_answered", "mode": m, "text": str(text)[:40], "would": would, "act": act, "why": why,
+              "age_s": fact.get("age_s"), "window_s": window, "question": str(fact.get("question") or "")[:120]})
+        if act == "answer":
+            return {"question": str(fact.get("question") or ""), "age_s": fact.get("age_s")}
+    except Exception as e:  # noqa: BLE001 - the list's skip stands
+        try:
+            _log({"event": "asked_answered_error", "error": type(e).__name__})
+        except Exception:  # noqa: BLE001
+            pass
+    return None
+
+
+def _asked_answered_note(meta: dict) -> str:
+    """b31 K1: the note of a turn that answers Crissa's own question (mode 1 only; EAR_BRIDGE_ASKED_ANSWERED_NOTE=0 holds it back).
+    It states the question and the seconds; the brain reads the turn's words and judges. "" in every other case."""
+    try:
+        f = meta.get("answers_question") if isinstance(meta, dict) else None
+        if not f or asked_answered.mode() != "1" or not asked_answered.note_on():
+            return ""
+        n = asked_answered.note(f)
+        if n:
+            _log({"event": "asked_answered_note", "chars": len(n), "age_s": f.get("age_s")})
+        return n
+    except Exception:  # noqa: BLE001 - a note never costs a turn
+        return ""
+
+
+_WHO_SEEN: dict = {"ts": 0.0, "n": None, "names": ()}     # b31 K1: the last short presence read for the WHO facts
+WHO_ROOM_KEEP_S = 2.0
+WHO_ROOM_WAIT_S = 0.35
+
+
+def _who_room(now: float) -> dict:
+    """b31 K1: the room as the presence service has it, for the WHO facts: {"ts", "n" (faces in view; None = no camera or not
+    read), "names" (people it is certain of, and the named faces)}. ONE short read, kept WHO_ROOM_KEEP_S; asked only when a
+    pickup over a line is judged. A slot label or an uncertain row names nobody."""
+    if now - float(_WHO_SEEN.get("ts") or 0.0) <= WHO_ROOM_KEEP_S:
+        return dict(_WHO_SEEN)
+    pres = _get(PRESENCE, timeout=0.3) or {}
+    face = pres.get("face") if isinstance(pres.get("face"), dict) else {}
+    names = []
+    for p in pres.get("people") or []:
+        if isinstance(p, dict) and p.get("certain") and str(p.get("id_status") or "") != "unknown":
+            names.append(str(p.get("name") or p.get("display") or ""))
+    for f in face.get("faces") or []:
+        if isinstance(f, dict) and f.get("name"):
+            names.append(str(f.get("name")))
+    _WHO_SEEN.update(ts=now, n=face.get("n_faces"), names=tuple(x for x in names if x))
+    return dict(_WHO_SEEN)
+
+
+class _Who:
+    """b31 K1 (who_addressed.py; EAR_BRIDGE_OVER_LINE_WHO = report | 1 | 0): the evidence about WHO one judged pickup was said to.
+    Built from what the bridge holds: its own reader of Crissa's name in the words, the turn being answered and its speaker, the
+    ear's stamp on this pickup, the session clock, and the room (one short presence read, fetched on its own thread from the
+    start). Mode 1 waits for the room (WHO_ROOM_WAIT_S at most) and adds the WHO sentences to the facts line the judge is told;
+    report reads it only when the row is written, AFTER the judge, so the judge's road is as fast as before; 0 = nothing.
+    The print stays a fact, never a gate. Never raises: a failure is today's road."""
+
+    def __init__(self, user: str, meta: dict, where=None) -> None:
+        self.user, self.meta, self.mode, self.room, self.th, self._f, self.told = str(user or ""), meta or {}, "0", {}, None, None, False
+        self.where, self.echo, self.echo_told = where if isinstance(where, dict) else {}, "0", False
+        try:
+            self.echo = echo_line.mode()               # b31 M3: Crissa's own sound coming back (the line on the air is `where`)
+        except Exception:  # noqa: BLE001
+            self.echo = "0"
+        try:
+            self.mode = who_addressed.mode()
+            if self.mode != "0":
+                self.th = threading.Thread(target=self._read, name="ear-bridge-who-room", daemon=True)
+                self.th.start()
+        except Exception:  # noqa: BLE001
+            self.mode = "0"
+
+    def _read(self) -> None:
+        try:
+            self.room = _who_room(time.time())
+        except Exception:  # noqa: BLE001 - no room read: nothing is said about the room
+            self.room = {}
+
+    def facts(self) -> dict:
+        if self._f is not None:
+            return self._f
+        if self.th is not None:
+            self.th.join(WHO_ROOM_WAIT_S)
+        now = time.time()
+        room = dict(self.room or {})
+        turn = continuation_yield.current_turn()
+        try:
+            uid = str(user_id_from_mode() or "").strip().lower()
+        except Exception:  # noqa: BLE001
+            uid = ""
+        partner = str(turn.get("pid") or uid or "").strip().lower()
+        # names as the identity store and Setup hold them; a bare id such as "user" names nobody (after_end.user_name)
+        p_names = [after_end.user_name(partner)] if partner else []
+        if partner and partner == uid:
+            _dn = str(id_gate.display_name(partner) or "").strip()
+            if _dn and _dn.lower() not in ("the user", "someone", partner):     # display_name's own fallbacks are not names
+                p_names.append(_dn)
+        try:
+            from . import reading_keep
+            name_role = reading_keep.name_role
+        except Exception:  # noqa: BLE001 - not read
+            name_role = None
+        try:
+            role = name_role(self.user) if name_role else None
+        except Exception:  # noqa: BLE001 - not read
+            role = None
+        others = []
+        for n in room.get("names") or ():
+            try:
+                if name_role and name_role(str(n)):      # Crissa's own name is never "another person"
+                    continue
+            except Exception:  # noqa: BLE001
+                pass
+            others.append(after_end.user_name(str(n)) or "")
+        stamped = self.meta.get("person_id") if self.meta.get("own_class") == "HIS" else None   # only the ear's own stamp
+        ts = float(room.get("ts") or 0.0)
+        until = float(globals().get("_session_until_pub") or 0.0)
+        self._f = who_addressed.collect(
+            self.user, name_role=role, partner_names=p_names, other_names=others, voice_person=stamped, partner=partner or None,
+            session_open=(until > now) if until else None,
+            since_turn_s=(now - float(turn["at"])) if turn.get("at") else None,
+            n_people=room.get("n"), people_age_s=(now - ts) if ts else None)
+        return self._f
+
+    def kw(self, kw: dict) -> dict:
+        """The keywords for over_line.decide: in mode 1, and only where the facts line is told, that line with the WHO sentences
+        (+ the room principle) and, with EAR_BRIDGE_OVER_LINE_ECHO = 1, the sentences about Crissa's own sound coming back."""
+        out = kw
+        try:
+            if self.mode == "1" and isinstance(out, dict) and "facts" in out:
+                self.told = True
+                out = dict(out, facts=who_addressed.line(str(out.get("facts") or ""), self.facts(), room=True))
+        except Exception:  # noqa: BLE001 - today's road
+            self.told, out = False, kw
+        try:
+            if self.echo == "1" and isinstance(out, dict) and "facts" in out:
+                told = echo_line.line(str(out.get("facts") or ""), self.user, self.where)
+                self.echo_told = told != " ".join(str(out.get("facts") or "").split())
+                out = dict(out, facts=told)
+        except Exception:  # noqa: BLE001 - today's road
+            self.echo_told = False
+        return out
+
+    def row(self, fr: dict) -> dict:
+        """The judge row's extra fields: `who` (the facts) and the line (`would_who_line` in report, `who_line` in mode 1);
+        `would_echo_line` (report) or `echo_line` + `echo_told` (mode 1)."""
+        out: dict = {}
+        try:
+            if self.mode != "0":
+                f = self.facts()
+                ln = who_addressed.line(str((fr or {}).get("facts_line") or ""), f, room=True)
+                out.update({"who": f, "who_line": ln, "who_told": bool(self.told)} if self.mode == "1" else {"who": f, "would_who_line": ln})
+        except Exception as e:  # noqa: BLE001
+            out = {"who_error": type(e).__name__}
+        try:
+            if self.echo != "0":
+                base = str((fr or {}).get("facts_line") or "")
+                if self.mode == "1" and out.get("who_line") is not None:
+                    base = str(out["who_line"])
+                ln = echo_line.line(base, self.user, self.where)
+                out.update({"echo_line": ln, "echo_told": bool(self.echo_told)} if self.echo == "1" else {"would_echo_line": ln})
+        except Exception as e:  # noqa: BLE001
+            out["echo_error"] = type(e).__name__
+        return out
+
+
 def _judge_facts_row(own, where=None) -> dict:
     """b30 step B1 (judge_facts.py): the facts of one 'to me?' ask, for the judge's log row: {"facts": dict, "facts_line": str}.
     Read from what the bridge already holds (the ear's own-voice verdict as the turn carried it, the slow stop's hold, the
@@ -6424,6 +7167,44 @@ def _own_exempt(t: dict, text: str) -> bool:
         return False
 
 
+def _played_voice_words(t: dict, text: str) -> bool:
+    """build 31 (EAR_PRINT_IS_FACT report | 1 | 0, place "played_voice"; the 12-23 review's finding 5). A turn the ear's voice
+    print stamped as the PLAYED voice is dropped while a line is on the air, whatever its words: the name or "stop" said
+    inside a chunk that is mostly the played voice is lost with it. True (only at 1) = the turn holds the name, or a stop or
+    hold word, that the line being said does NOT hold (own_voice.stops_her, the name pattern of the session rule): the words
+    decide, as they do for every other voice, and the turn is not dropped here. report: today's drop + one
+    `print_fact_would` row. A turn with no such word, or one the print did not stamp, is today's road. Never raises."""
+    try:
+        m = own_verdict.print_fact_mode()
+        st = t.get("stamp") if isinstance(t.get("stamp"), dict) else {}
+        if m == "0" or not (st.get("source") == "tts_echo_veto" or st.get("tts_veto")):
+            return False
+        s1 = float(t.get("speech_end_ts") or t.get("ts") or time.time())
+        s0 = float(t.get("speech_start_ts") or (s1 - float(t.get("duration_s") or 2.0)))
+        gates = own_voice_gate_paths()       # (not the phrase the round-13 test anchors on: that one is the main loop's)
+        _SAY.sync_gates(gates)
+        spoken = _SAY.spoken_during(s0, s1) or ""
+        named = bool(_HER_NAME.search(text or "")) and not _HER_NAME.search(spoken)
+        stops = bool(own_voice.stops_her(text, spoken))
+        if not (named or stops):
+            return False                     # no such word, or the line being said holds it: the played voice coming back
+        why = "named" if named else "stop"
+        sim = (st.get("tts_veto") or {}).get("tts_fp_sim") if isinstance(st.get("tts_veto"), dict) else None
+        if own_verdict.print_fact_on("played_voice"):
+            t["print_fact_words"] = True     # the own-voice rule for a played-voice stamp stands down for this turn too
+            _log({"event": "mouth_drop_pass", "why": "name_or_stop_word", "text": text[:80], "tts_sim": sim, "word_why": why})
+            return True
+        if m == "report":
+            _log({"event": "print_fact_would", "place": "played_voice", "did": "mouth_drop", "would": "the words decide",
+                  "text": text[:80], "tts_sim": sim, "word_why": why})
+    except Exception as e:  # noqa: BLE001 - today's drop, and it is said
+        try:
+            _log({"event": "print_fact_error", "place": "played_voice", "error": "%s: %s" % (type(e).__name__, str(e)[:140])})
+        except Exception:  # noqa: BLE001
+            pass
+    return False
+
+
 def _side_talk_turn(t: dict, text: str, now: float, gate: dict | None = None, sess_open: bool = False) -> bool:
     """Round 18 (asr_barge SIDE TALK): words without an interrupt word or her name, said while she answers a turn, are
     side talk - not a cut, not a turn, not queued, not put to the over-line ask - and go to the Wall's log as room speech
@@ -6582,7 +7363,7 @@ def _priority_line_turn(t: dict, text: str, s0, named: bool, spk, meta: dict) ->
         return _speech_wins_turn(text, named, spk, meta)   # Speech: job 4 (switch EAR_BRIDGE_SPEECH_WINS_WORK); else today's road
     keep = text
     if named and resid and barge_match(text).get("via") == "barge":
-        keep = "Hey Crissa, " + resid
+        keep = speculate.carry_end_mark(text, "Hey Crissa, " + resid)
     H.begin(W.token, "" if held == "name only" else keep, dict(meta, text=keep))
     heard_roll.note(str(spk or "?"), text, "held: the work goes on; answered after")
     threading.Thread(target=_priority_line_run, args=("queue" if held == "name only" else "request", dict(meta, text=text),
@@ -6814,12 +7595,13 @@ def _three_word_run(user: str, meta: dict) -> None:
     where = cancels.position(_SAY.rows())
     _fr = _judge_facts_row(_meta_own(meta), where)
     _kw, _extra = _over_line_facts_args(_fr)
+    _who = _Who(user, meta, where)                       # b31 K1: who the words were said to (report: the row only)
     got = over_line.decide(user, where, _over_line_ask, request=str(cancels._REQ.get("text") or ""),
-                           stop_only=stop_only, **_kw)
+                           stop_only=stop_only, **_who.kw(_kw))
     _ask_rule_log(got)
     act = got.get("action") or "IGNORE"
     _log({"event": "three_word_barge", "user": user[:100], "action": act, "by": got.get("by"),
-          "spoken_chars": where.get("spoken_chars"), **_fr, **_extra})
+          "spoken_chars": where.get("spoken_chars"), **_fr, **_extra, **_who.row(_fr)})
     _own = _own_judged(got, user, _fr)
     _wd_outcome(route="judge", action=str(act), to_her=wind_down.to_her_from_judge(act))
     if act == "PAUSE":
@@ -6916,12 +7698,16 @@ class _AbortHandler(BaseHTTPRequestHandler):
             quiet = bool(privacy_calls.on() and office_clean.active())
             self._send(200, {"ok": True, "rows": [] if quiet else held_over.log_rows()})
             return
+        if path == "/v1/export_proof":
+            self._send(200, export_proof_view())
+            return
         if path == "/v1/turn" and typed_turn.on():
             ph_ = typed_turn.TURN.phase
             self._send(200, {"ok": True, "phase": ph_, "note": typed_turn.HUNT_NOTE if ph_ == "hunting" else ""})
             return
         if path == "/health":
             open_ = hear_session_open()
+            _ms = _mid_swap_info()
             self._send(
                 200,
                 {
@@ -6930,6 +7716,9 @@ class _AbortHandler(BaseHTTPRequestHandler):
                     "session_open": open_,
                     "paused": not open_,
                     "dispatch_busy": bool(_dispatch_busy),
+                    "brain_switching": bool(_ms),
+                    "brain_switch_phase": (_ms or {}).get("phase", ""),
+                    "jobs_active": _active_jobs_count(),
                     "comms_hold": bool(globals().get("_comms_hold")),
                     # HELD mm:ss on both glasses counts this down (epoch s)
                     "comms_hold_until": (
@@ -6977,6 +7766,19 @@ class _AbortHandler(BaseHTTPRequestHandler):
                 self._send(200, barge_from_ear(body if isinstance(body, dict) else {}))
             except Exception as e:  # noqa: BLE001 - the old path stands
                 self._send(200, {"ok": False, "cut": False, "why": "error: %s" % str(e)[:80]})
+            return
+        if path == "/v1/export_proof":
+            raw = self._body()
+            if raw is None:
+                return
+            try:
+                body = json.loads(raw or b"{}")
+            except Exception:
+                body = {}
+            code, out = export_proof_give(body if isinstance(body, dict) else {}, origin=self.headers.get("Origin") or "",
+                                          content_type=self.headers.get("Content-Type") or "")
+            body = None
+            self._send(code, out)
             return
         if path == "/v1/turn" and typed_turn.on():
             raw = self._body()
@@ -7668,12 +8470,13 @@ def _sentence_yield_judge(user: str, meta: dict, *, inline: bool = False, held_p
     G = sentence_yield.GATE
     who = str(meta.get("person_id") or "?")
     where = None
-    _fr, _extra = {}, {}
+    _fr, _extra, _who = {}, {}, None
     try:
         where = cancels.position(_SAY.rows())
         _fr = _judge_facts_row(_meta_own(meta), where)
         _kw, _extra = _over_line_facts_args(_fr)
-        got = over_line.decide(user, where, _over_line_ask, request=str(cancels._REQ.get("text") or ""), stop_only=stop_only, **_kw)
+        _who = _Who(user, meta, where)                   # b31 K1: who the words were said to (report: the row only)
+        got = over_line.decide(user, where, _over_line_ask, request=str(cancels._REQ.get("text") or ""), stop_only=stop_only, **_who.kw(_kw))
         _ask_rule_log(got)
     except Exception as e:  # noqa: BLE001 - not judged = not to her
         _log({"event": "sentence_yield", "act": "judge_error", "error": str(e)[:120]})
@@ -7684,7 +8487,7 @@ def _sentence_yield_judge(user: str, meta: dict, *, inline: bool = False, held_p
     late = not G.holding()
     _log({"event": "sentence_yield", "act": "judge", "action": act, "by": got.get("by"), "late": late,
           "user": user[:100], **({"inline": True} if inline else {}),
-          **_fr, **_extra})
+          **_fr, **_extra, **(_who.row(_fr) if _who is not None else {})})
     _own = _own_judged(got, user, _fr)
     oc = sentence_yield.outcome_for_judge(act)
     if announce and act in ("STOP", "CONTINUE", "PAUSE"):
@@ -7790,7 +8593,7 @@ def _quiet_wait_passed(token: int, t_call: float, need: float, spec: bool) -> bo
               "forced_s": round(now - at, 3) if at else None,
               **({"inline": True} if _inline else {}),
               **({"unfinished": True, "turn_wait_s": round(float(fs), 3),
-                  "unfinished_why": speculate.unfinished_why(str((speculate._CUR.get("rec") or {}).get("text") or ""))}
+                  "unfinished_why": speculate.unfinished_why(speculate.judged_text(speculate._CUR.get("rec")))}
                  if spec and not _inline and fs > dial else {})})
     return ok
 
@@ -8040,6 +8843,8 @@ def speak_blocking(
                 tool_work.line_off(_kind)             # 2026-11-29 (W3): after a callout mid-round she goes down again
                 work_warning.STATE.line_off(_kind)
                 cancelled = _cancel_token != token
+                if not _mic_yielded:
+                    _asked_line_end(text, bool(ok) and not cancelled, token)   # b31 K1: how this line ended is kept (data only)
                 # Busy Cosy / fail → type the same reply on Voice-Only surface
                 # Do not type a cancelled line — the interrupt already posted notice.
                 if not ok and mode == "auto" and not cancelled:
@@ -8848,7 +9653,7 @@ def _wake_ready_prep_start(line: str, pin, title: str):
     hands its sound to the drawing service, plays nothing until 'go'). Started only once 'Hang on.' has been taken by its own
     speak_blocking (a take of another text kills a held line). Returns a handle (dict) or None (prepare route off)."""
     try:
-        if not prepare_hold.wanted(MOUTH_URL.rsplit("/v1/", 1)[0]):
+        if not prepare_hold.wanted(MOUTH_URL.rsplit("/v1/", 1)[0], log=_log):
             return None
     except Exception:  # noqa: BLE001 - no player answer: no prepare, today's path
         return None
@@ -8932,6 +9737,9 @@ def note_first_clause() -> None:
 
 def _wake_request_hang_on(meta: dict, *, voice, title: str) -> None:
     """(jj) her name with a request: 'Hang on.' only when her first clause is late (wake_state.request_hang_on)."""
+    _ms, _ = _mid_swap_check("wake_hang_on")
+    if _ms is not None:
+        return
     t0 = time.time()
 
     def _say(line: str) -> None:
@@ -9238,8 +10046,23 @@ def context_cap(cfg: dict | None = None) -> int:
 
 def est_tokens(messages: list[dict]) -> int:
     """About 4 characters a token, plus a few a message (no tokenizer for every provider; this errs on the high side
-    for English prose)."""
-    return sum(len(str(m.get("content") or "")) // 4 + 4 for m in messages)
+    for English prose). Multimodal list content counts text parts plus a fixed allowance per image."""
+    total = 0
+    for m in messages:
+        c = m.get("content")
+        if isinstance(c, list):
+            parts = 0
+            for p in c:
+                if isinstance(p, dict) and p.get("type") == "image_url":
+                    parts += 3000
+                elif isinstance(p, dict):
+                    parts += len(str(p.get("text") or "")) // 4
+                else:
+                    parts += len(str(p or "")) // 4
+            total += parts + 4
+        else:
+            total += len(str(c or "")) // 4 + 4
+    return total
 
 
 def fit_context(messages: list[dict], cap: int) -> tuple[list[dict], int]:
@@ -10092,6 +10915,18 @@ def _skill_budget_on() -> bool:
     return str(os.environ.get("CRISSA_SKILL_SPOKEN_BUDGET", "1")).strip().lower() not in ("0", "false", "no", "off", "")
 
 
+def _skill_asks_on() -> bool:
+    """(CRISSA_SKILL_ASKS_SPOKEN, default 1; 0 = a steps-carried turn's answer is cut to its first line even when it asks the User something)."""
+    return str(os.environ.get("CRISSA_SKILL_ASKS_SPOKEN", "1")).strip().lower() not in ("0", "false", "no", "off", "")
+
+
+def _ends_by_asking(text: str) -> bool:
+    """True when the answer asks the User something: one of its sentences is a question (a question mark that closes a sentence), its
+    own shape, no word list. (12-24 20:0x, the fenced rehearsal skills-q-2: 'Is that right, and who is it for? Once you confirm, I will
+    make it.' ends in a statement and was still cut to 'Before I set it up.'; the question need not be the LAST sentence.)"""
+    return bool(re.search(r"\?[\"'\u201d\u2019)\]]*(?:\s|$)", str(text or "").strip()))
+
+
 def skill_one_line(reply, meta: dict, show=None, clause: str = ""):
     """(build 25, CRISSA_SKILLS; Grok's review fix 8) an answer on a turn that carried a skill's steps, or that looked a
     skill up, is never read out at length: her first sentence is said and the rest goes on her sheet (unless this turn
@@ -10112,6 +10947,14 @@ def skill_one_line(reply, meta: dict, show=None, clause: str = ""):
         if not dropped:
             return reply
         return AfterTool(text) if getattr(reply, "after_tool", False) else text
+    if (_skill_asks_on() and meta.get("skill_note") and own_tools.within_spoken_budget(text, own_tools.AT_LENGTH_FACTOR)
+            and _ends_by_asking(text)):
+        # b31 12-24 (rehearsal): what Crissa ASKS the User is always spoken. A steps-carried answer within the spoken budget that
+        # ends by asking was cut to "Before I set it up." and the question went to the sheet: said whole, as a look-up turn's is.
+        _log({"event": "skill_question_kept", "skill": meta.get("skill_note") or "", "words": len(text.split())})
+        if not dropped:
+            return reply
+        return AfterTool(text) if getattr(reply, "after_tool", False) else text
     line, rest = skills.one_line(text)
     if not rest:
         if not dropped:
@@ -10119,7 +10962,7 @@ def skill_one_line(reply, meta: dict, show=None, clause: str = ""):
         return AfterTool(line) if getattr(reply, "after_tool", False) else line
     res = ""
     if not meta.get("page_shown"):
-        title = ("Skill: %s" % meta["skill_note"]) if meta.get("skill_note") else "From her skills"
+        title = ("Skill: %s" % meta["skill_note"]) if meta.get("skill_note") else display_truth.skills_title()
         res = (show or (lambda t, x: display_call.show_document(DISPLAY_TOOL_URL, t, x)))(title, rest)
     _log({"event": "skill_one_line", "skill": meta.get("skill_note") or "", "looked_up": bool(meta.get("skill_read")),
           "said": line[:120], "rest_chars": len(rest), "shown": str(res)[:80]})
@@ -10644,6 +11487,23 @@ def typed_turn_start(text: str, by: str = "typed", *, speak: bool = True, presen
     if not typed_turn.by_allowed(by):         # R1: only the desk's own text boxes; nothing dispatched
         _log({"event": "typed_turn_refused", "by": str(by)[:40]})
         return 400, {"ok": False, "sent": False, "error": "not a caller of this road"}
+    _ms, _ms_line = _mid_swap_check("typed_turn", by=by)
+    if _ms is not None:                       # (build 31, G3) mid-swap: run local privacy close first, then text notice only (no voice while brain starts)
+        _closed = False
+        if privacy_calls.on() and privacy_calls.close_heard(text):
+            _pres = presence
+            if _pres is None:
+                try:
+                    _pres = _get(PRESENCE, timeout=1.5)
+                except Exception:  # noqa: BLE001
+                    _pres = {"headcount": None, "people": [], "error": "presence_down"}
+            _d = typed_turn.decide(_pres, id_gate.gating())
+            _closed = bool(privacy_heard(text, is_user=(_d.get("level") in USER_LEVELS)))
+        _log({"event": "typed_turn_mid_swap", "phase": _ms["phase"], "target": _ms["target"], "by": by[:40], "spoken": False,
+              **({"closed_documents": True} if _closed else {})})
+        return 200, {"ok": True, "sent": False, "switching": True, "spoken": False, "phase": _ms["phase"],
+                     "target": _ms["target"], "reply": _ms_line, "note": _ms_line, "speak": False, "road": "mid_swap",
+                     **({"closed_documents": True} if _closed else {})}
     typed_turn.TURN.hunt_t0 = None            # build 26: set again only if THIS line's desk look runs (typed_hunt)
     if presence is None:
         try:
@@ -10651,6 +11511,8 @@ def typed_turn_start(text: str, by: str = "typed", *, speak: bool = True, presen
         except Exception:
             presence = {"headcount": None, "people": [], "error": "presence_down"}
     d = typed_turn.decide(presence, id_gate.gating())
+    _export_proof_world_check(presence)                              # day-end / screen lock end the camera-less proof before it is read
+    d = typed_turn.no_camera_adjust(d, presence, id_gate.mode())     # 12-27 S86 (CRISSA_EXPORT_NO_CAMERA): no camera = a guest until the password was given
     if typed_turn.wants_hunt(d, id_gate.gating(), presence):
         if typed_turn.HUNT.running:            # one hunt at a time: this line waits for its answer, nothing is sent
             _log({"event": "typed_turn_hunt_busy", "by": by[:40]})
@@ -10706,7 +11568,7 @@ def typed_turn_start(text: str, by: str = "typed", *, speak: bool = True, presen
         asr_barge.AIR.answer_begin()
     meta = {"kind": "typed", "typed": True, "typed_level": level, "by": by, "route": "typed",
             "person_id": "", "stamp": {}, "text": text,
-            **({"typed_struck": strike is not None, "hunt_t0": _hunt_t0} if _traps else {})}
+            **({"typed_struck": strike is not None and (strike or {}).get("reason") != "not_counted", "hunt_t0": _hunt_t0} if _traps else {})}
     _log({"event": "typed_turn", "chars": len(text), "level": level, "speak": bool(speak), "by": by[:40],
           **({"intrusion": strike} if strike is not None else {})})
     t0 = time.time()
@@ -10796,9 +11658,10 @@ def denial_strikes_on(env=None) -> bool:
     return str(e.get("EAR_BRIDGE_DENIAL_STRIKES", "1")).strip().lower() not in ("0", "off", "false", "no")
 
 
-def secure_denial_strike(text: str, cmd: str, meta: dict, presence, face=None) -> dict:
+def secure_denial_strike(text: str, cmd: str, meta: dict, presence, face=None, voice=None, calls=None) -> dict:
     """One intrusion strike through the house's own path (house_commands._maybe_intrusion -> intrusion.maybe_report:
-    files on the second inside its window; nothing outside Security On). Never raises."""
+    files on the refused ask numbered stranger_flow.incident_at(), the third at the shipped value, inside its window; nothing outside
+    Security On). S89: an ask outside the scope's class (stranger_flow.counts_in_scope) is declined and counts nothing. Never raises."""
     if not denial_strikes_on():
         return {"skipped": "EAR_BRIDGE_DENIAL_STRIKES=0"}
     try:
@@ -10807,7 +11670,28 @@ def secure_denial_strike(text: str, cmd: str, meta: dict, presence, face=None) -
         pres = presence if isinstance(presence, dict) else None
         if not is_stranger(meta, pres):       # a regular, an enrolled person, today's door: refused, never filed
             return {"skipped": "known"}
-        return _maybe_intrusion(str(text or ""), cmd, dict(meta or {}), pres, **({"face": face} if face is not None else {}))
+        if not stranger_flow.counts_in_scope(calls):      # S89: not an export or an outside look-up: the polite refusal only, nothing counted or held
+            return {"filed": False, "reason": "not_counted", "scope": stranger_flow.scope_setting()}
+        _hm = stranger_flow.strike_hold_mode()
+        if _hm != "0" and id_gate.gating():     # S87: the ONE door of every road: a turn whose speaker may be a known person files nothing (report = the row only)
+            _m = dict(meta or {})
+            _v = voice if isinstance(voice, dict) else _flow_voice_of(_m.get("stamp"))
+            _hold, _why, _missing = stranger_flow.strike_hold_decision(pres, _v, typed=bool(_m.get("typed")))
+            _row = {"event": "strike_known_face_hold", "check": "strike_known_face_hold", "why": _why, "mode": _hm,
+                    **({"missing": _missing} if _missing else {})}
+            if _hm == "1" and _hold:
+                try:
+                    _log(dict(_row, held=True))
+                except Exception:  # noqa: BLE001 - a log that fails never changes the decision
+                    pass
+                return {"skipped": "strike_known_face_hold", "why": _why}
+            if _hm == "report":
+                try:
+                    _log(dict(_row, would_hold=bool(_hold)))
+                except Exception:  # noqa: BLE001 - a log that fails never changes a strike
+                    pass
+        return _maybe_intrusion(str(text or ""), cmd, dict(meta or {}), pres,
+                                **({"face": face} if face is not None else {}), calls=calls)       # S89: the class (an export or a look-up) is decided in maybe_report
     except Exception as exc:  # noqa: BLE001
         return {"filed": False, "error": ("%s: %s" % (type(exc).__name__, exc))[:120]}
 
@@ -10877,9 +11761,247 @@ def visitor_flash(strike) -> bool:
     threading.Thread(target=guest_traps.show, args=(jpeg,), name="visitor-flash", daemon=True,
                      kwargs={"post_tool": lambda b: display_call._post_tool(DISPLAY_TOOL_URL, b, timeout=5.0),
                              "page_url": _visitor_page_url(), "get_screen": _screen_now,
-                             "post_screen": _screen_put}).start()
+                             "post_screen": _screen_put,
+                             **({"plate": strike["plate"]} if isinstance(strike.get("plate"), dict) else {})}).start()
     _log({"event": "visitor_flash", "tag": strike.get("security_tag"), "source": strike.get("face_source")})
     return True
+
+
+# ---- THE STRANGER ID FLOW (build 31, S84; stranger_flow.py, CRISSA_STRANGER_ID_FLOW = 0 | report | 1) --------------------------------
+_FLOW_LAST: dict = {"sid": "", "at": 0.0, "tries": {}}      # the stranger the last identify resolved (sid), when
+_FLOW_SESSION = "bridge-%d" % int(time.time())              # the bridge's own run, when a turn names no session
+FLOW_IDENTIFY_EVERY_S = 60.0
+FLOW_SID_FRESH_S = 180.0
+
+
+def _flow_secure() -> bool:
+    """The flow acts only where the base strike acts: Security On (id_gate.gating), as guest_trap_strike's own check says."""
+    try:
+        return bool(id_gate.gating())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _flow_session(meta=None) -> str:
+    m = meta if isinstance(meta, dict) else {}
+    return str(m.get("session_id") or m.get("session") or _FLOW_SESSION)
+
+
+def _flow_embed(jpeg) -> str:
+    """The face print of the person, kept under a stranger ID by presence's own grouping (POST /v1/strangers/record: the X#
+    folder's face/*.json holds the numbers, up to 8; a photo goes beside them). Returns the ID ('x3') or ''. Never raises."""
+    try:
+        import base64
+        from . import intrusion as _I
+        got = _I._post(f"{_I.PRESENCE}/v1/strangers/record",
+                       {"kind": "speech", "source": "stranger-id-flow", "jpeg_b64": base64.b64encode(bytes(jpeg)).decode("ascii")})
+        sid = str((got or {}).get("id") or (got or {}).get("xid") or "").strip().lower()
+        return sid if (got or {}).get("ok") and sid else ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _flow_keep_voice(sid: str) -> None:
+    """Ask the ear to keep the last unrecognised voice print (numbers, no audio) under the same ID."""
+    try:
+        from . import intrusion as _I
+        _I._post(f"{_I.EAR_URL}/v1/security/keep_voice", {"stranger_id": sid}, timeout=2.0)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _flow_turn_t0(trap) -> float | None:
+    """When this turn began: the desk look's start on a typed road, else the dispatch's own start (trap['turn'] = (token, t0))."""
+    t = trap if isinstance(trap, dict) else {}
+    if t.get("hunt_t0"):
+        return float(t["hunt_t0"])
+    tn = t.get("turn")
+    if isinstance(tn, (tuple, list)) and len(tn) > 1 and isinstance(tn[1], (int, float)):
+        return float(tn[1])
+    return None
+
+
+def _flow_face_in_turn(trap):
+    """A face read INSIDE this turn (presence's unplaced face newer than the turn's start, guest_traps.pick_face with no 30 s
+    window): (jpeg, source[, info]) or (None, why). Never the last 30 s."""
+    t0 = _flow_turn_t0(trap)
+    if t0 is None:
+        return None, "no_turn_start"
+    return guest_traps.pick_face(lambda u: _get(u, timeout=1.5), _get_bytes, _presence_base(), since=t0, fresh_s=0.0)
+
+
+def _flow_voice_of(stamp) -> dict:
+    """What the ear measured of this turn's voice, for the flow's hold-back (stranger_flow.voice_verdict): {} when nothing was."""
+    st = stamp if isinstance(stamp, dict) else {}
+    if "is_user" not in st:
+        return {}
+    sim = st.get("voice_emb_sim")
+    if sim is None:
+        sim = st.get("self_sim")
+    return {"is_user": st.get("is_user"), "sim": sim, "source": str(st.get("source") or "")}
+
+
+def _flow_who(trap: dict, face) -> dict:
+    """Who asked, as stranger_flow.note_attempt reads it. `face` = a face read inside the turn: (jpeg, source[, info]) or
+    (None, why). The kit CANNOT tie a speaker to a face, so: presence unreadable = nothing counted; a known face (owner or enrolled)
+    in the turn's presence = nothing counted (stranger_flow.known_face_in); a voice that may be a known person's (the ear's own
+    verdict, stranger_flow.voice_verdict) = nothing counted. Nothing is embedded, asked or flashed in those cases."""
+    t = trap if isinstance(trap, dict) else {}
+    got = tuple(face or ())
+    jpeg = got[0] if got else None
+    info = got[2] if len(got) > 2 and isinstance(got[2], dict) else {}
+    pres = t.get("presence") if isinstance(t.get("presence"), dict) else {}
+    session = _flow_session(t.get("meta"))
+    unreadable = stranger_flow.presence_unreadable(pres)
+    known = (not unreadable) and stranger_flow.known_face_in(pres)
+    voice = stranger_flow.voice_verdict(t.get("voice"))
+    sid = ""
+    if jpeg and not unreadable and not known and voice == "not_owner" and not info.get("may_be_user"):
+        if stranger_flow.flow() == "1":
+            sid = _flow_embed(jpeg)
+            bad = stranger_flow.guard_sid(sid) if sid else ""
+            if bad:                                  # presence answered an id that is not a stranger's or is an enrolled person's: NOTHING is written
+                stranger_flow.append_row({"kind": "skipped", "ts": stranger_flow.now_iso(), "mode": "1", "stranger_id": "",
+                                          "session": session, "scope": "", "why": bad, "tools": []})
+                sid = ""
+            elif sid:
+                _FLOW_LAST.update(sid=sid, at=time.time())
+                stranger_flow.keep_entry(sid, bytes(jpeg))
+                threading.Thread(target=_flow_keep_voice, args=(sid,), name="flow-voice", daemon=True).start()
+        else:
+            sid = "report-" + session                  # not embedded: one key per session, never one pool for every stranger
+    return {"stranger_id": sid, "face": bool(jpeg), "may_be_user": bool(info.get("may_be_user")), "known_face": known,
+            "presence_unreadable": unreadable, "voice": voice,
+            "owner_present": stranger_flow.owner_present(pres), "session": session}
+
+
+def _flow_filer(trap: dict, face):
+    def _file(*, text, calls, stranger_id, n, now):
+        from . import intrusion as _I
+        t = trap if isinstance(trap, dict) else {}
+        line = guest_traps.attempt_line(calls) if text else "asked for: " + "; ".join(str(c.get("name") or "?") for c in calls)
+        return _I.report_intrusion(text=text, cmd=line, meta=dict(t.get("meta") or {}),
+                                   presence=t.get("presence"), light=True, strikes=n, face=lambda: face,
+                                   stranger_id=stranger_id,
+                                   extra={"stranger_name": stranger_flow.name_shown(stranger_id), "attempt_count": n})
+    return _file
+
+
+def _flow_eligible(trap) -> bool:
+    """The flow is entered only where the base strike would have struck: Security On, the denial-strike switch on, the turn a
+    stranger turn (id_gate.stranger_turn, carried on the trap by crissa_reply) and intrusion.is_stranger for the speaker."""
+    t = trap if isinstance(trap, dict) else {}
+    try:
+        from .intrusion import is_stranger
+        return bool(t.get("stranger") is True and id_gate.gating() and denial_strikes_on()
+                    and is_stranger(dict(t.get("meta") or {}), t.get("presence") if isinstance(t.get("presence"), dict) else None))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _flow_strike(text: str, calls: list, line: str, trap: dict, record_only: bool = False) -> dict:
+    """ONE turn of a refused tool call by a person who is not recognised, through stranger_flow.note_attempt. record_only
+    (report): the file is written, no folder, no flash, nothing returned that changes the base strike."""
+    t = trap if isinstance(trap, dict) else {}
+    face = _flow_face_in_turn(t)
+    w = _flow_who(t, face)
+    out = stranger_flow.note_attempt(calls, w, text=str(text or ""), file_incident=None if record_only else _flow_filer(t, face))
+    r = dict(out.get("strike") or {})
+    r["flow"] = {k: out.get(k) for k in ("action", "n", "scope", "why")}
+    if not record_only and out.get("action") == "incident":
+        r["flashed"] = visitor_flash(r)
+    _log({"event": "stranger_flow", "mode": stranger_flow.flow(), "action": out.get("action"), "n": out.get("n"),
+          "scope": out.get("scope"), "why": out.get("why"), "tools": [str(c.get("name") or "") for c in calls or []]})
+    return r
+
+
+def stranger_name_line(sid: str, session: str, env=None) -> str:
+    """The line that asks a person who is not recognised for their name: stranger_flow.NAME_ASK once per stranger per session at 1,
+    else ''. (BRAIN-FACING.)"""
+    if not stranger_flow.ask_due(sid, session, env=env):
+        return ""
+    stranger_flow.mark_asked(sid, session)
+    return stranger_flow.NAME_ASK
+
+
+def _flow_capture_name(text: str, sid: str, session: str) -> None:
+    """Read the name out of what the person said by the brain's schema field (stranger_flow.name_request_body) and keep it with the
+    stranger ID. A small silent request on its own thread; nothing is matched in the words. In Office with a document open the
+    words of the turn are not read or kept at all."""
+    try:
+        if stranger_flow.office_text_off():
+            return
+        url, model = occupancy_chat()
+        got = stranger_flow.parse_name(_post_json(url, stranger_flow.name_request_body(model, text), timeout=8.0))
+        if got and sid:
+            stranger_flow.note_name(sid, got, session)
+            _log({"event": "stranger_name", "sid": sid, "named": True})
+    except Exception as e:  # noqa: BLE001
+        _log({"event": "stranger_name", "sid": sid, "error": type(e).__name__})
+
+
+def _flow_capture_detail(text: str, sid: str, session: str) -> None:
+    """The one more ask's answer, read by the schema field visitor_detail (stranger_flow.detail_request_body) and kept beside the name."""
+    try:
+        if stranger_flow.office_text_off():
+            return
+        url, model = occupancy_chat()
+        got = stranger_flow.parse_detail(_post_json(url, stranger_flow.detail_request_body(model, text), timeout=8.0))
+        if got and sid:
+            stranger_flow.note_detail(sid, got, session)
+            _log({"event": "stranger_detail", "sid": sid, "kept": True})
+    except Exception as e:  # noqa: BLE001
+        _log({"event": "stranger_detail", "sid": sid, "error": type(e).__name__})
+
+
+def _flow_stranger_turn(user_text: str, presence, guest_trap=None, road: str = "main") -> str:
+    """Called on a stranger's turn (either road). At 1 only: identify the person in the background (their face print under a
+    stranger ID, their voice print by the ear), read the answer to an earlier ask, send the silent shadow request on the main
+    road, and return the ask line if one is due."""
+    if stranger_flow.flow() != "1" or not _flow_secure():          # Security On only, as the base strike (the guest road)
+        return ""
+    if stranger_flow.presence_unreadable(presence) or stranger_flow.known_face_in(presence):
+        return ""                                     # presence unreadable, or a known face in view: nothing is asked, embedded or named
+    if stranger_flow.voice_verdict((guest_trap or {}).get("voice")) != "not_owner":
+        return ""                                     # the voice may be a known person's: held back (a fact that holds back, never a gate)
+    session = _flow_session()
+    now = time.time()
+    fresh = now - float(_FLOW_LAST.get("at") or 0) <= FLOW_SID_FRESH_S
+    sid = str(_FLOW_LAST.get("sid") or "") if fresh else ""
+    if now - float(_FLOW_LAST.get("ident_at") or 0) > FLOW_IDENTIFY_EVERY_S:
+        _FLOW_LAST["ident_at"] = now
+
+        def _ident() -> None:
+            if stranger_flow.known_face_in(presence):        # a known face is in view: nothing is embedded, nothing tied to it
+                return
+            for _ in range(4):                               # a face read inside THIS turn, never an older one
+                face = _flow_face_in_turn({"hunt_t0": now})
+                if face and face[0]:
+                    if not (len(face) > 2 and isinstance(face[2], dict) and face[2].get("may_be_user")):
+                        got = _flow_embed(face[0])
+                        if got and not stranger_flow.guard_sid(got):
+                            _FLOW_LAST.update(sid=got, at=time.time())
+                            stranger_flow.keep_entry(got, bytes(face[0]))
+                            _flow_keep_voice(got)
+                    return
+                time.sleep(0.7)
+        threading.Thread(target=_ident, name="flow-identify", daemon=True).start()
+    asked_before = (sid, session) in stranger_flow._ASKED or ("", session) in stranger_flow._ASKED
+    tries = _FLOW_LAST["tries"]
+    if asked_before and sid and not stranger_flow.name_for(sid, session=session) and tries.get((sid, session), 0) < 3 and str(user_text or "").strip():
+        tries[(sid, session)] = tries.get((sid, session), 0) + 1
+        threading.Thread(target=_flow_capture_name, args=(str(user_text), sid, session), name="flow-name", daemon=True).start()
+    if (sid, session) in stranger_flow._ASKED2 and sid and not stranger_flow.detail_for(sid, session=session) and str(user_text or "").strip() \
+            and tries.get(("detail", sid, session), 0) < 1 and not stranger_flow.guard_sid(sid):
+        tries[("detail", sid, session)] = 1                          # the answer to the second ask is read once; no answer = it stays as it is
+        threading.Thread(target=_flow_capture_detail, args=(str(user_text), sid, session), name="flow-detail", daemon=True).start()
+    if not id_gate.camera_answers(presence):        # no camera, no face, no ID: no name could be kept, so nothing is asked
+        return ""
+    line = stranger_name_line(sid, session)
+    if not line and sid and stranger_flow.detail_ask_due(sid, session):     # a name that exists already: ONE more ask, never a third
+        stranger_flow.mark_detail_asked(sid, session)
+        return stranger_flow.DETAIL_ASK
+    return line
 
 
 def guest_trap_strike(text: str, calls: list, trap: dict | None, backstop: str = "") -> dict:
@@ -10888,7 +12010,9 @@ def guest_trap_strike(text: str, calls: list, trap: dict | None, backstop: str =
     strike of a turn that files with a face flashes the picture."""
     trap = trap if isinstance(trap, dict) else {}
     _all = list(calls or [])
-    calls = guest_traps.counted(_all)               # EAR_BRIDGE_PUBLIC_FOR_NON_USER: a public fetch is not an attempt
+    # EAR_BRIDGE_PUBLIC_FOR_NON_USER: for the User at the guest level a public fetch is not an attempt. S89: for a person nothing recognises
+    # (trap["stranger"]) the public filter does not apply: the stand-ins refuse their look-ups, so the scope's class decides what counts.
+    calls = list(_all) if trap.get("stranger") else guest_traps.counted(_all)
     if _all and not calls:
         _log({"event": "guest_public_call", "calls": [str(c.get("name") or "") for c in _all]})
         return {"skipped": "public_only"}
@@ -10897,18 +12021,33 @@ def guest_trap_strike(text: str, calls: list, trap: dict | None, backstop: str =
     def _do() -> dict:
         if trap.get("struck"):
             return {"skipped": "turn_already_struck"}       # the typed road counted this turn already
+        _fm = stranger_flow.flow()
+        _fe = _fm != "0" and _flow_eligible(trap)         # S84: only where the base strike would have struck
+        if _fm == "1" and _fe:
+            return _flow_strike(text, calls, line, trap)      # S84 (=1): the flow counts this turn, the base strike does not
         if not id_gate.gating():
             return {"skipped": "security_not_on"}
         hunt_t0 = trap.get("hunt_t0")
         r = secure_denial_strike("%s | %s" % (str(text or "")[:1500], line), line, dict(trap.get("meta") or {}),
-                                 trap.get("presence"), face=lambda: guest_face(hunt_t0))
+                                 trap.get("presence"), face=lambda: guest_face(hunt_t0), voice=trap.get("voice"),
+                                 calls=calls)
         r = dict(r or {})
         r["flashed"] = visitor_flash(r)
+        if _fm == "report" and _fe:                       # S84 (report): OFF the turn's road, after the base strike, the file says what would have happened
+            def _rec() -> None:
+                try:
+                    _flow_strike(text, calls, line, trap, record_only=True)
+                except Exception:  # noqa: BLE001
+                    pass
+            threading.Thread(target=_rec, name="flow-report", daemon=True).start()
         return r
 
     r, first = guest_traps.STRIKES.once(trap.get("turn") or ("one", time.time(), id(trap)), _do)   # this dispatch
     if first:
-        _log({"event": "guest_tool_trap", "asked": line, **({"backstop": backstop} if backstop else {}),
+        _asked = line
+        if isinstance(r, dict) and r.get("skipped") == "strike_known_face_hold" and stranger_flow.office_text_off():
+            _asked = "asked for: " + "; ".join(str(c.get("name") or "?") for c in calls)      # S87: Office with a document open, a held strike keeps no words
+        _log({"event": "guest_tool_trap", "asked": _asked, **({"backstop": backstop} if backstop else {}),
               "intrusion": {k: v for k, v in (r or {}).items() if k != "incident"}})
     return r
 
@@ -11107,6 +12246,16 @@ def dispatch(user: str, meta: dict) -> None:
             threading.Thread(target=_arrival_run, name="ear-bridge-arrival", daemon=True).start()
         return
 
+    _ms, _ms_line = _mid_swap_check("dispatch", level=level)
+    if _ms is not None:                       # (build 31, G3) mid-swap: run local privacy close first, then text notice only (no voice/drawn head)
+        if privacy_calls.on():
+            privacy_heard(user, is_user=(level in USER_LEVELS and bool(ev.get("user_voice"))))
+        _log({"event": "dispatch_mid_swap", "phase": _ms["phase"], "target": _ms["target"], "level": level, "spoken": False, "line": _ms_line})
+        if typed:
+            typed_turn.TURN.deliver(_cancel_token, _ms_line)
+        _finish_dispatch()
+        return
+
     if not resume and view_for_request(user):
         view_to_multitask("request")              # round 20: she has started on his request (THE CLOSE VIEW ...)
     if not resume:                                # a resume answers the same ask: its request stays the cancel record's
@@ -11218,9 +12367,15 @@ def dispatch(user: str, meta: dict) -> None:
         turn_note += held_act.turn_note(str(meta.get("held_act")), spoken_user)   # build 30: his words over her reading
     if meta.get("began_over_her_tail") and _tail_on():
         turn_note += TAIL_NOTE
+    if meta.get("answers_question"):
+        turn_note += _asked_answered_note(meta)   # b31 K1: the words answer Crissa's own question (mode 1; the fact, stated)
     if meta.get("said_over_her_line") and keep_user_on():
         turn_note += KEPT_NOTE                  # 12-07: his own words over her line, answered after it                  # 2026-11-12: he began it over her last words
-    if not resume:
+    if not resume and id_gate.stranger_turn(level, bool(ev.get("user_voice") or ev.get("tools_ok")), ev):
+        # build 31 (the User 12-24): the bridge's own weather glance is one of 12-05's public things; a person who is not
+        # recognised gets none, sets no town, and a re-run of the turn carries none
+        _NOTE_ASK.update(text="", at=0.0)
+    elif not resume:
         _asked = bool(_GUESS.get("place")) or bool(WEATHER_ASK.search(spoken_user))   # round 26: weather was the ask
         _town = spoken_town(spoken_user)
         if _town:
@@ -11286,7 +12441,7 @@ def dispatch(user: str, meta: dict) -> None:
             try:
                 # PREPARED WHILE HE MAY GO ON (prepare_hold.py, dark): with the drawn head on, her clause's voice and
                 # pictures are made during the wait below; the gate itself is today's.
-                if not typed_turn.TURN.text_only(token) and prepare_hold.wanted(MOUTH_URL.rsplit("/v1/", 1)[0]):   # drawn, or tiles (EAR_BRIDGE_PREPARE_HOLD_TILES)
+                if not typed_turn.TURN.text_only(token) and prepare_hold.wanted(MOUTH_URL.rsplit("/v1/", 1)[0], log=_log):   # drawn, or tiles (EAR_BRIDGE_PREPARE_HOLD_TILES)
                     _pin = (gw["voice"] or CRISSA_VOICE).strip() or CRISSA_VOICE
                     _exp = expected_release_at() if PREPARE_RELEASE_AT else None   # B3 (dark): when "go" is expected
                     prepare_hold.PREP.start(spoken_form(clause), token, log=_log,
@@ -11328,6 +12483,7 @@ def dispatch(user: str, meta: dict) -> None:
                 )
                 if _cancel_token == token:
                     first["spoken"] = True
+                    _desk_heard(token, t_turn)                        # (the desk) an answer of this turn was heard: its page-ready sentence is used up
                     work_warning.STATE.lead_in_said(clause)   # 2026-11-29: from here a wait in a tool round is her work
                     rd.clause_said(clause)
                     if not first.get("reply_done"):
@@ -11409,7 +12565,9 @@ def dispatch(user: str, meta: dict) -> None:
             # build 26: who reached for a stand-in, for the strike (guest_traps; only read on a guest turn)
             **({"guest_trap": {"meta": meta, "token": token, "turn": (token, t_turn), "typed": typed,
                                "struck": bool(meta.get("typed_struck")), "hunt_t0": meta.get("hunt_t0"),
+                               "voice": _flow_voice_of(stamp),
                                "text_only": typed_turn.TURN.text_only(token)}} if level == "guest" else {}),
+            verdict=ev,                           # build 31: the turn's own verdict, for the stranger decision
         )
         finally:
             first["reply_done"] = True
@@ -11510,6 +12668,7 @@ def dispatch(user: str, meta: dict) -> None:
         globals()["_session_extend_until"] = time.time() + after_reply_sec(said or reply,
                                                                             bool(globals().get("_comms_hold")))
         her_words.done(reply, said, stopped)      # round 18: what she said of her row
+        _desk_heard(token, t_turn)                        # (the desk) a reading of this turn was heard
         _finish_dispatch(reply=reply or said)
         return
     if not (reply or "").strip():
@@ -11665,6 +12824,7 @@ def dispatch(user: str, meta: dict) -> None:
     globals()["_session_extend_until"] = time.time() + after_reply_sec(said or reply,
                                                                         bool(globals().get("_comms_hold")))
     her_words.done(reply, said, stopped)          # round 18: what she said of her row
+    _desk_heard(token, t_turn)                            # (the desk) this turn's reply ended: its page-ready sentence is used up
     _finish_dispatch(reply=reply)
 
 
@@ -11886,9 +13046,101 @@ def _export_look(why: str) -> None:
     threading.Thread(target=_go, name="export-face-look", daemon=True).start()
 
 
+def _export_no_camera_now() -> bool:
+    """(12-27, S86) True only for the FACT that this computer has no camera: the launcher's flag, or presence ANSWERING (read at the call,
+    1.5 s at most) that its camera is none. A covered camera or one looking away is a camera; presence down, slow or silent is
+    UNKNOWN, which is False here: the face rule stands."""
+    try:
+        import crissa_export_no_camera as X
+        p = _get(PRESENCE, timeout=1.5)
+        _export_proof_world_check(p)
+        return X.camera_state(p) == "none"
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _export_proof_world_check(presence) -> str:
+    """(12-27, S86 F2) The camera-less password proof also ends at the day's end (the away flag, lib/crissa_day_end) and at a screen
+    lock, read only from presence's KNOWN lock (user.auth_reason == "host_locked", set only when the lock state is known to be locked;
+    host_unlocked is False for unknown too and is NOT read). Anything else = unknown = the proof stands. Returns why it ended, else ''."""
+    why = ""
+    try:
+        import crissa_day_end as _de
+        st = _de.read_state()
+        if st.get("away") and str(st.get("why") or "day") == "day":
+            why = "day_end"
+    except Exception:  # noqa: BLE001
+        pass
+    if not why:
+        try:
+            u = presence.get("user") if isinstance(presence, dict) and isinstance(presence.get("user"), dict) else {}
+            if str(u.get("auth_reason") or "") == "host_locked":      # presence's KNOWN lock; host_unlocked False also means "not known"
+                why = "screen_lock"
+        except Exception:  # noqa: BLE001
+            pass
+    if why:
+        export_no_camera_end(why)
+    return why
+
+
+def _export_voice_now() -> bool:
+    """(12-27, S86) THIS turn's voice matched the User's at the everyday bar (id_gate._voice, VOICE_MIN_SIM): never a typed line."""
+    if typed_turn.TURN.token is not None:
+        return False
+    try:
+        return id_gate._voice(str(user_id_from_mode() or "").strip().lower()) is not None
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def export_proof_view() -> dict:
+    """(12-27, S86) GET /v1/export_proof: whether this session's login-password proof stands (never any secret)."""
+    try:
+        import crissa_export_no_camera as X
+        nc = _export_no_camera_now()
+        return {"ok": True, "proven": X.proven() if nc else False, "mode": X.mode(HOME, state="none" if nc else "unknown"), "no_camera": nc}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "proven": False, "error": type(e).__name__}
+
+
+def export_proof_give(body: dict, origin: str = "", content_type: str = "application/json") -> tuple:
+    """(12-27, S86) POST /v1/export_proof {password}: the login password, checked by the check Double Secure's box uses, starts this
+    session's proof. Refused: any request that carries an Origin (a page in a browser; the panel's server-side call sends none), any
+    content type but application/json, a state that is not the FACT "no camera" (unknown answers its own reason), and the door
+    after five wrong passwords in a row (ten minutes). The password is never logged, kept or echoed."""
+    try:
+        import crissa_export_no_camera as X
+        if str(origin or "").strip():
+            return 403, {"ok": False, "error": "A page may not give the password; it is given in the Control Panel row."}
+        if str(content_type or "").split(";")[0].strip().lower() != "application/json":
+            return 415, {"ok": False, "error": "JSON only."}
+        _p = _get(PRESENCE, timeout=1.5)
+        _export_proof_world_check(_p)
+        st = X.camera_state(_p)
+        if st != "none":
+            return 409, {"ok": False, "error": X.REASON_UNKNOWN if st == "unknown" else X.REASON_CAMERA}
+        if not X.acts(X.mode(HOME, state="none")):
+            return 409, {"ok": False, "error": "Letting a file out by password is not switched on."}
+        got = X.give(str(body.get("password") or ""))
+        _log({"event": "export_proof", "ok": bool(got.get("ok")), "locked": bool(got.get("locked"))})
+        return (200 if got.get("ok") else (429 if got.get("locked") else 403)), {"ok": bool(got.get("ok")), "error": got.get("error", ""), "proven": X.proven()}
+    except Exception as e:  # noqa: BLE001
+        return 500, {"ok": False, "error": "The password check did not answer (%s)." % type(e).__name__}
+
+
+def export_no_camera_end(why: str) -> None:
+    """(12-27, S86) The session's password proof ends with the session and with an Office close."""
+    try:
+        import crissa_export_no_camera
+        crissa_export_no_camera.end(why)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 try:
     from . import tool_gate_call as _tgc
     _tgc.FACE_NOW, _tgc.ROOM_SECURE, _tgc.LOOK_ASK = _export_face_now, _export_room_secure, _export_look
+    _tgc.NO_CAMERA_NOW, _tgc.VOICE_STAMP = _export_no_camera_now, _export_voice_now
 except Exception:  # noqa: BLE001 - no adapter: no export check
     pass
 
@@ -11998,20 +13250,26 @@ def _over_line_held_on() -> bool:
     return os.environ.get("EAR_BRIDGE_OVER_LINE_HELD", "1").strip().lower() not in ("0", "false", "no", "off")
 
 
-def _consider_ask(msgs: list) -> str | None:
+def _consider_ask(msgs: list, ask: str = "consider", timeout: float | None = None, gw: dict | None = None,
+                  signal: bool = True, retry: bool = True) -> str | None:
     """Step 3's one short ask of her chat model (consider.py): one line of JSON. Reasoning off, as the over-line ask; the
     timeout is past the 1.5 s budget so a day's report measures the ask's whole latency, not only the ones in budget."""
-    gw = _gateway("crissa")
+    gw = gw or _gateway("crissa")
     payload = {"model": gw["model"], "messages": msgs, "max_tokens": consider.MAX_TOKENS, "temperature": 0.0}
+    send = _stream_chat_text if signal else _stream_chat_text_dumped     # the second: no brain signal, no answer row
     if not _public_host(gw["url"]):
-        payload["chat_template_kwargs"] = {"enable_thinking": False}
+        try:                                     # (build 31, S83) the one function the Control Panel's brain test also asks with
+            import crissa_agent as _A  # noqa: PLC0415
+            payload.update(_A.small_ask_keys(True))
+        except Exception:  # noqa: BLE001
+            payload["chat_template_kwargs"] = {"enable_thinking": False}
     shape_payload(payload, gw["url"])
     try:
         return reasoning_first.side_ask(
-            lambda body: _stream_chat_text(gw["url"], body, key=gw["key"], timeout=consider.BUDGET_S + 3.0),
-            payload, "{", ask="consider", log=_log, rejoin="{")
+            lambda body: send(gw["url"], body, key=gw["key"], timeout=timeout or consider.BUDGET_S + 3.0),
+            payload, "{", ask=ask, log=_log, rejoin="{", **({} if retry else {"retry": False}))
     except Exception as e:  # noqa: BLE001 - report-only: an error is a row, never a cost
-        _log({"event": "consider_error", "error": str(e)[:160]})
+        _log({"event": ask + "_error", "error": str(e)[:160]})
         return None
 
 
@@ -12165,7 +13423,10 @@ def _name_about_her(text: str, where: str) -> bool:
 def _answer_keep_mode() -> str:
     """b30 12-22 EAR_BRIDGE_READING_KEEPS_ANSWER: "his" (default: an answer yields to the model's PAUSE / STOP when the pickup's
     own-voice verdict is HIS, else it is kept) | "1" (an answer is kept like a reading: the old rule bit for bit) | "0" (an answer
-    is never kept)."""
+    is never kept). EAR_PRINT_IS_FACT = 1 (place "answer", build 31) answers "0" whatever this switch says: the judge's word
+    stands over an answer for every voice, matched or not."""
+    if own_verdict.print_fact_on("answer"):
+        return "0"
     v = os.environ.get("EAR_BRIDGE_READING_KEEPS_ANSWER", "his").strip().lower()
     if v in ("1", "on", "true", "yes"):
         return "1"
@@ -12224,14 +13485,15 @@ def _over_line_run(user: str, meta: dict) -> None:
     where = cancels.position(_SAY.rows())
     _fr = _judge_facts_row(_meta_own(meta), where)
     _kw, _extra = _over_line_facts_args(_fr)
+    _who = _Who(user, meta, where)                       # b31 K1: who the words were said to (report: the row only)
     got = over_line.decide(user, where, _over_line_ask, request=str(cancels._REQ.get("text") or ""),
-                           stop_only=stop_only, **_kw)
+                           stop_only=stop_only, **_who.kw(_kw))
     _ask_rule_log(got)
     if got.get("action") in ("PAUSE", "STOP") and _reading_keeps(user, "over_line", str(got.get("action")), meta):
         # b30 reading_keep: a remark over her reading never stops it; his words are answered after her line (CONTINUE)
         got = {"action": "CONTINUE", "say": "", "by": "reading kept: a remark (model said %s)" % got.get("action")}
     _log({"event": "over_line", "user": user[:100], "action": got.get("action"), "say": got.get("say"),
-          "by": got.get("by"), "spoken_chars": where.get("spoken_chars"), **_fr, **_extra})
+          "by": got.get("by"), "spoken_chars": where.get("spoken_chars"), **_fr, **_extra, **_who.row(_fr)})
     _own = _own_judged(got, user, _fr)
     _wd_outcome(route="judge", action=str(got.get("action") or ""), to_her=wind_down.to_her_from_judge(got.get("action")))
     if got.get("action") == "IGNORE":
@@ -12810,6 +14072,12 @@ def _job_announce(line: str, tag: str = "job_done") -> None:
     threading.Thread(target=_go, name="job-done-line", daemon=True).start()
 
 
+def _start_deliverable_shown(get_screen=None, post=None) -> bool:
+    """The bridge's start of the kit's own show of a finished deliverable (b31 12-27): main() calls it with no arguments; a test rig whose player
+    is fenced passes its own screen reader and post (the same function runs, `_log` is read here at call time)."""
+    return deliverable_shown.start(_log, get_screen or _screen_now, DISPLAY_TOOL_URL, post=post)
+
+
 def _start_job_queue() -> None:
     """(build 30, T5 / T6; CRISSA_JOB_QUEUE, default off) the queue's worker, its judge kind, its speech and its screen. Other kinds (the
     helpers page) register themselves on job_queue before this runs."""
@@ -12911,6 +14179,10 @@ def main() -> int:
     from . import page_stamp
     page_stamp.set_log(_log)                  # b30 12-20: one 'page_stamp' row per stamped page
     _start_job_queue()
+    project_current.start(_log)                        # b31 12-24 (CRISSA_PROJECT_CURRENT): the keep-current listener and its timer
+    _start_deliverable_shown()                         # b31 12-27 (CRISSA_DELIVERABLE_SHOWN): the queue's listener
+    from . import folder_facts as _ff
+    _ff.set_log(_log)                                  # b31 12-27 (S100 A, CRISSA_PROJECT_FOLDER_FACTS): the would-be note's log row
     _start_share_watch()
     _start_mail_watch()
     _start_wind_down()
@@ -13034,6 +14306,50 @@ def main() -> int:
             ).start()
         if board:
             clear_session_board_later()
+
+    def end_timed_out_session(now: float) -> bool:
+        """One place that declares a timed-out session ended (log row, listening off, the after-end window, the drop).
+        Called at the end of a pass and, with the after-end window on, when a line arrives first. Idempotent: once
+        dropped, session_until is 0 and nothing more happens."""
+        if not session_idle_should_drop(now, session_until, live=session_live(now), gather=bool(gather_until)):
+            return False
+        _log({"event": "session_end"})
+        listening_off("timeout")
+        _after_end_open("timeout")
+        drop_session(board=True)
+        return True
+
+    def keep_by_voice_clock(now: float) -> None:
+        """b30 12-17 (after_end.py, EAR_BRIDGE_IDLE_FROM_VOICE): the quiet window counts from the end of her voice (a job-done
+        line, a callout), at least 60 s around a job. One place, read before a line is judged and at the end of a pass."""
+        nonlocal session_until
+        if not (session_until and now > session_until and after_end.voice_clock_on()):
+            return
+        _ku = after_end.keep_until(session_until, float(_SPOKE.get("end") or 0.0),
+                                   idle_sec(bool(globals().get("_comms_hold"))), job=_job_near(now))
+        if _ku > session_until:
+            _log({"event": "session_kept", "why": "voice_end", "for_s": round(_ku - now, 1), "job": _job_near(now)})
+            session_until = _ku
+
+    def settle_timeout_before_line(t: dict, now: float) -> bool:
+        """b31 12-29 (EAR_BRIDGE_AFTER_END = 1): a line meets a session whose quiet window has run out but whose end is not yet
+        declared (declared at the end of the pass). Declare it first, so the line goes to the after-end judgement and not to
+        'paused'. True = the line's speech BEGAN inside the window: this one line is judged as said in the session. The clock is
+        not moved here: only a line that is taken extends it, so room speech can never hold the session open."""
+        if after_end.mode() != "on" or not session_until or now <= session_until:
+            return False
+        keep_by_voice_clock(now)
+        if not session_idle_should_drop(now, session_until, live=session_live(now), gather=bool(gather_until)):
+            return False
+        try:
+            s0 = float(t.get("speech_start_ts")) if t.get("speech_start_ts") is not None else None
+        except (TypeError, ValueError):
+            s0 = None
+        if s0 is not None and s0 <= session_until:
+            _log({"event": "line_in_window", "late_s": round(now - session_until, 1)})
+            return True
+        end_timed_out_session(now)
+        return False
 
     # Never inherit last week's mouth: truncate speech jsonl + TTS gate +
     # chalkboard. Stuck speaking=true used to deafen omni across a kill.
@@ -13218,6 +14534,9 @@ def main() -> int:
                     continue
                 new.append(t)
             new.reverse()
+            if not new and (_aet := _after_end_due(time.time(), session=bool(session_until))):
+                hold_session(time.time(), _aet.get("person_id"))   # b31 12-29: the brain says it was to her
+                new = [_aet]                  # every line since the end, in order, heard as one turn
 
             for t in new:
                 text = (t.get("text") or "").strip()
@@ -13262,7 +14581,7 @@ def main() -> int:
                                 ),
                             }
                         )
-                    else:
+                    elif not _played_voice_words(t, text):
                         _log(
                             {
                                 "event": "mouth_drop",
@@ -13297,7 +14616,7 @@ def main() -> int:
                             _ov_user = False
                         ov = own_voice.verdict(
                             t, _SAY, guest=not (t.get("person_id") or _st.get("person_id")),
-                            idle_wake=_idle and _wk, wake=_wk, user_voice=_ov_user)
+                            idle_wake=(_idle and _wk) or bool(t.get("print_fact_words")), wake=_wk, user_voice=_ov_user)
                     except Exception as e:  # noqa: BLE001 - a filter must never deafen her
                         ov = {"rule": None}
                         _log({"event": "own_voice_error", "error": str(e)[:160]})
@@ -13346,8 +14665,9 @@ def main() -> int:
                 if not _bt:
                     asr_barge.STATE.other_turn()     # round 17: someone speaks again; no resume of a false cut
                 wm = wake_match(text)
+                line_in_window = settle_timeout_before_line(t, now)
                 sess_open = bool(
-                    session_live(now)
+                    session_live(now) or line_in_window
                     or (gather_until and now <= gather_until)
                 )
                 if not sess_open and not wm.get("hit") and late_answer_open(now):
@@ -13415,6 +14735,7 @@ def main() -> int:
                         and not wake_match(text).get("hit")):
                     ready_notice()            # (b29 I-4) send-only: room speech, not addressed to her
                 if gate["crissa_hears"] or sess_open:
+                    after_end.session_line(text, gate["person_id"], _uid)   # b31: what the ended session was about
                     _ff_turn(True)            # (her face first) a voice turn is open from his words
                     quiet_state.heard()       # b30 F1: he was just heard (background brain work waits a few seconds)
                     note_heard_words(text)    # 11-27: words reached her (the wake ack's skip needs these, not the flags)
@@ -13486,7 +14807,7 @@ def main() -> int:
                         continue            # "stop" / "wait" / "one second" after her name: stopped, nothing asked
                     if _bm.get("via") == "barge":
                         # her name as the ear wrote it ("Chris"): the ask below goes on as addressed to her
-                        text = "Hey Crissa, " + residual
+                        text = speculate.carry_end_mark(text, "Hey Crissa, " + residual)   # b31: keep the heard end mark
                         t["text"] = text
                     # Residual ask: fall through to the vocative path below.
                 elif not _bt and _barge_turn_cut(t, text, now):
@@ -13751,7 +15072,7 @@ def main() -> int:
                     continue
 
                 # Session follow-up — real speech (mouth echo already skipped)
-                if session_live(now) and not gather_until:
+                if (session_live(now) or line_in_window) and not gather_until:
                     if not voice_on_cached():
                         drop_session(board=False)
                         continue
@@ -13789,6 +15110,7 @@ def main() -> int:
                         .replace("-", "")
                         .replace(" ", "")
                     )
+                    _aa = None
                     if len(text) < 16 and _tok in (
                         "yeah",
                         "yes",
@@ -13810,9 +15132,13 @@ def main() -> int:
                         "k",
                         "kay",
                     ):
-                        _log({"event": "session_skip_short", "text": text[:40]})
-                        _barge_aside(_bt, "a listener's word")
-                        continue
+                        # b31 K1 (EAR_BRIDGE_ASKED_ANSWERED): right after Crissa's OWN question the short reply is the answer to
+                        # it; the kept fact decides, not this list (mode 1). report / 0: the list's skip stands, as before.
+                        _aa = _asked_answered_turn(text, now)
+                        if _aa is None:
+                            _log({"event": "session_skip_short", "text": text[:40]})
+                            _barge_aside(_bt, "a listener's word")
+                            continue
                     if _bt and stop_only(text):
                         # round 17: "Stop." / "Wait." over her line - she is stopped already; nothing is asked (round
                         # 14's name-interrupt rule), and a stop for good closes the reading
@@ -13826,6 +15152,7 @@ def main() -> int:
                     _ov = own_verdict.read(t) if own_verdict.mode() != "0" else None   # the verdict rides the meta to _over_line_run
                     meta = {
                         **({"own_class": _ov.get("class"), "own_sim": _ov.get("sim_person"), "own_verdict": dict(_ov)} if _ov else {}),
+                        **({"answers_question": _aa} if _aa else {}),      # b31 K1: the dispatch states the fact to the brain
                         "kind": "session",
                         "person_id": (t.get("person_id") or meta.get("person_id")) if _inh else t.get("person_id"),
                         "stamp": (t.get("stamp") or meta.get("stamp")) if _inh else t.get("stamp"),
@@ -13892,26 +15219,9 @@ def main() -> int:
             if _ext and _ext > session_until:
                 session_until = _ext
                 globals()["_session_extend_until"] = 0.0
-            if session_until and now > session_until and after_end.voice_clock_on():
-                # b30 12-17 (after_end.py, EAR_BRIDGE_IDLE_FROM_VOICE): the quiet window counts from the end of her voice
-                # (a job-done line, a callout), at least 60 s around a job
-                _ku = after_end.keep_until(session_until, float(_SPOKE.get("end") or 0.0),
-                                           idle_sec(bool(globals().get("_comms_hold"))), job=_job_near(now))
-                if _ku > session_until:
-                    _log({"event": "session_kept", "why": "voice_end", "for_s": round(_ku - now, 1),
-                          "job": _job_near(now)})
-                    session_until = _ku
+            keep_by_voice_clock(now)
             globals()["_session_until_pub"] = session_until
-            if session_idle_should_drop(
-                now,
-                session_until,
-                live=session_live(now),
-                gather=bool(gather_until),
-            ):
-                _log({"event": "session_end"})
-                listening_off("timeout")
-                _after_end_open("timeout")
-                drop_session(board=True)
+            end_timed_out_session(now)
 
             seen = trim_seen(seen)
 

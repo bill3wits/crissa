@@ -1,7 +1,9 @@
 """Build 29 part Q, the Office lock in EVERY lane (foreman 12-13, from share RESULT-20261213-b29-office-lock-all-lanes-layer-staged.md).
 lib/crissa_egress.killed() asks lib/crissa_privacy_mode in its own folder. A pack whose egress copy has no privacy module beside
-it gets NO LOCK, SILENTLY (the import error is swallowed: fail OPEN). So (1) every pack that vendors the egress module vendors
+it got NO LOCK, SILENTLY (the import error was swallowed: fail OPEN). So (1) every pack that vendors the egress module vendors
 the privacy module too, and (2) every process that loads an egress copy gets CRISSA_PRIVACY_MODE from the launcher's own plan.
+Build 31 (12-24): (3) a copy with no module beside it reads the state file itself and holds the lock when Office is on record
+(tests/test_office_lock_fail_closed_20261224.py); CRISSA_OFFICE_FAIL_CLOSED=0 gives the old answer.
 Model-free, no ports, no launch."""
 from __future__ import annotations
 
@@ -46,7 +48,7 @@ def _killed(d: Path, home: Path, **env) -> str:
     return subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, env=e, timeout=60, cwd=str(d.parent)).stdout.strip()
 
 
-def test_a_lane_copy_with_the_module_locks_in_office_and_without_it_fails_open(tmp_path):
+def test_a_lane_copy_locks_in_office_with_the_module_and_since_build_31_without_it(tmp_path):
     home = tmp_path / "home"
     home.mkdir()
     (home / "privacy_mode.json").write_text(json.dumps({"mode": "office", "docs": ["/x/deal.pdf"]}))
@@ -58,7 +60,10 @@ def test_a_lane_copy_with_the_module_locks_in_office_and_without_it_fails_open(t
     (home / "privacy_mode.json").write_text(json.dumps({"mode": "home", "docs": ["/x/deal.pdf"]}))
     assert _killed(w, home, **on) == "False"                                 # Home changes nothing
     (home / "privacy_mode.json").write_text(json.dumps({"mode": "office", "docs": ["/x/deal.pdf"]}))
-    assert _killed(wo, home, **on) == "False"                                # the finding: no module = no lock, no error
+    assert _killed(wo, home, **on) == "True"                                 # build 31: no module = the state file is read; Office on record = locked
+    assert _killed(wo, home, CRISSA_OFFICE_FAIL_CLOSED="0", **on) == "False"  # the 12-13 finding, kept behind the kill switch: no module = no lock
+    (home / "privacy_mode.json").write_text(json.dumps({"mode": "home", "docs": ["/x/deal.pdf"]}))
+    assert _killed(wo, home, **on) == "False"                                # Home on record: a person in Home keeps the network
 
 
 def test_every_process_that_loads_an_egress_copy_gets_the_switch_from_the_launchers_plan(tmp_path, monkeypatch):

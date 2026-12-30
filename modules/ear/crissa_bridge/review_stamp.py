@@ -75,6 +75,30 @@ def tag_name(name: str, tag: str) -> str:
     return "%s-%s%s" % (stem, tag, p.suffix)
 
 
+CHECKED_MARK = "CHECKED"      # the one word only the review's own write puts in a file name (tag_name / tag_of / the regexes above carry the same word)
+_MARK_SEG = re.compile(r"(?i)(?:(?<=[-_ ])|^)%s(?:[-_ ]|(?=\.)|$)" % CHECKED_MARK)
+
+
+def strip_mark(name: str, writer: str = "") -> str:
+    """(b31 S108.) A file name asked of any writer but the review ('...-CHECKED', 'Filled-CHECKED-v2.xlsx'), without the CHECKED mark; the review's own
+    copy is made by tag_name and never comes here. One log row when a mark was taken out. A name that is only the mark keeps 'filled'."""
+    raw = str(name or "")
+    p = Path(raw)
+    stem = p.stem if p.suffix and len(p.suffix) <= 6 else raw
+    suffix = p.suffix if stem is not raw else ""
+    new = _MARK_SEG.sub("", stem).strip(" -_") or ("filled" if stem.strip(" -_").upper() == CHECKED_MARK else stem)
+    out = (str(p.parent) + "/" if str(p.parent) not in (".", "") else "") + new + suffix
+    if out != raw:
+        try:
+            from . import display_call
+            fn = display_call._JWLOG["fn"]
+            if fn is not None:
+                fn({"event": "checked_mark_stripped", "writer": writer, "asked": raw[:120], "got": out[:120]})
+        except Exception:  # noqa: BLE001
+            pass
+    return out
+
+
 def tag_of(name: str) -> str:
     m = re.search(r"-(DRAFT|CHECKED|APPROVED)$", Path(name).stem)
     return m.group(1) if m else ""

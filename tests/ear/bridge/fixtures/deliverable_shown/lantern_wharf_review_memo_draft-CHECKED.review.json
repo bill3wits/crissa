@@ -1,0 +1,101 @@
+{
+"template": "template_lease_review_memo.docx",
+"output": "lantern_wharf_review_memo_draft-DRAFT.docx",
+"status": "CHECKED",
+"made_at": 1798399534.4773881,
+"reviews": 1,
+"deals": [
+"/x/Projects/Deal"
+],
+"deal": "/x/Projects/Deal",
+"last_flags": [],
+"last_reasons": [],
+"traced": 18,
+"checked_on": "2026-12-27",
+"checked_file": "lantern_wharf_review_memo_draft-CHECKED.docx",
+"draft": "lantern_wharf_review_memo_draft-DRAFT.docx",
+"fields": [
+{
+"name": "client",
+"value": "Quillfeather Mapworks LLC",
+"origin": "document"
+},
+{
+"name": "commencement_date",
+"value": "19 July 2021",
+"origin": "document"
+},
+{
+"name": "counterparty",
+"value": "Saltmarsh Lantern Properties LP",
+"origin": "document"
+},
+{
+"name": "current_base_rent",
+"value": "$55,877.50 a month",
+"origin": "document"
+},
+{
+"name": "early_termination_right",
+"value": "No right to end the Lease before the Expiration Date. The First Amendment Clause 6 deleted the early termination right that Clause 3.5 of the Office Lease had given Tenant (twelve months' notice and a fee of four months' Base Rent after the third Lease Year).",
+"origin": "document"
+},
+{
+"name": "expiration_date",
+"value": "31 July 2028",
+"origin": "document"
+},
+{
+"name": "lease_documents",
+"value": "['Office Lease dated 12 March 2021 (file 02)', 'First Amendment to Lease dated 9 September 2024 (file 03)', 'Commencement Date Memorandum dated 2021 (file 04)']",
+"origin": "words"
+},
+{
+"name": "next_rent_step",
+"value": "$55,877.50 a month from 1 August 2027 (Extension Term Year 2 per First Amendment Clause 4.2); the Landlord letter states $55,877.50 applied from 1 January 2027, which may not match the rent in force for January\u2013July 2027",
+"origin": "document"
+},
+{
+"name": "premises",
+"value": "Suites 1400 and 1450, Lantern Wharf Tower, 200 Pelican Causeway, Westmark City, State of Westmark (15,500 square feet total)",
+"origin": "document"
+},
+{
+"name": "prepared_for",
+"value": "Tobias Lindqvist, Partner",
+"origin": "document"
+},
+{
+"name": "recommendation",
+"value": "The renewal notice deadline is 31 July 2027 under the First Amendment (12 months before Expiration Date), which is earlier than the firm's standard of 9 months and earlier than the 31 October 2027 date stated in the Landlord letter. The tenant should calendar 31 July 2027 as the operative deadline and confirm the discrepancy with the landlord. The early termination right has been deleted, the renewal rent carries a 102% floor set by Landlord, and the estoppel certificate clause treats silence as agreement\u2014all outside the firm's standard. The rate charged from 1 January 2027 to 31 July 2027 should be verified against the Amendment, which sets $55,877.50 only from 1 August 2027.",
+"origin": "document"
+},
+{
+"name": "renewal_notice_window",
+"value": "Not earlier than eighteen (18) months and not later than twelve (12) months before the Expiration Date (First Amendment Clause 5); deadline 31 July 2027",
+"origin": "words"
+},
+{
+"name": "renewal_option",
+"value": "One (1) option to renew for five (5) years (First Amendment Clause 5)",
+"origin": "words"
+},
+{
+"name": "security_deposit",
+"value": "$108,500.00",
+"origin": "document"
+},
+{
+"name": "top_three_issues",
+"value": "1. Renewal notice deadline is 31 July 2027 (12 months before Expiration Date per First Amendment), which is earlier than the firm's standard of 9 months; the Landlord letter states 31 October 2027, creating a discrepancy. 2. Early termination right has been deleted by the First Amendment; tenant has no right to end the Lease before 31 July 2028. 3. Renewal rent is set by Landlord in its reasonable judgment with a floor of 102% of the last month's Base Rent, rather than by a neutral appraiser with no floor.",
+"origin": "document"
+},
+{
+"name": "upcoming_deadlines",
+"value": "Renewal notice deadline per First Amendment: 31 July 2027 (229 days from review date). Renewal notice deadline per Landlord letter: 31 October 2027 (321 days from review date). Expiration Date: 31 July 2028 (595 days from review date).",
+"origin": "calculation",
+"starred": true,
+"mark": "worked"
+}
+]
+}

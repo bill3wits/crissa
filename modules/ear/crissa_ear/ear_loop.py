@@ -241,9 +241,14 @@ def _own_learn(turn, eid) -> None:
         m = _own_v.mode()
         if m == "0":
             return
-        r = _mic_hold.LEARN.nobody(eid, apply=(m == "1"))
-        _b.record({"event": "own_learn" if m == "1" else "own_learn_would", "id": str(eid), **r,
-                   "text": str(own.get("text") or "")[:80]})
+        # build 31 (EAR_PRINT_IS_FACT, place "learner"): the learned level is LEVEL evidence. A NOBODY class that two prints
+        # made (the level never asked) no longer feeds it at 1; report marks the row (`by_level`); 0 = the row as before.
+        pf = _own_v.print_fact_mode()
+        by_level = str(own.get("why") or "") == "low_print_and_echo_level"
+        apply = (m == "1") and (by_level or not _own_v.print_fact_on("learner"))
+        r = _mic_hold.LEARN.nobody(eid, apply=apply)
+        _b.record({"event": "own_learn" if apply else "own_learn_would", "id": str(eid), **r,
+                   "text": str(own.get("text") or "")[:80], **({"by_level": by_level} if pf != "0" else {})})
     except Exception:  # noqa: BLE001 - a record never stops a decode
         pass
 

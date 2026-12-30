@@ -431,11 +431,25 @@ def load_stored(name: str) -> dict | None:
 
 
 def paste_cache_on() -> bool:
-    """(b26-tiles-ghost-20261205, 95's ruling c(4)) HOUSE_FLASHHEAD_PASTE_CACHE=1: paste_head's soft-edge mask is made once per box
-    size and border (a GaussianBlur on every drawn frame before; the same box gives the same mask), and an ANNOUNCED line's rows
-    are not walked again on every pass (they were never marked seen, so each feed rebuilt and sorted the whole line's rows only
-    to skip them all). Same pictures, same slot state. Read per call. Dark: today = 0."""
-    return os.environ.get("HOUSE_FLASHHEAD_PASTE_CACHE", "0") == "1"
+    """(b26-tiles-ghost-20261205, 95's ruling c(4); SPLIT IN TWO in build 31, 2026-12-24) HOUSE_FLASHHEAD_PASTE_CACHE: paste_head's
+    soft-edge mask is made once per box size, edge and border and kept read-only (a GaussianBlur on every drawn frame before: the
+    measured saving, 12-05, about 2.3 ms a pass). The same box gives the same mask, so every frame has the same bytes: proven frame
+    for frame by tests/test_paste_cache_split_20261224.py (whole lines through paint(), the pose window, the top row, the outline,
+    more boxes than the cache keeps, two threads), which is why it is ON as shipped. This switch is the MASK ALONE now; the feed half
+    it also used to turn on is feed_skip_announced_on() below. Read per call. Kill: 0 (a blur on every drawn frame, as before)."""
+    return os.environ.get("HOUSE_FLASHHEAD_PASTE_CACHE", "1").strip().lower() not in ("0", "false", "no", "off")   # the drawn head's soft-edge mask is made once per box, not blurred again on every frame (the same bytes); 0 = a blur on every drawn frame
+
+
+def feed_skip_announced_on() -> bool:
+    """(build 31, 2026-12-24: the feed half of the old HOUSE_FLASHHEAD_PASTE_CACHE, under its own switch)
+    HOUSE_FLASHHEAD_FEED_SKIP_ANNOUNCED=1: feed() does not walk the sheet's rows for an ANNOUNCED line (they were never marked seen,
+    so each feed rebuilt and sorted the whole line's rows only to skip them all; measured 12-05 on a stub: 0.17 ms a pass at 400 rows).
+    THE FAULT IT HAD (found 12-24): as one switch with the mask, the return also skipped the rule "another line's sound cuts the drawn
+    tail" (HOUSE_FLASHHEAD_TAIL_SHOWN, shipped on after the shortcut was built): the old tail stayed and the new line's row was dropped.
+    CURED HERE: the walk is skipped only while the line is NOT in its drawn tail (outside the tail the walk passes over every row,
+    so skipping it changes nothing); in the tail it runs as before. The slot's state is the same after every step of scripted and random runs
+    (the same test file). Dark all the same: its saving is small and was never measured apart from the mask. Read per call."""
+    return os.environ.get("HOUSE_FLASHHEAD_FEED_SKIP_ANNOUNCED", "0") == "1"   # an announced line's sound rows are not walked again on every pass (walked as before while the line is in its drawn tail); dark: small saving, never measured alone
 
 
 _MASKS: dict = {}          # paste_cache_on: (w, h, edge, solid) -> read-only mask
@@ -845,10 +859,13 @@ class Live:
                 self._sr = int(sr or self._sr)
             except (TypeError, ValueError):
                 pass
-            if paste_cache_on() and self._ann is not None and self._line == self._ann:
-                return                          # c(4): an announced line takes no row (contract row 8 below); nothing to walk
-            fresh = []
             now = self._clock()
+            if (self._ann is not None and self._line == self._ann and feed_skip_announced_on()
+                    and not self._in_tail(now)):
+                # c(4): an announced line takes no row (contract row 8 below): nothing to walk. NOT in its drawn tail (b31, 12-24):
+                # there a row of another line cuts the tail at once (contract row 7 below), so the walk runs as before
+                return
+            fresh = []
             by_name = line_by_name_on()
             for row in rows:
                 try:

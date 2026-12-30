@@ -199,6 +199,19 @@ some made her data, and some we used or tried along the way while we made her. T
   you run your own: https://github.com/comfyanonymous/ComfyUI
 - Qwen-Image-2512, by the Qwen team at Alibaba (Apache-2.0), repackaged for ComfyUI by Comfy-Org; fetched only at your
   press in Render: https://huggingface.co/Qwen/Qwen-Image-2512
+- Qwen4 35B (RadixArk, base model by Alibaba Cloud; Apache-2.0), Qwen3.8 27B (NVIDIA, base model by Alibaba Cloud;
+  Apache-2.0), and Inkling-2-Mini (Thinking Machines; README states Apache-2.0 and links to Thinking Machines' Model
+  Acceptable Use Policy, so the row asks for the licence tick before a pull): three selectable local brains, fetched
+  only on user action at a pinned revision (nothing ships with Crissa):
+  https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4 · https://huggingface.co/Qwen/Qwen4-35B-A3B ·
+  https://huggingface.co/nvidia/Qwen3.8-27B-NVFP4 · https://huggingface.co/Qwen/Qwen3.8-27B ·
+  https://huggingface.co/thinkingmachines/Inkling-2-Mini
+- Nemotron 3.5 Lightning 30B, by NVIDIA (OpenMDW-1.1), and Muse Glimmer 1.5 30B with its drafter, by Meta (Apache-2.0): two
+  further local brains, listed in the kit's files and not offered unless switched on. Each is fetched only at your press;
+  the licence tick is asked only for Muse Glimmer (Meta's usage policy comes with it), not for Nemotron; the drafter is
+  not yet fetched by any press: https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4 ·
+  https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4 ·
+  https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant
 - conda-forge, mamba and Hugging Face, which carry the models and packages to every machine:
   https://conda-forge.org · https://github.com/mamba-org/mamba · https://huggingface.co
 

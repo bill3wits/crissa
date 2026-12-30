@@ -326,6 +326,10 @@ def fetch(pack_id: str, home, *, opener=None, disk=None, root=None, env=None) ->
         return {"ok": False, "error": "unknown pack", "starts": False}
     home = Path(home)
     title = spec["title"]
+    import crissa_egress  # noqa: PLC0415
+    _no = crissa_egress.refusal("https://api.github.com", "the %s download" % title, env=env)     # build 31: the one question, before the first byte
+    if _no:
+        return {"ok": False, "id": pack_id, "starts": False, "error": _no}
     repo = repo_for(pack_id, root=root, env=env)
     if not repo:
         return {"ok": False, "id": pack_id, "starts": False,

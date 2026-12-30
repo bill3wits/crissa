@@ -189,3 +189,14 @@ def test_stamp_is_user_fields_present():
     st = stamp_turn("hello", presence)
     assert "is_user" in st
     assert "is_user_guard_suppressed" in st
+
+
+def test_near_miss_uncertain_voice_has_its_own_source_name(monkeypatch):
+    """S22 (A), 12-25: a voice stamp stripped for want of the bar / margin (is_user None) is UNCERTAIN, not 'blocked'."""
+    monkeypatch.delenv("CRISSA_NEAR_MISS_UNCERTAIN", raising=False)
+    pid, src, note, sup = apply_is_user_paint_guard("user", "voice_emb", is_user=None, voice_usable=True)
+    assert (pid, src, note, sup) == (None, "is_user_uncertain_voice", "voice_user_without_gate", True)
+    # a measured 'another voice' keeps the blocked name
+    assert apply_is_user_paint_guard("user", "voice_emb", is_user=False, voice_usable=True)[1] == "is_user_block"
+    monkeypatch.setenv("CRISSA_NEAR_MISS_UNCERTAIN", "0")
+    assert apply_is_user_paint_guard("user", "voice_emb", is_user=None, voice_usable=True)[1] == "is_user_block"

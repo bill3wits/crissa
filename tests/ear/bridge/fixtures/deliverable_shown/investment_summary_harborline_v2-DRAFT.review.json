@@ -1,0 +1,683 @@
+{
+"template": "template_investment_summary_harborline.xlsx",
+"output": "investment_summary_harborline_v2-DRAFT.xlsx",
+"status": "DRAFT",
+"made_at": 1798397141.6800504,
+"reviews": 1,
+"deals": [
+"/x/Projects/Deal"
+],
+"deal": "/x/Projects/Deal",
+"last_flags": [
+"NOT READ: 10 papers of the folder were not read, so the draft cannot be CHECKED: lease_203_lumen_yoga_invented.docx, lease_204_fieldstone_invented.pdf, lease_205_orchard_invented.txt, loan_term_sheet_brightwater_invented.pdf, rent_roll_harborline_2026-12-31_invented.xlsx, t12_harborline_2026_invented.xlsx, email_204_fieldstone_extension_invented.eml, lease_201_tandem_abstract_invented.xlsx, lease_202_brannock_pyle_memo_invented.docx, amendments_205_orchard_invented.pdf"
+],
+"last_reasons": [
+{
+"kind": "NOT READ",
+"field": "papers",
+"value": "",
+"says": "10 papers of the folder were not read, so the draft cannot be CHECKED: lease_203_lumen_yog",
+"where": ""
+}
+],
+"fields": [
+{
+"name": "asking_price",
+"value": "$11,250,000",
+"origin": "document"
+},
+{
+"name": "asking_price_note",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "cap_rate",
+"value": "5.9759%",
+"origin": "calculation",
+"starred": true,
+"mark": "worked"
+},
+{
+"name": "cap_rate_note",
+"value": "Calculated using T-12 NOI as reported ($672,287.52) divided by the asking price ($11,250,000). The broker flyer states a cap rate of 6.60% based on a stated NOI of $742,600.",
+"origin": "document"
+},
+{
+"name": "ds_amort",
+"value": "$545,078.48",
+"origin": "calculation",
+"starred": true,
+"mark": "worked"
+},
+{
+"name": "ds_amort_note",
+"value": "Calculated as 12 times the monthly payment of $45,423.21 on a $7,300,000 loan at 6.35% fixed over 30-year amortization.",
+"origin": "calculation",
+"starred": true,
+"mark": "worked"
+},
+{
+"name": "dscr",
+"value": "1.233377x",
+"origin": "calculation",
+"starred": true,
+"mark": "worked"
+},
+{
+"name": "dscr_note",
+"value": "Calculated using T-12 NOI as reported ($672,287.52) divided by annual amortizing debt service ($545,078.48). The loan term sheet requires a DSCR covenant of 1.25x, which is not met by the T-12 NOI as reported.",
+"origin": "calculation",
+"starred": true,
+"mark": "worked"
+},
+{
+"name": "expiring_24m",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "expiring_24m_note",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "largest_tenant",
+"value": "Saltgrass Kitchen & Oyster Bar (Invented), 14.32%",
+"origin": "document"
+},
+{
+"name": "largest_tenant_note",
+"value": "Saltgrass Kitchen & Oyster Bar has the highest annual base rent among tenants with stated rents ($145,860). Share calculated as a percentage of the flyer's stated in-place base rent of $1,018,500.",
+"origin": "calculation",
+"starred": true,
+"mark": "worked"
+},
+{
+"name": "lender",
+"value": "Brightwater Mutual Savings Bank (Invented)",
+"origin": "document"
+},
+{
+"name": "lender_note",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "loan_amount",
+"value": "$7,300,000",
+"origin": "document"
+},
+{
+"name": "loan_amount_note",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "loan_terms",
+"value": "6.35% fixed / 30-year amortization / 7-year term / 24-month interest-only period",
+"origin": "document"
+},
+{
+"name": "loan_terms_note",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "ltv",
+"value": "64.89%",
+"origin": "document"
+},
+{
+"name": "ltv_note",
+"value": "Calculated as loan amount ($7,300,000) divided by asking price ($11,250,000). The term sheet maximum LTV is 65%.",
+"origin": "document"
+},
+{
+"name": "nnn_gross",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "nnn_gross_note",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "occ_flyer",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "occ_flyer_note",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "occ_rr",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "occ_rr_note",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "price_psf",
+"value": "$406.14",
+"origin": "calculation",
+"starred": true,
+"mark": "worked"
+},
+{
+"name": "price_psf_note",
+"value": "Calculated as asking price ($11,250,000) divided by total rentable area per the rent roll (27,700 sq ft).",
+"origin": "document"
+},
+{
+"name": "prop_address",
+"value": "418 Kestrel Lane, Port Verrel, Calder",
+"origin": "document"
+},
+{
+"name": "prop_address_note",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "prop_name",
+"value": "HARBORLINE COMMONS",
+"origin": "document"
+},
+{
+"name": "prop_name_note",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "rent_gap",
+"value": "$823,440",
+"origin": "calculation",
+"starred": true,
+"mark": "worked"
+},
+{
+"name": "rent_gap_note",
+"value": "Calculated as the flyer's stated in-place base rent ($1,018,500) minus the rent roll total. The rent roll total is not stated in the documents provided.",
+"origin": "document"
+},
+{
+"name": "rent_rr",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "rent_rr_note",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "risks",
+"value": "The T-12 DSCR of 1.233377x falls below the 1.25x covenant required by the loan term sheet. The flyer's stated in-place base rent of $1,018,500 exceeds the rent roll total by $823,440, indicating a significant discrepancy. The T-12 NOI as reported ($672,287.52) includes a one-time roof repair expense of $38,400; adjusted NOI is $710,687.52. The rent roll's total in-place annual base rent is not stated, preventing full verification of income.",
+"origin": "calculation",
+"starred": true,
+"mark": "worked"
+},
+{
+"name": "risks_note",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "t101_area",
+"value": "3,800",
+"origin": "document"
+},
+{
+"name": "t101_expiry",
+"value": "February 28, 2032",
+"origin": "document"
+},
+{
+"name": "t101_notice",
+"value": "nine (9) months",
+"origin": "document"
+},
+{
+"name": "t101_rent",
+"value": "$145,860",
+"origin": "calculation",
+"starred": true,
+"mark": "worked"
+},
+{
+"name": "t101_src",
+"value": "RETAIL LEASE (NNN), clause 3.1: Lease Year 5 monthly base rent of $12,155.00 multiplied by 12 months.",
+"origin": "document"
+},
+{
+"name": "t102_area",
+"value": "2,400",
+"origin": "document"
+},
+{
+"name": "t102_expiry",
+"value": "31/08/2028",
+"origin": "document"
+},
+{
+"name": "t102_notice",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "t102_rent",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "t102_src",
+"value": "LEASE AGREEMENT: Suite 102, page 2 for area and page 3 for expiry. Current annual base rent is not stated in the provided lease excerpt.",
+"origin": "document"
+},
+{
+"name": "t103_area",
+"value": "1,100",
+"origin": "document"
+},
+{
+"name": "t103_expiry",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "t103_notice",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "t103_rent",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "t103_src",
+"value": "Rent Roll!D7 for area. No lease document provided for Corvid Coffee Roasters.",
+"origin": "words"
+},
+{
+"name": "t105_area",
+"value": "4,600",
+"origin": "document"
+},
+{
+"name": "t105_expiry",
+"value": "December 31, 2034",
+"origin": "document"
+},
+{
+"name": "t105_notice",
+"value": "twelve (12) months",
+"origin": "document"
+},
+{
+"name": "t105_rent",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "t105_src",
+"value": "[OCR] RETAIL LEASE (excerpt, pages 1 and 2): page 1 for area, term, and base rent schedule; page 2 for renewal notice. Current annual base rent is not explicitly stated as a single figure.",
+"origin": "words"
+},
+{
+"name": "t12_egi",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "t12_egi_note",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "t12_noi",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "t12_noi_note",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "t12_opex",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "t12_opex_note",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "t201_area",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "t201_expiry",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "t201_notice",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "t201_rent",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "t201_src",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "t202_area",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "t202_expiry",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "t202_notice",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "t202_rent",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "t202_src",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "t203_area",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "t203_expiry",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "t203_notice",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "t203_rent",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "t203_src",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "t204_area",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "t204_expiry",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "t204_notice",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "t204_rent",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "t204_src",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "t205_area",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "t205_expiry",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "t205_notice",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "t205_rent",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "t205_src",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "total_sf",
+"value": "27,700",
+"origin": "document"
+},
+{
+"name": "total_sf_note",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "walt",
+"value": "7.2 years",
+"origin": "document"
+},
+{
+"name": "walt_note",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "x_area",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "x_expiry",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "x_notice",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "x_rent",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "x_src",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "x_suite",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "x_tenant",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "year_built",
+"value": "1998, renovated 2016",
+"origin": "document"
+},
+{
+"name": "year_built_note",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+}
+]
+}

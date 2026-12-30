@@ -182,7 +182,8 @@ def test_off_by_default_and_off_starts_nothing(monkeypatch):
 
 def test_the_bridge_starts_it_and_its_turns_carry_the_line():
     src = (ROOT / "modules" / "ear" / "crissa_bridge" / "ear_bridge.py").read_text(encoding="utf-8")
-    assert "    _start_job_queue()\n    _start_share_watch()" in src
+    main_src = src[src.index("\ndef main() -> int:"):]
+    assert "\n    _start_job_queue()\n" in main_src and "\n    _start_share_watch()\n" in main_src   # b31 (eef06a944 ..): other starts sit between them
     assert "clock_line(level) + _share_offer_line(level)" in src
     assert 'tag="share_offer"' in src
     cfg = json.loads((ROOT / "config" / "share-watch.json").read_text())

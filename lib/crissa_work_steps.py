@@ -288,6 +288,21 @@ def build_step(tool: str, args: dict, result: str, detail: dict | None, rnd: int
                              "checked_file": d.get("checked_file") or "",
                              "rows": [{"field": r.get("field"), "value": r.get("value"), "status": r.get("status"),
                                        "where": r.get("where")} for r in (d.get("rows") or [])][:MAX_ITEMS]})
+    if tool == "open_check":                               # b31 12-29: where the check after the work stands (the job's own word for it)
+        dname = d.get("deliverable") or _name(a.get("deliverable"))
+        state = str(d.get("state") or "")
+        why = str(d.get("why") or "")[:300]
+        rows = [str(k).replace("_", " ")[:80] for k in (d.get("open_rows") or [])][:MAX_ITEMS]
+        titles = {"pending": "Check not made yet", "not_made": "Check not made", "open": "Check made: rows open", "passed": "Check passed"}
+        if state not in titles:
+            return None
+        flag = ""
+        if state == "not_made":
+            flag = "The check could not be made: %s. The file stays a draft." % (why or "no reason was given")
+        elif state == "open":
+            flag = "The check left %d row%s open%s. The file stays a draft." % (len(rows), "" if len(rows) == 1 else "s", (": " + ", ".join(rows[:8])) if rows else "")
+        return dict(base, title="%s: %s" % (titles[state], dname), stage="check", source_ref=dname, flag=flag,
+                    payload={"deliverable": dname, "state": state, "why": why, "open_rows": rows, "checked_file": d.get("checked_file") or ""})
     if tool == "skill":                                    # 14 Dec live run 2: a skill read inside a job is one step, never a page
         sk = str(a.get("name") or "")[:60]
         if not sk or res.startswith("NOT DONE"):

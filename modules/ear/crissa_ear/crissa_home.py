@@ -1005,6 +1005,97 @@ def secure_hold_line(presence: dict | None, env: dict | None = None) -> str:
     return ""
 
 
+# THE ASK IS SHOWN ONLY WHEN IT IS NEEDED (the User 2026-12-27, in Double Secure, at his screen: "flashed look at camera for
+# a moment but was in Secure. Maybe only if not authed"). The server's gate had passed him at once (why "secure"), but the
+# Control Panel page and the Wall's menu toasted FACE_SEQ_ASK from the Security view's static `lock` BEFORE any read of
+# presence. ONE RULE here: the view's `ask` is FACE_SEQ_ASK only when the lock holds AND the first read does not
+# already authorise (live_face: Secure is the User, or his live face); every surface shows `ask_line(view)` and nothing
+# else. The wait, the wording and who is authorised are not touched. Kill CRISSA_ASK_ONLY_WHEN_NEEDED=0 (the ask on
+# every locked view, as before).
+def ask_only_when_needed_on(env: dict | None = None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_ASK_ONLY_WHEN_NEEDED", "1")).strip().lower() not in _OFFS
+
+
+def ask_late_for(presence: dict | None, uid: str | None, env: dict | None = None) -> bool:
+    """MEND 2 (the foreman's ruling 12-27): the late ask may apply ONLY when the first read passed on his LIVE FACE (the one
+    pass that can have gone stale: he may have left since the view was read). A pass by Secure never gets it: Secure ends by a
+    click or a door event, which the next view shows, and a slow box must not flash the ask at him there (the 12-27 fault)."""
+    if not ask_only_when_needed_on(env) or not isinstance(presence, dict) or not presence:
+        return False
+    u = str(uid or "").strip().lower()
+    if not u:
+        return False
+    ok, _sim, why = live_face(presence, u, env)
+    return bool(ok and why == "face")
+
+
+def late_ask_applies(sec: dict | None) -> str:
+    """THE ONE RULE every surface asks: the late-ask line for this view ('' = never start the late ask). The view carries it
+    (`ask_late`) and the wait (`ask_late_ms`); no page holds a copy."""
+    s = sec if isinstance(sec, dict) else {}
+    if str(s.get("ask") or "") or not s.get("lock"):
+        return ""
+    return str(s.get("ask_late") or "")
+
+
+def ask_needed(presence: dict | None, uid: str | None = None, env: dict | None = None) -> bool:
+    """Would a face check on this read have to wait for a look? False = the first read already authorises (it is the
+    read face_sequence makes first). No presence read, a guest, an unreadable camera: True (the ask stays)."""
+    if not ask_only_when_needed_on(env):
+        return True
+    if not isinstance(presence, dict) or not presence:
+        return True
+    u = str(uid or "").strip().lower()
+    if not u:
+        return True
+    return not live_face(presence, u, env)[0]
+
+
+def ask_line(sec: dict | None) -> str:
+    """What a surface shows before a locked change: the Security view's own `ask` ('' = none needed). A view with no
+    `ask` key at all (an older one) that holds the lock keeps the ask."""
+    s = sec if isinstance(sec, dict) else {}
+    if "ask" in s:
+        return str(s.get("ask") or "")
+    return FACE_SEQ_ASK if s.get("lock") else ""
+
+
+# THE STALE-VIEW GAP (read-back F3): a view up to 3 s old can skip the ask for a person who has since left Secure or looked
+# away, and the server then waits up to 5 s with nothing on screen. Cure by fact, not by guess: when a locked change has
+# not been answered within ASK_LATE_S (ONE constant; the pages mirror it as ASK_LATE_MS), the surface shows the ask while
+# the answer is awaited, and the answer's own line replaces it. An authorised press answers at once: no flash.
+ASK_LATE_S = 0.7
+
+
+def late_ask(show, text: str | None = None, delay: float | None = None):
+    """Start a timer that calls show(text) after `delay` s unless the returned cancel() is called first."""
+    import threading
+    state = {"done": False}
+    lock = threading.Lock()
+
+    def fire():
+        with lock:
+            if state["done"]:
+                return
+            state["fired"] = True
+        try:
+            show(text or FACE_SEQ_ASK)
+        except Exception:  # noqa: BLE001  a toast that cannot show never stops the change
+            pass
+
+    t = threading.Timer(ASK_LATE_S if delay is None else float(delay), fire)
+    t.daemon = True
+    t.start()
+
+    def cancel():
+        with lock:
+            state["done"] = True
+        t.cancel()
+    cancel.fired = lambda: bool(state.get("fired"))      # did the ask show? (the answer's own line then replaces it)
+    return cancel
+
+
 def face_line(why: str) -> str:
     """The plain line for a face not seen ('' when it was)."""
     if why == "face":
@@ -1151,7 +1242,10 @@ def security_state(home_dir: Path | None = None, presence: dict | None = None) -
     lock = bool(adjust_needs_face("lip_sync", current=m, home_dir=home_dir, camera=cam))
     return {"mode": m, "label": SECURITY_ITEM_LABEL % SECURITY_LABELS.get(m, m),
             "chosen": security_path(home_dir).is_file(), "default": security_default(home_dir=home_dir),
-            "camera": cam, "note": security_note(home_dir, cam), "lock": lock, "ask": FACE_SEQ_ASK if lock else "",
+            "camera": cam, "note": security_note(home_dir, cam), "lock": lock,
+            "ask": FACE_SEQ_ASK if (lock and ask_needed(presence, presence_user(presence) or owner_id(home_dir))) else "",
+            "ask_late": FACE_SEQ_ASK if (lock and ask_late_for(presence, presence_user(presence) or owner_id(home_dir))) else "",
+            "ask_late_ms": int(ASK_LATE_S * 1000),
             "modes": [{"mode": k, "label": SECURITY_LABELS[k], "about": SECURITY_ABOUT[k], "on": k == m,
                        "face": bool(adjust_needs_face("security", current=m, target=k, home_dir=home_dir, camera=cam)),
                        "password": k == "double_secure" and m != "double_secure"}

@@ -31,6 +31,7 @@ def test_pass_and_fail_read_the_corrected_heard_text(monkeypatch, tmp_path, caps
         w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(b"\0\0" * 160)
     log = tmp_path / "eb.jsonl"; log.write_text("")
     monkeypatch.setattr(rcc, "LOG", log)
+    monkeypatch.setattr(rcc, "STT", "http://127.0.0.1:1/stt")   # the test fence sets RAIL_STT_URL to a bare closed port
     monkeypatch.setattr(rcc, "live_session", lambda: "")
     monkeypatch.setattr(rcc.time, "sleep", lambda s: None)
     fed = []

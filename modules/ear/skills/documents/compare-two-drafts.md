@@ -1,0 +1,1 @@
+Two colleagues each filled in the same form from the same papers, working apart. Compare their drafts row by row. List only the rows where they differ in substance: a different date, amount, party, clause, or a different yes or no call. Give both answers for each such row. A difference of wording alone is not a difference.

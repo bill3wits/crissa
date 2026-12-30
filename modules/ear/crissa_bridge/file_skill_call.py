@@ -360,7 +360,7 @@ def _mail_fence(n: str, a: dict) -> str | None:
     return FENCE_MAIL if mode == "1" else None
 
 
-def fence_check(name: str, args) -> str | None:
+def fence_check(name: str, args, mark_turn: bool = True) -> str | None:
     """None = go on; else the plain sentence that is the tool's result. Called before every tool call of the turn, Home only
     (Office has its own lock). A read or list outside her own folders and an outside road cannot share one turn, in either
     order. The lock road (crissa_privacy_mode.fence_set) makes every other lane pause too; failing closed.
@@ -403,7 +403,8 @@ def fence_check(name: str, args) -> str | None:
         if n == "display" and _is_inline_page(a):
             return _own_page_after_private_read(a)
         return FENCE_READ_FIRST
-    _TURN["outside_call"] = True
+    if mark_turn:                                  # the kit's own show of a finished deliverable (deliverable_shown) is not a call of the User's turn
+        _TURN["outside_call"] = True
     return None
 
 
@@ -525,6 +526,13 @@ def first_use() -> list:
             if not s.exists() and s.parent.is_dir():
                 os.mkdir(s, 0o755)
                 made.append(str(s))
+        try:
+            from . import desk_round            # the desk's tray lives in the Share: made here, with the Share (CRISSA_DESK, default on)
+            if desk_round.on():
+                for s in share_roots(cfg)[:1]:
+                    made += desk_round.ensure_desk(s)
+        except Exception:  # noqa: BLE001
+            pass
     except OSError:
         pass
     if made:
@@ -1184,6 +1192,8 @@ def _write_file(args: dict) -> str:
         return why
     if not tgt.suffix:
         tgt = tgt.with_name(tgt.name + ".md")
+    from . import review_stamp as _rs_mark
+    tgt = tgt.with_name(_rs_mark.strip_mark(tgt.name, "write_file"))           # b31 S108: only the review's own write puts CHECKED in a file name
     from . import judge_call                      # build 30 (CRISSA_JUDGE_BACKGROUND): every file she writes is born DRAFT
     born = judge_call.born_draft_on()
     if born:
@@ -1219,8 +1229,9 @@ def _write_file(args: dict) -> str:
     LAST_DETAIL.update(ok=True, tool="write_file", name=tgt.name, bytes=len(data))
     if born:
         jid = judge_call.enqueue_for(tgt.name, str(tgt.parent))
-        note += (" It is a DRAFT: the name says so and a judge reads it in the background (%s); say plainly that it is a draft."
-                 % (jid or "no judge could be queued"))
+        who = "the open-loop check" if judge_call.is_open_loop_draft(tgt.name, str(tgt.parent)) else "a judge"
+        note += (" It is a DRAFT: the name says so and %s reads it in the background (%s); say plainly that it is a draft."
+                 % (who, jid or ("no check could be queued" if who != "a judge" else "no judge could be queued")))
     return "Wrote %s (%d bytes)%s." % (tgt, len(data), note)
 
 

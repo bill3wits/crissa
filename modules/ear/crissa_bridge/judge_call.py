@@ -82,6 +82,8 @@ def _gated_ask(messages):
 
 def _uses_brain(job: dict) -> bool:
     a = job.get("args") or {}
+    if a.get("open_check"):
+        return True                                           # the check after the open loop asks the brain
     try:
         rec = review_call.load_record(Path(str(a.get("out_dir"))) / str(a.get("name")))
         if not rec:
@@ -131,9 +133,24 @@ def register() -> None:
     job_queue.register_kind("judge", _step, label="Check the file", tool_ok=False, uses_brain=_uses_brain)
 
 
+def is_open_loop_draft(name: str, out_dir: str) -> bool:
+    """True when the draft's record says the open loop wrote it (CRISSA_JOB_OPEN_LOOP): the old row review is not run on it."""
+    try:
+        rec = review_call.load_record(Path(str(out_dir)) / str(name))
+        return bool(rec and (rec.get("open_loop") or {}).get("papers"))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def enqueue_for(name: str, out_dir: str):
     """File a judge job for one DRAFT: the job id, or None (off, or not the identified User's turn)."""
     if not on() or not _is_user():
+        return None
+    try:                                                       # b31 12-28: a draft the open loop wrote is checked by its own check, never by the row review
+        if is_open_loop_draft(name, out_dir):
+            from . import open_loop_check
+            return open_loop_check.enqueue(name, out_dir)      # its job id, or None when it has none to queue (a check is queued or the file is checked)
+    except Exception:  # noqa: BLE001
         return None
     try:
         return job_queue.enqueue("judge", {"name": str(name), "out_dir": str(out_dir)},
@@ -150,6 +167,9 @@ def _meaning_counts(rd: dict) -> dict:
 
 def _step(job: dict, i: int, title: str):
     a = job.get("args") or {}
+    if a.get("open_check"):                                    # a draft the open loop wrote: a second blind pass and a comparison, not the row review
+        from . import open_loop_check
+        return open_loop_check.step(job)
     name, out_dir = str(a.get("name") or ""), Path(str(a.get("out_dir") or ""))
     path = out_dir / name
     if not path.is_file():

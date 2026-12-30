@@ -36,11 +36,120 @@ def mode(env=None) -> str:
     return "report"
 
 
+# THE PRINT IS A FACT, EVERYWHERE, BY ONE SWITCH (build 31, 12-24). The User 12-23: "If we ignore voiceds due to embeds half of
+# mine when I am moving will be too"; the pass line: no voice is dropped, demoted or asked to repeat because its print did not
+# match. Step B4 cured one place behind its own switch; the others kept theirs or had none. EAR_PRINT_IS_FACT is the one name over
+# all of them: report (default; any unknown value) | 1 | 0.
+#   1       every place below treats the voice print as evidence: the judge decides the words, and who is recognised is decided
+#           by the other evidence too (the face seen, the password hold of Secure, the open conversation). A place's own switch is
+#           then not asked.
+#   report  today's acts everywhere; each place writes what it WOULD have done (a row, or a `print_fact` key on the turn's verdict).
+#   0       today's acts and nothing written.
+# EAR_PRINT_FACT_PLACES = all (default) | a comma list: with the switch at 1, only the places named act (the others stay as
+# shipped): for arming one place at a time, and the kill of a single place.
+PRINT_FACT_ENV = "EAR_PRINT_IS_FACT"
+PRINT_FACT_PLACES_ENV = "EAR_PRINT_FACT_PLACES"
+# the bridge's places, then the ear's two (crissa_ear/own_verdict.py reads the same two names the same way), then "one_bar"
+# (12-24, the foreman's ruling: ONE bar says a voice is the User's, the ear's; the bridge's ladder and the ear's post to the
+# camera side stop asking the same score a second time; ear_says_user below)
+PRINT_FACT_PLACES = ("verdict", "slow_stop", "answer", "recognised", "conversation", "played_voice", "pre_decode", "learner",
+                     "one_bar")
+# reasons user_mode gives for "not the User's voice" that say only THE PRINT DID NOT MATCH (nothing measured names another voice)
+PRINT_MISS_WHYS = ("low_user_sim", "unstamped_low_sim", "is_user_uncertain_sole", "is_user_block")
+
+
+def print_fact_mode(env=None) -> str:
+    """EAR_PRINT_IS_FACT = report (default; any unknown value) | 1 | 0. Read per call."""
+    e = os.environ if env is None else env
+    # report (default) | 1 | 0: at 1 the voice print is a fact told to the judge at every place and never a gate
+    v = str(e.get("EAR_PRINT_IS_FACT", "report")).strip().lower()
+    if v in ("1", "on", "true", "yes"):
+        return "1"
+    if v in ("0", "off", "false", "no"):
+        return "0"
+    return "report"
+
+
+def print_fact_on(place: str, env=None) -> bool:
+    """Does the one switch make the print a fact at this place? Only at 1, and only for a place EAR_PRINT_FACT_PLACES names
+    (all by default; a list that names nothing known arms nothing)."""
+    if print_fact_mode(env) != "1":
+        return False
+    e = os.environ if env is None else env
+    # all (default) | a comma list of places: with EAR_PRINT_IS_FACT at 1, only the places named act
+    raw = str(e.get("EAR_PRINT_FACT_PLACES", "all")).strip().lower()
+    if raw in ("", "all"):
+        return True
+    return str(place) in {p.strip() for p in raw.split(",")}
+
+
+def print_fact_report(env=None) -> bool:
+    """report: today's acts, and each place says what it would have done."""
+    return print_fact_mode(env) == "report"
+
+
+def miss_only(why: str, stamp=None) -> bool:
+    """Is this "not the User's voice" reason a MISSED MATCH and nothing more? True for a low score, an unstamped low score
+    and the ear's "uncertain" strip (the score under its bar, or without its margin). False when something was measured FOR
+    another voice: the ear's is_user False (another known voice leads, the played voice, a film) or an open-set match to
+    someone else. A miss is a fact; only the second kind is evidence against the person."""
+    w = str(why or "")
+    if w not in PRINT_MISS_WHYS:
+        return False
+    if isinstance(stamp, dict) and stamp.get("is_user") is False:
+        return False                # whatever the strip was called, the ear measured this voice as not the User's
+    return True
+
+
+def recognised_by(*, secure: bool = False, face: bool = False, conversation: bool = False) -> str:
+    """WHERE THE TWO RULES MEET (the User 12-24: "Stranger gets polite talk but no tools"; 12-23: a missed voice match never
+    demotes). A person is a stranger when NOTHING recognises them, not when one voice match missed. The other evidence, in
+    order: "secure" (the password / keyboard hold of Secure), "face" (the User's face seen for this turn), "conversation"
+    (the open conversation the User holds, the voice or face proven in it moments ago). "" = none holds: polite talk, no tools."""
+    if secure:
+        return "secure"
+    if face:
+        return "face"
+    if conversation:
+        return "conversation"
+    return ""
+
+
+def stranger(*, voice: bool = False, secure: bool = False, face: bool = False, conversation: bool = False,
+             another: bool = False) -> bool:
+    """THE ONE DEFINITION OF A STRANGER (build 31; the User 12-24: "Stranger gets polite talk but no tools"; 12-23: a missed
+    voice match never demotes). A turn is a stranger's when something was measured FOR another voice (`another`: a known
+    other person's stamp, the ear's "another voice leads", an open-set match to someone else), or when NOTHING recognises
+    the person: this turn's voice did not match (`voice`) and none of recognised_by's evidence holds. A missed match with
+    the User's face seen, inside the Secure hold or inside the open conversation is never a stranger's turn. Both verdicts
+    (user_mode.evaluate_turn under Security On, id_gate.owner_verdict under ID-only) put this answer on the turn as
+    `stranger`, and id_gate.stranger_turn reads it there: one rule, one decision point. Reads no switch: it is a fact."""
+    if another:
+        return True
+    return not (voice or recognised_by(secure=secure, face=face, conversation=conversation))
+
+
+def ear_says_user(stamp, pid, uid) -> bool:
+    """THE ONE BAR (12-24, place "one_bar"). The ear decides once whether a voice is the User's (crissa_ear/id_matrix.py:
+    its score at 0.45 or better AND a margin over every other voice) and writes the answer on the stamp as `is_user`. This
+    is that verdict, read: True only for the ear's own yes on a stamp that names the User and carries the score. A stamp
+    with no verdict on it (an older ear), a "not sure" or a "no" is never a yes here."""
+    st = stamp if isinstance(stamp, dict) else {}
+    u = str(uid or "").strip().lower()
+    p = str(pid or st.get("person_id") or "").strip().lower()
+    if st.get("is_user") is not True or not u or p != u:
+        return False
+    return st.get("voice_emb_sim") is not None or st.get("self_sim") is not None
+
+
 def to_judge_mode(env=None) -> str:
     """EAR_BRIDGE_OWN_TO_JUDGE = report (default; any unknown value) | 1 | 0. Read per call, and only where mode() is "1".
     1: what mode 1 refuses is JUDGED instead (the over-line judge is told the facts), and a low print gives no guest flag.
-    report / 0: today's two acts; report adds one `own_to_judge_would` row. No brain call in any mode of this switch."""
+    report / 0: today's two acts; report adds one `own_to_judge_would` row. No brain call in any mode of this switch.
+    EAR_PRINT_IS_FACT = 1 (place "verdict") answers 1 here whatever this switch says."""
     e = os.environ if env is None else env
+    if print_fact_on("verdict", e):
+        return "1"
     v = str(e.get("EAR_BRIDGE_OWN_TO_JUDGE", "report")).strip().lower()
     if v in ("1", "on", "true", "yes"):
         return "1"

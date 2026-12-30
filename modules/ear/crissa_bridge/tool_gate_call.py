@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
 import time
 
 from . import privacy_calls
@@ -43,6 +44,8 @@ def state() -> tuple:
     if m is None:
         return "office", True, False
     try:
+        if hasattr(m, "unreadable") and m.fail_closed() and m.unreadable(privacy_calls.HOME):
+            return "office", True, False          # (build 31) the state file is there and cannot be read: Office could be in force
         mode = str(m.mode(privacy_calls.HOME))
         docs = bool(m.documents_open(privacy_calls.HOME)) or bool(privacy_calls._UNRECORDED["n"])
         return mode, docs, True
@@ -73,6 +76,15 @@ def opens_names() -> tuple:
     missing: the caller keeps its own list."""
     g = _gate()
     return g.opens_tools(permissions()) if g is not None else ()
+
+
+def lock_on_read(name: str) -> str:
+    """(build 31) 'call' | 'own_text' | 'never' | '': when this tool starts the Office lock as a reader of local text, from its
+    declaration (tool_gate.lock_on_read). A tool nobody declared, or a gate module that cannot be loaded: 'call'."""
+    g = _gate()
+    if g is None or not hasattr(g, "lock_on_read"):
+        return "call"
+    return g.lock_on_read(permissions().get(str(name or "")))
 
 
 def places() -> dict:
@@ -114,6 +126,12 @@ def _report(name: str, args, d, who: str) -> None:
 FACE_NOW = None
 ROOM_SECURE = None
 LOOK_ASK = None
+# (12-27, S86, CRISSA_EXPORT_NO_CAMERA) NO_CAMERA_NOW -> True when the camera does not answer right now (read at the call: presence's
+# own answer, 1.5 s at most). VOICE_STAMP -> True when THIS turn's voice matched the User's at the everyday bar (never a typed line); it
+# is asked ONCE, when the turn is noted (note_turn), so the stamp belongs to the turn that makes the call. Unset = a camera answers /
+# no voice match: the face rule as it was.
+NO_CAMERA_NOW = None
+VOICE_STAMP = None
 
 
 def _call(f, default):
@@ -291,13 +309,57 @@ def _stays_in_outputs(args) -> bool:
         return False
 
 
-def export_check(name: str, args, who: str = "user"):
-    """None = the call may go; else the sentence (only when CRISSA_EXPORT_FRESH_FACE=1)."""
+# THE JOB ROADS' OWN MARKER (12-27, S86 F6): the background roads (the fill job, the desk round, the helpers' calculator) call the gate with
+# who="user", so `who` cannot say they are not a heard turn. They run their call inside `with job_road():`; the voice road of an export
+# never opens for a call made there.
+_ROAD = threading.local()
+
+
+class job_road:
+    def __enter__(self):
+        _ROAD.job = getattr(_ROAD, "job", 0) + 1
+        return self
+
+    def __exit__(self, *a):
+        _ROAD.job = max(0, getattr(_ROAD, "job", 1) - 1)
+        return False
+
+
+
+def _turn_voice_stamp() -> bool:
+    """This turn's voice stamp, only while it is the noted turn's own (fresh, and not replaced by a later turn)."""
+    t = _TURN.get("t")
+    return bool(_TURN.get("nc_voice")) and t is not None and 0.0 <= time.time() - float(t) <= PROOF_MAX_AGE_S
+
+
+def _no_camera_read(fresh_ok: bool, listed: bool, who: str, road: str = "") -> tuple:
+    """(mode, road) for CRISSA_EXPORT_NO_CAMERA: ('', '') unless the face is not fresh, the call is not listed, the switch is not 0 and
+    the camera does not answer. In report the would-line is written and the road stays '' (the base decision stands)."""
+    if fresh_ok or listed:
+        return "", ""
+    try:
+        import crissa_export_no_camera as X
+        if X.switch() == "0" or not _call(NO_CAMERA_NOW, False):      # only the FACT "no camera" (NO_CAMERA_NOW); unknown = the base rule
+            return "", ""
+        m = X.mode(HOME, state="none")
+        voice = _turn_voice_stamp() if (who != "job" and road != "job") else False     # a job road never rides a voice match
+        if m == "report":
+            w = X.would(voice)
+            _report_row({"check": "export_no_camera", "mode": "report", "would_password": w["password"], "would_voice": w["voice"],
+                         "voice_matched": voice, "who": who})
+            return "report", ""
+        return m, X.road(m, voice_matched=voice)
+    except Exception:  # noqa: BLE001 - never a new refusal from a failed read
+        return "", ""
+
+
+def _export_need(name: str, args):
+    """(need, args, perms) for a call that could let something leave this computer, else None. THE ONE reading of a manifest's export
+    declaration, shared by export_check (which then asks for a face) and leaves_this_computer (which only classes the call): a tool
+    nobody declared, the blackboard `verb` alias of `action`, export_face none, the manifest's own argument rule, and a file kept in
+    the outputs folder (export_where outside_outputs) are all decided HERE and nowhere else."""
     g = _gate()
-    if g is None or not hasattr(g, "decide_export"):
-        return None
-    mode_sw = g.export_mode()
-    if mode_sw == "off" or not _rules().get("fresh_face_exports", True):
+    if g is None:
         return None
     perms = permissions().get(str(name or ""))
     if not isinstance(perms, dict):
@@ -309,6 +371,38 @@ def export_check(name: str, args, who: str = "user"):
         return None
     if perms.get("export_where") == "outside_outputs" and _stays_in_outputs(args):
         return None                                   # a file kept in her own outputs folder has not left her hands
+    return need, args, perms
+
+
+def leaves_this_computer(name: str, args) -> bool:
+    """(S89) True when the export gate would class this call as something that can leave this computer (an export or an outside look-up),
+    without asking for a face and whatever is open: the same reading as export_check, minus the face and the document, and minus a
+    local show on the owner's own screen. Never raises."""
+    try:
+        got = _export_need(name, args)
+        if got is None:
+            return False
+        g = _gate()
+        _need, a, _p = got
+        if hasattr(g, "local_show") and g.local_show(str(name), a, kit=str(PACK_ROOT)):
+            return False
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def export_check(name: str, args, who: str = "user"):
+    """None = the call may go; else the sentence (only when CRISSA_EXPORT_FRESH_FACE=1)."""
+    g = _gate()
+    if g is None or not hasattr(g, "decide_export"):
+        return None
+    mode_sw = g.export_mode()
+    if mode_sw == "off" or not _rules().get("fresh_face_exports", True):
+        return None
+    got = _export_need(name, args)
+    if got is None:
+        return None
+    need, args, perms = got
     _m, doc, _r = state()
     if need == "with_document" and not doc:
         return None                                   # nothing of his leaves: presence is not asked
@@ -319,8 +413,13 @@ def export_check(name: str, args, who: str = "user"):
     fresh = _call(FACE_NOW, (False, None))
     fresh_ok, age = (fresh if isinstance(fresh, tuple) else (bool(fresh), None))
     listed = (not fresh_ok) and _listed(str(name or ""), args)
-    d = g.decide_export(str(name or ""), perms, args, document_open=bool(doc), fresh_face=bool(fresh_ok), listed=listed)
+    nc_mode, nc_road = _no_camera_read(fresh_ok, listed, who, "job" if getattr(_ROAD, "job", 0) else "")
+    d = g.decide_export(str(name or ""), perms, args, document_open=bool(doc), fresh_face=bool(fresh_ok), listed=listed,
+                        no_camera_road=nc_road, no_camera_mode=nc_mode if nc_mode in ("password", "voice") else "")
     if d.action == g.ALLOW:
+        if nc_road:
+            _report_row({"check": "export_no_camera", "mode": nc_mode, "allowed": nc_road, "tool": str(name), "who": who,
+                         "voice_only": nc_road == "voice"})
         return None
     _report_row({"check": "export_face", "mode": mode_sw, "would": d.action, "tool": str(name), "why": d.why, "who": who,
              "face_age_s": age, "document_open": bool(doc),
@@ -329,13 +428,77 @@ def export_check(name: str, args, who: str = "user"):
         return None
     if who == "job":
         return "WAIT: %s is waiting for the User to approve its export list with a fresh look." % name
-    _call((lambda: LOOK_ASK("export_face")) if LOOK_ASK is not None else None, None)
+    if nc_mode not in ("password", "voice"):          # no camera and a proof road acting: no look is asked of a camera that is not there
+        _call((lambda: LOOK_ASK("export_face")) if LOOK_ASK is not None else None, None)
     return d.sentence
+
+
+# AN APPROVAL NAMES ITS RISK (build 31, 12-25; tool_gate.approves_for_person, CRISSA_APPROVAL_NAMES_RISK = report | 1 | 0). THIS TURN'S
+# PROOF OF THE PERSON, noted by the bridge once per turn (crissa_reply, from the turn's own verdict): the voice matched as the User's
+# this turn, its score, the turn's size. A call whose manifest says it approves on a person's behalf needs that, or a fresh look at the
+# User's face (FACE_NOW, the same reader the exports use). Unset = not proven (fails toward asking).
+_TURN: dict = {"voice": False, "sim": None, "chars": 0, "t": None, "nc_voice": False}
+APPROVAL_LINE = ("NOT DONE: nothing was approved. An approval needs this turn's own voice to match the User's, and it did not match. "
+                 "Ask the User to say it again so Crissa can hear it is them, then call %s once more.")
+
+
+PROOF_MAX_AGE_S = 600.0       # a record older than this is another turn's: not proven
+
+
+def note_turn(verdict, user_text: str = "") -> None:
+    """Record this turn's proof of the person: only the ladder's own `user_voice` (a voice matched as the User's THIS turn; for a typed
+    turn the level the typed road ruled) counts, never the Secure hold, the open session, the grace window or the Oracle face.
+    The record is set to NOT PROVEN first and filled last, so an error in between leaves it not proven."""
+    _TURN.update(voice=False, sim=None, chars=0, t=None, nc_voice=False)
+    v = verdict if isinstance(verdict, dict) else {}
+    try:
+        import crissa_export_no_camera as _X
+        if str(v.get("level") or "") in ("bau", "allow", "legacy") and v.get("level") != "guest":
+            _X.touch()                                     # (12-27, S86) a turn OF THE USER: the proof's idle clock restarts (never a guest's)
+        else:
+            _X.proven()                                    # any other turn: only lets a lapsed proof end; it never extends one
+    except Exception:  # noqa: BLE001
+        pass
+    voice, sim, chars = bool(v.get("user_voice")), v.get("user_voice_sim"), len(str(user_text or ""))
+    _TURN.update(sim=sim, chars=chars, t=time.time())
+    _TURN["voice"] = voice
+    _TURN["nc_voice"] = bool(_call(VOICE_STAMP, False))     # (12-27, S86) this turn's voice stamp, taken with the turn itself
+    try:                                                    # b31 one road: the figures of an identified User's own words are the User's (the calculator never refuses them)
+        from . import calc_checks
+        if str(v.get("level") or "") in ("bau", "allow", "legacy") and voice:
+            calc_checks.note_user_text(user_text)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def approval_check(name: str, args, who: str = "user"):
+    """None = the call may go; else the sentence (only at CRISSA_APPROVAL_NAMES_RISK=1). Report: a row, None."""
+    g = _gate()
+    if g is None or not hasattr(g, "approval_mode"):
+        return None
+    mode_sw = g.approval_mode()
+    if mode_sw == "off" or who == "job":
+        return None
+    if not g.approves_for_person(permissions().get(str(name or ""))):
+        return None
+    _t = _TURN.get("t")
+    if _TURN.get("voice") and _t is not None and 0.0 <= time.time() - float(_t) <= PROOF_MAX_AGE_S:
+        return None                                # this turn's voice, noted by this turn
+    fresh = _call(FACE_NOW, (False, None))
+    fresh_ok, age = (fresh if isinstance(fresh, tuple) else (bool(fresh), None))
+    if fresh_ok:
+        return None
+    _report_row({"check": "approval_voice", "mode": mode_sw, "would": "refuse: approval without this turn's voice", "tool": str(name),
+                 "voice_sim": _TURN.get("sim"), "turn_chars": _TURN.get("chars"), "turn_t": _TURN.get("t"), "face_age_s": age, "who": who})
+    return (APPROVAL_LINE % name) if mode_sw == "on" else None
 
 
 def decide_call(name: str, args, who: str = "user"):
     """None = the call may go. Else the plain sentence, returned as the tool's result (only in `enforce`; the export check
     (CRISSA_EXPORT_FRESH_FACE=1) refuses first)."""
+    _ap = approval_check(name, args, who)                  # (12-25) an approval needs this turn's own proof of the person
+    if _ap is not None:
+        return _ap
     if _shows_document(name, args) and is_local_text(args.get("text")):    # RULE 1: his document on the screen needs the room
         _room = secure_room_check("display", args.get("text"), ROOM_TOOL_LINE)
         if _room is not None:
@@ -370,9 +533,30 @@ def decide_call(name: str, args, who: str = "user"):
     return None
 
 
+def _offline_refusal(tool: str) -> str | None:
+    """(build 31) The one outbound question (crissa_egress), its offline answer only: a leaf that goes outside this computer is
+    not run while offline mode is on. Kill-search is asked where the address is known (own_tools._fetch: a search relay on
+    this network is kill-search's own way out). The module missing: the switch itself is read."""
+    try:
+        import crissa_egress
+        if not crissa_egress.refusal("", tool, only=crissa_egress.OFFLINE):
+            return None
+    except Exception:  # noqa: BLE001
+        e = os.environ
+        if not (str(e.get("CRISSA_OFFLINE") or "").strip().lower() in ("1", "on", "true", "yes")
+                and str(e.get("CRISSA_ONE_QUESTION", "1")).strip().lower() not in ("0", "off", "false", "no", "report")):
+            return None
+    return "NOT DONE: %s goes outside this computer and offline mode is on (CRISSA_OFFLINE), so nothing was sent." % tool
+
+
 def leaf_refusal(tool: str, effect: str = "calls_out") -> str | None:
     """The leaf's own check (NOT armed by CRISSA_TOOL_GATE): None = go on. Refuses a call_out / write while Office holds a document open.
-    effect: calls_out | writes_local. Anything unreadable in Office refuses."""
+    effect: calls_out | writes_local. Anything unreadable in Office refuses.
+    (build 31, CRISSA_ONE_QUESTION) FIRST, for a leaf that calls out: offline mode (the one outbound question) refuses it."""
+    if effect == "calls_out":
+        _no = _offline_refusal(tool)
+        if _no:
+            return _no
     if not privacy_calls.on():
         return None
     mode, doc, readable = state()

@@ -242,8 +242,11 @@ def brain_ask(home: Path, system: str, user: str) -> str:
     body = {"model": cfg.get("model") or "default", "stream": False, "max_tokens": MAX_TOKENS, "temperature": 0.3,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
             "chat_template_kwargs": {"enable_thinking": False}}       # 12-17 first live dry night: the thinking used the whole budget
+    no = A.office_brain_refusal(A.chat_url(cfg), home)   # build 31: in Office the digest goes to no brain but this computer's
+    if no:
+        raise RuntimeError(no)
     req = urllib.request.Request(A.chat_url(cfg), data=json.dumps(body).encode(), headers=h, method="POST")
-    with urllib.request.urlopen(req, timeout=TIMEOUT_S) as r:
+    with A.crissa_egress.urlopen(req, TIMEOUT_S, "the night run") as r:     # build 31: behind the one outbound gate (kill-search, the Office lock)
         j = json.loads(r.read().decode("utf-8", "replace"))
     return str(j["choices"][0]["message"]["content"] or "")
 
@@ -337,7 +340,8 @@ def retain_hindsight(items: list, day: str, env=None) -> dict:
     try:
         req = urllib.request.Request("%s/v1/default/banks/%s/memories" % (url, bank), data=body, method="POST",
                                      headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=60) as r:
+        import crissa_egress  # noqa: PLC0415
+        with crissa_egress.road_urlopen(req, 60, "the night's kept lines") as r:      # build 31: through the one outbound question
             r.read(200)
         return {"retained": len(items)}
     except Exception as ex:  # noqa: BLE001

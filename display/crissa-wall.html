@@ -802,23 +802,35 @@ document.addEventListener("DOMContentLoaded", () => {
 // THE ASK BEFORE A LOCKED CHANGE (round 17 follow-ups, the User 2026-10-13): while Security is On or above the player
 // runs the face-match sequence before a change (lib/crissa_home); this Wall says the ask first. A stop never asks.
 let MENU_VIEW = {};
-function menuAsk(body) {
+function menuGated(body) {
   const sec = (MENU_VIEW && MENU_VIEW.security) || {};
   const b = body || {};
   const a = String(b.action || "");
-  if (!sec.lock || ["agent_close", "stop", "wall_close", "voice_id", "desk", "face_again", "krew_open"].includes(a)) return "";
-  if (a === "mic" && b.on === false) return "";
-  if (a === "security" && !(sec.modes || []).some(m => m.mode === b.mode && m.face)) return "";
-  return sec.ask || "Look at the camera for a moment.";
+  if (!sec.lock || ["agent_close", "stop", "wall_close", "voice_id", "desk", "face_again", "krew_open"].includes(a)) return false;
+  if (a === "mic" && b.on === false) return false;
+  if (a === "security" && !(sec.modes || []).some(m => m.mode === b.mode && m.face)) return false;
+  return true;
+}
+function menuAsk(body) {
+  if (!menuGated(body)) return "";
+  const sec = (MENU_VIEW && MENU_VIEW.security) || {};
+  return ("ask" in sec) ? String(sec.ask || "") : "Look at the camera for a moment.";   // the view carries the ask; "" = already authorised
 }
 async function menuPost(body) {
   const ask = menuAsk(body);
   if (ask) msg(ask);
+  // a view up to 3 s old can have skipped the ask: a gated key not answered in time shows the ask while it waits
+  // ONLY when the view says its pass came from a live face (ask_late / ask_late_ms come from the server; no copy here)
+  const vsec = (MENU_VIEW && MENU_VIEW.security) || {};
+  let shown = "";
+  const late = (!ask && menuGated(body) && vsec.ask_late && vsec.ask_late_ms)
+    ? setTimeout(() => { shown = String(vsec.ask_late); msg(shown); }, Number(vsec.ask_late_ms)) : null;
   try {
     const r = await fetch("/v1/menu", {method: "POST", headers: {"Content-Type": "application/json"},
                                        body: JSON.stringify(body)});
     return await r.json();
   } catch (e) { return {ok: false, error: "The player is not answering."}; }
+  finally { if (late !== null) { clearTimeout(late); if (shown && $("msg").textContent === shown) msg(""); } }
 }
 function menuItem(label, onClick, opts) {
   const o = opts || {};
@@ -1513,7 +1525,13 @@ function v2Rows(v) {
     rows.push({id: "look", icon: "look", label: "Agent Look", tip: "Crissa's look is picked in the Control Panel on this computer.",
                controls: [{type: "drop", id: "look", text: "Control Panel", options: [], link: v.skin.url}]});
   }
-  // 3 Model, Heavy: coming
+  // 3 Model (build 31): the brain REALLY serving, by name, when the player says it (v.v2.model, lib/crissa_brain_serving); a read-out,
+  // nothing is switched from this row; a click opens the Control Panel, where the brain card is. The player says nothing = the row as it was.
+  const mb = (v.v2 || {}).model, mpn = (v.panel || {}).url || "";
+  if (mb && mb.name) rows.push({id: "model", icon: "model", label: "Model",
+             tip: String(mb.tip || "") + (mpn ? "\nClick: the Control Panel, where the brain card is. Nothing is switched from this row." : ""),
+             controls: [{type: "drop", id: "model", text: String(mb.name), options: [], link: mpn}]});
+  else
   rows.push({id: "model", icon: "model", label: "Model", tip: "Coming: pick the model Crissa's brain runs. A change restarts the brain and asks first.",
              controls: [{type: "drop", id: "model", text: "Coming", options: []},
                         {type: "check", id: "heavy", text: "Heavy", small: "max",

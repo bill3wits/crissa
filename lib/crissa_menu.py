@@ -508,6 +508,9 @@ def prove_with_password(password: str, post=None, keep: bool = False) -> dict:
     secret = ""
     if not got.get("ok"):
         err = str(got.get("error") or "")
+        if got.get("locked"):                          # presence's own brake (CRISSA_PASSWORD_HOLD_LOCKOUT 1): its plain words
+            return {"ok": False, "error": err or "Too many wrong login passwords for this account: wait ten minutes.",
+                    "locked": True}
         if "moment" in err:
             return {"ok": False, "error": "Wait a moment, then try the password again."}
         if "did not answer" in err:

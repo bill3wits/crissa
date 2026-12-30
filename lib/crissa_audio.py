@@ -8,8 +8,8 @@ because MENTIONS are not CALLS and the first version of this header said "52
 direct calls" when 52 is the number of LINES containing the word:
 
     file                              mentions   lines that exec the tool
-    scripts/house-speak.py                  58                          7
-    lib/audio_sink.py                       35                         14
+    scripts/house-speak.py                  62                          9
+    lib/audio_sink.py                       36                         14
     lib/clip_audio.py                        6                          2
     scripts/voiceonly-home-server.py        18                          2
     scripts/house-conductor.py              10                          2

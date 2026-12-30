@@ -14,15 +14,23 @@ injected in tests) and answers. What the answer is used for is lib/crissa_krew_b
 What a pack declares (read from its panel manifest, else from the ONE table below, keyed by plug-in id):
   brain  {"unit": <the pack's brain unit>, "endpoint": <its base url>}
   needs  {"hardware": ["nvidia"]}
+
+THE NEED (build 31, 2026-12-24): how much card memory the pack's brain needs is its MEASURED hold in the card memory table
+(config/crissa-card-memory.json, through lib/crissa_card_memory), when the model is a kit preset with a measured row. Before,
+it was the size of the model's files (22 GB for a brain measured at 41 on the card), so a second brain could be started into
+too little room. A model with no measured row keeps the size of its files, and the sentence then says that its card memory
+has not been measured. Kill switch CRISSA_KREW_NEED_FROM_TABLE=0: the size of the files for every model, as before.
 """
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
 SAFETY_GB = 2.0          # card memory kept free beyond what the brain needs
 GB = 1e9
+NEED_TABLE_ENV = "CRISSA_KREW_NEED_FROM_TABLE"     # kill switch (ships on): 0 = the size of the model's files, as before build 31
 
 # The ONE table of what today's installed pack does not yet say in its manifest (the pack's manifest writer gains the same
 # fields; a manifest that has them wins). Keyed by plug-in id; nothing else in the kit names a pack for this.
@@ -113,6 +121,9 @@ def decide(world: dict) -> dict:
                         "No brain is running and the card's free memory could not be read. Load a brain on the Core tab, "
                         "then check again.")
     have = "it needs %s GB, %s GB is free" % (gb_word(need), gb_word(free))
+    if world.get("need_source") in ("files", "tested list"):
+        have = ("it needs %s GB by the size of its files (the card memory it needs has not been measured), %s GB is free"
+                % (gb_word(need), gb_word(free)))
     if kept:
         have += ", and %s GB is kept for the avatar's drawn head" % gb_word(kept)
     if float(free) - kept - margin >= float(need):
@@ -158,19 +169,40 @@ def drawn_head_gb(home=None, probe=None) -> float:
         return 0.0
 
 
-def model_need_gb(unit_dir=None) -> float | None:
-    """The pack's brain model's need in GB: the drop-in's choice (its weight files, else the tested list's row for the same
-    folder name), else the kit's first preset's tested row. None = not known."""
+def need_from_table(env=None) -> bool:
+    e = os.environ if env is None else env
+    # the pack button reads a second brain's need from its measured row in the card memory table; 0 = the size of the model's files, as before build 31
+    return str(e.get(NEED_TABLE_ENV, "1")).strip().lower() not in ("0", "off", "false", "no")
+
+
+def _measured_gb(preset_id: str):
+    """The measured hold of a kit preset's row in the card memory table, in this module's GB (the table counts 1,024 MiB to
+    the GB, the card reader here 1e9 bytes); None = no measured row. The margin is SAFETY_GB, added by decide()."""
+    try:
+        _lib()
+        import crissa_card_memory as cm
+        n = cm.brain_need_for_preset(preset_id)
+        return round(float(n["held_gb"]) * (1 << 30) / GB, 1) if n else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def need_and_source(unit_dir=None, env=None) -> dict:
+    """{"gb", "source"} for the pack's brain model: the drop-in's choice, else the kit's leading preset.
+    source "measured" = the model's measured hold in the card memory table; "files" = the size of its weight files;
+    "tested list" = the tested list's figure for the same folder name (also a file size); None with gb None = not known."""
+    out = {"gb": None, "source": None}
     try:
         km = panel_module("crissa_panel_krew_models")
         if km is None:
-            return None
+            return out
         pulls = {}
         root = Path(__file__).resolve().parents[1] / "config"
         for r in json.loads((root / "tested-pulls.json").read_text(encoding="utf-8")).get("pulls") or []:
             if isinstance(r, dict) and r.get("kind") == "brain":
                 pulls[r.get("id")] = r.get("need_gb")
         presets = km.kit_presets()
+        table = need_from_table(env)
         chosen = ""
         try:
             text = (km.unit_dropin_dir(unit_dir=unit_dir) / km.DROPIN_NAME).read_text(encoding="utf-8")
@@ -180,19 +212,32 @@ def model_need_gb(unit_dir=None) -> float | None:
         except OSError:
             chosen = ""
         if chosen:
+            same = [p for p in presets if p["folder"] and p["folder"] == Path(chosen).name]
+            for p in same if table else []:
+                m = _measured_gb(p["id"])
+                if m is not None:
+                    return {"gb": m, "source": "measured"}
             n = km.weight_bytes(Path(chosen))
             if n:
-                return round(n / GB, 1)
-            for p in presets:
-                if p["folder"] and p["folder"] == Path(chosen).name and pulls.get(p["id"]):
-                    return float(pulls[p["id"]])
-            return None
+                return {"gb": round(n / GB, 1), "source": "files"}
+            for p in same:
+                if pulls.get(p["id"]):
+                    return {"gb": float(pulls[p["id"]]), "source": "tested list"}
+            return out
         for p in presets[:1]:
+            m = _measured_gb(p["id"]) if table else None
+            if m is not None:
+                return {"gb": m, "source": "measured"}
             if pulls.get(p["id"]):
-                return float(pulls[p["id"]])
+                return {"gb": float(pulls[p["id"]]), "source": "tested list"}
     except Exception:  # noqa: BLE001
         pass
-    return None
+    return out
+
+
+def model_need_gb(unit_dir=None) -> float | None:
+    """The pack's brain model's need in GB (need_and_source()'s figure). None = not known."""
+    return need_and_source(unit_dir)["gb"]
 
 
 def read_world(pid: str, home=None, *, card=None, nvidia=None, probe=None, drawn_head=None, model_need=None, urls=None,
@@ -206,8 +251,9 @@ def read_world(pid: str, home=None, *, card=None, nvidia=None, probe=None, drawn
         urls = (own_u, bs.ops_url())
     own_u, ops_u = urls
     has_card = (nvidia or _nvidia)()
+    need = {"gb": model_need(), "source": None} if model_need else need_and_source(unit_dir)
     return {"card": bool(has_card), "free_gb": _card_free(card) if has_card else None,
-            "need_gb": (model_need or (lambda: model_need_gb(unit_dir)))(),
+            "need_gb": need["gb"], "need_source": need["source"],
             "kept_gb": (drawn_head or (lambda: drawn_head_gb(home)))(), "margin_gb": SAFETY_GB,
             "own_answers": bool(own_u and probe(own_u, timeout=bs.PROBE_TIMEOUT)),
             "serving_answers": bool(ops_u and probe(ops_u, timeout=bs.PROBE_TIMEOUT))}

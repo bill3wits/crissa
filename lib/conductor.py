@@ -431,6 +431,12 @@ def guest_hub(hub: str | None) -> bool:
 # fits - the listen set in a conversation, the work set when paused - and, when a core loop has had its turns, takes
 # another of the set or a flourish (CORE_ROTATE_P). A pack only (the house's Crissa keeps her hubs). Kill
 # CRISSA_CORE_ROTATE=0; CRISSA_CORE_ROTATE_P the share of turns that change core (0.5).
+def listen_warm_on() -> bool:
+    """CRISSA_LISTEN_WARM_AT_START (b31 12-27): the player decodes every listening film a heads-up can land on at its start
+    (house-conductor._listen_warm_at_start). 0 = as before (they decode at first use)."""
+    return os.environ.get("CRISSA_LISTEN_WARM_AT_START", "0").strip().lower() not in ("0", "false", "off", "no", "")
+
+
 def core_rotate_on() -> bool:
     v = os.environ.get("CRISSA_CORE_ROTATE", "").strip().lower()
     if v:
@@ -1316,6 +1322,26 @@ class Graph:
             for k in keys or []:
                 if k not in out and self._loop_on(k, hub):
                     out.append(k)
+        return out
+
+    def heads_up_films(self) -> list[str]:
+        """EVERY LISTENING FILM A HEADS-UP CAN LAND ON (b31 12-27: the wake's heads-up picks `random.choice(core_set(here,
+        working=False))`, and the first pick of a session decoded cold while the player's answers were late). Derived from the
+        library's own data - the listen pools' loops on every hub a loop starts on, plus the declared listen loop - never from
+        film names. In pool order, each once."""
+        hubs: list[str] = []
+        for row in (self.clips or {}).values():
+            h = (row or {}).get("start")
+            if h and h not in hubs and (row or {}).get("role") == "loop":
+                hubs.append(h)
+        out: list[str] = []
+        for h in hubs:
+            for k in self.core_set(h, working=False):
+                if k not in out:
+                    out.append(k)
+        ll = getattr(self, "listen_loop", None)
+        if ll and ll in self.clips and ll not in out and self.compose_ok(ll):
+            out.append(ll)
         return out
 
     def _loop_on(self, key: str, hub: str | None) -> bool:

@@ -127,6 +127,47 @@ _AND_SHOW = re.compile(
 _CHAPTER = re.compile(r"\b(?:chapter|ch\.?)\s+(%s)\b" % numwords.NUMBER_RE, re.I)
 
 
+# (b31 12-24, his 'Read me Genesis chapters one, two and three' was titled 'Genesis chapters 1, 2, and' and nothing was found: the empty-reply
+# line) a LIST or a RANGE of chapters: "chapters one, two and three", "chapters 1 to 3", "chapter 2 and 3", "chapters I, II and III". The
+# title is what is left; `chapters` holds the numbers in order. Kill CRISSA_READ_CHAPTER_SPAN=0 = today's reading of the ask.
+SPAN_ENV = "CRISSA_READ_CHAPTER_SPAN"
+_SP_ITEM = r"(?:%s|(?-i:[IVXLC]{1,7})\b)" % numwords.NUMBER_RE
+_SP_SEP = r"(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s*&\s*|\s+(?:to|through|thru|until)\s+|\s*[-\u2013]\s*)"
+_CH_SPAN = re.compile(r"\b(?:chapters?|ch\.?)\s+(%s(?:%s%s)+)(?![\w])" % (_SP_ITEM, _SP_SEP, _SP_ITEM), re.I)
+_SP_TOK = re.compile(r"(?P<rng>\bto\b|\bthrough\b|\bthru\b|\buntil\b|[-\u2013])|(?P<n>%s)" % _SP_ITEM, re.I)
+SPAN_MAX = 40
+
+
+def span_on(env=None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get(SPAN_ENV, "1")).strip().lower() not in ("0", "false", "no", "off")
+
+
+def parse_span(text: str) -> tuple[list[int], int, int] | None:
+    """([chapter numbers in the order said, a range filled in], start, end of the span in `text`) or None (fewer than two)."""
+    if not span_on():
+        return None
+    m = _CH_SPAN.search(text or "")
+    if not m:
+        return None
+    nums: list[int] = []
+    range_next = False
+    for t in _SP_TOK.finditer(m.group(1)):
+        if t.group("rng"):
+            range_next = bool(nums)
+            continue
+        raw = t.group("n")
+        v = _num(raw) if not re.fullmatch(r"[IVXLC]{1,7}", raw) else _roman(raw)
+        if not v or v > 200:
+            return None
+        if range_next and nums and nums[-1] < v <= nums[-1] + SPAN_MAX:
+            nums.extend(range(nums[-1] + 1, v + 1))
+        elif v not in nums:
+            nums.append(v)
+        range_next = False
+    return (nums, m.start(), m.end()) if len(nums) >= 2 else None
+
+
 def _num(tok: str) -> int | None:
     return numwords.value(tok)
 
@@ -165,8 +206,11 @@ def _from_last(n: "Named", private: bool) -> "Named | None":
     if not last or time.time() - float(LAST.get("at") or 0) > LAST_TTL_S or (LAST.get("private") and not private):
         return None
     out = Named(last)
-    if n.get("chapter"):
+    if n.get("chapters"):
+        out["chapters"], out["chapter"] = list(n["chapters"]), n["chapters"][0]
+    elif n.get("chapter"):
         out["chapter"] = n["chapter"]
+        out.pop("chapters", None)
     return out
 
 
@@ -219,15 +263,24 @@ def named_text(ask: str) -> Named | None:
     rest = _clean_filler(_TAIL.sub("", t[m.end():]).strip(" ,.;:"))
     rest = FROM_MEMORY_ASK.sub("", rest).strip(" ,.;:")
     rest = re.sub(r"^(?:the\s+)?(?:book|gospel)\s+(?:of|according to)\s+", "", rest, flags=re.I)
-    if last_title_on():
+    span = parse_span(rest)
+    if span and last_title_on() and span[1] == 0 and not re.match(r"^[\s,;:]*(?:of|from|in)\b", rest[span[2]:], re.I):
+        return Named(title="", chapter=span[0][0], chapters=span[0], book="", author="", bare=True)   # 'read chapters 2 and 3'
+    if last_title_on() and not span:
         bm = _BARE_CHAPTER.match(rest)
         if bm and not re.match(r"^[\s,;:]*(?:of|from|in)\b", bm.group(2), re.I):
             return Named(title="", chapter=_num(bm.group(1)), book="", author="", bare=True)      # chatter after it is no title
         if _BARE_REST.fullmatch(rest):
             return Named(title="", chapter=None, book="", author="", bare=True)
     chapter = None
+    chapters = None
     cm = _CHAPTER.search(rest)
-    if cm:
+    if span:
+        chapters, chapter = span[0], span[0][0]
+        rest = (rest[:span[1]] + rest[span[2]:]).strip(" ,.;:")
+        rest = re.sub(r"^(?:of|from)\s+|\s+(?:of|from)$", "", rest, flags=re.I).strip()
+        rest = _clean_filler(rest)
+    elif cm:
         chapter = _num(cm.group(1))
         rest = (rest[:cm.start()] + rest[cm.end():]).strip(" ,.;:")
         rest = re.sub(r"^(?:of|from)\s+|\s+(?:of|from)$", "", rest, flags=re.I).strip()
@@ -254,14 +307,71 @@ def named_text(ask: str) -> Named | None:
                                or re.search(r"\b(?:book|gospel)\s+(?:of|according to)\b", t, re.I)):
         book = low
     title = rest if not book else " ".join(w.capitalize() for w in book.split())
-    return Named(title=title, chapter=chapter, book=book, author=author)
+    out = Named(title=title, chapter=chapter, book=book, author=author)
+    if chapters:
+        out["chapters"] = chapters
+    return out
+
+
+def _span_words(chs: list[int]) -> str:
+    """[1, 2, 3] -> '1-3'; [1, 3] -> '1, 3'."""
+    if len(chs) > 2 and chs == list(range(chs[0], chs[-1] + 1)):
+        return "%d-%d" % (chs[0], chs[-1])
+    return ", ".join(str(c) for c in chs)
 
 
 def display_title(n: Named) -> str:
     t = str(n.get("title") or "")
-    if n.get("chapter"):
+    if n.get("chapters"):
+        t += (" " + _span_words(n["chapters"])) if n.get("book") else (", chapters " + _span_words(n["chapters"]))
+    elif n.get("chapter"):
         t += (" %d" % n["chapter"]) if n.get("book") else (", chapter %d" % n["chapter"])
     return t
+
+
+# (b31 12-24, CRISSA_READ_NOT_FOUND_PLAIN, default 1; 0 = today) A READING THAT IS NOT FOUND SAYS SO, PLAINLY. The record: a bad title found no
+# source, the brain was asked with no tools, its reply emptied and Crissa said "I heard you, but I have nothing useful to say." The miss
+# line is built from facts the bridge holds: the title understood, the places tried (the resolve record), the book's chapter count when it
+# is a book of scripture, and the next step Crissa can really do. No word list decides anything here.
+NOT_FOUND_ENV = "CRISSA_READ_NOT_FOUND_PLAIN"
+BIBLE_CHAPTERS = dict(zip(BIBLE_BOOKS, (50,40,27,36,34,24,21,4,31,24,22,25,29,36,10,13,10,42,150,31,12,8,66,52,5,48,12,14,3,9,1,4,7,3,3,3,2,14,4,28,16,24,21,28,16,16,13,6,6,4,4,5,3,6,4,3,1,13,5,5,3,5,1,1,1,22)))
+_STEP_WORDS = {"library": "your library", "workspace": "your files", "knowledge": "your notes"}
+
+
+def not_found_on(env=None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get(NOT_FOUND_ENV, "1")).strip().lower() not in ("0", "false", "no", "off")
+
+
+def not_found_line(name: str, n, rec: dict | None) -> str:
+    """What Crissa says when a reading's text is not found: the title understood, where she looked, and what she can do next. For a
+    chapter past the end of a known book she says the book's length. `rec` is resolve()'s record ({tried: [{step, why}]})."""
+    n = n or {}
+    total = BIBLE_CHAPTERS.get(str(n.get("book") or ""))
+    asked = list(n.get("chapters") or []) + ([n["chapter"]] if n.get("chapter") else [])
+    if total and asked and max(asked) > total:
+        label = "%s %s %s" % (n.get("title") or name, "chapters" if len(asked) > 1 else "chapter", _span_words(sorted(set(asked))))
+        return ("I could not find %s; the book has %d chapters. Tell me a chapter from 1 to %d and I will read it."
+                % (label, total, total))
+    tried = (rec or {}).get("tried") or []
+    places = [_STEP_WORDS[t["step"]] for t in tried if t.get("step") in _STEP_WORDS]
+    # (foreman 12-24) only a place really tried is named: with the web road closed (Office mode with a document open) the line
+    # says so and never claims a search that was not made; a place is named in plain words, no brackets (it is spoken)
+    closed = bool((rec or {}).get("web_closed"))
+    if any(t.get("step") == "web" for t in tried) and not closed:
+        places.append("the scripture library on the web" if n.get("book") else "the public libraries on the web")
+    out = "I could not find %s." % (name,)
+    if places:
+        out += " I looked in %s." % (places[0] if len(places) == 1 else ", ".join(places[:-1]) + " and " + places[-1])
+    if closed:
+        out += " I did not look on the web: it is closed while a document is open in Office mode."
+    if any(str(t.get("why") or "") not in ("miss", "hit", "") for t in tried):
+        out += " Part of that did not answer in time."
+    if total:
+        out += " Tell me the chapter, or the book again, and I will try once more."
+    else:
+        out += " Tell me the title again, or the author, and I will look once more; or ask me to say it from memory."
+    return out
 
 
 def title_match(n: Named, title: str, ref: str = "") -> bool:
@@ -306,14 +416,21 @@ def start_at_place(text: str, place: dict | None) -> str:
     return text[at:].lstrip("\n") if at else text
 
 
-def _lane_whole(ref: str, chapter: int | None, timeout: float, cap_chars: int, place: dict | None = None) -> str:
+def _lane_whole(ref: str, chapter: int | None, timeout: float, cap_chars: int, place: dict | None = None,
+                chapters: list | None = None) -> str:
     """A document's whole text from the lane: every part in order (or the part headed 'chapter N'). With a `place` every part is
     read (up to PLACE_SEARCH_CHARS) so the place is found in the whole text, then the reading is cut from there."""
     outl = _lane("/v1/read?" + urllib.parse.urlencode({"ref": ref}), timeout)
     if not isinstance(outl, dict) or not outl.get("ok"):
         return ""
     parts = [o for o in outl.get("outline") or [] if isinstance(o, dict)]
-    if chapter:
+    if chapters and len(chapters) > 1:
+        hit = []
+        for c in chapters:
+            hit += [o for o in parts if re.search(r"\bchapter\s+(?:%d|%s)\b" % (c, _num_word(c)), str(o.get("heading") or ""), re.I)][:1]
+        if hit:
+            parts = hit
+    elif chapter:
         hit = [o for o in parts if re.search(r"\bchapter\s+(?:%d|%s)\b" % (chapter, _num_word(chapter)),
                                              str(o.get("heading") or ""), re.I)]
         if hit:
@@ -352,7 +469,7 @@ def step_workspace(n: Named, timeout: float, cap_chars: int) -> dict | None:
         lane_up = True
         for h in hits:
             if str(h.get("source") or "") == source and title_match(n, str(h.get("title") or ""), str(h.get("ref") or "")):
-                text = _lane_whole(str(h["ref"]), n.get("chapter"), timeout, cap_chars, n.get("place"))
+                text = _lane_whole(str(h["ref"]), n.get("chapter"), timeout, cap_chars, n.get("place"), n.get("chapters"))
                 if text.strip():
                     return _doc("workspace", display_title(n), text, str(h["ref"]), where)
     if lane_up:
@@ -380,7 +497,7 @@ def step_knowledge(n: Named, timeout: float, cap_chars: int) -> dict | None:
         if str(h.get("source") or "") in ("files", "memory"):
             continue                                   # step 1's
         if title_match(n, str(h.get("title") or ""), str(h.get("ref") or "")):
-            text = _lane_whole(str(h["ref"]), n.get("chapter"), timeout, cap_chars, n.get("place"))
+            text = _lane_whole(str(h["ref"]), n.get("chapter"), timeout, cap_chars, n.get("place"), n.get("chapters"))
             if text.strip():
                 return _doc("knowledge", display_title(n), text, str(h["ref"]), "my knowledge")
     return None
@@ -473,21 +590,81 @@ def web_urls(n: Named) -> list[tuple[str, str]]:
     return [wiki, gut] if n.get("author") else [gut, wiki]
 
 
+def _join_words(nums: list[int]) -> str:
+    w = [str(i) for i in nums]
+    return w[0] if len(w) == 1 else ", ".join(w[:-1]) + " and " + w[-1]
+
+
+def _scripture_span(n: Named, deadline: float, title: str) -> dict | None:
+    """Each asked chapter from the scripture library, in the order asked, one text with a label line before each. A chapter that
+    is not found is left out and said first ('go on' fetches it): a reading is never empty while one chapter was found."""
+    parts, got, missing = [], [], []
+    book = urllib.parse.quote(str(n["book"]))
+    label = str(n.get("title") or "")
+    for c in n["chapters"]:
+        d = _web_doc("https://bible-api.com/%s%%20%d" % (book, c), "%s %d" % (label, c)) if time.time() < deadline else None
+        if d is None:
+            missing.append(c)
+            continue
+        got.append(c)
+        parts.append("%s chapter %d.\n\n%s" % (label, c, str(d["text"]).strip()))
+    if not parts:
+        return None
+    out = _doc("web", title, "\n\n".join(parts), "https://bible-api.com/%s%%20%d" % (book, got[0]), "the web page bible-api.com")
+    out["first_line"], out["page_title"] = "", ""
+    if missing:
+        out["place_note"] = ("I could only find %s chapter %s; say go on and I'll fetch chapter %s next."
+                             % (label, _join_words(got), _join_words(missing)))
+    return out
+
+
+def _span_doc(d: dict, chapters: list[int]) -> dict:
+    """A fetched book cut to the asked chapters; when the headings cannot be found the text stays as fetched (from the first
+    chapter, which the fetch already found), with a line first saying so."""
+    cut = slice_chapters(str(d.get("text") or ""), chapters)
+    if cut.strip():
+        d["text"] = cut
+    else:
+        d["place_note"] = "I couldn't mark where chapter %s ends, so I'll read on from chapter %d." % (_join_words(chapters[-1:]), chapters[0])
+    return d
+
+
+def slice_chapters(text: str, chapters: list[int]) -> str:
+    """The asked chapters of a chaptered text, in the order asked (each from its own heading to the next chapter's heading); a
+    chapter whose heading is not found is left out. '' when none is found."""
+    ot = _ot()
+    out = []
+    for c in chapters:
+        a = ot.chapter_at(text, c)
+        if a is None:
+            continue
+        b = ot.chapter_at(text, c + 1)
+        out.append(text[a:b if (b is not None and b > a) else len(text)].strip())
+    return "\n\n".join(out)
+
+
 def step_web(n: Named, deadline: float, search: bool = True) -> dict | None:
     """The fixed libraries in order; then, only when `search`, the top search hit from any host."""
     ot = _ot()
     try:
         from . import tool_gate_call
         if tool_gate_call.leaf_refusal("the web step of reading a text", "calls_out"):
+            n["_web_closed"] = True      # (b31 12-24) the miss line must not say the web was searched
             return None            # (12-14) Office with a document open: the web is not reached (gap 3)
     except Exception:  # noqa: BLE001
         if str(os.environ.get("CRISSA_PRIVACY_MODE") or "").strip().lower() in ("1", "on", "true", "yes"):
+            n["_web_closed"] = True
             return None
     title = display_title(n)
     for kind, url in web_urls(n):
         if time.time() >= deadline:
             return None
         if kind == "scripture":
+            if n.get("chapters"):
+                d = _scripture_span(n, deadline, title)
+                if d is not None:
+                    return d
+                continue
             d = _web_doc(url, title)
             if d is not None:
                 return d
@@ -515,6 +692,8 @@ def step_web(n: Named, deadline: float, search: bool = True) -> dict | None:
                 if d is None and find:
                     d = _web_doc("https://www.gutenberg.org/ebooks/%s" % ids[0], title, keep_front=kf)
                 if _names_it(n, d):
+                    if n.get("chapters") and d is not None:
+                        d = _span_doc(d, n["chapters"])
                     return d
             continue
         d = _web_doc(url, title, place=n.get("place") if (n.get("place") or {}).get("kind") in PLACE_KINDS else None)
@@ -590,6 +769,8 @@ def resolve(ask: str, *, private: bool, env=None, cap_chars: int | None = None,
         t0 = time.time()
         got, why = _timed(fn, cap)
         rec["tried"].append({"step": name, "ms": int((time.time() - t0) * 1000), "why": why or ("hit" if got else "miss")})
+        if name == "web" and n.get("_web_closed"):
+            rec["web_closed"] = True
         if got:
             got["text"] = str(got["text"])
             if place_on(env):

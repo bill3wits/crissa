@@ -69,7 +69,8 @@ def test_install_enables_it_and_starts_it_only_when_no_launcher_runs(tmp_path):
     # START CRISSA WHEN I LOG IN is the person's choice, off unless chosen (2026-10-10, .101 finding L)
     assert run.calls == [["systemctl", "--user", "daemon-reload"], ["systemctl", "--user", "disable", S.UNIT],
                          ["systemctl", "--user", "disable", S.WINDOW_UNIT],      # her window at login rides the same choice
-                         ["systemctl", "--user", "start", S.UNIT]]
+                         ["systemctl", "--user", "start", S.UNIT],
+                         ["systemctl", "--user", "enable", "--now", "crissa-desk-nightly.timer"]]       # (12-14) the desk's nightly timer, for every install
     run = Fake()
     S.install(["--no-voice"], home=tmp_path, run=run, platform="linux", env=dict(env, CRISSA_LOGIN="1"), python="/py")
     assert ["systemctl", "--user", "enable", S.UNIT] in run.calls
@@ -100,7 +101,7 @@ def test_uninstall_stops_disables_and_removes_it(tmp_path):
     out = S.uninstall(run=run, platform="linux", env=env, home=tmp_path)
     assert out["removed"] and not (tmp_path / "units" / S.UNIT).exists()
     assert run.calls == [["systemctl", "--user", "disable", "--now", S.UNIT], ["systemctl", "--user", "disable", S.WINDOW_UNIT],
-                         ["systemctl", "--user", "daemon-reload"]]
+                         ["systemctl", "--user", "disable", "--now", "crissa-desk-nightly.timer"], ["systemctl", "--user", "daemon-reload"]]
     assert "no launcher service was installed" in S.uninstall(run=Fake(), platform="linux", env=env, home=tmp_path)["note"]
     S.install([], home=tmp_path, run=Fake(), platform="darwin", env=env)
     run = Fake()
@@ -307,7 +308,7 @@ def test_a_child_unit_is_part_of_the_launcher_and_keeps_a_secret_out_of_the_unit
     assert 'Environment="DISPLAY=:0"\n' in text
     assert 'Environment="CRISSA_FACE=crissa"\n' in text
     assert 'Environment="HOUSE_X=1"\n' in text and 'Environment="RANDOM=1"\n' in text
-    assert S.read_unit(text)["env"] == env
+    assert S.read_unit(text)["env"] == dict(env, ORT_DISABLE_TELEMETRY="1")      # S45: every child unit carries the library switch
     import pytest
     with pytest.raises(ValueError):
         S.desk_unit_text("panel", ["/py"], {"API_TOKEN": "x"}, home=tmp_path)     # never a unit that drops it

@@ -309,6 +309,9 @@ def test_the_bridge_hooks_keep_todays_gate():
     assert "_prep = None if not_before else prepare_hold.PREP.take(spoken, token, log=_log)" in BRIDGE
     sb = BRIDGE.split("def speak_blocking(", 1)[1]
     assert sb.index("prepare_hold.PREP.take(") < sb.index("prespeak.PRE.take(spoken, token)")
-    assert BRIDGE.count("prepare_hold.PREP.drop()") == 4
+    # 12-18 (d633ea693, b30 mouth_pause): a hold that PAUSES her voice drops the prepared line too, so there are five drops: abort_mouth,
+    # pause_mouth (new, deliberate), the two clause drops and the turn's end. The law pinned is that each exists, not a number alone.
+    assert BRIDGE.count("prepare_hold.PREP.drop()") == 5
+    assert "prepare_hold.PREP.drop()" in BRIDGE.split("def pause_mouth(", 1)[1].split("\ndef ", 1)[0]
     spawn = BRIDGE.split("def _spawn_speak(", 1)[1].split("\ndef ", 1)[0]
     assert 'cmd.append("--prepare-hold")' in spawn and "stdin=subprocess.PIPE" in spawn

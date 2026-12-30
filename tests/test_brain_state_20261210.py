@@ -162,7 +162,7 @@ def test_the_page_draws_each_computed_state_with_the_exact_words(tmp_path):
 class El {{ constructor(t,c,tx){{this.tag=t;this.className=c||"";this.children=[];this.attrs={{}};this.style={{}};if(tx)this.children.push({{text:tx}});}}
   setAttribute(k,v){{this.attrs[k]=String(v);}} appendChild(k){{this.children.push(k);}} }}
 function el(t,c,tx){{ return new El(t,c,tx); }}
-const document = {{ createTextNode:(s)=>({{text:String(s)}}), createElement:(t)=>new El(t), body:new El("body") }};
+const document = {{ createTextNode:(s)=>({{text:String(s)}}), createElement:(t)=>new El(t), body:new El("body"), addEventListener:()=>{{}}, removeEventListener:()=>{{}} }};
 const V = {{ brain_roles: {{ ops: "Ops role", crew: "Crew role" }} }};
 {js[start:end]}
 const root = new El("div");

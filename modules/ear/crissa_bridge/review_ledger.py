@@ -16,6 +16,27 @@ MAX_EVENTS = 60
 MAX_AGE_S = 2 * 3600
 _LOCK = threading.Lock()
 EVENTS: list[dict] = []
+_TL = threading.local()
+SCOPE_MAX = 5000      # events one scoped job record keeps (a long open-loop job reads and calculates far more than the shared 60)
+
+
+class scoped:
+    """(b31 12-28, CRISSA_JOB_OPEN_LOOP.) Inside it THIS thread's reads and calculations go to a record of their own (no 60-event or age
+    cut) and snapshot() / snapshot_all() return only that record; other threads keep the shared ledger. Nothing is shared with the
+    ledger afterwards."""
+
+    def __enter__(self):
+        self._prev = getattr(_TL, "scope", None)
+        _TL.scope = []
+        return _TL.scope
+
+    def __exit__(self, *a):
+        _TL.scope = self._prev
+        return False
+
+
+def _scope():
+    return getattr(_TL, "scope", None)
 
 
 _ROOT_NAMES = ("documents", "outputs", "share")
@@ -50,6 +71,26 @@ def _resolved(path: str) -> str:
     return path
 
 
+FROM_SOURCES_ENV = "CRISSA_LEDGER_DEAL_FROM_SOURCES"
+
+
+def deal_from_sources_on(env=None) -> bool:
+    """(b31 25 Dec, CRISSA_LEDGER_DEAL_FROM_SOURCES, code default 0.) 1 = a read of a file in the outputs folder (the agent's own earlier
+    deliverable or its record) never picks the deal when none is declared: the deal is the one of the latest read of a SOURCE."""
+    import os
+    e = os.environ if env is None else env
+    return str(e.get(FROM_SOURCES_ENV, "0")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _is_output(resolved: str) -> bool:
+    try:
+        from . import local_docs
+        PurePath(resolved).relative_to(PurePath(str(local_docs._outputs_dir())))
+        return True
+    except Exception:  # noqa: BLE001 - not under the outputs folder (or not resolvable): a source
+        return False
+
+
 def _trim() -> None:
     cut = time.time() - MAX_AGE_S
     EVENTS[:] = [e for e in EVENTS if e["ts"] >= cut][-MAX_EVENTS:]
@@ -62,20 +103,48 @@ def note_read(args: dict, result: str = "") -> None:
         return
     if str(result or "").startswith(("Refused", "read_document works only", "Cannot", "Not found")):
         return
+    res = _resolved(str(a.get("path")))
     ev = {"kind": "read", "ts": time.time(), "path": str(a.get("path")), "sheet": str(a.get("sheet") or ""),
-          "page_start": a.get("page_start"), "page_end": a.get("page_end"), "deal": deal_key(_resolved(str(a.get("path"))))}
+          "page_start": a.get("page_start"), "page_end": a.get("page_end"), "part": a.get("part"), "deal": deal_key(res)}
+    if deal_from_sources_on() and _is_output(res):
+        ev["own_output"] = True                      # (S11) the agent's own deliverable, not a source of any deal
+    try:                                             # b31 calculator one road: the figures this read stated (data only), for the calculator's checks
+        from . import calc_checks, review_call
+        if calc_checks.mode() != "off" and result:
+            ev["figs"] = [[v, d, r] for v, d, r in review_call.numbers(str(result))[:6000]]
+            ev["io"] = bool(calc_checks.IO_RE.search(str(result)))
+    except Exception:  # noqa: BLE001
+        pass
+    sc = _scope()
+    if sc is not None:
+        sc.append(ev)
+        del sc[:-SCOPE_MAX]
+        return
     with _LOCK:
         EVENTS.append(ev)
         _trim()
 
 
-def note_calc(args: dict, result: str, label: str = "") -> None:
+def note_calc(args: dict, result: str, label: str = "", row: str = "") -> None:
     a = args if isinstance(args, dict) else {}
     if not a.get("action") or str(result or "").startswith(("calculate stopped", "calculate works only", "calculate:")):
         return
+    try:
+        from . import calc_checks
+        if calc_checks.is_refusal(result):           # b31 one road: a refusal is no calculation, the judge has nothing to re-run
+            return
+    except Exception:  # noqa: BLE001
+        pass
     ev = {"kind": "calc", "ts": time.time(), "args": {k: v for k, v in a.items()}, "result": str(result)[:3000]}
     if str(label or "").strip():
         ev["label"] = str(label).strip()[:80]            # the brain's own name for the sum: its OWN key, never inside args (the calculator prints args["label"])
+    if str(row or "").strip():
+        ev["row"] = str(row).strip()[:120]               # b31 memo-vs-list mend 2 (CRISSA_MEMO_ROWS_WORKED_OUT 1): the checklist row the sum was asked for, as the sums step recorded it
+    sc = _scope()
+    if sc is not None:
+        sc.append(ev)
+        del sc[:-SCOPE_MAX]
+        return
     with _LOCK:
         EVENTS.append(ev)
         _trim()
@@ -94,16 +163,21 @@ def clear_declared() -> None:
     _DECLARED.clear()
 
 
-def snapshot() -> dict:
+def snapshot(figs: bool = False) -> dict:
     """{'reads', 'calcs', 'deal', 'deals'} of THIS deliverable's deals so far (copies). The deals are the ones a job declared
     (declare_deals: one for an ordinary fill, both for a compare job); with none declared, the folder of the latest read. Only reads
     of those deals are kept, and, once another deal has been read, only calculations made since this scope's latest run of reads
     began (b30 12-18, item L: a figure read for another deal can never trace for this one)."""
+    sc = _scope()
     with _LOCK:
-        _trim()
-        ev = [dict(e) for e in EVENTS]
+        if sc is None:
+            _trim()
+        ev = [_copy(e, figs) for e in (EVENTS if sc is None else sc)]
         declared = list(_DECLARED)
     reads = [e for e in ev if e["kind"] == "read"]
+    src = [e for e in reads if not e.get("own_output")]
+    if src and len(src) != len(reads):                 # (S11) the agent's own output reads never pick the deal nor cut the calculations
+        reads = src
     deals = declared or ([reads[-1].get("deal", "")] if reads else [""])
     ins = lambda e: e.get("deal", "") in deals  # noqa: E731
     cut = 0.0                                       # a switch of deal: calculations from before this scope's run of reads are another job's
@@ -118,11 +192,35 @@ def snapshot() -> dict:
             "calcs": [e for e in ev if e["kind"] == "calc" and e["ts"] > cut], "deal": deals[0], "deals": list(deals)}
 
 
-def snapshot_all() -> dict:
-    """Every read and calculation still kept, whatever the deal (callers filter by a record's own deal)."""
+def drop_figs() -> int:
+    """An Office close: the figures the reads stated (kept for the calculator's checks) go; the rest of the record stays."""
+    n = 0
     with _LOCK:
-        _trim()
-        ev = [dict(e) for e in EVENTS]
+        for e in EVENTS:
+            if e.get("kind") == "read" and ("figs" in e or "io" in e):
+                e.pop("figs", None)
+                e.pop("io", None)
+                n += 1
+    return n
+
+
+def _copy(e: dict, figs: bool) -> dict:
+    """A copy of one event. The figures a read stated ('figs', 'io': the calculator's one road) stay in memory for the calculator alone
+    (snapshot(figs=True)): every other copy goes into a review record on disk or a check, and a record never holds a paper's figures."""
+    c = dict(e)
+    if not figs:
+        c.pop("figs", None)
+        c.pop("io", None)
+    return c
+
+
+def snapshot_all(figs: bool = False) -> dict:
+    """Every read and calculation still kept, whatever the deal (callers filter by a record's own deal)."""
+    sc = _scope()
+    with _LOCK:
+        if sc is None:
+            _trim()
+        ev = [_copy(e, figs) for e in (EVENTS if sc is None else sc)]
     return {"reads": [e for e in ev if e["kind"] == "read"], "calcs": [e for e in ev if e["kind"] == "calc"]}
 
 

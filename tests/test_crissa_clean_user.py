@@ -137,6 +137,8 @@ def test_no_camera_backs_off_and_says_so_once(monkeypatch, capsys):
     fake = type(sys)("cv2")
     fake.VideoCapture = Cap
     monkeypatch.setitem(sys.modules, "cv2", fake)
+    for k in ("CRISSA_ORACLE_CAMERA_URL", "RAIL_CAMERA_URL", "CRISSA_NO_CAMERA", "CRISSA_ORACLE_CAMERA"):
+        monkeypatch.delenv(k, raising=False)    # this case is the DEVICE road; a grabber address in the environment (the test queue sets one) makes the camera read the grabber instead
     now = [100.0]
     cam = camera.Camera(0, clock=lambda: now[0])
     for _ in range(8):                      # eight looks inside one second: one open

@@ -166,9 +166,41 @@ def _gate():
     return _GATE["g"]
 
 
+ABSOLUTE_BACKSTOP = 4.0                    # a job is failed when its whole clock time passes this many times its working limit, waits or not
+_WAITING = {"n": 0, "since": 0.0, "total": 0.0}
+_WLOCK = threading.Lock()
+
+
+@contextlib.contextmanager
+def waiting():
+    """Time spent WAITING on a hold (the Priority gate, the quiet hold, a heat hold) inside a job: the wall clock while at least one waiter waits.
+    The job's limit counts working time, so these seconds are taken off it (b31 S103 mend 1)."""
+    with _WLOCK:
+        if _WAITING["n"] == 0:
+            _WAITING["since"] = NOW()
+        _WAITING["n"] += 1
+    try:
+        yield
+    finally:
+        with _WLOCK:
+            _WAITING["n"] -= 1
+            if _WAITING["n"] == 0:
+                _WAITING["total"] += max(0.0, NOW() - _WAITING["since"])
+
+
+def waited_total() -> float:
+    with _WLOCK:
+        return float(_WAITING["total"]) + (max(0.0, NOW() - _WAITING["since"]) if _WAITING["n"] else 0.0)
+
+
 def gate_wait(label: str = "job") -> None:
     """Ask the Priority gate (lane 'other'): holds while Crissa is on the air with Speech first, up to the gate's own cap. A gate
     that cannot be built or read never blocks (it fails open by design)."""
+    with waiting():
+        _gate_wait_inner(label)
+
+
+def _gate_wait_inner(label: str) -> None:
     try:
         _gate().admit(lane="other", label=label)
     except Exception:  # noqa: BLE001
@@ -293,6 +325,12 @@ def _unlink(jid: str) -> bool:
                 pass
     except OSError:
         pass
+    try:                                          # b31 12-28: an open-loop job's working copy of a blank-cell form goes with the record
+        import shutil
+        from . import job_chain
+        shutil.rmtree(job_chain._twins_dir() / str(jid), ignore_errors=True)
+    except Exception:  # noqa: BLE001
+        pass
     return ok
 
 
@@ -309,10 +347,22 @@ def status(jid: str):
 
 
 def _cancelled(jid: str) -> bool:
-    return jid in _STATE["cancel"]
+    """A cancel was asked: in memory, or as the mark saved in the job's own record (b31 S108 mend 6: it survives a bridge restart)."""
+    if jid in _STATE["cancel"]:
+        return True
+    j = _load(jid)
+    return bool(j and j.get("cancel_asked"))
 
 
 # ---------------------------------------------------------------- enqueue / cancel
+def _written_name(args: dict, stem: str, ext: str) -> str:
+    """The file a fill job writes under `stem`, as it will be on disk (born DRAFT while the review loop is on)."""
+    from . import job_chain, review_call, review_stamp
+    if not job_chain.template_of(args):
+        return stem                                   # a compare memo: its type is not known yet
+    return review_stamp.tag_name(stem + ext, "DRAFT") if review_call.loop_on() else stem + ext
+
+
 def enqueue(kind: str, args=None, steps=None, *, limit_s=None, title: str = "") -> str:
     """File a job; returns its id at once. steps: the checklist (plain lines); defaults to the kind's default_steps."""
     with _LOCK:
@@ -331,10 +381,23 @@ def enqueue(kind: str, args=None, steps=None, *, limit_s=None, title: str = "") 
             lim = float(limit_s if limit_s is not None else os.environ.get(LIMIT_ENV, DEFAULT_LIMIT_S))
         except ValueError:
             lim = DEFAULT_LIMIT_S
+        renamed = None
+        if one_at_a_time_on() and _fill_job(str(kind), a):          # b31 12-29: the one place every fill is filed: it never takes a name that is taken
+            from . import job_chain
+            others = [j.get("args") or {} for j in _all() if j.get("state") in ("queued", "running") and _fill_job(str(j.get("kind")), j.get("args"))]
+            a, renamed = job_chain.fresh_fill_args(a, others)
         seq = _next_seq()
         job = {"id": "job-%d" % seq, "seq": seq, "kind": str(kind), "title": (title or k["label"])[:80], "args": a,
                "steps": [{"title": s, "state": "open", "result": ""} for s in st], "state": "queued", "created": NOW(),
                "started": None, "finished": None, "limit_s": lim, "waited_s": 0.0, "error": "", "line": ""}
+        if renamed:
+            job["renamed_from"], job["writes"] = renamed[0], _written_name(a, renamed[1], renamed[2])
+        try:                                       # b31 12-28: the road a fill job was made for is kept in its record; a resume reads it, never the switch as it stands then
+            from . import open_loop
+            if open_loop.on() and _fill_job(str(kind), a):
+                job["road"] = "open_loop"
+        except Exception:  # noqa: BLE001
+            pass
         _save(job)
         _prune()
         _emit("queued", job)
@@ -344,6 +407,40 @@ def enqueue(kind: str, args=None, steps=None, *, limit_s=None, title: str = "") 
     return job["id"]
 
 
+def note_written(jid: str, name: str) -> None:
+    """(b31 S108 mend 7.) The job's file is written: saved in its record. From here a cancel is refused (the file stands as a DRAFT, its check runs)."""
+    with _LOCK:
+        job = _load(str(jid or ""))
+        if job:
+            job["written"] = str(name or "?")[:200]
+            _save(job)
+
+
+WRITING = "(writing)"
+
+
+def begin_write(jid: str) -> bool:
+    """(b31 S108 mend 8.) The check of the cancel and the mark 'writing' under ONE lock: a cancel is either seen here (False: nothing is written, the job
+    ends cancelled) or refused after the mark (cancel() answers that the file is being written): no third outcome."""
+    with _LOCK:
+        if _cancelled(str(jid or "")):
+            return False
+        job = _load(str(jid or ""))
+        if job:
+            job["written"] = WRITING
+            _save(job)
+        return True
+
+
+def clear_written(jid: str) -> None:
+    """The write did not happen (refused, failed): the mark is taken back, so a cancel is heard again."""
+    with _LOCK:
+        job = _load(str(jid or ""))
+        if job and job.get("written") == WRITING:
+            job.pop("written", None)
+            _save(job)
+
+
 def cancel(jid: str) -> str:
     with _LOCK:
         job = _load(str(jid or ""))
@@ -351,7 +448,12 @@ def cancel(jid: str) -> str:
             return "No such job: %s." % jid
         if job["state"] in ("done", "failed", "cancelled"):
             return "%s is already %s; nothing to cancel." % (job["id"], job["state"])
+        if job.get("written"):
+            return ("%s has already written %s as a DRAFT; its check runs, and a new fill can be asked for once the check has ended. Nothing was cancelled."
+                    % (job["id"], "its file" if job["written"] == WRITING else job["written"]))
         _STATE["cancel"].add(job["id"])
+        job["cancel_asked"] = NOW()                     # saved with the job: a restart does not forget it
+        _save(job)
         if job["state"] == "queued":
             job.update(state="cancelled", finished=NOW())
             _save(job)
@@ -363,13 +465,16 @@ def cancel(jid: str) -> str:
 # ---------------------------------------------------------------- the worker
 def _claim():
     with _LOCK:
+        busy = {_template_key(x.get("args") or {}) for x in _all() if x.get("kind") == "helpers" and x.get("state") == "running"}
         for j in _all():
-            if j["state"] == "queued" and j["id"] not in _STATE["cancel"]:
+            if j["state"] == "queued" and j["id"] not in _STATE["cancel"] and not j.get("cancel_asked"):
+                if j.get("kind") == "helpers" and _template_key(j.get("args") or {}) and _template_key(j.get("args") or {}) in busy:
+                    continue                                        # b31 S108 mend 6: one fill of a template runs at a time, at any worker count
                 j.update(state="running", started=j.get("started") or NOW())
                 _save(j)
                 return j["id"]
         for j in _all():
-            if j["state"] == "queued" and j["id"] in _STATE["cancel"]:
+            if j["state"] == "queued" and (j["id"] in _STATE["cancel"] or j.get("cancel_asked")):
                 j.update(state="cancelled", finished=NOW())
                 _save(j)
                 _emit("cancelled", j)
@@ -396,6 +501,7 @@ def _run_job(jid: str) -> None:
     if k is None:
         _finish(jid, "failed", "no kind named %s is registered" % job["kind"])
         return
+    gate_base = waited_total()                     # S103 mend 1: holds waited since this run began are not working time
     for i, step in enumerate(job["steps"]):
         if step["state"] == "done":
             continue
@@ -411,8 +517,9 @@ def _run_job(jid: str) -> None:
                     return                    # the bridge is stopping: the file stays 'running' and resumes at the next start
                 _finish(jid, "cancelled")
                 return
-            used = NOW() - float(job.get("started") or NOW()) - float(job["waited_s"])
-            if used > float(job.get("limit_s") or DEFAULT_LIMIT_S):
+            used = NOW() - float(job.get("started") or NOW()) - float(job["waited_s"]) - (waited_total() - gate_base)
+            _lim = float(job.get("limit_s") or DEFAULT_LIMIT_S)
+            if used > _lim or NOW() - float(job.get("started") or NOW()) > _lim * ABSOLUTE_BACKSTOP:
                 _save(job)
                 _finish(jid, "failed", "time limit of %d s passed" % int(job.get("limit_s") or 0))
                 return
@@ -439,6 +546,9 @@ def _run_job(jid: str) -> None:
                 job["line"] = plain[:400]                            # never the line of an earlier step that did finish
                 _save(job)
             _emit("step_failed", job, i)
+            if _cancelled(jid) and "cancelled before the write" in (plain or str(exc)):
+                _finish(jid, "cancelled")
+                return
             _finish(jid, "failed", plain or "%s: %s" % (type(exc).__name__, exc))
             return
         with _LOCK:
@@ -448,7 +558,8 @@ def _run_job(jid: str) -> None:
                 job["line"] = line[:400]
             _save(job)
         _emit("step_done", job, i)
-    _finish(jid, "done")
+    _fj = _load(jid) or {}
+    _finish(jid, "cancelled" if (_cancelled(jid) and not _fj.get("written")) else "done")      # b31 S108 mend 6: a cancel asked in the last step still ends the job cancelled
 
 
 def drain() -> None:
@@ -515,6 +626,10 @@ def resume() -> int:
     n = 0
     with _LOCK:
         for j in _all():
+            if j["state"] in ("running", "queued") and j.get("cancel_asked"):
+                j.update(state="cancelled", finished=NOW())            # b31 S108 mend 6: a cancelled job never runs again, whatever restarted
+                _save(j)
+                continue
             if j["state"] == "running":
                 for s in j["steps"]:
                     if s["state"] == "running":
@@ -551,6 +666,7 @@ def clear(reason: str = "") -> int:
 
 
 def reset_for_tests(keep_kinds: bool = False) -> None:
+    _TURN["starts"] = 0
     _STATE.update(autostart=False, busy=0, stop=True)
     with _COND:
         _COND.notify_all()
@@ -725,6 +841,65 @@ _INSTRUCTION = re.compile(r"\b(?:fill|refill|redo|re-?do|re-?run|run|again|anoth
                           r"do\s+it|try|update|revise|change|fix|new\s+one|second|start\s+over)\b", re.I)
 
 
+_SYSTEM_START = threading.local()      # b31 talk-refill round 3: the code's own start of a job for a stated reason (a held row with fix rounds left)
+
+
+@contextlib.contextmanager
+def system_start():
+    """Inside this block a job start is the SYSTEM's: the duplicate guard, which reads the User's words of the turn, does not apply."""
+    _SYSTEM_START.on = True
+    try:
+        yield
+    finally:
+        _SYSTEM_START.on = False
+
+
+def one_at_a_time_on(env=None) -> bool:
+    """(CRISSA_TALK_REFILL_ONE_ROAD, code default 0; b31 12-25 S12 round 3.) 1 = a fill job for a template is not started while another fill job
+    for the same template is queued or running, whatever the output name or the User's words; 0 = the guard of before (words only)."""
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_TALK_REFILL_ONE_ROAD", "0")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _template_key(args) -> str:
+    """The template of a job's args as one key: the file it names when it resolves, else its lower-cased name."""
+    try:
+        from . import job_chain, local_docs
+        raw = str(job_chain.template_of(args) or "").strip()
+        if not raw:
+            return ""
+        src, err = local_docs.resolve_readable_file(raw)
+        return str(src.resolve()) if (src is not None and not err) else raw.lower()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def is_cancelling(j: dict) -> bool:
+    """(b31 S108 mend 5.) A job whose cancel was asked and has not landed yet (it stops before its next step): it is not a job that is 'still
+    running for this template', so a new fill of the template is filed behind it and starts when the cancel has landed (one worker), with no second ask."""
+    return bool((str((j or {}).get("id") or "") in _STATE["cancel"] or (j or {}).get("cancel_asked")) and (j or {}).get("state") in ("queued", "running"))
+
+
+def active_fill_for(args) -> dict | None:
+    """The fill job of the same template that is queued or running (the output name does not matter); None when there is none."""
+    key = _template_key(args)
+    if not key:
+        return None
+    for j in reversed(_all()):
+        if j.get("kind") == "helpers" and j.get("state") in ("queued", "running") and _template_key(j.get("args") or {}) == key and not is_cancelling(j):
+            return j
+    return None
+
+
+def _cleared_refusal(args):
+    """b31 S19 d (CRISSA_TALK_REFILL_ONE_ROAD): the refusal text for a fill job beside a list the check has cleared, or None."""
+    try:
+        from . import display_call, job_chain
+        return job_chain.cleared_fill_refusal(args, str(display_call._ASKED.get("t") or ""))
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _dup_of(kind: str, args) -> dict | None:
     """(12-19 live take: 'Good.' started a SECOND fill, CRISSA_JOB_DUP_GUARD, default 1; 0 = today) The fill job of the SAME template that is
     running or finished in the last DUP_WINDOW_S, when this turn's words (the User's own, set at the turn's start) carry no instruction
@@ -748,6 +923,44 @@ def _dup_of(kind: str, args) -> dict | None:
     except Exception:  # noqa: BLE001 - the guard is never worth a failed start
         return None
     return None
+
+
+def _refused_text(args) -> str:
+    """b31 S108: the answer to a start that is refused because a job for the template is queued, running or just finished: its state, facts only."""
+    try:
+        from . import job_chain
+        return job_chain.refused_state_for(args)
+    except Exception:  # noqa: BLE001
+        return "No second job was started."
+
+
+_TURN = {"starts": 0}
+
+
+def note_turn_start() -> None:
+    _TURN["starts"] += 1
+
+
+def turn_starts() -> int:
+    return int(_TURN["starts"])
+
+
+def reset_turn_starts() -> None:
+    """Called once at the start of each USER turn, spoken or typed (ear_bridge.crissa_reply); never at a display round."""
+    _TURN["starts"] = 0
+    try:
+        from . import job_chain
+        job_chain.forget_refused_rewrites()          # b31 12-29: a refused rewrite counts in its own turn only
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def max_starts_per_turn() -> int:
+    """config/job-queue.json `max_starts_per_turn` (shipped 3): the most jobs one talk turn may start by the brain's own calls."""
+    try:
+        return max(1, int(config_value("max_starts_per_turn", 3)))
+    except (TypeError, ValueError):
+        return 3
 
 
 def _fill_job(kind: str, args) -> bool:
@@ -780,6 +993,98 @@ def _validate(k: dict, args) -> str:
         return ""
 
 
+# ---------------------------------------------------------------- job_status with no job: the running one first (b31 S52, 12-26)
+def _status_running_mode() -> str:
+    """CRISSA_JOB_STATUS_RUNNING: '1' (the tool returns the running-first text), 'report' (the old text is returned and the new one is
+    logged), '' (off: the text of before, to the character)."""
+    v = str(os.environ.get("CRISSA_JOB_STATUS_RUNNING", "0")).strip().lower()
+    return "1" if v in ("1", "true", "yes", "on") else ("report" if v == "report" else "")
+
+
+def _making(job: dict) -> str:
+    """What a job is making, from its own arguments (the template and the output name of a fill; the file a check reads)."""
+    a = job.get("args") if isinstance(job.get("args"), dict) else {}
+    out = str(a.get("output_name") or "").strip()
+    tpl = str(a.get("template") or "").strip()
+    if out or tpl:
+        return "the %s" % (out or Path(tpl).stem.replace("_", " "))
+    if a.get("name"):
+        return "the check of %s" % a["name"]
+    return str(job.get("title") or _label(job))
+
+
+def _copy_line(job: dict) -> str:
+    """A finished check job: the copy it made, with its state from the files in the outputs folder the job names ('' when unknown)."""
+    a = job.get("args") if isinstance(job.get("args"), dict) else {}
+    if job.get("kind") != "judge" or not a.get("name") or not a.get("out_dir"):
+        return ""
+    try:
+        from . import review_stamp
+        out_dir = Path(str(a["out_dir"]))
+        checked = review_stamp.tag_name(str(a["name"]), "CHECKED")
+        if (out_dir / checked).exists():
+            return "  %s made a CHECKED copy: %s" % (job["id"], checked)
+        return "  %s made no CHECKED copy: %s stays a DRAFT" % (job["id"], a["name"])
+    except Exception:  # noqa: BLE001 - a status never fails for want of this line
+        return ""
+
+
+def _status_running_text(jobs: list) -> str:
+    running = [j for j in jobs if j.get("state") == "running"]
+    waiting = [j for j in jobs if j.get("state") == "queued"]
+    finished = [j for j in jobs if j.get("state") not in ("running", "queued")][-5:]
+    parts = []
+    if running or waiting:
+        parts.append("NOT FINISHED (running or waiting to start: what each is making is not written yet, so nothing of it is checked; "
+                     "tell the User plainly which is running and which is waiting):")
+        for j in reversed(running):
+            parts.append("%s is running: it is making %s." % (j["id"], _making(j)))
+            parts.append(_describe(j))
+        for j in reversed(waiting):
+            parts.append("%s is waiting to start: it will make %s." % (j["id"], _making(j)))
+            parts.append(_describe(j))
+    if finished:
+        parts.append("FINISHED (newest first; each copy is named with its job and its state):")
+        for j in reversed(finished):
+            parts.append(_describe(j))
+            c = _copy_line(j)
+            if c:
+                parts.append(c)
+    return "\n".join(parts)
+
+
+def _status_running_log(text: str) -> None:
+    """Report mode: the record of what the running-first text would have been."""
+    try:
+        from . import display_call
+        fn = display_call._JWLOG["fn"]
+        if fn is not None:
+            fn({"event": "job_status_running_would", "running": text.count(" is running: it is making "), "waiting": text.count(" is waiting to start: it will make "), "chars": len(text), "text": text[:2500]})
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _with_goal(kind, args):
+    """(b31 12-28, CRISSA_JOB_OPEN_LOOP) a fill job carries, as `goal`, only the words of the identified User's own turn that started it
+    (the brain's tool call, the bulk hand-over and the fill start all end here). A start made by the system (a fix round) never takes a
+    turn's words: it keeps the goal of the job it fixes and is marked `fix_round`. Off = the args as they are, byte for byte."""
+    try:
+        from . import open_loop
+        if not open_loop.on() or not _fill_job(kind, args):
+            return args
+        if getattr(_SYSTEM_START, "on", False):
+            return open_loop.fix_round_args(args)
+        if str(args.get("goal") or "").strip():
+            return args
+        from . import display_call, todo_carry
+        if not _is_user():
+            return args
+        words = todo_carry.his_words(display_call._ASKED.get("t") or "").strip()
+        return dict(args, goal=words[:2000]) if words else args
+    except Exception:  # noqa: BLE001
+        return args
+
+
 def run(name: str, args) -> str:
     a = args if isinstance(args, dict) else {}
     try:
@@ -793,7 +1098,19 @@ def run(name: str, args) -> str:
                 raw = "unknown job kind: %s. Kinds: %s." % (kind, ", ".join(x for x in kinds() if _KINDS[x]["tool_ok"]) or "none")
             elif _validate(k, a.get("args")):
                 raw = _validate(k, a.get("args"))
-            elif _dup_of(kind, a.get("args")) is not None:
+            elif _fill_job(kind, a.get("args")) and not getattr(_SYSTEM_START, "on", False) and active_fill_for(a.get("args")) is not None:
+                j = active_fill_for(a.get("args"))
+                raw = (("NOT STARTED: " + _refused_text(a.get("args"))) if one_at_a_time_on() else        # b31 S108 mend 1: the facts-only answer at ONE_ROAD = 1; the text the one-job guard had at 1 stays at 0
+                       ("NOT STARTED: %s is still %s for this template, and a second fill of the same template is not started while one is. "
+                        "Tell the User in one plain sentence that the list is being made and the result follows; do not start another.\n%s"
+                        % (j["id"], "queued" if j.get("state") == "queued" else "running", _describe(j))))
+            elif not getattr(_SYSTEM_START, "on", False) and turn_starts() >= max_starts_per_turn():
+                raw = ("NOT STARTED: %d jobs were already started in this turn; the most one turn starts is %d."
+                       % (turn_starts(), max_starts_per_turn()))
+            elif (one_at_a_time_on() and _fill_job(kind, a.get("args")) and not getattr(_SYSTEM_START, "on", False)
+                  and _cleared_refusal(a.get("args")) is not None):
+                raw = _cleared_refusal(a.get("args"))
+            elif not getattr(_SYSTEM_START, "on", False) and _dup_of(kind, a.get("args")) is not None:
                 j = _dup_of(kind, a.get("args"))
                 try:
                     from . import display_call
@@ -802,14 +1119,20 @@ def run(name: str, args) -> str:
                         fn({"event": "job_start_refused_duplicate", "job": j["id"], "state": j.get("state"), "words": str(display_call._ASKED.get("t") or "")[:80]})
                 except Exception:  # noqa: BLE001
                     pass
-                raw = ("NOT STARTED: %s already %s for this template and the User's words ask nothing new, so no second job was made. "
-                       "Answer with its status in one plain sentence; start a new one only if the User asks to fill it again.\n%s%s"
-                       % (j["id"], "runs" if j.get("state") in ("queued", "running") else "has finished", _describe(j), _facts_block(j["id"])))
+                raw = (("NOT STARTED: " + _refused_text(a.get("args"))) if one_at_a_time_on() else          # b31 S108 mend 1: facts only at ONE_ROAD = 1; at 0 the base's own text, byte for byte
+                       ("NOT STARTED: %s already %s for this template and the User's words ask nothing new, so no second job was made. "
+                        "Answer with its status in one plain sentence; start a new one only if the User asks to fill it again.\n%s%s"
+                        % (j["id"], "runs" if j.get("state") in ("queued", "running") else "has finished", _describe(j), _facts_block(j["id"]))))
             else:
                 steps = a.get("steps") if isinstance(a.get("steps"), list) else None
-                jid = enqueue(kind, a.get("args") if isinstance(a.get("args"), dict) else {}, steps)
+                jid = enqueue(kind, _with_goal(kind, a.get("args")) if isinstance(a.get("args"), dict) else {}, steps)
+                if not getattr(_SYSTEM_START, "on", False):
+                    note_turn_start()
+                st = status(jid)
+                kept = ("\nThe name %s was already taken, so this job writes %s; the earlier file is kept." % (st["renamed_from"], st["writes"])
+                        if st.get("renamed_from") else "")
                 raw = ("Started %s in the background; it is on the board and runs while you talk. Tell the User in one plain "
-                       "sentence that it started. Do not wait for it.\n%s" % (jid, _describe(status(jid))))
+                       "sentence that it started. Do not wait for it.%s\n%s" % (jid, kept, _describe(st)))
                 if _fill_job(kind, a.get("args")) and work("begin", jid, title=(status(jid) or {}).get("title") or ""):
                     raw += ("\nTHE WORK PAGE IS UP on the sheet and shows each step of this job as it happens, the template filling in "
                             "last. Say in a few words that the User can watch it fill on the sheet. Do not put the board or any other "
@@ -823,6 +1146,13 @@ def run(name: str, args) -> str:
             else:
                 js = _all()[-6:]
                 raw = "\n".join(_describe(j) for j in js) if js else "No background jobs."
+                _mode = _status_running_mode()
+                if _mode and js:
+                    _new = _status_running_text(_all())
+                    if _mode == "1":
+                        raw = _new
+                    else:
+                        _status_running_log(_new)
         elif name == "cancel_job":
             raw = cancel(str(a.get("job") or ""))
         else:

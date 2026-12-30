@@ -1343,7 +1343,7 @@ def show_face(url: str, bounds: dict | None, *, env: dict | None = None, above: 
     if page is None:
         return {"ok": False, "why": "no page", "message": "the face window did not open"}
     placed = False
-    if (fresh or resize) and bounds:
+    if fresh and bounds:
         placed = _place(p_, page, bounds)                # round 26: from normal, checked (see FACE_TITLE)
     out = _bring(p_, page, url, True)
     if fresh:

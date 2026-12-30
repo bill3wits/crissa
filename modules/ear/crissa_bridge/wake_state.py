@@ -50,6 +50,7 @@ import time
 ON_ENV = "EAR_BRIDGE_WAKE_ACK_BY_STATE"
 GRACE_ENV = "EAR_BRIDGE_WAKE_GRANT_GRACE_S"
 HANG_ON_WAIT_ENV = "EAR_BRIDGE_WAKE_HANG_ON_WAIT_S"
+SPOKEN_ENV = "EAR_BRIDGE_WAKE_HANG_ON_SPOKEN"   # b31 12-25 (S26): 1 = the late name + request 'Hang on.' is SPOKEN, as before; default 0 = silent
 
 HEY = "Hey."
 HANG_ON = "Hang on."
@@ -71,6 +72,13 @@ def _dial(name: str, default: float, env=None) -> float:
         return max(0.0, float(e.get(name, default)))
     except (TypeError, ValueError):
         return float(default)
+
+
+def hang_on_spoken(env=None) -> bool:
+    """(b31 12-25, EAR_BRIDGE_WAKE_HANG_ON_SPOKEN, default 0) the late first clause of a name + request is filled by her face's
+    silent pause clip, never a spoken 'Hang on.' (the standing ruling). 1 = the spoken line, as before the cure."""
+    e = os.environ if env is None else env
+    return str(e.get(SPOKEN_ENV, "0")).strip().lower() in ("1", "true", "yes", "on")
 
 
 def grace_s(env=None) -> float:
@@ -214,7 +222,7 @@ def after_hey(*, t_hey_end: float, granted, status, words, n0: int, hearing, bus
 # ---- 2. name + request ---------------------------------------------------------------------------------------------------
 
 def request_hang_on(*, t0: float, speaking, say, log, wait_s: float, clock=time.time, sleep=time.sleep,
-                    poll_s: float = POLL_S, script=None, job=None) -> str:
+                    poll_s: float = POLL_S, script=None, job=None, spoken=None) -> str:
     """Her name with a request: 'Hang on.' only when her first clause is not in hand `wait_s` after the wake (t0), and she is
     not already speaking. Returns 'clause' (nothing said) | 'said'. script() true (qq): the arrival script holds his request
     and owns the lines of this phase: nothing said here ('script')."""
@@ -233,6 +241,9 @@ def request_hang_on(*, t0: float, speaking, say, log, wait_s: float, clock=time.
         if clock() - t0 >= wait_s:
             break
         sleep(poll_s)
+    if not (hang_on_spoken() if spoken is None else spoken):     # S26: the wait is her face's silent pause clip
+        log({"event": "wake_hang_on_skipped", "why": "silent_wait", "first_clause_ms": None, "wait_s": wait_s})
+        return "clause"
     log({"event": "wake_hang_on", "why": "first_clause_late", "first_clause_ms": None, "wait_s": wait_s,
          "speech_begun": None})
     say(HANG_ON)

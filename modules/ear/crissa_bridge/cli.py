@@ -37,6 +37,8 @@ def cmd_once(args):
             method="POST",
             headers={"Content-Type": "application/json"},
         )
+        from .pipeline import _one_question      # build 31: the one outbound question
+        _one_question(req.full_url, "the ear's service")
         with urllib.request.urlopen(req, timeout=120) as r:
             stt = _json.loads(r.read().decode())
         text = (stt.get("text") or "").strip()

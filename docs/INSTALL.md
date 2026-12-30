@@ -97,6 +97,12 @@ chose.
   (for Docker: `docker update --restart=no my-brain`); Crissa then runs that command once at each start, when the face
   reports ready and the brain does not answer yet. With no command named Crissa starts nothing, and Crissa's log says so if the
   brain was up first. A brain on another computer is never started from here.
+- More than one brain on this computer: store how each one is started and stopped, once, in `~/.crissa/brain-roads.json`
+  (`.venv/bin/python lib/crissa_brain_roads.py set qwen4 --start "docker start my-qwen4" --stop "docker stop -t 20 my-qwen4"`,
+  then `boot qwen4` for the brain a boot starts; `show` prints the file, `adopt qwen4` copies the command of
+  `brain-start.json` in). The Control Panel's brain card shows the stored commands and what a press of Switch would run.
+  Nothing is run from the file until `CRISSA_BRAIN_SWAP_ROAD=1` (docs/CONFIGURATION.md); `brain-start.json` keeps working
+  as before.
 - What would start, and every switch it read: `.venv/bin/python scripts/crissa.py --plan`.
 - Crissa's dock entry: `.venv/bin/python scripts/crissa.py --dock status | install | remove`.
 - Ctrl-C (or stopping the service) stops every part of Crissa together.

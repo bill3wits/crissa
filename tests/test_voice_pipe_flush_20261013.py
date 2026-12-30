@@ -68,7 +68,7 @@ import ast, json, os, subprocess, sys, time
 src = open(sys.argv[1], encoding="utf-8").read()
 names = ("pipe_flush_on", "_FlushedPipe", "_flushed", "_pipe_player")
 got = [n for n in ast.parse(src).body if isinstance(n, (ast.FunctionDef, ast.ClassDef)) and n.name in names]
-ns = {"os": os, "subprocess": subprocess}
+ns = {"os": os, "subprocess": subprocess, "time": time, "_LAST_WRITE": [0.0, 0.0, 0]}
 exec(compile(ast.Module(body=got, type_ignores=[]), "house-speak", "exec"), ns)
 reader, out, hops, hop_b, hop_s = sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5]), float(sys.argv[6])
 bufsize = int(sys.argv[7]) if len(sys.argv) > 7 else -1
@@ -547,7 +547,8 @@ def test_every_pipe_her_voice_goes_into_is_flushed():
 
 
 def test_the_flushed_pipe_is_the_pipe_to_its_callers(tmp_path):
-    ns = _take(("pipe_flush_on", "_FlushedPipe", "_flushed", "_pipe_player"), {"os": os, "subprocess": subprocess})
+    ns = _take(("pipe_flush_on", "_FlushedPipe", "_flushed", "_pipe_player"),
+               {"os": os, "subprocess": subprocess, "time": time, "_LAST_WRITE": [0.0, 0.0, 0]})
     p = ns["_pipe_player"]([sys.executable, "-c", "import sys; sys.stdin.buffer.read()"])
     assert p.stdin.write(b"abc") == 3 and p.stdin.fileno() > 2 and not p.stdin.closed
     p.stdin.close()

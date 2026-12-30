@@ -99,7 +99,7 @@ def test_the_done_epoch_moves_on_content_never_on_a_touch(tmp_path):
 def test_the_build_keeps_his_line_and_the_asked_list_for_the_child():
     body = ast.get_source_segment(SRC, FUNCS["mouth_patch_prefill_main"])
     assert "prefill_partition(loops, _w, _n)" in body
-    assert "if not (PREBAKE_ALL and PREBAKE_LINES) or _w != 0:" in body           # want-jobs: the child alone
+    assert "if not (PREBAKE_ALL and PREBAKE_LINES) or (_w != 0 and not LINE_SHARE):" in body  # want-jobs: child alone unless LINE_SHARE (default off)
     assert "if (PREBAKE_ALL and _w == 0) else []" in body                         # want.txt: the child alone
     assert 'st.setdefault("epochs", {})[k] = clip_bake_epoch(k, lib)' in body
     assert "reopen_moved()" in body and "PREBAKE_REOPEN_S" in body

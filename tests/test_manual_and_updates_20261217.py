@@ -47,10 +47,10 @@ def world(tmp_path):
     (docs / "Library" / "Books").mkdir(parents=True)
     (docs / "Library" / "Books" / "moby.txt").write_text("Call me Ishmael.")
     (docs / "Library" / "Studies").mkdir()
-    (docs / "Projects" / "Stockdale Package").mkdir(parents=True)
-    (docs / "Projects" / "Stockdale Package" / "README.md").write_text(
-        "# Stockdale Package\n\nWhat it is: investor packet\nFor whom: Stockdale\nStatus: doing\nPieces: 3 (1 done, 0 for review)\n")
-    (docs / "Projects" / "Stockdale Package" / "PLAN.md").write_text("# Plan\n\nGoal: fill the packet\n")
+    (docs / "Projects" / "Larkmoor Package").mkdir(parents=True)
+    (docs / "Projects" / "Larkmoor Package" / "README.md").write_text(
+        "# Larkmoor Package\n\nWhat it is: investor packet\nFor whom: Larkmoor\nStatus: doing\nPieces: 3 (1 done, 0 for review)\n")
+    (docs / "Projects" / "Larkmoor Package" / "PLAN.md").write_text("# Plan\n\nGoal: fill the packet\n")
     (docs / "Intake" / "Done").mkdir(parents=True)
     (docs / "Intake" / "Refused").mkdir()
     (docs / "Intake" / "lease.pdf").write_text("x")
@@ -82,7 +82,7 @@ def test_workspace_counts_and_projects(world):
     assert w["projects"][0]["goal"] == "fill the packet" and w["projects"][0]["status"] == "doing"
     assert w["intake"]["waiting"] == 1 and "lease.pdf" in w["intake"]["names"]
     page = M.workspace_page(w)
-    assert "Stockdale Package: investor packet; for Stockdale; doing" in page
+    assert "Larkmoor Package: investor packet; for Larkmoor; doing" in page
 
 
 def test_pages_written_once_and_rewritten_only_on_change(world):
@@ -108,7 +108,7 @@ def test_inventory_sheet_is_short_and_has_no_pronoun_of_her(world):
     pack, home = world
     text = M.inventory_text(home, pack, env={})
     assert "Documents: calculate" in text and "Skills (2): weekly-note, new-project" in text
-    assert "Library: Books 1; Studies 0" in text and "Projects (1): Stockdale Package" in text
+    assert "Library: Books 1; Studies 0" in text and "Projects (1): Larkmoor Package" in text
     assert "Other" not in text and "Present but switched off on this install (1): mystery" in text   # not promised as a tool
     assert len(text) <= M.SHEET_CHARS
     assert not [w for w in text.lower().replace(",", " ").split() if w in ("her", "she")]
@@ -125,15 +125,15 @@ def test_recall_answers_the_inventory_and_the_index_reads_the_pages(world, monke
     monkeypatch.setenv("CRISSA_PLACES", "")
     monkeypatch.setenv("CRISSA_RECALL_LANE", "0")
     got = O.recall("what can you do")
-    assert got.startswith("found") and "Tools by area" in got and "Stockdale Package" in got
+    assert got.startswith("found") and "Tools by area" in got and "Larkmoor Package" in got
     r = O.reindex()
     assert "tools.md" in r["pages"] and r["reread"] >= 3 and r["lane"] == ""
     kinds = O.counts()
     assert kinds.get("manual") == 3 and kinds.get("document") == 1      # the catalog is a document
-    assert "Stockdale" in O.recall("investor packet Stockdale")
+    assert "Larkmoor" in O.recall("investor packet Larkmoor")
     assert "[manual: calculate]" in O.recall("exact arithmetic deal numbers")   # a tool is a passage of its own
     long_ = M.inventory_text(home, pack, env={}, limit=300)
-    assert "Library: Books 1" in long_ and "Projects (1): Stockdale Package" in long_    # the workspace is never cut
+    assert "Library: Books 1" in long_ and "Projects (1): Larkmoor Package" in long_    # the workspace is never cut
     # a lookup that is not an inventory ask still goes the ordinary way
     assert O.recall("zebra quantum").startswith("found nothing")
 

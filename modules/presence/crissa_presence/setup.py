@@ -83,7 +83,7 @@ def pins() -> list[str]:
                 out.append(line)
     except OSError:
         pass
-    return out or ["numpy", "opencv-python-headless", "mediapipe", "onnxruntime", "Pillow", "python-pam"]
+    return out or ["numpy", "opencv-python-headless", "mediapipe==1.1.0", "onnxruntime", "Pillow", "python-pam"]
 
 
 def unsupported(plat: str | None = None, machine: str | None = None) -> str:
@@ -111,6 +111,22 @@ def _egress():
     return E
 
 
+def _lib_disable():
+    try:
+        from . import crissa_library_disable as D   # the copy a pack puts beside this file
+    except ImportError:
+        sys.path.insert(0, str(_paths.PACK / "lib"))
+        import crissa_library_disable as D          # noqa: E402
+    return D
+
+
+def _close_library_reporting(log=print) -> None:
+    """NOTHING PHONES OUT BY ITSELF (b31 S47): after the pip step, close the face library's own usage reporter in this env's
+    libmediapipe.so and put one line in the install log (done / already / unknown build, in plain words). An unknown build does not
+    stop the install: the launcher then does not start the face programs (lib/crissa_library_disable.start_refusal)."""
+    _lib_disable().install_step([ENV], log=log)
+
+
 def make_env(run=_run, log=print) -> str:
     """The venv from the running Python (3.12 has locks; another Python installs by pins and says so)."""
     _egress().refuse_install("the presence module's Python packages")
@@ -124,10 +140,12 @@ def make_env(run=_run, log=print) -> str:
     if lp is not None:
         log("presence: installing %s (hash lock) ..." % lp.name)
         run(pip + ["--require-hashes", "--no-deps", "--index-url", PYPI, "-r", str(lp)])
+        _close_library_reporting(log)
         return "lock:" + lp.name
     why = "no hash lock for %s on Python %d.%d" % (target(), v[0], v[1])
     log("presence: %s; installing by the version pins without a hash check (Python 3.12 has locks)" % why)
     run(pip + pins())
+    _close_library_reporting(log)
     return "pins (%s)" % why
 
 

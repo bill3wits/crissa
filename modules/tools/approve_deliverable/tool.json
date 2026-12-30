@@ -29,6 +29,7 @@
     "writes_confined": true,
     "opens_document": true,
     "office": "allowed",
-    "export_face": "none"
+    "export_face": "none",
+    "approves_for_person": true
   }
 }

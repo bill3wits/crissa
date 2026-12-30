@@ -619,11 +619,13 @@ WAIT_FOR_PICK = str(os.environ.get("HOUSE_WALL_ASCII_PREFILL_WAIT_PICK", "1")).s
     "0", "false", "no", "off")
 
 
-def wait_for_pick(home, name: str, log, *, sleep=time.sleep, clock=time.monotonic) -> str:
+def wait_for_pick(home, name: str, log, *, sleep=time.sleep, clock=time.monotonic, stop=None) -> str:
     """Hold a first Setup's build until its machine card has picked her density (crissa_build.density_wait): build that
     look, not this one (the Wall takes the pick live, its disk tier stops this run and starts the new look's; a skipped
     card lets this one go on). Round 17: a first boot whose walk has not started yet waits too, for at most
-    crissa_build.START_GRACE_S. Returns how the wait ended: "" (no wait), "answered" or "no setup"."""
+    crissa_build.START_GRACE_S. b31 12-24: `stop` is the run's own owner check (prefill's `_owner_gone`, the one rule the
+    calm start and the pump use): the wait ends when the process that started this child is gone. Returns how the wait
+    ended: "" (no wait), "answered", "no setup" or "owner gone"."""
     import crissa_build
     why = crissa_build.density_wait(home)
     if not why:
@@ -636,6 +638,10 @@ def wait_for_pick(home, name: str, log, *, sleep=time.sleep, clock=time.monotoni
             log("house-wall-ascii: ascii disk: prefill %s: no Setup started in %.0f s, this look is built" % (
                 name, clock() - t_w))
             return "no setup"
+        if stop is not None and stop():
+            log("house-wall-ascii: ascii disk: prefill %s: the process that started this build is gone, the wait ends "
+                "after %.0f s" % (name, clock() - t_w))
+            return "owner gone"
         sleep(1.0)
         why = crissa_build.density_wait(home)
     log("house-wall-ascii: ascii disk: prefill %s: the card answered after %.0f s" % (name, clock() - t_w))
@@ -730,7 +736,7 @@ def entrance_first_on(env=None) -> bool:
 
 # THE WORN LIBRARY'S CLIPS ARE BUILT TOO, ABOUT THE POINT THE GLASS USES (build 29 part X): the rules live in
 # lib/wall_ascii_prefill_rules.py (outside this file's code print, so a change of them is not a new store).
-from wall_ascii_prefill_rules import glass_point, source_env, worn_library_on, worn_library_rows   # noqa: E402,F401
+from wall_ascii_prefill_rules import calm_pin, calm_start, glass_point, source_env, worn_library_on, worn_library_rows   # noqa: E402,F401
 
 
 def clip_order(pack_root, plays: dict, krew: bool = False, env=None) -> list:
@@ -1000,6 +1006,7 @@ def prefill(spec: dict, log=print) -> int:
             return True
         except OSError:
             return False
+    calm = calm_start(spec, log=log, stop=_owner_gone)   # (b31 12-24) with the drawn head as the mouth: after it is ready, one cool core, one worker, one-thread pools (wall_ascii_prefill_rules 4; kill HOUSE_WALL_ASCII_PREFILL_CALM_START=0)
     import multiprocessing as mp
     root, target = Path(spec["root"]), Path(spec["dir"])
     player = spec.get("player") or ""
@@ -1031,7 +1038,8 @@ def prefill(spec: dict, log=print) -> int:
     except OSError:
         cap0 = 0
     target.mkdir(parents=True, exist_ok=True)
-    nw = workers_for(os.environ)
+    calm_pin(calm)                          # (b31) the calm run's core again: the Wall's own pin of this process may have landed after the first
+    nw = 1 if calm else workers_for(os.environ)
     n_up = workers_up(nw, os.environ)
     src = {"p": None, "url": "", "tried": False}
 
@@ -1047,7 +1055,8 @@ def prefill(spec: dict, log=print) -> int:
     import crissa_build
     home = Path(spec.get("home") or crissa_home.HOME)
     if WAIT_FOR_PICK:
-        wait_for_pick(home, target.name, log)
+        if wait_for_pick(home, target.name, log, stop=_owner_gone) == "owner gone":
+            return 0                        # (b31 12-24) nobody is waiting for this build any more: end quietly
     cover = crissa_build.under_cover(home)
     ctx = mp.get_context("fork")
     q, done, go = ctx.Queue(), ctx.Queue(), ctx.Event()

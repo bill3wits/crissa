@@ -152,7 +152,7 @@ def test_the_bridge_checks_before_the_turn_touches_any_state():
     assert "_ov_drop = own_voice.drops(ov.get(\"rule\"))" in src
     blk = src[src.index("if _ov_drop:"):][:600]                    # round 15: a note on the log, then continue
     assert "\n                            continue" in blk
-    assert "idle_wake=_idle and _wk, wake=_wk, user_voice=_ov_user" in src           # round 13: wake + his voice too
+    assert "idle_wake=(_idle and _wk) or bool(t.get(\"print_fact_words\")), wake=_wk, user_voice=_ov_user" in src   # round 13: wake + his voice too; b31 K2 (1dcb0c051): a name / stop word in a played-voice pickup
 
 
 # ---------------------------------------------------------------- armed per rule (the User 2026-09-30)

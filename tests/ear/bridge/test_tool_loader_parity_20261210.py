@@ -38,6 +38,7 @@ GREYED_AND_NOT_OFFERED_TODAY = {
     "team": "needs CRISSA_TEAM_URL set; its own switch CRISSA_TEAM is off in a stock kit",
     "web_read_deep": "needs CRISSA_FIRECRAWL_URL set (no Firecrawl; the tool already offers nothing without it)",
     "web_search": "needs CRISSA_SEARCH_URL set (no SearXNG; the tool already offers nothing without it)",
+    "look": "needs a camera (none on the test machine) and its own switch CRISSA_CAMERA_TOOL, which ships 0: never offered in a stock kit (b31 12-27)",
 }
 
 
@@ -77,7 +78,7 @@ def test_a_every_need_met_the_two_lists_are_identical(clean):
         mp.setenv(k, v)
     off, on = _both(mp)
     assert _names(off) == ["display", "recall", "read_source", "remember", "add_document", "web_read", "web_search",
-                           "web_read_deep", "team", "todo", "skill", "render", "update_item", "board"]
+                           "web_read_deep", "team", "todo", "skill", "render", "update_item", "board", "project", "make_practice_deal", "desk"]   # (b31 12-24; an older red since b30) + project, make_practice_deal (ship on since b30), + desk (ships on in 2.0.1)
     assert _names(on) == _names(off)
     assert json.dumps(on, sort_keys=False) == json.dumps(off, sort_keys=False)       # every schema, in order
     assert all(s["status"] == "ok" for s in L.statuses() if s["id"] not in ("light-board",)), \

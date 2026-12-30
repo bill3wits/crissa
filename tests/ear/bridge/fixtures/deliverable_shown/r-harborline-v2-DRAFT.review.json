@@ -1,0 +1,661 @@
+{
+"template": "template_investment_summary_harborline.xlsx",
+"output": "r-harborline-v2-DRAFT.xlsx",
+"status": "DRAFT",
+"made_at": 1798398516.2786844,
+"reviews": 2,
+"deals": [
+"/x/Projects/Deal"
+],
+"deal": "/x/Projects/Deal",
+"last_flags": [
+"UNMARKED: t12_noi = $742,600 is worked out by calculation 39 (cap_rate), not stated in any document, but it has no star",
+"NOT READ: 7 papers of the folder were not read, so the draft cannot be CHECKED: lease_203_lumen_yoga_invented.docx, lease_204_fieldstone_invented.pdf, lease_205_orchard_invented.txt, loan_term_sheet_brightwater_invented.pdf, rent_roll_harborline_2026-12-31_invented.xlsx, t12_harborline_2026_invented.xlsx, email_204_fieldstone_extension_invented.eml"
+],
+"last_reasons": [
+{
+"kind": "NOT TRACED",
+"field": "t12_noi",
+"value": "$742,600",
+"says": "no document states it; a calculation gives it, so it must carry the star and a note",
+"where": ""
+},
+{
+"kind": "NOT READ",
+"field": "papers",
+"value": "",
+"says": "7 papers of the folder were not read, so the draft cannot be CHECKED: lease_203_lumen_yoga",
+"where": ""
+}
+],
+"fields": [
+{
+"name": "asking_price",
+"value": "$11,250,000",
+"origin": "document"
+},
+{
+"name": "asking_price_note",
+"value": "Stated in the broker flyer.",
+"origin": "document"
+},
+{
+"name": "cap_rate",
+"value": "6.6009%",
+"origin": "document"
+},
+{
+"name": "cap_rate_note",
+"value": "Calculated as T-12 NOI of $742,600 divided by asking price of $11,250,000. The broker flyer states 6.60%.",
+"origin": "document"
+},
+{
+"name": "ds_amort",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing",
+"footnote": "* Annual debt service, amortizing (12 x monthly payment): Value: Not stated: no document read for this job gives it."
+},
+{
+"name": "ds_amort_note",
+"value": "Not stated"
+},
+{
+"name": "dscr",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing",
+"footnote": "* T-12 DSCR (T-12 NOI / amortizing debt service), and the lend: Value: Not stated: no document read for this job gives it."
+},
+{
+"name": "dscr_note",
+"value": "Not stated"
+},
+{
+"name": "expiring_24m",
+"value": "2, Pennywhistle Family Dental, Brannock & Pyle CPAs",
+"origin": "words"
+},
+{
+"name": "expiring_24m_note",
+"value": "Calculated from lease expirations on or before 12/31/2028.",
+"origin": "words"
+},
+{
+"name": "largest_tenant",
+"value": "Saltgrass Kitchen & Oyster Bar, 44.701%",
+"origin": "calculation",
+"starred": true,
+"mark": "worked",
+"footnote": "* Largest tenant by current annual base rent: name and share o: Value: worked out, not stated in the documents (from figures the documents state)."
+},
+{
+"name": "largest_tenant_note",
+"value": "Calculated as the largest tenant by current annual base rent and its share of total rent roll rent.",
+"origin": "words"
+},
+{
+"name": "lender",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing",
+"footnote": "* Lender: Value: Not stated: no document read for this job gives it."
+},
+{
+"name": "lender_note",
+"value": "Not stated"
+},
+{
+"name": "loan_amount",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing",
+"footnote": "* Loan amount: Value: Not stated: no document read for this job gives it."
+},
+{
+"name": "loan_amount_note",
+"value": "Not stated"
+},
+{
+"name": "loan_terms",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing",
+"footnote": "* Rate / amortization / term / interest-only period: Value: Not stated: no document read for this job gives it."
+},
+{
+"name": "loan_terms_note",
+"value": "Not stated"
+},
+{
+"name": "ltv",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing",
+"footnote": "* Loan to value (on asking price): Value: Not stated: no document read for this job gives it."
+},
+{
+"name": "ltv_note",
+"value": "Not stated"
+},
+{
+"name": "nnn_gross",
+"value": "3 / 2",
+"origin": "words"
+},
+{
+"name": "nnn_gross_note",
+"value": "Calculated from the lease documents: Saltgrass, Pennywhistle and Alder Row are NNN; Tandem and Brannock & Pyle are gross.",
+"origin": "words"
+},
+{
+"name": "occ_flyer",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing",
+"footnote": "* Occupancy stated in the broker flyer: Value: Not stated: no document read for this job gives it."
+},
+{
+"name": "occ_flyer_note",
+"value": "Stated in the broker flyer.",
+"origin": "document"
+},
+{
+"name": "occ_rr",
+"value": "59.747292%",
+"origin": "calculation",
+"starred": true,
+"mark": "worked",
+"footnote": "* Occupancy by area, per the rent roll: Value: worked out, not stated in the documents: expr: 16,550 / 27,700 * 100 gives 59.747292%. Inputs: 16,550 from the calculation above; 27,700 in broker_flyer_harborline_invented.pdf, page 1."
+},
+{
+"name": "occ_rr_note",
+"value": "Calculated from occupied area per the rent roll as a percentage of total rentable area per the rent roll.",
+"origin": "words"
+},
+{
+"name": "price_psf",
+"value": "$406.137184",
+"origin": "calculation",
+"starred": true,
+"mark": "worked",
+"footnote": "* Asking price per sq ft of rent-roll area: Value: worked out, not stated in the documents: expr: 11,250,000/27,700; expr: 11,250,000 / 27,700 gives $406.137184. Inputs: 11,250,000 in broker_flyer_harborline_invented.pdf, page 1; 27,700 in broker_flyer_harborline_invented.pdf, page 1."
+},
+{
+"name": "price_psf_note",
+"value": "Calculated as asking price divided by total rentable area per the rent roll.",
+"origin": "words"
+},
+{
+"name": "prop_address",
+"value": "418 Kestrel Lane, Port Verrel, Calder",
+"origin": "document"
+},
+{
+"name": "prop_address_note",
+"value": "Stated in the broker flyer and lease documents.",
+"origin": "words"
+},
+{
+"name": "prop_name",
+"value": "HARBORLINE COMMONS",
+"origin": "document"
+},
+{
+"name": "prop_name_note",
+"value": "Stated in the broker flyer.",
+"origin": "document"
+},
+{
+"name": "rent_gap",
+"value": "$601,740",
+"origin": "calculation",
+"starred": true,
+"mark": "worked",
+"footnote": "* Flyer's stated in-place base rent minus the rent roll's: Value: worked out, not stated in the documents (from figures the documents state)."
+},
+{
+"name": "rent_gap_note",
+"value": "Calculated as the flyer's stated in-place base rent minus the rent roll's in-place annual base rent.",
+"origin": "words"
+},
+{
+"name": "rent_rr",
+"value": "$629,295",
+"origin": "calculation",
+"starred": true,
+"mark": "worked",
+"footnote": "* In-place annual base rent per the rent roll (rent roll month: Value: worked out, not stated in the documents (from figures the documents state)."
+},
+{
+"name": "rent_rr_note",
+"value": "Calculated as the sum of all tenant annual rents per the rent roll.",
+"origin": "words"
+},
+{
+"name": "risks",
+"value": "The flyer states 96% occupancy and in-place base rent of $1,018,500 per year, while the rent roll shows occupancy of 59.747292% and in-place annual base rent of $629,295. The flyer's stated in-place base rent exceeds the rent roll's by $601,740. The flyer states that figures are the broker's own and are not audited. Lender, loan amount, loan terms, debt service and DSCR are not stated.",
+"origin": "calculation",
+"starred": true,
+"mark": "worked",
+"footnote": "* Key risks and open questions: Value: worked out, not stated in the documents: expr: 16,550 / 27,700 * 100 gives The flyer states 96% occupancy and in-place base rent of $1,018,500 per year, while the rent roll shows occupancy of 59.747292% and in-place annual base rent of $629,295. The flyer's stated in-place base rent exceeds the rent roll's by $601,740. The flyer states that figures are the broker's own and are not audited. Lender, loan amount, loan terms, debt service and DSCR are not stated.. Inputs: 16,550 from the calculation above; 27,700 in broker_flyer_harborline_invented.pdf, page 1."
+},
+{
+"name": "risks_note",
+"value": "Not stated"
+},
+{
+"name": "t101_area",
+"value": "3,800",
+"origin": "document"
+},
+{
+"name": "t101_expiry",
+"value": "February 28, 2032",
+"origin": "document"
+},
+{
+"name": "t101_notice",
+"value": "nine (9) months",
+"origin": "document"
+},
+{
+"name": "t101_rent",
+"value": "$145,860",
+"origin": "calculation",
+"starred": true,
+"mark": "worked",
+"footnote": "* Saltgrass Kitchen & Oyster Bar (Invented): Current annual base rent ($): worked out, not stated in the documents: expr: 12,155.00 * 12 gives $145,860. Inputs: 12,155.00 in lease_101_saltgrass_invented.docx, line 25."
+},
+{
+"name": "t101_src",
+"value": "RETAIL LEASE (NNN): clause 1.1 states the premises area; clause 2.1 states the term; clause 3.1 states monthly base rent; clause 6.1 states the renewal notice period. Annual base rent is calculated from the Lease Year 5 monthly rent.",
+"origin": "document"
+},
+{
+"name": "t102_area",
+"value": "2,400",
+"origin": "document"
+},
+{
+"name": "t102_expiry",
+"value": "31/08/2028",
+"origin": "document"
+},
+{
+"name": "t102_notice",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing",
+"footnote": "* Pennywhistle Family Dental (Invented): Renewal notice period: Not stated: no document read for this job gives it."
+},
+{
+"name": "t102_rent",
+"value": "$84,600",
+"origin": "calculation",
+"starred": true,
+"mark": "worked",
+"footnote": "* Pennywhistle Family Dental (Invented): Current annual base rent ($): worked out, not stated in the documents (from figures the documents state)."
+},
+{
+"name": "t102_src",
+"value": "LEASE AGREEMENT: Suite 102: clause 1.1 states the premises area; clause 2.1 states the term; clause 3.2 states the base rent rate; clause 5.1 states NNN. Annual base rent is calculated from the 01/09/2026 rate.",
+"origin": "document"
+},
+{
+"name": "t103_area",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing",
+"footnote": "* Corvid Coffee Roasters (Invented): Area (sq ft): Not stated: no document read for this job gives it."
+},
+{
+"name": "t103_expiry",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing",
+"footnote": "* Corvid Coffee Roasters (Invented): Lease expiry: Not stated: no document read for this job gives it."
+},
+{
+"name": "t103_notice",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing",
+"footnote": "* Corvid Coffee Roasters (Invented): Renewal notice period: Not stated: no document read for this job gives it."
+},
+{
+"name": "t103_rent",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing",
+"footnote": "* Corvid Coffee Roasters (Invented): Current annual base rent ($): Not stated: no document read for this job gives it."
+},
+{
+"name": "t103_src",
+"value": "Not stated"
+},
+{
+"name": "t105_area",
+"value": "4,600",
+"origin": "document"
+},
+{
+"name": "t105_expiry",
+"value": "December 31, 2034",
+"origin": "document"
+},
+{
+"name": "t105_notice",
+"value": "twelve (12) months",
+"origin": "document"
+},
+{
+"name": "t105_rent",
+"value": "$186,300",
+"origin": "calculation",
+"starred": true,
+"mark": "worked",
+"footnote": "* Alder Row Pharmacy (Invented): Current annual base rent ($): worked out, not stated in the documents (from figures the documents state)."
+},
+{
+"name": "t105_src",
+"value": "[OCR] RETAIL LEASE (excerpt, pages 1 and 2): page 1 states the premises, term, lease basis and base rent; page 2 states the renewal notice period. Annual base rent is calculated from the Lease Years 6 to 10 monthly rent.",
+"origin": "words"
+},
+{
+"name": "t12_egi",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing",
+"footnote": "* T-12 effective gross income (monthly sheet): Value: Not stated: no document read for this job gives it."
+},
+{
+"name": "t12_egi_note",
+"value": "Not stated"
+},
+{
+"name": "t12_noi",
+"value": "$742,600",
+"origin": "document"
+},
+{
+"name": "t12_noi_note",
+"value": "Stated in the broker flyer as net operating income.",
+"origin": "words"
+},
+{
+"name": "t12_opex",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing",
+"footnote": "* T-12 total operating expenses (monthly sheet, as reported): Value: Not stated: no document read for this job gives it."
+},
+{
+"name": "t12_opex_note",
+"value": "Not stated"
+},
+{
+"name": "t201_area",
+"value": "3050",
+"origin": "document"
+},
+{
+"name": "t201_expiry",
+"value": "2033-03-31",
+"origin": "document"
+},
+{
+"name": "t201_notice",
+"value": "180 days before expiration",
+"origin": "document"
+},
+{
+"name": "t201_rent",
+"value": "$118,035",
+"origin": "calculation",
+"starred": true,
+"mark": "worked",
+"footnote": "* Tandem Physical Therapy (Invented): Current annual base rent ($): worked out, not stated in the documents (from figures the documents state)."
+},
+{
+"name": "t201_src",
+"value": "Abstract 201: B7 states rentable area; B11 states lease expiration; B14 states renewal notice; B12 and B13 state rent and increases. Annual base rent is calculated for lease year 4.",
+"origin": "document"
+},
+{
+"name": "t202_area",
+"value": "2,700",
+"origin": "document"
+},
+{
+"name": "t202_expiry",
+"value": "31 July 2027",
+"origin": "document"
+},
+{
+"name": "t202_notice",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing",
+"footnote": "* Brannock & Pyle CPAs (Invented): Renewal notice period: Not stated: no document read for this job gives it."
+},
+{
+"name": "t202_rent",
+"value": "$94,500",
+"origin": "calculation",
+"starred": true,
+"mark": "worked",
+"footnote": "* Brannock & Pyle CPAs (Invented): Current annual base rent ($): worked out, not stated in the documents: expr: 7,875 * 12 gives $94,500. Inputs: 7,875 in lease_202_brannock_pyle_memo_invented.docx, line 5."
+},
+{
+"name": "t202_src",
+"value": "To: Leasing file, Harborline: line 3 states area and gross lease; line 5 states term and monthly rent; line 7 states renewal option. Annual base rent is calculated for lease year 5; expiration is calculated from the start date plus five years.",
+"origin": "words"
+},
+{
+"name": "t203_area",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing",
+"footnote": "* Lumen Yoga Studio (Invented): Area (sq ft): Not stated: no document read for this job gives it."
+},
+{
+"name": "t203_expiry",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing",
+"footnote": "* Lumen Yoga Studio (Invented): Lease expiry: Not stated: no document read for this job gives it."
+},
+{
+"name": "t203_notice",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing",
+"footnote": "* Lumen Yoga Studio (Invented): Renewal notice period: Not stated: no document read for this job gives it."
+},
+{
+"name": "t203_rent",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing",
+"footnote": "* Lumen Yoga Studio (Invented): Current annual base rent ($): Not stated: no document read for this job gives it."
+},
+{
+"name": "t203_src",
+"value": "Not stated"
+},
+{
+"name": "t204_area",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing",
+"footnote": "* Fieldstone Insurance Agency (Invented): Area (sq ft): Not stated: no document read for this job gives it."
+},
+{
+"name": "t204_expiry",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing",
+"footnote": "* Fieldstone Insurance Agency (Invented): Lease expiry: Not stated: no document read for this job gives it."
+},
+{
+"name": "t204_notice",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing",
+"footnote": "* Fieldstone Insurance Agency (Invented): Renewal notice period: Not stated: no document read for this job gives it."
+},
+{
+"name": "t204_rent",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing",
+"footnote": "* Fieldstone Insurance Agency (Invented): Current annual base rent ($): Not stated: no document read for this job gives it."
+},
+{
+"name": "t204_src",
+"value": "Not stated"
+},
+{
+"name": "t205_area",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing",
+"footnote": "* Orchard Learning Center (Invented): Area (sq ft): Not stated: no document read for this job gives it."
+},
+{
+"name": "t205_expiry",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing",
+"footnote": "* Orchard Learning Center (Invented): Lease expiry: Not stated: no document read for this job gives it."
+},
+{
+"name": "t205_notice",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing",
+"footnote": "* Orchard Learning Center (Invented): Renewal notice period: Not stated: no document read for this job gives it."
+},
+{
+"name": "t205_rent",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing",
+"footnote": "* Orchard Learning Center (Invented): Current annual base rent ($): Not stated: no document read for this job gives it."
+},
+{
+"name": "t205_src",
+"value": "Not stated"
+},
+{
+"name": "total_sf",
+"value": "16,550",
+"origin": "calculation",
+"starred": true,
+"mark": "worked",
+"footnote": "* Total rentable area per the rent roll: Value: worked out, not stated in the documents: expr: 3,800 + 2,400 + 4,600 + 3,050 + 2,700 gives 16,550. Inputs: 3,800 in lease_101_saltgrass_invented.docx, line 9; 2,400 in lease_102_pennywhistle_invented.pdf, page 2; 4,600 in broker_flyer_harborline_invented.pdf, page 1; 3,050 in lease_201_tandem_abstract_invented.xlsx, Abstract 201!B7; 2,700 in lease_202_brannock_pyle_memo_invented.docx, line 3."
+},
+{
+"name": "total_sf_note",
+"value": "Calculated as the sum of all tenant areas per the rent roll.",
+"origin": "words"
+},
+{
+"name": "walt",
+"value": "7.2 years",
+"origin": "document"
+},
+{
+"name": "walt_note",
+"value": "Stated in the broker flyer as weighted average lease term.",
+"origin": "words"
+},
+{
+"name": "x_area",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing",
+"footnote": "* Area (sq ft) (row 10): Not stated: no document read for this job gives it."
+},
+{
+"name": "x_expiry",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing",
+"footnote": "* Lease expiry (row 10): Not stated: no document read for this job gives it."
+},
+{
+"name": "x_notice",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing",
+"footnote": "* Renewal notice period (row 10): Not stated: no document read for this job gives it."
+},
+{
+"name": "x_rent",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing",
+"footnote": "* Current annual base rent ($) (row 10): Not stated: no document read for this job gives it."
+},
+{
+"name": "x_src",
+"value": "Not stated"
+},
+{
+"name": "x_suite",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing",
+"footnote": "* 205 (row 1): Not stated: no document read for this job gives it."
+},
+{
+"name": "x_tenant",
+"value": "Orchard Learning Center",
+"origin": "words"
+},
+{
+"name": "year_built",
+"value": "1998 / renovated 2016",
+"origin": "words"
+},
+{
+"name": "year_built_note",
+"value": "Stated in the broker flyer.",
+"origin": "document"
+}
+]
+}

@@ -222,7 +222,7 @@ def test_face_window_hover_looks_and_size_proof(tmp_path):
     import subprocess
     root = Path(__file__).resolve().parents[1]
     env = dict(os.environ, PROOF_HOME=str(tmp_path), QT_QPA_PLATFORM="offscreen", HOUSE_WALL_QT_CLOSE_FADE_MS="0",
-               PYTHONPATH=(os.environ.get("WALL_QT_PYSIDE_PATH", "") + ":" + str(root / "lib")).lstrip(":"))
+               PYTHONPATH=((os.environ.get("WALL_QT_PYSIDE_PATH") or os.environ.get("PYTHONPATH", "")) + ":" + str(root / "lib")).lstrip(":"))   # the test queue puts PySide6 on PYTHONPATH
     r = subprocess.run([sys.executable, str(root / "tests" / "wall_qt_face_hover_proof_20261204.py")],
                        env=env, capture_output=True, text=True, timeout=240)
     out = r.stdout + r.stderr

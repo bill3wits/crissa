@@ -1,0 +1,110 @@
+{
+ "calcs": [
+  {
+   "inputs_bad": [],
+   "label": "expr",
+   "n": 1,
+   "ocr_only": false,
+   "rerun_same": true,
+   "status": "OK"
+  }
+ ],
+ "change_cell_reasons": [],
+ "change_cell_would": [],
+ "clause_cell_reasons": [],
+ "clause_cell_would": [],
+ "clause_column_would": [],
+ "copied_failed": false,
+ "copied_note": "no template named in the record, so nothing to compare",
+ "copied_would": [],
+ "date_trace_would": [],
+ "figures": 0,
+ "fixes": [],
+ "flags": [],
+ "limit_call_would": [],
+ "limit_contradicted_would": [],
+ "limit_verdict_would": [],
+ "lone_quote_reasons": [
+  {
+   "clause": "4.1",
+   "field": "clause_5",
+   "file": "",
+   "kind": "NO QUOTE",
+   "place": ""
+  },
+  {
+   "clause": "6.1",
+   "field": "finding_9",
+   "file": "",
+   "kind": "NO QUOTE",
+   "place": ""
+  }
+ ],
+ "lone_quote_would": [
+  "clause_5",
+  "finding_9"
+ ],
+ "notes": [
+  "memo fields that name a clause and give no words of it between quotation marks (noted, not held): clause_5, finding_9",
+  "row trace: 1 figure(s) in finding_5 rest on a place that shows fewer digits than the file does (a rounder figure); report only, nothing is held"
+ ],
+ "period_join_status": [],
+ "period_join_would": [],
+ "quote_in_force_reasons": [],
+ "quote_in_force_would": [],
+ "quote_not_run_reasons": [],
+ "quote_not_run_would": [],
+ "quote_reasons": [],
+ "quote_seen": {
+  "lone_fields": 2,
+  "lone_proved": 0
+ },
+ "quote_would": [],
+ "row_whole_reasons": [
+  {
+   "field": "finding_5",
+   "figure": "$44.56",
+   "file": "02_lease_invented.docx",
+   "place": "line 13"
+  }
+ ],
+ "row_whole_would": [
+  "finding_5"
+ ],
+ "rows": [
+  {
+   "field": "clause_5",
+   "status": "TEXT, FIGURES TRACED",
+   "value": "Section 4.1",
+   "where": "1 figure(s) inside the words traced"
+  },
+  {
+   "field": "finding_5",
+   "status": "TEXT, FIGURES TRACED",
+   "value": "The step from $43.26 to $44.56 is 3.005086 percent.",
+   "where": "3 figure(s) inside the words traced"
+  },
+  {
+   "field": "finding_9",
+   "status": "TEXT, FIGURES TRACED",
+   "value": "Section 6.1 provides a security deposit of $76,500.00; the letter says $55,877.50 a month.",
+   "where": "3 figure(s) inside the words traced"
+  },
+  {
+   "field": "finding_6",
+   "status": "TEXT, FIGURES TRACED",
+   "value": "The rent charged is $55,877.50 a month.",
+   "where": "1 figure(s) inside the words traced"
+  }
+ ],
+ "silent_reasons": [],
+ "silent_seen": {},
+ "silent_would": [],
+ "standard_met_would": [],
+ "struck_typed_would": [],
+ "template_source_would": [],
+ "texts": 4,
+ "traced": 8,
+ "units": 9,
+ "why": []
+}

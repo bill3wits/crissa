@@ -58,7 +58,7 @@ def wired(jc, monkeypatch):
     display_call._ASKED["t"] = ""
     job_queue.set_screen_sink(lambda step: display_call.job_step_send(step, URL, p))
     job_queue.set_work_sink(lambda ev, jid, **kw: display_call.job_work(ev, jid, URL, post=p, **kw))
-    display_call.set_job_work_log(rows.append)
+    display_call.set_job_work_log(lambda r: rows.append(r) if r.get("event") in ("job_work", "job_start_refused_duplicate") else None)   # b31: other rows share the sink
     yield p, rows
     display_call.set_job_work_log(None)
     display_call._ASKED["t"] = ""
@@ -165,10 +165,31 @@ def test_his_plain_new_ask_still_starts_one_and_so_does_a_different_template(wir
     _start()
     for words in ("Fill it again.", "Redo it.", "Please run it once more"):
         display_call._ASKED["t"] = words
+        job_queue.reset_turn_starts()           # each ask is its own user turn (ear_bridge.crissa_reply resets the per-turn start count once a turn)
         assert job_queue.run("start_background_job", {"kind": "helpers", "args": _args()}).startswith("Started"), words
+        job_queue.drain()                       # the earlier job ends the way the queue ends it: one fill a template at a time (b31 S108), so a plain new ask starts one when the last has finished
     display_call._ASKED["t"] = "Good."
     other = _args(template="other-template.xlsx")
     assert not job_queue.run("start_background_job", {"kind": "helpers", "args": other}).startswith("NOT STARTED")   # the guard passes it (the file is not here)
+
+
+def test_a_plain_new_ask_while_the_last_fill_is_still_queued_starts_none_and_names_it(wired):
+    p, rows = wired
+    display_call._ASKED["t"] = "Fill the underwriting summary template for it."
+    _start()
+    display_call._ASKED["t"] = "Redo it."
+    job_queue.reset_turn_starts()
+    first = job_queue.run("start_background_job", {"kind": "helpers", "args": _args()})
+    assert first.startswith("Started")
+    n = len([j for j in job_queue._all() if j["kind"] == "helpers"])
+    job2 = [j for j in job_queue._all() if j["kind"] == "helpers"][-1]["id"]
+    display_call._ASKED["t"] = "Redo it."
+    job_queue.reset_turn_starts()
+    raw = job_queue.run("start_background_job", {"kind": "helpers", "args": _args()})
+    assert raw.startswith("NOT STARTED: %s is still queued for this template" % job2), raw
+    assert len([j for j in job_queue._all() if j["kind"] == "helpers"]) == n
+    job_queue.drain()
+    assert job_queue.run("start_background_job", {"kind": "helpers", "args": _args()}).startswith("Started")      # the job ended: a new ask starts one
 
 
 def test_no_turn_words_or_a_job_long_over_is_not_refused(wired, monkeypatch):

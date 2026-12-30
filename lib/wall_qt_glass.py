@@ -716,7 +716,11 @@ def secure_plan(house, presence, on_house):
     if not on_house and lamp == "sage":
         sec = (house or {}).get("security") if isinstance((house or {}).get("security"), dict) else {}
         if sec.get("lock"):
-            plan["ask"] = str(sec.get("ask") or "Look at the camera for a moment.")
+            import crissa_home
+            ask = crissa_home.ask_line(sec)             # the one rule: nothing while the first read already authorises
+            if ask:
+                plan["ask"] = ask
+
     return plan
 
 
@@ -1807,7 +1811,8 @@ def _render(st, q: queue.Queue, W: int, H: int, chrome=None) -> None:
             )
             if not jpeg and wallpaper:
                 continue
-            wbucket = R.working_bucket(t0)          # the globe's breath slice: a new slice repaints a still picture
+            # the globe's breath slice, and the Office lamp lit or dark: a change of either repaints a still picture
+            wbucket = (R.working_bucket(t0), R.office_lamp_bucket(t0))
             if jpeg == last_jpeg and film_key == last_key and wbucket == last_wbucket:
                 continue
             last_wbucket = wbucket
@@ -2270,6 +2275,20 @@ def _chrome(st, q: queue.Queue, W: int, H: int, chrome) -> None:
         _sleep_painting(0.2, house, gh, pref)
 
 
+def state_threads(wall) -> tuple:
+    """The state feeds this glass starts beside its film and chrome threads, each (function, thread name). ONE list, read
+    by run() and by the tests, so a test starts the very functions the glass starts (12-19: a mark was drawn on this
+    glass and its feed ran only under the Tk wall)."""
+    return (
+        (wall.t_house, "qt-house"),
+        (wall.t_sound, "qt-sound"),
+        (wall.t_work, "qt-work"),
+        (wall.t_office, "qt-office"),
+        (wall.t_state, "qt-state"),
+        (wall.t_camera, "qt-camera"),
+    )
+
+
 def run(mode: str, fps: float, size: tuple[int, int] | None) -> int | None:
     """Run until the Qt loop ends. None means the window never mapped."""
     import wall_backend as B
@@ -2451,13 +2470,7 @@ def run(mode: str, fps: float, size: tuple[int, int] | None) -> int | None:
         )
         reader.start()
         painter.start()
-        for target, name in (
-            (wall.t_house, "qt-house"),
-            (wall.t_sound, "qt-sound"),
-            (wall.t_work, "qt-work"),
-            (wall.t_state, "qt-state"),
-            (wall.t_camera, "qt-camera"),
-        ):
+        for target, name in state_threads(wall):
             threading.Thread(target=target, args=(st,), daemon=True, name=name).start()
         threading.Thread(
             target=_chrome, args=(st, out_q, win.W, win.H, ui),

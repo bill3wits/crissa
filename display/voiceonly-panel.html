@@ -1275,7 +1275,7 @@ function paintSecRow(h, boxId){
         var open=/\/v1\/(security|screen|pose\/cue|mouth)$/.test(url) || /\/v1\/init$/.test(url) ||
                  (/\/v1\/action$/.test(url) && SEC_OPEN.test(String(b.action||""))) ||
                  (/\/v1\/glass-prefs$/.test(url) && Object.keys(b).every(function(k){ return SEC_VIEW.test(k); }));
-        if(!open) toast(SEC.ask||"Look at the camera for a moment.");
+        if(!open){ var ak=("ask" in SEC)?String(SEC.ask||""):"Look at the camera for a moment."; if(ak) toast(ak); }   /* the view carries the ask; "" = already authorised */
       }
     }catch(_e){}
     return f.apply(this, arguments);

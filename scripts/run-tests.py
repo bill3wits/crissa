@@ -5,9 +5,12 @@ Several modules are loaded under two names (a module's own package and the Wall'
 import), so one process for the whole suite lets one file's import shadow another's. One process per file is how
 the suite is proven. usage: python scripts/run-tests.py [-j N] [pytest args...]   exit 0 = every file green
 
-A file that times real processes against the wall clock (an end-to-end test of her voice's release path) says so with a
+A file that times real processes against the wall clock (an end-to-end test of the voice's release path) says so with a
 line `CI_SERIAL = True` at the start of a line in its source: it runs ALONE, after the parallel files, so the load of
 the others never moves its clock (2026-11-28: 1.0.23's CI went red on such a file under -j 4, 3 of 3 green alone).
+
+Each file has a time limit (default 1800 seconds; the environment variable CRISSA_TEST_FILE_TIMEOUT sets another). A file
+that passes it is stopped, named in a plain message and counted red, so one stuck file never hangs the whole run.
 """
 from __future__ import annotations
 
@@ -38,6 +41,13 @@ def count(out: str, kind: str) -> int:
     return int(m.group(1)) if m else 0
 
 
+def file_timeout() -> int:
+    try:
+        return max(1, int(os.environ.get("CRISSA_TEST_FILE_TIMEOUT", "1800")))
+    except ValueError:
+        return 1800
+
+
 def main(argv: list[str]) -> int:
     jobs = os.cpu_count() or 2
     if argv[:1] == ["-j"]:
@@ -47,8 +57,12 @@ def main(argv: list[str]) -> int:
     files = [f for f in files if f not in serial]
 
     def one(f: str) -> tuple[str, int, str]:
-        r = subprocess.run([sys.executable, "-m", "pytest", f, "-o", "addopts=", "-q", "-p", "no:cacheprovider", *argv],
-                           cwd=ROOT, capture_output=True, text=True)
+        limit = file_timeout()
+        try:
+            r = subprocess.run([sys.executable, "-m", "pytest", f, "-o", "addopts=", "-q", "-p", "no:cacheprovider", *argv],
+                               cwd=ROOT, capture_output=True, text=True, timeout=limit)
+        except subprocess.TimeoutExpired:
+            return f, 124, "%s: stopped, it passed its time limit of %d seconds (CRISSA_TEST_FILE_TIMEOUT sets another)\n" % (f, limit)
         return f, r.returncode, (r.stdout + r.stderr)
 
     totals = {"passed": 0, "failed": 0, "skipped": 0, "errors": 0}

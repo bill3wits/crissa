@@ -26,6 +26,13 @@ def canon_user_on() -> bool:
     return os.environ.get("CRISSA_EAR_CANON_USER", "1").strip().lower() not in ("0", "false", "no", "off")
 
 
+def near_miss_uncertain_on() -> bool:
+    """CRISSA_NEAR_MISS_UNCERTAIN: 1 (default, acting) | 0 (the old source name). Read per call."""
+    import os
+
+    return os.environ.get("CRISSA_NEAR_MISS_UNCERTAIN", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
 def user_ids() -> set[str]:
     """Every id that names the User: the literal, and the canonical User's id (house_id.user_id)."""
     ids = {GENERIC_USER}
@@ -471,6 +478,12 @@ def apply_is_user_paint_guard(
         "voice_emb_vs_sole",
         "voice_emb_weak_open",
     ):
+        # build 31, 12-25 (CRISSA_NEAR_MISS_UNCERTAIN): is_user is not False here (False returned above), so the ear measured
+        # nothing FOR another voice: the score is between the naming bar and the "is the User" bar, or lacks its margin. That is
+        # UNCERTAIN and gets a name of its own; "is_user_block" stays the name of a measured "another voice" (is_user False). The
+        # bridge reads only is_user False as evidence of another voice. 0 = the old name.
+        if near_miss_uncertain_on():
+            return None, "is_user_uncertain_voice", "voice_user_without_gate", True
         return None, "is_user_block", "voice_user_without_gate", True
 
     return person_id, source, None, False

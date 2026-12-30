@@ -34,4 +34,4 @@ def test_the_default_is_the_shipped_value():
 def test_the_fill_and_the_fix_ask_use_it(monkeypatch):
     import inspect
     src = inspect.getsource(job_chain)
-    assert "COMPARE_SYSTEM if cmp_ else fill_system()" in src and '_ask(fill_system(), ask, label="fixfill-' in src
+    assert "COMPARE_SYSTEM if cmp_ else fill_system()" in src and "system, mt = fill_system() + fill_rules(tmpl, roots), FILL_QUOTE_TOKENS" in src and "system, mt = fill_system(), 1500" in src and '_ask(system, ask, label="fixfill-' in src      # b31 law-repair: the repair ask is built as one of two, both with the fill's own system text

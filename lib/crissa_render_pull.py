@@ -86,13 +86,22 @@ def on(env=None) -> bool:
 
 
 # ---- the tested list ------------------------------------------------------------------------------------------------------
+def extra_rows_on(env=None) -> bool:
+    # 0 (shipped) | 1: at 1 the rows marked "extra": true (the two further brains, build 31) are listed; at 0 every reader answers as without them
+    return _get("CRISSA_BRAIN_ROWS_EXTRA", env, "0").lower() in ("1", "true", "yes", "on")
+
+
 def load_list(path=None, env=None) -> dict:
     p = Path(path or _get("CRISSA_RENDER_PULL_LIST", env) or LIST_FILE)
     try:
         d = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {"pulls": []}
-    return d if isinstance(d, dict) else {"pulls": []}
+    if not isinstance(d, dict):
+        return {"pulls": []}
+    if isinstance(d.get("pulls"), list) and not extra_rows_on(env):
+        d = dict(d, pulls=[r for r in d["pulls"] if not (isinstance(r, dict) and r.get("extra"))])
+    return d
 
 
 def row_for(engine_id: str, env=None, path=None) -> dict | None:
@@ -391,8 +400,35 @@ def pulling(engine_id: str, h=None) -> dict | None:
     return s if _alive(s.get("pid")) else None
 
 
+def offline(env=None) -> bool:
+    """b31 J13 C (kill switch CRISSA_RENDER_PULL_OFFLINE, default on): CRISSA_OFFLINE stops the engine-file pull too, as it stops
+    the runner pull, the Update and the brain card's Pull."""
+    e = os.environ if env is None else env
+    if str(e.get("CRISSA_RENDER_PULL_OFFLINE", "1")).strip().lower() in ("0", "off", "false", "no"):
+        return False
+    return str(e.get("CRISSA_OFFLINE", "0")).strip().lower() in ("1", "true", "yes", "on")
+
+
+OFFLINE_WORDS = "Offline mode is on (CRISSA_OFFLINE), so nothing is fetched."
+
+
+def _one_question(url: str, what: str, env=None) -> str:
+    """Build 31: the one outbound question (lib/crissa_egress.refusal): "" = go, else the plain sentence. Opens nothing."""
+    import sys as _sys  # noqa: PLC0415
+    _lib = str(Path(__file__).resolve().parent)
+    if _lib not in _sys.path:
+        _sys.path.insert(0, _lib)
+    import crissa_egress  # noqa: PLC0415
+    return crissa_egress.refusal(url, what, env=env)
+
+
 def check(row: dict, h=None, env=None, ticked=False, models=None) -> tuple[list, int, int]:
     """The refusals before the first byte. Returns (todo, bytes to come, bytes here); raises Refused."""
+    if offline(env):
+        raise Refused(OFFLINE_WORDS)
+    _no = _one_question("", "the engine pull", env)      # build 31: the one question (offline mode again, kill-search, the Office lock)
+    if _no:
+        raise Refused(_no)
     if not ticked:
         raise Refused("Tick the licence (%s) first." % row.get("license", "the engine's"))
     explicit = bool(models)

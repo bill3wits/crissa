@@ -65,8 +65,12 @@ def test_artifact_enabled_and_sanitized(monkeypatch):
     assert "default-src 'none'" in safe
     assert "data:image/png;base64," in safe
     assert "<svg viewBox=" in safe
-    assert "const ok = 1;" in safe
+    # b30 (370cb8d5a): scripts are OFF by default (CRISSA_ARTIFACT_SCRIPTS=0): an inline script is stripped and the page's policy says none runs
+    assert "const ok = 1;" not in safe and "script-src 'none'" in safe
     assert "Deal Brief" in safe
+    # with the switch on (scripts=True) the inline script stays, and every outside load is still gone
+    on = crissa_display.sanitize_artifact_html(dirty, title="Deal Brief", scripts=True)
+    assert "const ok = 1;" in on and "evil.example" not in on and "script-src 'unsafe-inline'" in on
 
 
 def test_artifact_display_run_posts_html_and_opens_sheet(monkeypatch):
@@ -94,17 +98,24 @@ def test_letter_html_sandboxes_artifact_without_same_origin():
     html = (ROOT / "display" / "crissa-letter.html").read_text(encoding="utf-8")
     m = re.search(r"<iframe\b[^>]*id=\"artFrame\"[^>]*>", html)
     assert m is not None
-    assert 'sandbox="allow-scripts"' in m.group(0)
-    assert "allow-same-origin" not in m.group(0)
+    # b30 (370cb8d5a): the frame starts with an empty sandbox; the page grants allow-scripts only when the card carries scripts === true
+    assert 'sandbox=""' in m.group(0)
+    assert 'setAttribute("sandbox", c.scripts === true ? "allow-scripts" : "")' in html
+    assert "allow-same-origin" not in m.group(0) and "allow-same-origin" not in html.split('setAttribute("sandbox"')[1][:80]
     assert "c.html" in html
 
 
-def test_artifact_is_office_allowed():
+def test_artifact_is_paused_in_office_with_a_document_open_and_allowed_with_none():
+    # b30 (370cb8d5a): an artifact page is its own value of the display call's gated argument: with a document open, in Office, it waits
+    # (the page may carry the document's words anywhere); with no document open it is allowed. (The earlier rule allowed it always.)
     mf = json.loads((ROOT / "modules" / "tools" / "display" / "tool.json").read_text(encoding="utf-8"))
     perms = mf["permissions"]
     dec_art = tool_gate.decide("display", "office", True, who="user",
                                args={"what": "artifact", "html": "<p>Hi</p>"}, perms=perms)
-    assert dec_art.action == tool_gate.ALLOW
+    assert dec_art.action != tool_gate.ALLOW
+    dec_none = tool_gate.decide("display", "office", False, who="user",
+                                args={"what": "artifact", "html": "<p>Hi</p>"}, perms=perms)
+    assert dec_none.action == tool_gate.ALLOW
     dec_page = tool_gate.decide("display", "office", True, who="user",
                                 args={"what": "page", "url": "https://example.com"}, perms=perms)
     assert dec_page.action != tool_gate.ALLOW

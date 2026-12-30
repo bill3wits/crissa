@@ -59,6 +59,9 @@ def test_kill_inherit_bake_keeps_total_equal_too():
 
 
 def test_total_and_loop_read_the_one_function():
-    assert "totals[k] = len(lib.frames(k) or []) * (sum(len(prefill_contexts(c_, classes)) for c_ in classes) if PREBAKE_TOTAL_CTX else len(classes))" in SRC
+    # 9e94ed9df (2026-11-14): totals and loop both factor in paint_variants() when PREBAKE_VARIANTS is on
+    assert "_nv = (lambda c_: len(paint_variants(c_, rows_of(k))) if PREBAKE_VARIANTS else 1)" in SRC
+    assert "totals[k] = len(lib.frames(k) or []) * (sum(len(prefill_contexts(c_, classes)) * _nv(c_) for c_ in classes) if PREBAKE_TOTAL_CTX\n                                                    else sum(_nv(c_) for c_ in classes))" in SRC
     assert "ctxs = prefill_contexts(c, classes)" in SRC
+    assert "variants = paint_variants(c, rows_of(k)) if PREBAKE_VARIANTS else [(None, None)]" in SRC
     assert 'HOUSE_MOUTH_PREBAKE_TOTAL_CTX' in SRC

@@ -111,6 +111,8 @@ TUNING = crissa_tuning.apply()
 _FILLED = set(TUNING.get("applied") or ()) | set(TUNING.get("defaults_applied") or ())
 PERSON_ENV = {k: v for k, v in os.environ.items() if k not in _FILLED}
 
+import crissa_service as _SVC0  # noqa: E402
+os.environ.update(_SVC0.library_env())   # S45: the library's own uploader off for the launcher and everything it starts by hand; after the capture so no unit pins it
 import crissa_egress  # noqa: E402  the one switch for what leaves (2026-10-05); off = urllib's own call
 import crissa_ports  # noqa: E402
 import crissa_procgroup as _PG  # noqa: E402  the one place a process group is signalled (b30 12-18)
@@ -239,6 +241,64 @@ def _pip_tail(text: str) -> str:
     return (lines[-1] if lines else "pip failed")[:300]
 
 
+def _pinned_pip(run, vpy, miss: list, root: Path):
+    """THE PINNED ROAD (build 31, K9; lib/crissa_pinned_pulls.py, config/tested-pulls.json "tool_pulls"). CRISSA_PINNED_APP_PACKAGES:
+    0 = the earlier road, silent. "report" (SHIPPED): the earlier road runs byte for byte (the same pip command, the asked names)
+    with 'From: https://pypi.org' printed, and one line per package says the version the pinned road WOULD have installed. 1 =
+    act: each package at the version of its row, 'From: <address>', a row with a sha256 installed by hash (--require-hashes
+    --no-deps). Offline mode refuses before any call in report and 1. Returns pip's result, or (False, why)."""
+    plain = [str(vpy), "-m", "pip", "install", "--disable-pip-version-check"]
+    try:
+        import crissa_pinned_pulls as pp
+        how = pp.mode("app_packages")
+        if how == "0":
+            return run([*plain, *miss], capture_output=True, text=True, timeout=600)
+        py = pp.venv_python_version(vpy)
+        pinned = pp.pip_pins(miss, py=py)
+    except Exception:  # noqa: BLE001  a start never stops on the list: the earlier road
+        return run([*plain, *miss], capture_output=True, text=True, timeout=600)
+    why = pp.offline_refusal("installing %s" % ", ".join(miss), "https://pypi.org")
+    if why:
+        return False, why
+    pyl = "Python %d.%d" % py
+    if how == "report":
+        print(pp.from_line("https://pypi.org", "%s: the earlier road; %s" % (", ".join(miss), pyl)), flush=True)
+        for asked, (spec, rw) in zip(miss, pinned):
+            if rw and rw.get("python_missing"):
+                pp.would(pp.no_row_line(rw, py))
+                continue
+            pp.would("pinned road (CRISSA_PINNED_APP_PACKAGES=1) would install %s (%s row); the earlier road asks for %s; %s"
+                     % (spec if rw else "(no row)", pyl, asked, pp.fingerprint_note(rw.get("sha256") if rw else None)))
+        return run([*plain, *miss], capture_output=True, text=True, timeout=600)
+    hashed = [(s, r) for s, r in pinned if r and r.get("version") and r.get("sha256")]
+    loose = [s for s, r in pinned if not (r and r.get("version") and r.get("sha256"))]
+    for spec, rw in pinned:
+        if rw and rw.get("python_missing"):
+            print(pp.no_row_line(rw, py), flush=True)
+            print(pp.from_line("https://pypi.org", "%s: the earlier install; %s" % (spec, pyl)), flush=True)
+        elif rw:
+            print(pp.from_line(pp.pip_address(rw), "%s; %s row" % (pp.fingerprint_note(rw.get("sha256")), pyl)), flush=True)
+        else:
+            print(pp.from_line("https://pypi.org", "%s is not on the tested list" % spec), flush=True)
+    last = None
+    if loose:
+        last = run([*plain, *loose], capture_output=True, text=True, timeout=600)
+        if getattr(last, "returncode", 1) != 0:
+            return last
+    if hashed:
+        req = root / ".venv" / "tested-requirements.txt"
+        lines = []
+        for spec, rw in hashed:
+            hs = rw["sha256"] if isinstance(rw["sha256"], (list, tuple)) else [rw["sha256"]]
+            lines.append(spec + "".join(" --hash=sha256:%s" % h for h in hs))
+        try:
+            req.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        except OSError as e:
+            return False, type(e).__name__
+        last = run([*plain, "--require-hashes", "--no-deps", "-r", str(req)], capture_output=True, text=True, timeout=600)
+    return last
+
+
 def install_app_packages(miss: list[str], root: Path = ROOT, run=None) -> tuple[bool, str]:
     """Install the missing app packages into the tree's .venv. (ok, one plain line). Never raises."""
     run = subprocess.run if run is None else run
@@ -252,8 +312,9 @@ def install_app_packages(miss: list[str], root: Path = ROOT, run=None) -> tuple[
             vpy = venv_python(root)
             if vpy is None:
                 return False, "could not create .venv"
-        inst = run([str(vpy), "-m", "pip", "install", "--disable-pip-version-check", *miss],
-                   capture_output=True, text=True, timeout=600)
+        inst = _pinned_pip(run, vpy, miss, root)
+        if isinstance(inst, tuple):
+            return inst                      # (False, why): offline mode, or a hashed install the tested list refused
         log_path = root / ".venv" / "install.log"
         try:
             log_path.write_text((getattr(inst, "stdout", "") or "") + (getattr(inst, "stderr", "") or ""),
@@ -261,7 +322,16 @@ def install_app_packages(miss: list[str], root: Path = ROOT, run=None) -> tuple[
         except OSError:
             pass
         if getattr(inst, "returncode", 1) != 0:
-            return False, _pip_tail(getattr(inst, "stderr", "") or getattr(inst, "stdout", ""))
+            tail = _pip_tail(getattr(inst, "stderr", "") or getattr(inst, "stdout", ""))
+            try:
+                import crissa_pinned_pulls as pp
+                if pp.acts("app_packages"):
+                    pins = ", ".join(sp for sp, rw in pp.pip_pins(miss, py=pp.venv_python_version(venv_python(root))) if rw and rw.get("version"))
+                    tail = ("the tested versions (%s) could not be installed on this computer: %s. "
+                            "To go back to the earlier install, set CRISSA_PINNED_APP_PACKAGES=report." % (pins, tail))
+            except Exception:  # noqa: BLE001
+                pass
+            return False, tail
         return True, "installed"
     except (OSError, subprocess.SubprocessError) as e:
         return False, type(e).__name__
@@ -2046,6 +2116,9 @@ def first_page(player_url: str, env=None) -> str:
     return player_url + "/wall"
 
 
+LIBRARY_GATED = ("presence", "oracle")     # the programs that load the face library (b31 S47): started only with its reporting closed
+
+
 class Group:
     """Every child in ONE process group of its own, so one signal reaches them all; the launcher stays
     outside it (it is the one sending the signal). Each child's command is kept, so the panel can restart one."""
@@ -2064,12 +2137,15 @@ class Group:
         self._units_reloaded = False
         self._down = (-1e9, False)                   # (asked at, going down): lib/crissa_service.going_down
         self.manager_gone = False                    # the user manager cannot be reached: children run by hand
+        self._library_said: dict = {}                # name -> the library refusal already said (said once while it stays)
 
     def spawn(self, name: str, argv: list[str], env: dict, port: int | None = None):
         self.logs.mkdir(parents=True, exist_ok=True)
         log = self.logs / ("%s.log" % name)
         self.specs[name] = (list(argv), dict(env), port)
         self.expected.discard(name)
+        if name in LIBRARY_GATED and not self._library_gate(name, argv, log):
+            return None
         if self.use_units:
             unit_proc = self._spawn_unit(name, argv, env, port, log)
             if unit_proc is not None:
@@ -2083,6 +2159,36 @@ class Group:
                     self.table.started(name, 0, port, log, argv)
                 return p
         return self._spawn_popen(name, argv, env, port, log)
+
+    def _library_gate(self, name: str, argv: list, log: Path) -> bool:
+        """NOTHING PHONES OUT BY ITSELF (b31 S47): the face programs (presence, oracle) start only when their face library's usage
+        reporting is closed (lib/crissa_library_disable.start_refusal: disabled starts; original is closed once and looked at again;
+        an unknown build, or one that will not take, is NOT started). A refusal is one plain line in this launcher's log, in the
+        lane's own log and on the panel's table (state "refused"), said once while it stays the same. True = go on and start it."""
+        import crissa_library_disable
+        prefixes = [self.logs.parent / "presence" / "env"]
+        try:
+            prefixes.append(Path(argv[0]).parent.parent)          # the environment this program's Python lives in
+        except (IndexError, TypeError):
+            pass
+        try:
+            why = crissa_library_disable.start_refusal(prefixes)
+        except OSError as e:                                      # a file that cannot be read cannot be shown closed
+            why = "This face library could not be looked at (%s): the face programs do not start." % type(e).__name__
+        if not why:
+            return True
+        line = "%s not started: %s" % (name, why)
+        if self._library_said.get(name) != why:
+            self._library_said[name] = why
+            try:
+                with log.open("ab") as fh:
+                    fh.write(("--- %s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), line)).encode())
+            except OSError:
+                pass
+            _log(line, error=True)
+        if self.table is not None:
+            self.table.mark(name, state="refused", why=why)
+        return False
 
     def _launch(self, argv: list[str], env: dict) -> dict:
         """This child's launch (crissa_service.child_launch) with the LIVE session's display keys, read now through
@@ -2113,6 +2219,7 @@ class Group:
         if not self._units_reloaded:
             self.unit_run(["systemctl", "--user", "daemon-reload"], 30.0)
             self._units_reloaded = True
+        crissa_service.invalidate_units(self.unit_run)       # a start: the next poll asks again
         rc, so, se = self.unit_run(["systemctl", "--user", "start", unit], 30.0)
         if rc != 0 and not crissa_service.manager_unreachable(se or so):
             time.sleep(1.5)                            # a job already running for it (a restart in flight): once more

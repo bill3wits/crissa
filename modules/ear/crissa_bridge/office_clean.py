@@ -23,7 +23,9 @@ from . import privacy_calls
 SAFE_KEYS = frozenset({
     "event", "ts", "why", "name", "tool", "profile", "level", "ms", "chars", "n", "round", "ok", "kind", "op", "mode", "stage",
     "file", "files", "session_id", "step", "shown_chars", "rest_chars", "do", "action", "by", "rc", "pid", "via", "road",
-    "tools_ran", "cleared", "who", "error_type", "count", "sizes", "ids", "rid", "state", "reason"})
+    "tools_ran", "cleared", "who", "error_type", "count", "sizes", "ids", "rid", "state", "reason", "finish"})
+# the engine's fixed finish words (S100 mend 1 point 2): `finish` is kept only when it is one of these; any other value is logged as "other"
+FINISH_WORDS = frozenset({"stop", "length", "tool_calls", "function_call", "content_filter", "end_turn", "max_tokens", "tool_use"})
 CACHE_S = 0.4
 _C = {"t": 0.0, "v": False}
 _SPAN = {"since": 0.0}
@@ -94,6 +96,8 @@ def redact(ev: dict) -> dict:
     for k, v in (ev or {}).items():
         if isinstance(v, (bool, int, float)) or v is None:
             out[k] = v
+        elif k == "finish" and isinstance(v, str):
+            out[k] = v if v in FINISH_WORDS else "other"
         elif isinstance(v, str):
             out[k] = v if (k in SAFE_KEYS and len(v) <= 120) else "[office: %d chars]" % len(v)
         elif isinstance(v, (list, tuple, dict)):
@@ -196,12 +200,18 @@ def clear_holders() -> list[str]:
     step("background jobs", lambda: job_queue.clear("privacy_close"))     # build 30: a background job's records go with the close
     for mod, label in ((local_docs, "document detail"), (template_fill, "template detail"), (calculate_call, "sum detail"), (file_skill_call, "file detail")):
         step(label, mod.LAST_DETAIL.clear)
+    from . import calc_checks, review_ledger
+    step("calculator check note", calculate_call.LAST_CHECK.clear)
+    step("figures the User gave", calc_checks.clear_user)
+    step("read figures", review_ledger.drop_figs)
     step("her words rows", lambda: her_words.scrub(since))
     step("heard roll rows", lambda: _scrub_jsonl(heard_roll.path(), since, ("text",), who_crissa_only=True))
     step("cancel record", lambda: (_scrub_jsonl(cancels.log_path(), since, ("summary", "last_sentence", "next_sentence", "said",
                                                                               "request")), cancels.scrub_current()))
     from .home import HOME as _home
     step("over-line audio", lambda: _clear_over_line_audio(Path(_home) / "logs" / "over-line-audio"))
+    from . import asked_answered
+    step("asked question", asked_answered.KEPT.reset)      # b31 K1: the kept last question may quote a document
     forget_cache()
     return done
 

@@ -1,0 +1,150 @@
+{
+ "template": "template_underwriting_summary.xlsx",
+ "output": "underwriting summary pacific palms v4-DRAFT.xlsx",
+ "status": "DRAFT",
+ "reviews": 0,
+ "made_at": 1798552058.3974884,
+ "fields": [
+  {
+   "name": "annual_debt_service",
+   "value": "$461,049 per year",
+   "starred": true,
+   "mark": "worked",
+   "footnote": "* Annual Debt Service: worked out, not stated in the documents: mortgage: loan 6,240,000, rate % 6.25, years 30 gives $461,049 per year. Inputs: 6,240,000 in 03"
+  },
+  {
+   "name": "cash_on_cash_t12",
+   "value": "2.73% per year",
+   "starred": true,
+   "mark": "worked",
+   "footnote": "* T-12 Cash-on-Cash Return: worked out, not stated in the documents: expr: (552,800-461,049.04)/3,360,000*100; expr: (552,800 - 461,049.04) / 3,360,000 * 100 gi"
+  },
+  {
+   "name": "dscr_t12",
+   "value": "1.20x",
+   "starred": true,
+   "mark": "worked",
+   "footnote": "* T-12 DSCR: worked out, not stated in the documents: expr: 552,800/461,049.04; T-12 DSCR vs lender minimum 1.20x: 552,800 / 461,049.04 gives 1.20x. Inputs: 552"
+  },
+  {
+   "name": "going_in_cap_rate_t12",
+   "value": "5.76%",
+   "starred": true,
+   "mark": "worked",
+   "footnote": "* Going-In Cap Rate (T-12): worked out, not stated in the documents: expr: 552,800 / 9,600,000 * 100; cap_rate: NOI 552,800, value 9,600,000 gives 5.76%. Inputs"
+  },
+  {
+   "name": "interest_rate_and_term",
+   "value": "6.25% fixed / 30-year amortization (360 monthly payments) / 5-year term (60-month balloon)"
+  },
+  {
+   "name": "key_risks_and_open_questions",
+   "value": "1) DSCR: actual T-12 NOI produces 1.1990x vs the lender's 1.20x minimum covenant \u2014 narrowly short; lender must verify NOI and rent roll. 2) OM overstates occupa",
+   "starred": true,
+   "mark": "open",
+   "footnote": "* Key Risks & Open Questions: The independent passes did not agree and the person decides. first pass: 1) DSCR: actual T-12 NOI produces 1.1990x vs the lender's"
+  },
+  {
+   "name": "lender_name",
+   "value": "Harbor Bridge Commercial Bank"
+  },
+  {
+   "name": "loan_amount",
+   "value": "$6,240,000"
+  },
+  {
+   "name": "ltv_pct",
+   "value": "65.00%"
+  },
+  {
+   "name": "om_stated_annual_rent",
+   "value": "$831,000 per year ($69,250 per month)"
+  },
+  {
+   "name": "om_stated_occupancy",
+   "value": "95.8% (23 of 24 units occupied)"
+  },
+  {
+   "name": "price_per_unit",
+   "value": "$400,000 per unit"
+  },
+  {
+   "name": "property_address",
+   "value": "4820 Pacific Palms Way, Culver City, CA 90232"
+  },
+  {
+   "name": "property_name",
+   "value": "Pacific Palms Courtyard Apartments"
+  },
+  {
+   "name": "purchase_price",
+   "value": "$9,600,000"
+  },
+  {
+   "name": "rent_discrepancy_summary",
+   "value": "OM overstates occupancy and rent vs the rent roll: OM claims 95.8% (23 of 24) and $831,000/yr; rent roll shows 91.67% (22 of 24, Units 204 and 306 vacant) and $"
+  },
+  {
+   "name": "rent_roll_actual_annual_rent",
+   "value": "$792,000 per year ($66,000 per month)"
+  },
+  {
+   "name": "rent_roll_actual_occupancy",
+   "value": "91.67% (22 of 24 units occupied)"
+  },
+  {
+   "name": "rentable_sqft",
+   "value": "21,600 SF"
+  },
+  {
+   "name": "roof_warranty_expiration",
+   "value": "Not stated",
+   "starred": true,
+   "mark": "missing",
+   "footnote": "* Roof Warranty Expiration: Not stated: no document read for this job gives it. (source: 01_offering_memo Page 9: 'Seller has NOT provided roof warranty documen"
+  },
+  {
+   "name": "t12_egi",
+   "value": "$820,800 per year"
+  },
+  {
+   "name": "t12_noi",
+   "value": "$552,800 per year"
+  },
+  {
+   "name": "t12_operating_expenses",
+   "value": "$268,000 per year"
+  },
+  {
+   "name": "unit_count",
+   "value": "24 units"
+  },
+  {
+   "name": "year_built_renovated",
+   "value": "Built 1986 / Renovated 2022"
+  }
+ ],
+ "open_check": {
+  "status": "DRAFT",
+  "rows_open": [
+   "key_risks_and_open_questions"
+  ],
+  "pass_failed": "",
+  "counts": {
+   "not_stated": 1,
+   "agreed_at_once": 23,
+   "settled": 0,
+   "names_paper": 1,
+   "gives_working": 24
+  }
+ },
+ "open_loop": {
+  "papers": [
+   "01_offering_memo_pacific_palms_invented.pdf",
+   "02_rent_roll_and_t12_pacific_palms_invented.xlsx",
+   "03_loan_term_sheet_pacific_palms_invented.pdf",
+   "04_scanned_roof_inspection_notice_invented.pdf",
+   "05_sales_comps_pacific_palms_invented.csv"
+  ]
+ }
+}

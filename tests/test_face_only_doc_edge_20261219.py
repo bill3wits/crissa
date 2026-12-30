@@ -115,25 +115,26 @@ def test_a_drag_during_the_ride_stays_until_close_and_is_not_saved(monkeypatch, 
     assert (p.x(), p.y()) == before and _kept(tmp_path) == saved
 
 
-def test_full_or_max_size_no_ride(monkeypatch, tmp_path):
+def test_max_size_and_full_colour_ride_too(monkeypatch, tmp_path):
     B, win, host, log = _host(monkeypatch, tmp_path)
     p = host.panel
     host.fill = True
     pos = (p.x(), p.y())
-    assert host._face_edge_tick(read=(PAGE, "window")) == "off" and (p.x(), p.y()) == pos
-    host.fill, host.full = False, True
-    assert host._face_edge_tick(read=(PAGE, "window")) == "off" and (p.x(), p.y()) == pos
-    assert host._face_ride is False
+    assert host._face_edge_tick(read=(PAGE, "window")) != "off" and host._face_ride is True   # MAX size rides (his 12-29)
+    assert p.x() + p.width() == PAGE and pos is not None
+    host._face_ride_end()
+    host.fill, host.full = False, True                      # FULL is a look, not a size: it rides like the other looks
+    assert host._face_edge_tick(read=(PAGE, "window")) != "off" and host._face_ride is True
+    assert p.x() + p.width() == PAGE
 
 
-def test_a_ride_ends_when_fill_comes_on(monkeypatch, tmp_path):
+def test_a_ride_goes_on_when_fill_comes_on(monkeypatch, tmp_path):
     B, win, host, log = _host(monkeypatch, tmp_path)
     p = host.panel
-    before = (p.x(), p.y())
     host._face_edge_tick(read=(PAGE, "window"))
     host.fill = True
-    assert host._face_edge_tick(read=(PAGE, "window")) == "off"
-    assert host._face_ride is False and p.right is None and (p.x(), p.y()) == before
+    assert host._face_edge_tick(read=(PAGE, "window")) != "off"
+    assert host._face_ride is True and p.right is not None and p.x() + p.width() == PAGE
 
 
 def test_switch_zero_is_todays_behaviour(monkeypatch, tmp_path):

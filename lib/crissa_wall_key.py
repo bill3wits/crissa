@@ -161,20 +161,28 @@ def drain(root, every_ms: int = DRAIN_MS) -> int:
 
 
 def post_then(feed: str, body: dict, *, say, ok_note: str | None = None, fail_title: str = "Crissa", post=None,
-              refresh=None, start: bool = True) -> threading.Thread:
+              refresh=None, start: bool = True, late: str = "") -> threading.Thread:
     """One menu action that waits on the player (Microphone, Voice ID again, Stop Crissa): the POST on a worker thread,
     its follow-up (the player's error, or `ok_note`) queued for the Tk thread, where say(title, text) shows it."""
     post = post or (lambda b: _post(feed, b))
 
     def run():
-        got = post(body) or {}
+        cancel = None
+        if late:                                     # the view skipped the ask: if no answer comes in ASK_LATE_S, show it
+            import crissa_home
+            cancel = crissa_home.late_ask(lambda t: soon(lambda: say("Crissa", t)), late)
+        try:
+            got = post(body) or {}
+        finally:
+            if cancel is not None:
+                cancel()
         if refresh is not None:
             refresh()
         if not got.get("ok") and got.get("error"):
             err = str(got.get("error"))
             soon(lambda: say(fail_title, err))
-        elif ok_note:
-            soon(lambda: say("Crissa", ok_note))
+        elif ok_note or (cancel is not None and cancel.fired()):    # the answer's own line replaces a late ask at once
+            soon(lambda: say("Crissa", ok_note or "Done."))
     t = threading.Thread(target=run, daemon=True, name="crissa-key-post")
     if start:
         t.start()
@@ -1984,18 +1992,27 @@ ASK_OPEN = frozenset(("agent_close", "stop", "wall_close", "voice_id", "desk", "
                       "krew_open"))   # the Krew key opens a page, as the Control Panel key does
 
 
-def needs_ask(view: dict | None, body: dict | None) -> str:
-    """The ask to show before this menu POST, or ''."""
+def ask_gated(view: dict | None, body: dict | None) -> bool:
+    """Is this menu POST one that needs his face while Security is locked (whether or not the ask is shown now)?"""
     sec = (view or {}).get("security") or {}
     b = body or {}
     a = str(b.get("action") or "")
     if not sec.get("lock") or a in ASK_OPEN or (a == "mic" and not b.get("on", True)):
-        return ""
+        return False
     if a == "security":
         mode = str(b.get("mode") or "")
         if not any(m.get("mode") == mode and m.get("face") for m in sec.get("modes") or []):
-            return ""
-    return str(sec.get("ask") or "Look at the camera for a moment.")
+            return False
+    return True
+
+
+def needs_ask(view: dict | None, body: dict | None) -> str:
+    """The ask to show before this menu POST, or ''."""
+    sec = (view or {}).get("security") or {}
+    if not ask_gated(view, body):
+        return ""
+    import crissa_home                          # the one rule (ask_line): '' when the first read already authorises
+    return crissa_home.ask_line(sec)
 
 
 def menu_panel_on(env=None) -> bool:
@@ -2234,7 +2251,10 @@ def install(root, *, feed: str, open_url, log=print, W: int | None = None, H: in
         if ask:
             say("Crissa", ask)                       # Security On: look at the camera (the player checks his face)
             ok_note = ok_note or "Done."
-        post_then(feed, body, say=say, ok_note=ok_note, fail_title=fail_title, refresh=refresh_now)
+        import crissa_home
+        late = "" if ask or not ask_gated(_S.get("view"), body) else \
+            crissa_home.late_ask_applies((_S.get("view") or {}).get("security"))
+        post_then(feed, body, say=say, ok_note=ok_note, fail_title=fail_title, refresh=refresh_now, late=late)
 
     def do(verb):
         v = _S.get("view") or {}

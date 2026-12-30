@@ -56,6 +56,25 @@ images, audio, voices and characters). The full MIT, Apache-2.0 and BSD texts ar
 - **Licence**: Apache License 2.0 (the package, and the BlazeFace, Face Mesh V2 and Blendshape V2 model cards).
 - **Copyright**: Copyright 2019 The MediaPipe Authors.
 - **Source**: https://github.com/google-ai-edge/mediapipe · licence: https://www.apache.org/licenses/LICENSE-2.0
+- **Disabled expressly by the kit, and what that means** (from release 2.0.1): mediapipe 1.x sends usage figures to Google from inside its one
+  shared file `libmediapipe.so`: the task that ran (the face landmarker), its mode, start-up time and speed, how many calls were made and how many
+  frames were dropped, the platform and library version, to `https://play.googleapis.com/log`, now and then while a face task runs. Google's own
+  notice says the pictures are not sent, and offers no setting to stop the figures. The kit changes **one thing in that file**: the 31 characters of
+  that address become `https://127.0.0.1:9/log/no-send`, a closed port on this computer, so a report can only go nowhere. The file's size, its
+  other bytes and its modes are unchanged. The kit's script (`scripts/crissa-library-disable.py`) works only on the builds whose checksum it
+  knows (1.1.0 and 1.2.3 for Linux x86-64), keeps the original beside it as `libmediapipe.so.original-<8 characters of its checksum>`, and refuses any other build. This is a
+  changed file under Apache License 2.0 section 4(b); this note is its notice of change, and the Apache licence text and Google's NOTICE file
+  stay in the installed package. Nothing the face task finds is different after the change (the same landmarks, measured on three pictures).
+  Google's notice asks the app's maker to obtain consent for the metrics: with the sender closed there is none to ask for.
+  The kit makes the change after it installs the face environment and looks at the file again at every start of the face programs; a build
+  it does not know cannot be changed, and then the face programs do not start and the launcher's log says so. The setting
+  `CRISSA_LIBRARY_TELEMETRY=1` (shipped 0) leaves the library as it came and, at the next start, puts the kept original back (also by hand:
+  `scripts/crissa-library-disable.py --restore PATH`, checked by the original's checksum), so a person who wants what that reporting unlocks can have it.
+- **ONNX Runtime (Microsoft, MIT licence), reporting switched off**: onnxruntime 1.29 and later reports usage to Microsoft
+  (`mobile.events.data.microsoft.com`) at every start: the library version, the system, the processor, memory, the program's path and a lasting
+  ID for the computer. Microsoft documents `ORT_DISABLE_TELEMETRY=1` as the way to turn it off. From release 2.0.1 the kit sets it in the
+  environment of every program it starts, before the program starts. No file of the library is changed. The setting `CRISSA_LIBRARY_TELEMETRY=1`
+  (shipped 0) turns the reporting back on for a person who wants it, for this library and for the face library above.
 
 
 ## Montreal Forced Aligner (MFA)
@@ -441,6 +460,41 @@ with Crissa:
   each checked by sha256. Licence: https://www.apache.org/licenses/LICENSE-2.0 · model card:
   https://huggingface.co/Qwen/Qwen-Image-2512 . The page shows the licence before the tick.
 
+
+## Selectable local brains fetched at your press
+
+Nothing of these brains ships with Crissa: no weights and no engine. Each is fetched from https://huggingface.co at one
+pinned revision only on user action. Each engine that runs them is your system's own container image, never shipped or
+fetched by Crissa.
+
+- Qwen4 35B: https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4 (base model
+  https://huggingface.co/Qwen/Qwen4-35B-A3B, Alibaba Cloud). Licence: Apache License 2.0, the repository's own
+  LICENSE file, copied unchanged to `config/crissa-licences/brains/Apache-2.0-Qwen4-35B-A3B.txt`.
+- Qwen3.8 27B: https://huggingface.co/nvidia/Qwen3.8-27B-NVFP4 (base model
+  https://huggingface.co/Qwen/Qwen3.8-27B, Alibaba Cloud). Licence: Apache License 2.0, the repository's own
+  LICENSE file, copied unchanged to `config/crissa-licences/brains/Apache-2.0-Qwen3.8-27B.txt`.
+- Inkling-2-Mini (Thinking Machines): https://huggingface.co/thinkingmachines/Inkling-2-Mini . The repository's
+  `README.md` states Apache-2.0 (https://www.apache.org/licenses/LICENSE-2.0) with no standalone `LICENSE` file in
+  the repository, and links to Thinking Machines' Model Acceptable Use Policy
+  (https://thinkingmachines.ai/model-acceptable-use-policy/); the row asks for the licence tick before a pull.
+
+
+## Brains offered for a pull at your press (switched off in the kit unless CRISSA_BRAIN_ROWS_EXTRA is set)
+
+Two further local brains are listed in the kit's files, not shown on the Control Panel's brain card unless that switch is set, and
+shipped with nothing: no weight, no engine. If they are shown and you press Pull after a licence tick, the files come from
+https://huggingface.co at one pinned revision each, each file checked by its size (and its sha256 where the list carries one).
+
+- Nemotron 3.5 Lightning 30B (NVIDIA): https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4 . Licence:
+  OpenMDW License Agreement, version 1.1, whose text is the repository's own LICENSE file, copied unchanged to
+  `config/crissa-licences/brains/OpenMDW-1.1-NVIDIA-Nemotron-3.5-Lightning.txt`. If you pass any part of the model on, keep that
+  copy and the notices of origin.
+- Muse Glimmer 1.5 30B (Meta) and its drafter: https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4 and
+  https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant . Licence: Apache License 2.0, the repository's own
+  LICENSE file, copied unchanged to `config/crissa-licences/brains/Apache-2.0-Meta-Muse-Glimmer-1.5.txt`. The repository also
+  carries Meta's Muse Glimmer Usage Policy, copied unchanged to `config/crissa-licences/brains/Meta-Muse-Glimmer-USAGE_POLICY.md`;
+  the row asks for the licence tick before a pull.
+- The engines that run them (SGLang, Apache-2.0) are your system's own container images, never shipped or fetched by Crissa.
 
 ## Video models you bring (never shipped, never installed)
 

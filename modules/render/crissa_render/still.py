@@ -125,6 +125,10 @@ def stage_source(source: str, cfg: dict | None = None) -> str:
         return dest.name
     if source.startswith(("http://", "https://")):
         dest = in_dir / ("crissa_%d_src" % int(time.time()))
+        from .install import _one_question      # build 31: the one outbound question, before the address is opened
+        _no = _one_question("the source still", source)
+        if _no:
+            raise StillError(_no)
         with urllib.request.urlopen(source, timeout=30) as r:
             dest.write_bytes(r.read())
         return dest.name

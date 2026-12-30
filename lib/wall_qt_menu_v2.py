@@ -90,6 +90,7 @@ FACE_TIP = "Coming: switches how {A}'s face is drawn (restarts the face, asks fi
 MODEL_TIP = "Coming: pick the model {A}'s brain runs. A change restarts the brain and asks first."
 HEAVY_TIP = ("Coming: the same model at its largest context; that size shows beside Heavy (for example 1M). "
              "It restarts {A}'s brain and asks first.")
+MODEL_CARD_TIP = "\nClick: the Control Panel, where the brain card is. Nothing is switched from this row."
 DAY_TIP = ("{A}'s working day. Drag the left end for the start time and the right end for the leaving time.\n"
            "Max bar length = never leaves!")
 FOLDERS_TIP = "Hides or shows the folders on your desktop."
@@ -591,6 +592,15 @@ def security_target(view, remembered: str = "") -> tuple:
     return "", False
 
 
+def model_now_of(view) -> dict:
+    """The player's read-out of the brain really serving ({"name", "tip"}), or {} when its view carries none. Pure."""
+    v2 = (view or {}).get("v2") if isinstance(view, dict) else None
+    mb = v2.get("model") if isinstance(v2, dict) else None
+    if not isinstance(mb, dict) or not str(mb.get("name") or "").strip():
+        return {}
+    return {"name": str(mb["name"]).strip(), "tip": str(mb.get("tip") or "").strip(), "known": bool(mb.get("known"))}
+
+
 def header_model(view, today: list) -> list:
     """The header strip, left to right: Website, Control Panel, Help, the connection dot, her name, the close X."""
     import wall_qt_menu as old
@@ -694,11 +704,22 @@ def rows_model(view, *, display=None, glass_state: str = "home", fullscreen: boo
                      "controls": [{"type": "drop", "id": "look", "act": ("verb", "skin"), "options": [],
                                    "text": "Control Panel", "link": True}]})
 
-    # 3  Model and Heavy: no action behind them yet
-    rows.append({"id": "model", "kind": "row", "icon": "model", "label": "Model", "tip": MODEL_TIP,
-                 "controls": [{"type": "drop", "id": "model", "act": None, "options": [], "text": "Coming"},
-                              {"type": "check", "id": "heavy", "act": None, "text": "Heavy", "small": "max",
-                               "tip": HEAVY_TIP}]})
+    # 3  Model (build 31): THE BRAIN REALLY SERVING, by name, when the player says it (its menu view's v2["model"], read from
+    #    the model server and its process: lib/crissa_brain_serving). A read-out: nothing is switched from this row; a click
+    #    opens the Control Panel, where the brain card is. The Heavy tick is gone with it. The player says nothing (its
+    #    switch CRISSA_BRAIN_SERVING_NAME is 0, or an older player) = the placeholder row as it was.
+    mb = model_now_of(view)
+    if mb:
+        can = has("panel")
+        rows.append({"id": "model", "kind": "row", "icon": "model", "label": "Model",
+                     "tip": mb["tip"] + (MODEL_CARD_TIP if can else ""),
+                     "controls": [{"type": "drop", "id": "model", "act": ("verb", "panel") if can else None, "options": [],
+                                   "text": mb["name"], "link": True}]})
+    else:
+        rows.append({"id": "model", "kind": "row", "icon": "model", "label": "Model", "tip": MODEL_TIP,
+                     "controls": [{"type": "drop", "id": "model", "act": None, "options": [], "text": "Coming"},
+                                  {"type": "check", "id": "heavy", "act": None, "text": "Heavy", "small": "max",
+                                   "tip": HEAVY_TIP}]})
     rows.append({"id": "sep1", "kind": "sep"})
 
     # 4  Microphone
@@ -1748,7 +1769,7 @@ def _host_class():
 
     from PySide6.QtCore import Qt, QTimer
     from PySide6.QtGui import QColor, QFontMetricsF, QPalette
-    from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+    from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
     import wall_qt_menu as old
 
@@ -2025,15 +2046,20 @@ def _host_class():
         def _sep(self) -> None:
             self.lay.addWidget(Q.Rule())
 
-        def _post(self, body: dict, title: str, *, preface: str = "", ok_note: str = "") -> None:
+        def _post(self, body: dict, title: str, *, preface: str = "", ok_note: str = "", late: str = "") -> None:
             rid, self._quick_id = self._quick_id, ""
             if not rid or preface:
-                return super()._post(body, title, preface=preface, ok_note=ok_note)
+                return super()._post(body, title, preface=preface, ok_note=ok_note, late=late)
 
             # a switch's post: the same body to the same place; its answer is one line under the header
             def run():
                 import crissa_wall_key as key
-                return key._post(self.feed, body)
+                cancel = self._late_ask(title, late, in_place=True)
+                try:
+                    return key._post(self.feed, body)
+                finally:
+                    if cancel is not None:
+                        cancel()
 
             def back(got):
                 self._pending.discard(rid)
@@ -2179,7 +2205,7 @@ def _host_class():
             fresh = bool(said) and time.time() - at < STATUS_S
             if fresh:
                 room = V2_W - 2 - 24 - 3 * 36 - 27 - 36              # what the keys leave of the strip
-                status.setText(QFontMetricsF(Q.font(12)).elidedText(said, Qt.TextElideMode.ElideRight, room))
+                status.setText(status.fontMetrics().elidedText(said, Qt.TextElideMode.ElideRight, room))   # the label's own font
                 status.setToolTip(wrap_tip(said))
             title.setVisible(not fresh)
             status.setVisible(fresh)
@@ -2205,6 +2231,11 @@ def _host_class():
                     w.setObjectName("v2Title")
                     said = QLabel("")
                     said.setObjectName("v2Status")
+                    # a switch's one-line answer never sets the panel's width: a label's text width is the window's
+                    # minimum, and the line is measured in one font and drawn in the toolkit's (12-25: the Control Panel
+                    # key's 'Opening that page.' pushed the panel from 342 to 379 px for six seconds)
+                    said.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+                    said.setMinimumWidth(0)
                     for lab in (w, said):
                         lab.installEventFilter(self._eater)
                         self.hdr_lay.addWidget(lab)

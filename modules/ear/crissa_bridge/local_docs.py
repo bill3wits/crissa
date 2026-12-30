@@ -25,6 +25,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
@@ -42,17 +43,25 @@ USER_LEVELS = ("bau", "allow", "legacy")
 LIST_MAX_DEPTH = 4
 LIST_MAX_SCAN = 2000
 
-SUPPORTED_EXT = (".pdf", ".xlsx", ".docx", ".csv", ".tsv", ".txt", ".md", ".json", ".yaml", ".yml", ".pptx", ".xls")   # b30 T8: + .pptx, .xls (through intake)
+SUPPORTED_EXT = (".pdf", ".xlsx", ".docx", ".csv", ".tsv", ".txt", ".md", ".json", ".yaml", ".yml", ".pptx", ".xls")   # b30 T8: + .pptx, .xls (through intake); a .eml joins only at CRISSA_READ_MAIL_FILES=1 (supported_ext())
 MAX_FILE_BYTES = 50 * 1024 * 1024        # 50 MiB file cap
 MAX_XML_BYTES = 25 * 1024 * 1024         # 25 MiB per XML member inside zip (zip-bomb guard)
 DEFAULT_MAX_CHARS = 8000
 HARD_MAX_CHARS = 8000
+PART_CHARS = 7000                        # b31 J7: one part of a Word / text file (the header and the notice fit under HARD_MAX_CHARS)
+PART_EXTS = (".docx", ".pptx", ".csv", ".tsv", ".txt", ".md", ".json", ".yaml", ".yml")
 PDF_TIMEOUT_S = 20.0
 OCR_SWITCH_ENV = "CRISSA_PDF_OCR"
 OCR_MAX_PAGES_ENV = "CRISSA_PDF_OCR_MAX_PAGES"
 OCR_MAX_PAGES = 10
 OCR_MIN_PAGE_CHARS = 20
 OCR_TIMEOUT_S = 30.0
+_OCR_TIMED_OUT: dict = {}     # b31 S108: file name -> the pages whose OCR ran out of time on the file's LAST read (a read with none clears it); a fact for job_chain's record of papers not read
+
+
+def ocr_timed_out(name) -> list:
+    """The pages of this file (a bare name) whose OCR ran out of time the last time the file was read; [] for none."""
+    return list(_OCR_TIMED_OUT.get(Path(str(name or "")).name) or [])
 OCR_DPI = 200
 
 BLOCKED_SEGMENTS = frozenset({
@@ -160,8 +169,93 @@ def ocr_max_pages(env=None) -> int:
         return OCR_MAX_PAGES
 
 
+def parts_on(env=None) -> bool:
+    """Kill switch CRISSA_DOC_PARTS (default 1; 0 = today's reader: a Word or text file is cut at 8,000 characters, no way to read on)."""
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_DOC_PARTS", "1")).strip().lower() not in ("0", "false", "no", "off", "")
+
+
+PARTS_DESC = (
+    " A long Word or text file comes in parts of about 7,000 characters: the result says \"part 1 of 5\"; pass part=2, part=3 and so on "
+    "to read on until the last part."
+)
+MARKS_DESC = (
+    " When a Word file holds tracked changes, comments or footnotes the result says so; its text is read with all changes accepted "
+    "unless you pass changes=\"original\" (the text as it was before the changes). Comments and footnotes follow the text, in the last part."
+)
+
+
+def tool_definition() -> dict:
+    """The tool as the brain is shown it: TOOL, with the part / changes arguments while their switches are on."""
+    pa, ma = parts_on(), docx_marks_on()
+    if not (pa or ma):
+        return TOOL
+    import copy
+    t = copy.deepcopy(TOOL)
+    fn = t["function"]
+    props = fn["parameters"]["properties"]
+    desc = ""
+    if pa:
+        props["part"] = {"type": "integer", "description": "Optional (Word, text, CSV, slides): which part to read, 1-based; the result says how many parts there are"}
+        desc += PARTS_DESC
+    if ma:
+        props["changes"] = {"type": "string", "enum": ["accepted", "original"],
+                            "description": "Optional (.docx): accepted = tracked changes accepted (default); original = the text as it was before the changes"}
+        desc += MARKS_DESC
+    fn["description"] = fn["description"] + desc
+    return t
+
+
 def tools() -> list:
-    return [TOOL, LIST_TOOL] if on() else []
+    return [tool_definition(), LIST_TOOL] if on() else []
+
+
+def split_parts(text: str, size: int = PART_CHARS) -> list[str]:
+    """Cut `text` into pieces of at most `size` characters at line ends where it can; "".join(pieces) == text, always."""
+    size = max(200, int(size))
+    if len(text) <= size:
+        return [text]
+    pieces: list[str] = []
+    cur = ""
+    for line in text.splitlines(keepends=True):
+        while len(line) > size:                          # one line longer than a part: cut at a space near the end, else hard
+            if cur:
+                pieces.append(cur)
+                cur = ""
+            cut = line.rfind(" ", size // 2, size)
+            cut = (cut + 1) if cut > 0 else size
+            pieces.append(line[:cut])
+            line = line[cut:]
+        if len(cur) + len(line) > size:
+            pieces.append(cur)
+            cur = ""
+        cur += line
+    if cur:
+        pieces.append(cur)
+    return pieces
+
+
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}" + ("" if n == 1 else "s")
+
+
+def _marks_line(marks: dict, mode: str, last_part: int | None) -> str:
+    """The fact a Word file's mark-up gives, as a sentence the reader cannot mistake (empty when the file has none)."""
+    bits = []
+    ins, dels, moves = marks.get("insertions", 0), marks.get("deletions", 0), marks.get("moves", 0)
+    if ins or dels or moves:
+        t = [_plural(ins, "insertion"), _plural(dels, "deletion")]
+        if moves:
+            t.append(_plural(moves, "move"))
+        bits.append("This Word file has tracked changes: " + ", ".join(t) + ". " + (
+            "Its text is shown as it was BEFORE the changes (insertions left out, deletions put back); pass changes=accepted for the text with them accepted."
+            if mode == "original" else
+            "Its text is shown with ALL changes accepted; pass changes=original for the text as it was before the changes."))
+    notes = [_plural(marks.get(k, 0), w) for k, w in (("comments", "comment"), ("footnotes", "footnote"), ("endnotes", "endnote")) if marks.get(k)]
+    if notes:
+        where = (f"listed after the text, in the last part (part {last_part})" if last_part and last_part > 1 else "listed after the text")
+        bits.append("It also holds " + ", ".join(notes) + ", " + where + ".")
+    return " ".join(bits)
 
 
 def handles(name: str) -> bool:
@@ -241,6 +335,27 @@ def fence_mark_resolved_on(env=None) -> bool:
     return str(e.get(FENCE_MARK_RESOLVED_ENV, "1")).strip().lower() not in ("0", "off", "false", "no")
 
 
+def _current_project_hint(s: str) -> str:
+    """(b31 12-24, project_current.py, CRISSA_PROJECT_CURRENT) A name that was not found, and the current project holds a file by that
+    name: the refusal says the file's full path there. The name is NOT read from there silently: every record of a read (the review
+    ledger, a job's list) keeps the path it was given and opens it again later, so a path must mean the same file after the User
+    switches project. '' when there is no current project, no such file inside it, a file the listing would not show (hidden,
+    protected, secret-like), or a turn that is not the identified User's."""
+    try:
+        from . import project_current
+        cur = project_current.folder() if _is_user() else None
+        if cur is None:
+            return ""
+        hit = (cur / s).resolve(strict=True)
+        if not hit.is_file() or cur.resolve() not in hit.parents:
+            return ""
+        if any(x.startswith(".") for x in hit.relative_to(cur.resolve()).parts) or _is_blocked_path(hit) or _skill_secret(hit):
+            return ""                              # only a file the folder's own listing would show is named
+        return ". In the current project the file's path is \"%s\"" % (Path("Projects") / hit.relative_to(cur.resolve().parent)).as_posix()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def _named_folder_roots(label: str) -> list[Path]:
     try:
         if label == "outputs":
@@ -280,8 +395,63 @@ def _similar_names(folder: Path, s: str, limit: int = 5) -> str:
         return ""
     hits = [n for n in names if difflib.SequenceMatcher(None, want, Path(n).stem.lower()).ratio() >= 0.6
             or Path(n).stem.lower().startswith(want[:12])]
-    hits = sorted(hits)[:limit]
+    hits = _newest_first(folder, hits)[:limit]     # b31 12-25: newest first (alphabetical cut the newest file off the list)
     return (". In %s the names are: %s" % (folder.name, ", ".join(hits))) if hits else ""
+
+
+def _newest_first(folder: Path, names: list[str]) -> list[str]:
+    def _m(n: str) -> float:
+        try:
+            return (folder / n).stat().st_mtime
+        except OSError:
+            return 0.0
+    return sorted(names, key=lambda n: (-_m(n), n))
+
+
+_STAMP_TOKENS = ("draft", "checked", "approved")
+
+
+def _name_tokens(name: str) -> tuple[list[str], str]:
+    """(the name's own words, its extension): separators and case do not count; the stamp words are kept as words."""
+    import re
+    base = str(name or "").strip().replace("\\", "/").rsplit("/", 1)[-1]
+    stem, dot, ext = base.rpartition(".")
+    if not dot or not ext.isalnum() or len(ext) > 5 or not stem:
+        stem, ext = base, ""
+    return [t for t in re.split(r"[^a-z0-9]+", stem.lower()) if t], ext.lower()
+
+
+def _same_file_by_name(folder: Path, s: str) -> tuple[Path | None, str]:
+    """(b31 12-25, with CRISSA_FENCE_MARK_RESOLVED) a name that differs from files of the folder only by separators / case / a
+    missing stamp or extension: ONE such file = that file; several (DRAFT and CHECKED, versions) = a list, newest first with
+    their times, and none is read. Matching is by the name's own words, no word list."""
+    want, wext = _name_tokens(s)
+    if not want:
+        return None, ""
+    stamp = [t for t in want if t in _STAMP_TOKENS]
+    core = [t for t in want if t not in _STAMP_TOKENS]
+    try:
+        files = [f for f in folder.iterdir() if f.is_file() and not f.name.startswith(".")]
+    except OSError:
+        return None, ""
+    hits = []
+    for f in files:
+        toks, ext = _name_tokens(f.name)
+        if wext and ext != wext:
+            continue
+        if [t for t in toks if t not in _STAMP_TOKENS] != core:
+            continue
+        if stamp and [t for t in toks if t in _STAMP_TOKENS] != stamp:
+            continue
+        hits.append(f)
+    if len(hits) == 1:
+        return hits[0].resolve(), ""
+    if len(hits) > 1:
+        names = _newest_first(folder, [h.name for h in hits])
+        rows = ["%s (%s)" % (n, time.strftime("%m-%d %H:%M", time.localtime((folder / n).stat().st_mtime))) for n in names[:8]]
+        return None, ". Several files in %s match that name, newest first: %s. Name one of them exactly; none was read" % (
+            folder.name, "; ".join(rows))
+    return None, ""
 
 
 def resolve_readable_file(raw_path: str, *, roots: list[Path] | None = None,
@@ -307,9 +477,11 @@ def resolve_readable_file(raw_path: str, *, roots: list[Path] | None = None,
         if resolved is None and not p.is_absolute() and fence_mark_resolved_on():
             resolved, named = _named_folder_lookup(s)
             if resolved is None and named is not None:
-                return None, f"File not found: {s}" + _similar_names(named, s)
+                resolved, _several = _same_file_by_name(named, Path(s).name)
+                if resolved is None:
+                    return None, f"File not found: {s}" + (_several or _similar_names(named, s))
         if resolved is None:
-            return None, f"File not found: {s}"
+            return None, f"File not found: {s}" + (_current_project_hint(s) if roots is None and not p.is_absolute() else "")
     if not resolved.is_file():
         return None, f"Not a regular file: {s}"
     allowed = [r.resolve() for r in (roots if roots is not None else _allowed_roots())]
@@ -382,25 +554,40 @@ def _read_zip_member(zf: zipfile.ZipFile, member: str) -> bytes:
 _W_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
 
-def _docx_paragraph_text(p_elem: ET.Element) -> str:
-    parts: list[str] = []
-    for elem in p_elem.iter():
-        tag = elem.tag
-        if tag == f"{_W_NS}t" and elem.text:
-            parts.append(elem.text)
+def _docx_walk(elem: ET.Element, mode: str, parts: list[str]) -> None:
+    """Collect the text under `elem`. mode "accepted" = every tracked change accepted (inserted text kept, deleted text dropped, a
+    move read at its new place); "original" = every change rejected (inserted text dropped, deleted text restored, a move at its old place)."""
+    for child in elem:
+        tag = child.tag
+        if tag in (f"{_W_NS}ins", f"{_W_NS}moveTo"):
+            if mode != "original":
+                _docx_walk(child, mode, parts)
+        elif tag in (f"{_W_NS}del", f"{_W_NS}moveFrom"):
+            if mode == "original":
+                _docx_walk(child, mode, parts)
+        elif tag in (f"{_W_NS}t", f"{_W_NS}delText"):
+            if child.text:
+                parts.append(child.text)
         elif tag == f"{_W_NS}tab":
             parts.append("\t")
         elif tag in (f"{_W_NS}br", f"{_W_NS}cr"):
             parts.append("\n")
+        else:
+            _docx_walk(child, mode, parts)
+
+
+def _docx_paragraph_text(p_elem: ET.Element, mode: str = "accepted") -> str:
+    parts: list[str] = []
+    _docx_walk(p_elem, mode, parts)
     return "".join(parts).strip()
 
 
-def _docx_table_lines(tbl_elem: ET.Element) -> list[str]:
+def _docx_table_lines(tbl_elem: ET.Element, mode: str = "accepted") -> list[str]:
     rows: list[str] = []
     for tr in tbl_elem.findall(f"./{_W_NS}tr"):
         cells: list[str] = []
         for tc in tr.findall(f"./{_W_NS}tc"):
-            cell_ps = [_docx_paragraph_text(p) for p in tc.iter(f"{_W_NS}p")]
+            cell_ps = [_docx_paragraph_text(p, mode) for p in tc.iter(f"{_W_NS}p")]
             cell_text = " ".join(t for t in cell_ps if t).replace("|", "\\|").replace("\n", " ")
             cells.append(cell_text)
         if any(cells):
@@ -603,14 +790,58 @@ def _docx_header_footer_texts(zf: zipfile.ZipFile, root: ET.Element) -> tuple[li
     return heads, foots
 
 
-def read_docx(path: Path, *, list_only: bool = False) -> tuple[str, dict]:
+def docx_marks_on(env=None) -> bool:
+    """Kill switch CRISSA_DOCX_MARKS (default 1; 0 = today's reader: tracked changes read as accepted without a word about them,
+    comments and footnotes not read)."""
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_DOCX_MARKS", "1")).strip().lower() not in ("0", "false", "no", "off", "")
+
+
+def _docx_mark_counts(root: ET.Element) -> dict:
+    """How many tracked changes the body holds. A mark on a paragraph's or a row's own properties is not a text change."""
+    skip = {id(c) for tag in ("rPr", "trPr", "pPr") for el in root.iter(f"{_W_NS}{tag}") for c in el}
+    def n(tag: str) -> int:
+        return sum(1 for el in root.iter(f"{_W_NS}{tag}") if id(el) not in skip)
+    return {"insertions": n("ins"), "deletions": n("del"), "moves": n("moveFrom")}
+
+
+def _docx_note_lines(zf: zipfile.ZipFile, member: str, tag: str, label: str) -> list[str]:
+    """The comments / footnotes / endnotes of one part, one line each ("" list when the part is absent)."""
+    if member not in zf.namelist():
+        return []
+    try:
+        root = ET.fromstring(_read_zip_member(zf, member))
+    except (ET.ParseError, ValueError):
+        return []
+    out: list[str] = []
+    for el in root.findall(f"./{_W_NS}{tag}"):
+        if el.attrib.get(f"{_W_NS}type", "") in ("separator", "continuationSeparator", "continuationNotice"):
+            continue
+        txt = " ".join(t for t in (_docx_paragraph_text(p) for p in el.iter(f"{_W_NS}p")) if t)
+        if not txt:
+            continue
+        who = el.attrib.get(f"{_W_NS}author", "")
+        out.append(f"[{label} {el.attrib.get(f'{_W_NS}id', '?')}{(' by ' + who) if who else ''}] {txt}")
+    return out
+
+
+def read_docx(path: Path, *, list_only: bool = False, changes: str = "accepted", with_notes: bool = False) -> tuple[str, dict]:
+    """changes: "accepted" (the default, as always) or "original" (every tracked change rejected). with_notes: the comments, footnotes
+    and endnotes follow the text, and the tracked-change / note counts go to meta. The default call reads exactly as before."""
     clauses = docx_clauses_on()
+    marks = docx_marks_on()
+    mode = "original" if (marks and str(changes or "").strip().lower() == "original") else "accepted"
+    notes: dict[str, list[str]] = {}
     with zipfile.ZipFile(path, "r") as zf:
         if "word/document.xml" not in zf.namelist():
             raise ValueError("Not a valid .docx archive (missing word/document.xml)")
         root = ET.fromstring(_read_zip_member(zf, "word/document.xml"))
         numbering = _DocxNumbering(zf) if clauses else None
         heads, foots = _docx_header_footer_texts(zf, root) if clauses else ([], [])
+        if marks and (with_notes or list_only):
+            notes["Comments"] = _docx_note_lines(zf, "word/comments.xml", "comment", "Comment")
+            notes["Footnotes"] = _docx_note_lines(zf, "word/footnotes.xml", "footnote", "Footnote")
+            notes["Endnotes"] = _docx_note_lines(zf, "word/endnotes.xml", "endnote", "Endnote")
     body = root.find(f"./{_W_NS}body")
     if body is None:
         return "", {"format": "docx", "paragraphs": 0, "tables": 0}
@@ -619,26 +850,253 @@ def read_docx(path: Path, *, list_only: bool = False) -> tuple[str, dict]:
     t_count = 0
     for child in _docx_body_blocks(body):
         if child.tag == f"{_W_NS}p":
-            txt = _docx_paragraph_text(child)
+            txt = _docx_paragraph_text(child, mode)
             lab = numbering.label(child) if numbering is not None else ""
             if txt:
                 p_count += 1
                 blocks.append(f"{lab} {txt}" if lab else txt)
         elif child.tag == f"{_W_NS}tbl":
-            t_rows = _docx_table_lines(child)
+            t_rows = _docx_table_lines(child, mode)
             if t_rows:
                 t_count += 1
                 blocks.append("\n".join(t_rows))
     meta = {"format": "docx", "paragraphs": p_count, "tables": t_count}
     if numbering is not None:
         meta["numbering_unresolved"] = numbering.unresolved
+    if marks and (with_notes or list_only):
+        meta["marks"] = dict(_docx_mark_counts(root), comments=len(notes["Comments"]), footnotes=len(notes["Footnotes"]),
+                             endnotes=len(notes["Endnotes"]))
+        meta["changes_mode"] = mode
     if list_only:
+        meta["chars"] = len("\n\n".join(blocks))
         return f"Word document {path.name}: {p_count} paragraphs, {t_count} tables.", meta
     if heads:
         blocks.insert(0, "[Header] " + "\n".join(heads))
     if foots:
         blocks.append("[Footer] " + "\n".join(foots))
+    if with_notes:
+        for label in ("Comments", "Footnotes", "Endnotes"):
+            if notes.get(label):
+                blocks.append(f"[{label}]\n" + "\n".join(notes[label]))
     return "\n\n".join(blocks), meta
+
+
+# ---------------------------------------------------------------------------
+# DOCX redline as DATA (b31 N4): the tracked changes and comments of a Word file, one record each, in the document's order.
+# A pure reader: it states what the file records and judges nothing.
+# ---------------------------------------------------------------------------
+REDLINE_ENV = "CRISSA_JOB_REDLINE"
+
+
+def redline_mode(env=None) -> str:
+    """(CRISSA_JOB_REDLINE, code default 'report'; b31 N4.) A job that reads a Word file with tracked changes or comments: '1' = the fill
+    is shown the file's own list of them (kind, clause, author, date, the exact words) beside the accepted text, a clause struck out whole
+    is a place the reader and the review can cite, and the filled file says the changes were listed; 'report' = the list is built and kept
+    in the job's record and nothing else changes; '0' = the job road of before, to the character. Returns '1' | 'report' | '0'."""
+    e = os.environ if env is None else env
+    v = str(e.get(REDLINE_ENV, "report")).strip().lower()
+    if v in ("0", "false", "no", "off"):
+        return "0"
+    return "1" if v in ("1", "true", "yes", "on") else "report"
+
+
+REDLINE_PLACE_ENV = "CRISSA_JOB_REDLINE_PLACE"
+
+
+def redline_place_on(env=None) -> bool:
+    """(CRISSA_JOB_REDLINE_PLACE, code default 0; b31 S2.) 1 = each line of the change list also names the sub-item it sits in ('3.1(d)') and
+    shows a few words of the accepted text before and after the change (helpers_call.redline_lines). 0 = the list of before, to the character.
+    The reader (docx_redline) always holds the place as data; only the listing reads this switch."""
+    e = os.environ if env is None else env
+    return str(e.get(REDLINE_PLACE_ENV, "0")).strip().lower() in ("1", "true", "yes", "on")
+
+
+_RL_KIND = {"ins": "inserted", "del": "deleted", "moveFrom": "moved_out", "moveTo": "moved_in"}
+_RL_PROPS = ("pPr", "rPr", "sectPr", "tblPr", "trPr", "tcPr")
+
+
+def _rl_clause_of(line: str) -> str:
+    """The clause number a line starts with ('' when it starts with none): the job road's own rule (review_call._SIL_HEAD)."""
+    from .review_call import _SIL_HEAD
+    m = _SIL_HEAD.match(line or "")
+    return m.group(1).lower() if (m and ("." in m.group(1) or m.group(2))) else ""
+
+
+def _rl_walk(el: ET.Element, st: dict) -> None:
+    for ch in el:
+        tag = ch.tag
+        if not isinstance(tag, str):
+            continue
+        local = tag[len(_W_NS):] if tag.startswith(_W_NS) else ""
+        if local in _RL_PROPS:
+            continue
+        if local in _RL_KIND:
+            outer = st["stack"][-1] if st["stack"] else None
+            rec = {"kind": _RL_KIND[local], "buf": [], "author": ch.attrib.get(f"{_W_NS}author", ""),
+                   "date": ch.attrib.get(f"{_W_NS}date", ""),
+                   "within": ("%s by %s" % (outer["kind"], outer["author"] or "unknown")) if outer else ""}
+            rec["a0"] = st["acc_n"]
+            st["para"].append(rec)
+            st["stack"].append(rec)
+            for c in st["open"].values():
+                c["buf"].append(" ")
+            _rl_walk(ch, st)
+            rec["a1"] = st["acc_n"]
+            st["stack"].pop()
+            for c in st["open"].values():
+                c["buf"].append(" ")
+        elif local == "commentRangeStart":
+            cid = ch.attrib.get(f"{_W_NS}id", "")
+            st["open"][cid] = st["open"].get(cid) or {"clause_p": st["para_no"], "buf": []}
+        elif local == "commentRangeEnd":
+            cid = ch.attrib.get(f"{_W_NS}id", "")
+            if cid in st["open"]:
+                st["done"][cid] = st["open"].pop(cid)
+        elif local in ("t", "delText", "tab", "br", "cr"):
+            piece = (ch.text or "") if local in ("t", "delText") else ("\t" if local == "tab" else "\n")
+            if piece:
+                if local != "delText" and not any(m["kind"] in ("deleted", "moved_out") for m in st["stack"]):
+                    st["acc"].append(piece)                 # the accepted reading of this paragraph so far (b31 S2: the place of a change)
+                    st["acc_n"] += len(piece)
+                if st["stack"]:
+                    st["stack"][-1]["buf"].append(piece)
+                for c in st["open"].values():
+                    c["buf"].append(piece)
+        else:
+            _rl_walk(ch, st)
+
+
+_RL_LEAD_ITEM = re.compile(r"^\s*(?:(?:[A-Za-z]\.)?\d+(?:\.\d+)*[.):]?\s+)?(\((?:[A-Za-z]{1,4}|\d{1,2})\))\s")
+_RL_INLINE_ITEM = re.compile(r"(?:^|[:;]\s+|[;,]\s+(?:and|or)\s+|\s(?:and|or)\s+)(\((?:[A-Za-z]{1,4}|\d{1,2})\))\s")
+RL_CONTEXT_WORDS = 5
+RL_CONTEXT_CHARS = 42
+
+
+def _rl_words_edge(text: str, end: str) -> str:
+    """The last (end='before') or first (end='after') few words of a text, cut at a word end, at most RL_CONTEXT_CHARS characters."""
+    w = str(text or "").split()
+    if not w:
+        return ""
+    w = w[-RL_CONTEXT_WORDS:] if end == "before" else w[:RL_CONTEXT_WORDS]
+    out = " ".join(w)
+    while len(out) > RL_CONTEXT_CHARS and len(w) > 1:
+        w = w[1:] if end == "before" else w[:-1]
+        out = " ".join(w)
+    return out[-RL_CONTEXT_CHARS:] if end == "before" else out[:RL_CONTEXT_CHARS]
+
+
+def _rl_place(clause: str, lead: str, acc: str, a0: int) -> str:
+    """The clause plus the sub-item a change sits in: the item the paragraph itself starts with (a lettered or numbered paragraph under a
+    clause), then the last item marker standing before the change inside the paragraph ('; (d) is developed ...'). Structure only: a
+    parenthesised letter or number that opens a paragraph or follows a colon, a semicolon, 'and' or 'or'. '' when there is no clause."""
+    if not clause:
+        return ""
+    subs = [lead] if lead else []
+    last = None
+    for m in _RL_INLINE_ITEM.finditer(acc[:a0] + " "):
+        last = m.group(1)
+    if last and last not in subs:
+        subs.append(last)
+    return clause + "".join(subs)
+
+
+def docx_redline(path: Path) -> dict:
+    """The tracked changes and comments of a .docx as data, in the document's order (b31 N4).
+    {'changes': [{n, kind, text, author, date, clause, within, whole, at}], 'comments': [{n, author, date, text, on, clause}],
+     'struck': [{clause, line, author, date}]}.
+    kind = what the file records: inserted | deleted | moved_out | moved_in. text = exactly the words of that mark (a mark inside another
+    mark keeps its own words and names the outer one in 'within'). author and date are the file's own strings. clause = the clause number of
+    the paragraph the mark sits in, by the rule the job road uses for the accepted text (a paragraph that is only in the original reading
+    gets its own number from that reading; an unnumbered one takes the numbered line above it). whole = the mark is the whole paragraph
+    (a clause struck out whole, or a clause put in whole). 'struck' = the paragraphs that exist only in the original reading, with their
+    line as the original reads it. at = the first words of that paragraph (for a mark above the first numbered line). A comment's 'on' = the words its range holds (deleted words included). {} when the file has none."""
+    out: dict = {"changes": [], "comments": [], "struck": []}
+    try:
+        clauses = docx_clauses_on()
+        with zipfile.ZipFile(path, "r") as zf:
+            if "word/document.xml" not in zf.namelist():
+                return out
+            root = ET.fromstring(_read_zip_member(zf, "word/document.xml"))
+            numbering = _DocxNumbering(zf) if clauses else None
+            cmeta: dict = {}
+            if "word/comments.xml" in zf.namelist():
+                try:
+                    croot = ET.fromstring(_read_zip_member(zf, "word/comments.xml"))
+                except ET.ParseError:
+                    croot = None
+                for c in (croot.findall(f"./{_W_NS}comment") if croot is not None else []):
+                    txt = " ".join(t for t in (_docx_paragraph_text(p) for p in c.iter(f"{_W_NS}p")) if t)
+                    cmeta[c.attrib.get(f"{_W_NS}id", "")] = {"author": c.attrib.get(f"{_W_NS}author", ""),
+                                                           "date": c.attrib.get(f"{_W_NS}date", ""), "text": txt}
+        body = root.find(f"./{_W_NS}body")
+        if body is None:
+            return out
+        st = {"stack": [], "open": {}, "done": {}, "para": [], "para_no": 0, "acc": [], "acc_n": 0}
+        cur = {"acc": "", "orig": ""}              # the numbered line above, in the accepted and in the original reading
+        para_clause: dict = {}
+        n = 0
+        for blk in _docx_body_blocks(body):
+            if blk.tag == f"{_W_NS}p":
+                paras, own_label = [blk], True
+            elif blk.tag == f"{_W_NS}tbl":
+                paras, own_label = list(blk.iter(f"{_W_NS}p")), False
+            else:
+                continue
+            for p in paras:
+                lab = numbering.label(p) if (own_label and numbering is not None) else ""
+                acc, orig = _docx_paragraph_text(p, "accepted"), _docx_paragraph_text(p, "original")
+                st["para"], st["para_no"], st["acc"], st["acc_n"] = [], st["para_no"] + 1, [], 0
+                _rl_walk(p, st)
+                for c in st["open"].values():
+                    c["buf"].append(" ")
+                line_a = ("%s %s" % (lab, acc)).strip() if acc else ""
+                line_o = ("%s %s" % (lab, orig)).strip() if orig else ""
+                own = _rl_clause_of(line_a or line_o)
+                if line_a:
+                    cur["acc"] = _rl_clause_of(line_a) or cur["acc"]
+                if line_o:
+                    cur["orig"] = _rl_clause_of(line_o) or cur["orig"]
+                struck = bool(orig) and not acc
+                clause = own or (cur["orig"] if struck else cur["acc"])
+                para_clause[st["para_no"]] = clause
+                whole = struck or (bool(acc) and not orig)
+                first_author = ""
+                acc_text = "".join(st["acc"])
+                lm = _RL_LEAD_ITEM.match(line_a or line_o)
+                lead = lm.group(1) if lm else ""
+                for rec in st["para"]:
+                    text = "".join(rec["buf"])
+                    if not text.strip():
+                        continue
+                    n += 1
+                    place = _rl_place(clause, lead, acc_text, rec.get("a0", 0))
+                    first_author = first_author or rec["author"]
+                    out["changes"].append({"n": n, "kind": rec["kind"], "text": text, "author": rec["author"], "date": rec["date"],
+                                           "clause": clause, "within": rec["within"], "whole": whole,
+                                           "at": " ".join((line_a or line_o).split())[:60],
+                                           "place": place, "sub": place[len(clause):],
+                                           "before": "" if whole else _rl_words_edge(acc_text[:rec.get("a0", 0)], "before"),
+                                           "after": "" if whole else _rl_words_edge(acc_text[rec.get("a1", 0):], "after")})
+                if struck:
+                    out["struck"].append({"clause": clause, "line": line_o, "author": first_author,
+                                          "date": next((r["date"] for r in st["para"] if r["author"] == first_author), "")})
+        order = []
+        for cid, c in list(st["done"].items()) + list(st["open"].items()):
+            order.append((c["clause_p"], cid, c))
+        order.sort(key=lambda t: (t[0], str(t[1])))
+        for i, (pno, cid, c) in enumerate(order, 1):
+            meta = cmeta.get(cid)
+            if meta is None:
+                continue
+            out["comments"].append({"n": i, "author": meta["author"], "date": meta["date"], "text": meta["text"],
+                                    "on": " ".join("".join(c["buf"]).split()), "clause": para_clause.get(pno, "")})
+        for cid, meta in cmeta.items():                   # a comment with no range in the body: listed with no words and no clause
+            if cid not in st["done"] and cid not in st["open"]:
+                k = len(out["comments"]) + 1
+                out["comments"].append({"n": k, "author": meta["author"], "date": meta["date"], "text": meta["text"], "on": "", "clause": ""})
+        return out
+    except (zipfile.BadZipFile, ET.ParseError, ValueError, KeyError, OSError):
+        return {"changes": [], "comments": [], "struck": []}
 
 
 # ---------------------------------------------------------------------------
@@ -897,7 +1355,7 @@ def _ocr_pdf_pages(path: Path, page_numbers: list[int], *, env=None) -> tuple[di
     `tesseract <png> stdout`. Page-capped and timeout-bounded; source PDF is never modified.
     Returns ({page_no: text}, info_dict).
     """
-    info: dict = {"used": False, "pages": [], "missing": "", "capped": 0, "errors": []}
+    info: dict = {"used": False, "pages": [], "missing": "", "capped": 0, "errors": [], "timed_out": []}
     if not page_numbers:
         return {}, info
     tesseract = shutil.which("tesseract")
@@ -950,6 +1408,7 @@ def _ocr_pdf_pages(path: Path, page_numbers: list[int], *, env=None) -> tuple[di
                 info["used"] = True
             except subprocess.TimeoutExpired:
                 info["errors"].append(f"page {pno}: OCR timed out after {int(OCR_TIMEOUT_S)} s")
+                info["timed_out"].append(pno)
             except OSError as exc:
                 info["errors"].append(f"page {pno}: {type(exc).__name__}")
             finally:
@@ -984,6 +1443,11 @@ def _apply_pdf_ocr(path: Path, page_pairs: list[tuple[int, str]], meta: dict, *,
         return "\f".join(txt for _, txt in page_pairs).strip(), meta
 
     ocr_map, oinfo = _ocr_pdf_pages(path, blank_pages, env=env)
+    if oinfo.get("timed_out"):
+        _OCR_TIMED_OUT[path.name] = list(oinfo["timed_out"])
+        meta["ocr_timed_out"] = list(oinfo["timed_out"])
+    else:
+        _OCR_TIMED_OUT.pop(path.name, None)
     notes: list[str] = []
     if oinfo.get("missing"):
         tool = oinfo["missing"]
@@ -1015,6 +1479,7 @@ def _apply_pdf_ocr(path: Path, page_pairs: list[tuple[int, str]], meta: dict, *,
 
     meta["ocr_used"] = True
     meta["ocr_pages"] = list(oinfo["pages"])
+    meta["ocr_chars"] = {int(pno): len("".join(str(t or "").split())) for pno, t in ocr_map.items()}      # S103: the count of characters the OCR recognised, page by page (a fact of the reader)
     blocks: list[str] = list(notes)
     for pno, txt in page_pairs:
         if pno in ocr_map:
@@ -1107,6 +1572,20 @@ def read_csv_file(path: Path, *, list_only: bool = False) -> tuple[str, dict]:
     return "\n".join(lines), meta
 
 
+def _read_eml(path: Path, *, list_only: bool = False) -> tuple[str, dict]:
+    from . import eml_reader
+    return eml_reader.read_eml(path, list_only=list_only)
+
+
+READERS = {".eml": _read_eml}                          # kinds read by a table entry, not by a branch of extract_document_text
+
+
+def supported_ext() -> tuple:
+    """The kinds of paper the kit reads: SUPPORTED_EXT, and a mail file (.eml) only while CRISSA_READ_MAIL_FILES = 1 (ships 0: a .eml is a kind the kit does not read)."""
+    from . import eml_reader
+    return SUPPORTED_EXT + ((".eml",) if eml_reader.mail_on() else ())
+
+
 def extract_document_text(
     path: Path,
     *,
@@ -1114,28 +1593,33 @@ def extract_document_text(
     page_start: int | None = None,
     page_end: int | None = None,
     list_only: bool = False,
+    changes: str = "accepted",
+    with_notes: bool = False,
 ) -> tuple[str, dict]:
-    """Shared extraction helper (reusable by `read_document` AND future `add_document` ingestion)."""
+    """Shared extraction helper (reusable by `read_document` AND future `add_document` ingestion). `changes` / `with_notes` reach only
+    the Word reader (b31 J7); every other caller keeps the plain reading."""
     ext = path.suffix.lower()
+    if ext in READERS and (ext != ".eml" or supported_ext() != SUPPORTED_EXT):                                    # b31 S103 mend 1: the reader table (data): a kind of paper and the function that reads it
+        return READERS[ext](path, list_only=list_only)
     if ext == ".pdf":
         return read_pdf(path, page_start=page_start, page_end=page_end, list_only=list_only)
     if ext == ".xlsx":
         return read_xlsx(path, sheet=sheet, list_only=list_only)
     if ext == ".docx":
-        return read_docx(path, list_only=list_only)
+        return read_docx(path, list_only=list_only, changes=changes, with_notes=with_notes)
     if ext == ".pptx":
         return read_pptx(path, list_only=list_only)
     if ext == ".xls":
         raise ValueError("an old .xls workbook is read only through the intake's conversion (read_document)")
     if ext in (".csv", ".tsv"):
         return read_csv_file(path, list_only=list_only)
-    if ext in SUPPORTED_EXT:
+    if ext in supported_ext():
         raw = path.read_text(encoding="utf-8", errors="replace")
         meta = {"format": ext.lstrip("."), "chars": len(raw)}
         if list_only:
             return f"Text file {path.name}: {len(raw)} characters.", meta
         return raw, meta
-    raise ValueError(f"Unsupported document type {ext!r}. Supported: {', '.join(SUPPORTED_EXT)}")
+    raise ValueError(f"Unsupported document type {ext!r}. Supported: {', '.join(supported_ext())}")
 
 
 def cap_tool_output(text: str, cap: int, *, hint: str = "") -> str:
@@ -1184,17 +1668,52 @@ def _read_after_intake(path: Path, read_path: Path, intake_note: str, a: dict) -
     if p_end is not None:
         p_end = int(p_end)
     list_only = bool(a.get("list_only", False))
+    ext = read_path.suffix.lower()
+    is_docx = ext == ".docx"
+    marks = is_docx and docx_marks_on()
+    changes = "original" if (marks and str(a.get("changes") or "").strip().lower() == "original") else "accepted"
+    by_part = parts_on() and ext in PART_EXTS
     text, meta = extract_document_text(
-        read_path, sheet=sheet, page_start=p_start, page_end=p_end, list_only=list_only
+        read_path, sheet=sheet, page_start=p_start, page_end=p_end, list_only=list_only,
+        **({"changes": changes, "with_notes": not list_only} if is_docx else {})
     )
+    mline = _marks_line(meta["marks"], changes, None) if (marks and meta.get("marks")) else ""
+    psize = PART_CHARS
+    try:
+        if a.get("max_chars") is not None:
+            psize = max(500, min(PART_CHARS, int(a["max_chars"]) - 1000))
+    except (TypeError, ValueError):
+        psize = PART_CHARS
+    part_no = n_parts = 0
+    body = text
+    if by_part and not list_only:
+        pieces = split_parts(text, psize)
+        n_parts = len(pieces)
+        try:
+            want = int(a.get("part")) if a.get("part") is not None else 1
+        except (TypeError, ValueError):
+            want = 1
+        if want < 1 or want > n_parts:
+            return (f"No part {want}: {path.name} has {n_parts} part{'' if n_parts == 1 else 's'} (ask part=1 to part={n_parts}).")
+        part_no, body = want, pieces[want - 1]
+        if n_parts > 1 and marks and meta.get("marks"):
+            mline = _marks_line(meta["marks"], changes, n_parts)
     if _detail_on():
         LAST_DETAIL.update(ok=True, file=path.name, format=meta.get("format"), pages=meta.get("pages"),
                            sheets=meta.get("sheets"), sheet=sheet, page_start=p_start, page_end=p_end,
-                           list_only=list_only, text=("" if list_only else text[:WORK_TEXT_CAP]),
-                           truncated=(not list_only and len(text) > WORK_TEXT_CAP),
+                           list_only=list_only, text=("" if list_only else body[:WORK_TEXT_CAP]),
+                           truncated=(not list_only and len(body) > WORK_TEXT_CAP),
                            ocr_used=bool(meta.get("ocr_used")), ocr_pages=meta.get("ocr_pages") or [],
                            no_text_layer=(not list_only and meta.get("format") == "pdf" and (not text.strip() or bool(meta.get("no_text_layer")))))
     if list_only:
+        extra = ""
+        if mline:
+            extra += " " + _marks_line(meta["marks"], changes, None)
+        chars = meta.get("chars")
+        if by_part and chars and chars > PART_CHARS:
+            n = -(-chars // PART_CHARS)
+            extra += f" About {chars} characters: read it in about {n} parts (part=1, part=2, ...)."
+        text = text + extra
         return (intake_note + "\n" + text) if intake_note else text
     header_bits = [f"Source: {path.name} ({meta.get('format', 'file')})"]
     if meta.get("pages") is not None:
@@ -1205,10 +1724,18 @@ def _read_after_intake(path: Path, read_path: Path, intake_note: str, a: dict) -
         header_bits.append("sheets=" + ",".join(meta["sheets"]))
     if meta.get("slides") is not None:
         header_bits.append(f"slides={meta['slides']}")
+    if n_parts > 1:
+        header_bits.append(f"part {part_no} of {n_parts}")
     header = "[" + " | ".join(header_bits) + "]\n" + ((intake_note + "\n") if intake_note else "")
-    if not text.strip():
+    if mline:
+        header += "[" + mline + "]\n"
+    if not body.strip():
         return header + "(no extractable text found)"
-    return header + text
+    foot = ""
+    if n_parts > 1:
+        foot = ("\n\n[End of part %d of %d. Pass part=%d to read on.]" % (part_no, n_parts, part_no + 1)
+                if part_no < n_parts else "\n\n[That was the last part (%d of %d).]" % (part_no, n_parts))
+    return header + body + foot
 
 
 def _outputs_dir(env=None) -> Path:
@@ -1280,7 +1807,7 @@ def _scan_root(root: Path, *, query: str = "") -> list[tuple[float, str, Path, i
                 continue
             if not resolved.is_file():
                 continue
-            if resolved.suffix.lower() not in SUPPORTED_EXT:
+            if resolved.suffix.lower() not in supported_ext():
                 continue
             rel_s = str(rel)
             if q and not _query_hits(q, rel_s):
@@ -1295,24 +1822,51 @@ def _scan_root(root: Path, *, query: str = "") -> list[tuple[float, str, Path, i
 
 
 SIBLING_MAX = 20
+PROJECT_PAGES = {"plan.md": "plan", "readme.md": "readme"}      # the two pages a project folder holds of its own (the project tool writes them)
 
 
-def _siblings_lines(root: Path, found: list) -> list[str]:
+def _project_page(full_p: Path, doc_roots) -> str:
+    """(b31 12-24, CRISSA_LIST_PROJECT_PAGES, default 1) 'plan' / 'readme' when the file is a project folder's OWN page: PLAN.md or README.md
+    directly in <a documents folder>/Projects/<name>/. Anywhere else (the documents folder itself, a sub-folder of a project, a folder that is
+    not a project) a file of that name is a document like any other: ''. The brain builds a job's document list from this listing, and the two
+    pages were printed like a deal's documents; the road that builds the list in code (job_chain.folder_docs) already leaves them out.
+    0 = the list as before."""
+    if str(os.environ.get("CRISSA_LIST_PROJECT_PAGES", "1")).strip().lower() in ("0", "false", "no", "off", ""):   # 1 = list_documents marks a project folder's own PLAN.md / README.md as the project's own pages, not source documents; 0 = the list as before
+        return ""
+    kind = PROJECT_PAGES.get(full_p.name.lower())
+    if not kind:
+        return ""
+    try:
+        home = full_p.parent.parent
+        return kind if any(home == Path(r) / "Projects" for r in (doc_roots or [])) else ""
+    except (OSError, ValueError):
+        return ""
+
+
+def _project_page_mark(kind: str) -> str:
+    return " | the project's own %s page (about the work itself; not a source document)" % kind
+
+
+def _siblings_lines(root: Path, found: list, doc_roots=None) -> list[str]:
     """One short line per folder that held a match: the OTHER files in it (names only, at most SIBLING_MAX). A template named
-    without the query word still shows. No content; the same allowlisted root and caps as the list."""
+    without the query word still shows. No content; the same allowlisted root and caps as the list. A project folder's own pages
+    (_project_page) are named apart, on a line of their own."""
     hit = {r[1] for r in found}
     dirs = {str(Path(r[1]).parent) for r in found}
     by_dir: dict[str, list[str]] = {}
+    own: dict[str, list[str]] = {}
     for _m, rel_s, _p, _sz in _scan_root(root):
         d = str(Path(rel_s).parent)
         if d in dirs and rel_s not in hit:
-            by_dir.setdefault(d, []).append(Path(rel_s).name)
+            (own if _project_page(Path(_p), doc_roots) else by_dir).setdefault(d, []).append(Path(rel_s).name)
     out = []
     for d in sorted(by_dir):
         names = by_dir[d][:SIBLING_MAX]
         more = len(by_dir[d]) - len(names)
         out.append("Also in this folder%s: %s%s" % ("" if d == "." else f" ({d})", ", ".join(names),
                                                     f" (+{more} more)" if more > 0 else ""))
+    for d in sorted(own):
+        out.append("In this folder (%s), the project's own pages (about the work itself; not source documents): %s" % (d, ", ".join(sorted(own[d]))))
     return out
 
 
@@ -1345,6 +1899,10 @@ def _run_list_inner(args: dict, *, roots: list[Path] | None = None, out_dir: Pat
     sections: list[str] = []
     total_files = 0
     _wfiles: list = []
+    try:
+        _proj_roots = [Path(x).resolve() for x in (roots if roots is not None else _allowed_roots())]
+    except OSError:
+        _proj_roots = []
     for label, r in areas:
         found = _scan_root(r, query=query)
         total_files += len(found)
@@ -1359,9 +1917,10 @@ def _run_list_inner(args: dict, *, roots: list[Path] | None = None, out_dir: Pat
         lines = [hdr]
         for mtime, rel_s, full_p, sz in found:
             dt = datetime.datetime.fromtimestamp(mtime).strftime("%Y-%m-%d %H:%M")
-            lines.append(f"- {rel_s} | {_fmt_size(sz)} | {dt} | {full_p}")
+            _pp = _project_page(full_p, _proj_roots)      # b31 12-24: a project folder's own PLAN.md / README.md says what it is
+            lines.append(f"- {rel_s} | {_fmt_size(sz)} | {dt} | {full_p}" + (_project_page_mark(_pp) if _pp else ""))
         if query:                                  # part S2: the other files of each folder that held a match (names only)
-            lines.extend(_siblings_lines(r, found))
+            lines.extend(_siblings_lines(r, found, _proj_roots))
         sections.append("\n".join(lines))
     if _detail_on():
         LAST_DETAIL.update(ok=True, folder=folder, files=_wfiles)
@@ -1389,4 +1948,5 @@ def run(name: str, args: dict, *, roots: list[Path] | None = None, out_dir: Path
         raw = _run_inner(name, args, roots=roots)
     except Exception as exc:  # noqa: BLE001
         raw = f"read_document stopped: {exc}"
-    return cap_tool_output(raw, cap, hint="pass page_start/page_end or sheet to read further")
+    return cap_tool_output(raw, cap, hint=("pass part (Word, text), page_start/page_end (PDF) or sheet to read further" if parts_on()
+                                           else "pass page_start/page_end or sheet to read further"))

@@ -467,7 +467,10 @@ def test_the_jobs_added_lines_are_still_there():
         pytest.skip("the base commit is not in this checkout")
     added = [l[1:].strip() for l in r.stdout.split("\n") if l.startswith("+") and not l.startswith("+++") and len(l.strip()) > 8]
     here = {x.strip() for x in (ROOT / "scripts" / "house-conductor.py").read_text(encoding="utf-8").split("\n")}
-    reworded = {'if op in ("down", "up"):'}        # b986e1291 (build 26, the hold op) widened the tuple to ("down", "up", "hold", "release"), with its own tests
+    reworded = {
+        'if op in ("down", "up"):',        # b986e1291 (build 26, the hold op) widened the tuple to ("down", "up", "hold", "release"), with its own tests
+        'ready=lambda k: k in getattr(self.lib, "_frames", {}))',  # build 31 (12-29, HOUSE_POSE_FOLLOWS_GLOBE) added home= and warm= kwargs to the same tick() call
+    }
     missing = [a for a in added if a not in here and a not in reworded]
     assert not missing, missing[:5]
 

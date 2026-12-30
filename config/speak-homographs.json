@@ -632,6 +632,14 @@
     "jobs": {
       "default": "jahbs",
       "_rule": "plural of job, always the common noun"
+    },
+    "demo": {
+      "default": "demmo",
+      "_rule": "his ear 12-29: the voice said 'deemo'. Always the short e (the phone sheet: d'EmoU). HIS EAR 12-29: 'she did well with demo now'."
+    },
+    "demos": {
+      "default": "demmos",
+      "_rule": "plural of demo"
     }
   }
 }

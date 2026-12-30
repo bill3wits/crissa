@@ -47,7 +47,7 @@ def test_a_guest_is_refused_and_nothing_is_written(home):
 
 
 def test_new_makes_the_tree(home):
-    out = run(verb="new", name="Pacific Palms", goal="Fill the investor packet", for_whom="Stockdale")
+    out = run(verb="new", name="Pacific Palms", goal="Fill the investor packet", for_whom="Larkmoor")
     assert "Made the project" in out
     d = P.root() / "Pacific Palms"
     assert d == home / "documents" / "Projects" / "Pacific Palms"
@@ -55,7 +55,7 @@ def test_new_makes_the_tree(home):
         assert (d / n).is_file()
     for n in P.SUBDIRS:
         assert (d / n).is_dir()
-    assert "Fill the investor packet" in (d / "README.md").read_text() and "Stockdale" in (d / "README.md").read_text()
+    assert "Fill the investor packet" in (d / "README.md").read_text() and "Larkmoor" in (d / "README.md").read_text()
     assert "already" in run(verb="new", name="pacific palms")                 # never overwritten
     assert "Fill the investor packet" in (d / "README.md").read_text()
 

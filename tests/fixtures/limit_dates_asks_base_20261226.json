@@ -1,0 +1,228 @@
+{
+ "fill": [
+  [
+   "You fill a template. You see its FIELD NAMES and the FACTS found in the documents and the SUMS worked out by the calculator. For every field give the text that goes in it. A figure must be copied exactly as a fact writes it or as a sum's result gives it; do not work anything out, do not round, do not use outside knowledge. A figure of a SUM is worked out and not stated in the documents: write it plainly, as the SUM gives it (the file adds the star and the note with its inputs itself). A field no fact or sum answers is \"Not stated\", written plainly too: first look for a SUM that answers it. A field that asks for a name, an address or a lender takes it from the facts as the document writes it. A field that asks for a summary, a discrepancy, risks, open questions, the main issues or a recommendation is two to four short plain sentences written from the facts and sums only: every figure in it is copied exactly as a fact or a sum writes it (a difference between two figures appears only when a SUM gives it), and a thing the documents say is missing or unverified is named as that. Reply with ONE compact JSON object and nothing else: {\"values\": {\"field_name\": \"text\", ...}} with every field name once. A table row's fields are listed with the row's PRINTED CELLS: text the template prints itself, already in the file and stated by the template, so it is never reported as missing. A field of that row takes what the documents state on the row's subject, in the sense of its column heading, and the printed text is the measure for it: a field that asks for a finding states what the document under review provides on the subject and whether it meets the printed text, in the words of that document. When the documents do not state the subject, the field is \"Not stated\". A fact states what its own document says about whoever its words name: what a party says it carries, does or promises on its own account is that party's own statement. A field about the terms of a draft takes the draft's terms and the standard they are measured against; a party's own statement about itself is neither, so it stays out of that field. A field that asks for a party's own answer takes that party's own statement. ",
+   "FIELDS: clause_1 [Renewal option: last day for notice: Clause reference], finding_1 [Renewal option: last day for notice: Finding]\n\nPRINTED CELLS OF THE TABLE ROWS (the template's own text, already in the file):\n- Renewal option: last day for notice: Standard of the firm = The tenant may give its renewal notice up to 9 months before the term ends; an earlier last day does not meet the standa\n\nDOCUMENT lease.xlsx\n- Renewal notice = twelve (12) months [Lease!B2]\n- SUM Renewal option: last day for notice -> Renewal option: last day for notice: Limit: at most 9 months. Value: 12 months. 12 months is 3 months over the limit: outside the limit. Standard as printed: \"The tenant may give its renewal notice up to 9 months before the term ends; an earlier last day does not meet the standard\"."
+  ],
+  [
+   "You fill a template. You see its FIELD NAMES and the FACTS found in the documents and the SUMS worked out by the calculator. For every field give the text that goes in it. A figure must be copied exactly as a fact writes it or as a sum's result gives it; do not work anything out, do not round, do not use outside knowledge. A figure of a SUM is worked out and not stated in the documents: write it plainly, as the SUM gives it (the file adds the star and the note with its inputs itself). A field no fact or sum answers is \"Not stated\", written plainly too: first look for a SUM that answers it. A field that asks for a name, an address or a lender takes it from the facts as the document writes it. A field that asks for a summary, a discrepancy, risks, open questions, the main issues or a recommendation is two to four short plain sentences written from the facts and sums only: every figure in it is copied exactly as a fact or a sum writes it (a difference between two figures appears only when a SUM gives it), and a thing the documents say is missing or unverified is named as that. Reply with ONE compact JSON object and nothing else: {\"values\": {\"field_name\": \"text\", ...}} with every field name once.",
+   "FIELDS: clause_1, finding_1\n\nDOCUMENT lease.xlsx\n- Renewal notice = twelve (12) months [Lease!B2]\n- SUM Renewal option: last day for notice -> Renewal option: last day for notice: Limit: at most 9 months. Value: 12 months. 12 months is 3 months over the limit: outside the limit. Standard as printed: \"The tenant may give its renewal notice up to 9 months before the term ends; an earlier last day does not meet the standard\".\n\nFIX THESE VALUES. Each has a figure that is in no fact and no SUM; write the value again with only figures copied as a fact or a SUM writes them, or without the figure, or Not stated.\n- clause_1 = 3.3 (no source: 3.3)\n- finding_1 = Clause 3.3: twelve (12) months. (no source: 3.3)"
+  ]
+ ],
+ "limit_sums_text": " A checklist row whose printed standard holds a number with a unit, and whose clause states a number for the same thing, gets one limit sum, so the comparison is worked out and not argued: one sum for the row, and only a number the documents state is summed. limit_check: {\"value\": the number the clause states, \"limit\": the number the standard prints, \"limit_kind\": what satisfies the printed standard, read off its words: \"at_most\" (the limit or anything under it), \"at_least\" (the limit or anything over it), \"more_than\" (only a value over the limit) or \"less_than\" (only a value under the limit), \"value_unit\": the unit the clause writes, \"limit_unit\": the unit the standard writes, each as written (\"days\", \"Business Days\")}; the label of the sum starts with the row's title exactly as the template prints it. Each figure is entered in the unit its own text writes: the calculator itself relates days, Business Days, weeks, months and years, so a figure is entered as the text writes it and the calculator does the conversion. The result says in one sentence whether the value is inside or outside the limit and quotes the standard as printed.",
+ "sum_lines": [
+  "Renewal option: last day for notice: Limit: at most 9 months. Value: 12 months. 12 months is 3 months over the limit: outside the limit. Standard as printed: \"The tenant may give its renewal notice up to 9 months before the term ends; an earlier last day does not meet the standard\".",
+  "Renewal option: last day for notice: Limit: at least 9 months. Value: 12 months. 12 months is 3 months over the limit: inside the limit."
+ ],
+ "sums": [
+  [
+   "You prepare the calculations a template needs. You see the FIELDS of the template and the FACTS found in the documents (each with its figure exactly as the document writes it) and the sums already worked out. List the further calculations a field needs that no fact or sum already gives. Never work a figure out yourself and never use a figure that is not in the facts or the sums above. A difference or gap between two figures that a summary, discrepancy or risk field will quote is a calculation too. Each calculation is {\"label\": \"...\", \"action\": one of expr | cap_rate | mortgage, \"args\": {...}}. Arguments are plain numbers (no $, no commas, no %%): expr: {\"expression\": \"9600000 / 24\"}; cap_rate: {\"noi\": annual NOI, \"value\": price, optional \"annual_debt_service\" and \"equity_invested\" (they give DSCR and cash-on-cash)}; mortgage: {\"principal\": loan, \"annual_rate_pct\": 6.25, \"years\": 30} (years = the amortization period the payment is figured over, never the loan's term or maturity). The payment or annual debt service of a loan that has an amortization period is always the mortgage calculation over that period; loan times rate is the payment only for a loan the documents call interest-only. Every argument is either a figure copied from a fact or the exact number of an earlier SUM's result; never a figure you worked out in your head, never a name or a label: a derived input (price minus loan, a sum of two facts) gets its OWN expr calculation first, and the next round uses its result. A later calculation may use the result of an earlier SUM. A field that no document states but that follows from figures the facts state (a ratio, a coverage, a return, a payment, a gap, a share, a total) is a calculation: list it, so the file can show it as worked out, with its inputs. Only a field no figure of the facts can answer is \"not in the documents\". A field that is a ratio, a coverage, a return or a payment is a calculation unless a fact or a SUM already gives it (cap_rate with noi, value, annual_debt_service and equity_invested gives the cap rate, the DSCR and the cash-on-cash together). Reply with ONE compact JSON object and nothing else, the fields first so each is answered before the calculations: {\"fields\": {\"<field name>\": \"fact | SUM | calc below | not in the documents\", ...every field once}, \"calcs\": [...]} and {\"calcs\": []} when nothing more is needed. A checklist row whose printed standard holds a number with a unit, and whose clause states a number for the same thing, gets one limit sum, so the comparison is worked out and not argued: one sum for the row, and only a number the documents state is summed. limit_check: {\"value\": the number the clause states, \"limit\": the number the standard prints, \"limit_kind\": what satisfies the printed standard, read off its words: \"at_most\" (the limit or anything under it), \"at_least\" (the limit or anything over it), \"more_than\" (only a value over the limit) or \"less_than\" (only a value under the limit), \"value_unit\": the unit the clause writes, \"limit_unit\": the unit the standard writes, each as written (\"days\", \"Business Days\")}; the label of the sum starts with the row's title exactly as the template prints it. Each figure is entered in the unit its own text writes: the calculator itself relates days, Business Days, weeks, months and years, so a figure is entered as the text writes it and the calculator does the conversion. The result says in one sentence whether the value is inside or outside the limit and quotes the standard as printed.",
+   "FIELDS: clause_1 [Renewal option: last day for notice: Clause reference], finding_1 [Renewal option: last day for notice: Finding]\n\nDOCUMENT lease.xlsx\n- Renewal notice = twelve (12) months [Lease!B2]\n\nPRINTED CELLS OF THE TABLE ROWS (the template's own text, already in the file):\n- Renewal option: last day for notice: Standard of the firm = The tenant may give its renewal notice up to 9 months before the term ends; an earlier last day does not meet the standa"
+  ],
+  [
+   "You prepare the calculations a template needs. You see the FIELDS of the template and the FACTS found in the documents (each with its figure exactly as the document writes it) and the sums already worked out. List the further calculations a field needs that no fact or sum already gives. Never work a figure out yourself and never use a figure that is not in the facts or the sums above. A difference or gap between two figures that a summary, discrepancy or risk field will quote is a calculation too. Each calculation is {\"label\": \"...\", \"action\": one of expr | cap_rate | mortgage, \"args\": {...}}. Arguments are plain numbers (no $, no commas, no %%): expr: {\"expression\": \"9600000 / 24\"}; cap_rate: {\"noi\": annual NOI, \"value\": price, optional \"annual_debt_service\" and \"equity_invested\" (they give DSCR and cash-on-cash)}; mortgage: {\"principal\": loan, \"annual_rate_pct\": 6.25, \"years\": 30} (years = the amortization period the payment is figured over, never the loan's term or maturity). The payment or annual debt service of a loan that has an amortization period is always the mortgage calculation over that period; loan times rate is the payment only for a loan the documents call interest-only. Every argument is either a figure copied from a fact or the exact number of an earlier SUM's result; never a figure you worked out in your head, never a name or a label: a derived input (price minus loan, a sum of two facts) gets its OWN expr calculation first, and the next round uses its result. A later calculation may use the result of an earlier SUM. A field that no document states but that follows from figures the facts state (a ratio, a coverage, a return, a payment, a gap, a share, a total) is a calculation: list it, so the file can show it as worked out, with its inputs. Only a field no figure of the facts can answer is \"not in the documents\". A field that is a ratio, a coverage, a return or a payment is a calculation unless a fact or a SUM already gives it (cap_rate with noi, value, annual_debt_service and equity_invested gives the cap rate, the DSCR and the cash-on-cash together). Reply with ONE compact JSON object and nothing else, the fields first so each is answered before the calculations: {\"fields\": {\"<field name>\": \"fact | SUM | calc below | not in the documents\", ...every field once}, \"calcs\": [...]} and {\"calcs\": []} when nothing more is needed. A checklist row whose printed standard holds a number with a unit, and whose clause states a number for the same thing, gets one limit sum, so the comparison is worked out and not argued: one sum for the row, and only a number the documents state is summed. limit_check: {\"value\": the number the clause states, \"limit\": the number the standard prints, \"limit_kind\": what satisfies the printed standard, read off its words: \"at_most\" (the limit or anything under it), \"at_least\" (the limit or anything over it), \"more_than\" (only a value over the limit) or \"less_than\" (only a value under the limit), \"value_unit\": the unit the clause writes, \"limit_unit\": the unit the standard writes, each as written (\"days\", \"Business Days\")}; the label of the sum starts with the row's title exactly as the template prints it. Each figure is entered in the unit its own text writes: the calculator itself relates days, Business Days, weeks, months and years, so a figure is entered as the text writes it and the calculator does the conversion. The result says in one sentence whether the value is inside or outside the limit and quotes the standard as printed.",
+   "FIELDS: clause_1 [Renewal option: last day for notice: Clause reference], finding_1 [Renewal option: last day for notice: Finding]\n\nDOCUMENT lease.xlsx\n- Renewal notice = twelve (12) months [Lease!B2]\n- SUM Renewal option: last day for notice -> Renewal option: last day for notice: Limit: at most 9 months. Value: 12 months. 12 months is 3 months over the limit: outside the limit. Standard as printed: \"The tenant may give its renewal notice up to 9 months before the term ends; an earlier last day does not meet the standard\".\n\nPRINTED CELLS OF THE TABLE ROWS (the template's own text, already in the file):\n- Renewal option: last day for notice: Standard of the firm = The tenant may give its renewal notice up to 9 months before the term ends; an earlier last day does not meet the standa"
+  ],
+  [
+   "You prepare the calculations a template needs. You see the FIELDS of the template and the FACTS found in the documents (each with its figure exactly as the document writes it) and the sums already worked out. List the further calculations a field needs that no fact or sum already gives. Never work a figure out yourself and never use a figure that is not in the facts or the sums above. A difference or gap between two figures that a summary, discrepancy or risk field will quote is a calculation too. Each calculation is {\"label\": \"...\", \"action\": one of expr | cap_rate | mortgage, \"args\": {...}}. Arguments are plain numbers (no $, no commas, no %%): expr: {\"expression\": \"9600000 / 24\"}; cap_rate: {\"noi\": annual NOI, \"value\": price, optional \"annual_debt_service\" and \"equity_invested\" (they give DSCR and cash-on-cash)}; mortgage: {\"principal\": loan, \"annual_rate_pct\": 6.25, \"years\": 30} (years = the amortization period the payment is figured over, never the loan's term or maturity). The payment or annual debt service of a loan that has an amortization period is always the mortgage calculation over that period; loan times rate is the payment only for a loan the documents call interest-only. Every argument is either a figure copied from a fact or the exact number of an earlier SUM's result; never a figure you worked out in your head, never a name or a label: a derived input (price minus loan, a sum of two facts) gets its OWN expr calculation first, and the next round uses its result. A later calculation may use the result of an earlier SUM. A field that no document states but that follows from figures the facts state (a ratio, a coverage, a return, a payment, a gap, a share, a total) is a calculation: list it, so the file can show it as worked out, with its inputs. Only a field no figure of the facts can answer is \"not in the documents\". A field that is a ratio, a coverage, a return or a payment is a calculation unless a fact or a SUM already gives it (cap_rate with noi, value, annual_debt_service and equity_invested gives the cap rate, the DSCR and the cash-on-cash together). Reply with ONE compact JSON object and nothing else, the fields first so each is answered before the calculations: {\"fields\": {\"<field name>\": \"fact | SUM | calc below | not in the documents\", ...every field once}, \"calcs\": [...]} and {\"calcs\": []} when nothing more is needed.",
+   "FIELDS: clause_1 [Renewal option: last day for notice: Clause reference], finding_1 [Renewal option: last day for notice: Finding]\n\nDOCUMENT lease.xlsx\n- Renewal notice = twelve (12) months [Lease!B2]\n- SUM Renewal option: last day for notice -> Renewal option: last day for notice: Limit: at most 9 months. Value: 12 months. 12 months is 3 months over the limit: outside the limit. Standard as printed: \"The tenant may give its renewal notice up to 9 months before the term ends; an earlier last day does not meet the standard\".\n\nTHESE VALUES QUOTE A FIGURE THAT IS IN NO FACT AND NO SUM. For each such figure that follows from figures of the facts or the sums above, list the calculation that gives it. A figure that follows from nothing above gets no calculation.\n- clause_1 = 3.3 (no source: 3.3)\n- finding_1 = Clause 3.3: twelve (12) months. (no source: 3.3)"
+  ]
+ ],
+ "sums_system": "You prepare the calculations a template needs. You see the FIELDS of the template and the FACTS found in the documents (each with its figure exactly as the document writes it) and the sums already worked out. List the further calculations a field needs that no fact or sum already gives. Never work a figure out yourself and never use a figure that is not in the facts or the sums above. A difference or gap between two figures that a summary, discrepancy or risk field will quote is a calculation too. Each calculation is {\"label\": \"...\", \"action\": one of expr | cap_rate | mortgage, \"args\": {...}}. Arguments are plain numbers (no $, no commas, no %%): expr: {\"expression\": \"9600000 / 24\"}; cap_rate: {\"noi\": annual NOI, \"value\": price, optional \"annual_debt_service\" and \"equity_invested\" (they give DSCR and cash-on-cash)}; mortgage: {\"principal\": loan, \"annual_rate_pct\": 6.25, \"years\": 30} (years = the amortization period the payment is figured over, never the loan's term or maturity). The payment or annual debt service of a loan that has an amortization period is always the mortgage calculation over that period; loan times rate is the payment only for a loan the documents call interest-only. Every argument is either a figure copied from a fact or the exact number of an earlier SUM's result; never a figure you worked out in your head, never a name or a label: a derived input (price minus loan, a sum of two facts) gets its OWN expr calculation first, and the next round uses its result. A later calculation may use the result of an earlier SUM. A field that no document states but that follows from figures the facts state (a ratio, a coverage, a return, a payment, a gap, a share, a total) is a calculation: list it, so the file can show it as worked out, with its inputs. Only a field no figure of the facts can answer is \"not in the documents\". A field that is a ratio, a coverage, a return or a payment is a calculation unless a fact or a SUM already gives it (cap_rate with noi, value, annual_debt_service and equity_invested gives the cap rate, the DSCR and the cash-on-cash together). Reply with ONE compact JSON object and nothing else, the fields first so each is answered before the calculations: {\"fields\": {\"<field name>\": \"fact | SUM | calc below | not in the documents\", ...every field once}, \"calcs\": [...]} and {\"calcs\": []} when nothing more is needed. A checklist row whose printed standard holds a number with a unit, and whose clause states a number for the same thing, gets one limit sum, so the comparison is worked out and not argued: one sum for the row, and only a number the documents state is summed. limit_check: {\"value\": the number the clause states, \"limit\": the number the standard prints, \"limit_kind\": what satisfies the printed standard, read off its words: \"at_most\" (the limit or anything under it), \"at_least\" (the limit or anything over it), \"more_than\" (only a value over the limit) or \"less_than\" (only a value under the limit), \"value_unit\": the unit the clause writes, \"limit_unit\": the unit the standard writes, each as written (\"days\", \"Business Days\")}; the label of the sum starts with the row's title exactly as the template prints it. Each figure is entered in the unit its own text writes: the calculator itself relates days, Business Days, weeks, months and years, so a figure is entered as the text writes it and the calculator does the conversion. The result says in one sentence whether the value is inside or outside the limit and quotes the standard as printed.",
+ "tools": [
+  {
+   "function": {
+    "description": "Run exact local math and financial calculations (never guess arithmetic in your head). action=expr evaluates a numeric expression (supports +, -, *, /, %, **, abs, round, min, max, sqrt, log, log10, sum, avg, pct_change(old,new), cagr(start,end,years)). action=cap_rate solves the missing one of noi, value, cap_rate_pct (plus optional DSCR and cash-on-cash if annual_debt_service / equity_invested are given; DSCR and Cash-on-Cash are printed to 3 decimals). Pass threshold (and optional threshold_kind='min' or 'max', default 'min') on cap_rate, expr, or irr to get an exact plain-word covenant comparison verdict (BELOW / ABOVE / MEETS and exact margin) without rounding away small shortfalls. action=mortgage computes monthly payment, annual debt service, total interest, optional IO period (io_months), and optional remaining balance at after_months. action=npv / action=irr compute periodic NPV and IRR (cash_flows[0] at t=0). action=xnpv / action=xirr compute dated XNPV and XIRR (365-day Excel convention, ISO dates[]). action=debt_sizing computes LTV, Debt Yield, DSCR, and max loan by the binding constraint (max_ltv_pct, min_dscr, min_debt_yield_pct). action=equity_multiple computes Equity Multiple and Total Profit from cash_flows or equity_invested + total_distributions. action=sensitivity computes a 2D CRE sensitivity grid (exit_cap_vs_noi or dscr_vs_rate_loan). action=date_diff computes days between start_date and end_date (YYYY-MM-DD) or adds add_days. action=limit_check puts a value against a limit and says in one sentence whether the value is inside or outside it: value (the number a clause gives), limit (the number a standard gives), limit_kind (how the printed standard reads: at_most, at_least, more_than or less_than) and unit. Works only for the identified User.",
+    "name": "calculate",
+    "parameters": {
+     "properties": {
+      "action": {
+       "enum": [
+        "expr",
+        "cap_rate",
+        "mortgage",
+        "npv",
+        "irr",
+        "date_diff",
+        "xnpv",
+        "xirr",
+        "debt_sizing",
+        "equity_multiple",
+        "sensitivity",
+        "limit_check"
+       ],
+       "type": "string"
+      },
+      "add_days": {
+       "description": "date_diff: optional signed days to add to start_date",
+       "type": "integer"
+      },
+      "after_months": {
+       "description": "mortgage (optional): remaining balance after this many total months",
+       "type": "integer"
+      },
+      "annual_debt_service": {
+       "description": "cap_rate (optional): annual debt service for DSCR",
+       "type": "number"
+      },
+      "annual_rate_pct": {
+       "description": "mortgage / debt_sizing: annual interest rate in percent, written as a number; the rate the document states",
+       "type": "number"
+      },
+      "cap_rate_pct": {
+       "description": "cap_rate: cap rate in percent, written as a number (the percent figure without the % sign)",
+       "type": "number"
+      },
+      "cash_flows": {
+       "description": "npv/irr/xnpv/xirr/equity_multiple: cash flows starting at t=0",
+       "items": {
+        "type": "number"
+       },
+       "type": "array"
+      },
+      "col_values": {
+       "description": "sensitivity: column axis values (max 8)",
+       "items": {
+        "type": "number"
+       },
+       "type": "array"
+      },
+      "dates": {
+       "description": "xnpv/xirr: ISO dates YYYY-MM-DD matching cash_flows",
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "end_date": {
+       "description": "date_diff: ISO date YYYY-MM-DD",
+       "type": "string"
+      },
+      "equity_invested": {
+       "description": "cap_rate / equity_multiple: equity cash invested",
+       "type": "number"
+      },
+      "expression": {
+       "description": "expr: arithmetic expression string",
+       "type": "string"
+      },
+      "io_months": {
+       "description": "mortgage / debt_sizing (optional): interest-only period in months",
+       "type": "integer"
+      },
+      "io_only": {
+       "description": "debt_sizing (optional): size DSCR on interest-only debt constant",
+       "type": "boolean"
+      },
+      "label": {
+       "description": "Optional short metric name for expr threshold verdicts, as the document names it",
+       "type": "string"
+      },
+      "limit": {
+       "description": "limit_check: the number the standard sets as its limit",
+       "type": "number"
+      },
+      "limit_kind": {
+       "description": "limit_check: what satisfies the standard. at_most = the limit or anything under it; at_least = the limit or anything over it; more_than = only a value over the limit; less_than = only a value under the limit",
+       "enum": [
+        "at_most",
+        "at_least",
+        "more_than",
+        "less_than"
+       ],
+       "type": "string"
+      },
+      "limit_unit": {
+       "description": "limit_check (optional): the unit the standard gives the limit in, as the standard writes it; days, Business Days, weeks, months and years are related by the calculator itself, so each figure is given in the unit its own text writes",
+       "type": "string"
+      },
+      "loan_amount": {
+       "description": "debt_sizing (optional): proposed loan amount to test",
+       "type": "number"
+      },
+      "max_ltv_pct": {
+       "description": "debt_sizing (optional): maximum LTV in percent, written as a number; the maximum the document states",
+       "type": "number"
+      },
+      "metric": {
+       "description": "sensitivity: 'value_vs_cap_noi' or 'dscr_vs_rate_loan'",
+       "type": "string"
+      },
+      "min_debt_yield_pct": {
+       "description": "debt_sizing (optional): minimum debt yield in percent, written as a number; the minimum the document states",
+       "type": "number"
+      },
+      "min_dscr": {
+       "description": "debt_sizing (optional): minimum DSCR as a multiple, written as a number; the minimum a document read in this job states, never a default",
+       "type": "number"
+      },
+      "months": {
+       "description": "mortgage: amortization term in months (overrides years)",
+       "type": "integer"
+      },
+      "noi": {
+       "description": "cap_rate / debt_sizing: annual Net Operating Income",
+       "type": "number"
+      },
+      "principal": {
+       "description": "mortgage: loan amount",
+       "type": "number"
+      },
+      "rate_pct": {
+       "description": "npv / xnpv: discount rate in percent, written as a number; the rate the document or the User states",
+       "type": "number"
+      },
+      "row_values": {
+       "description": "sensitivity: row axis values (max 8)",
+       "items": {
+        "type": "number"
+       },
+       "type": "array"
+      },
+      "start_date": {
+       "description": "date_diff: ISO date YYYY-MM-DD",
+       "type": "string"
+      },
+      "threshold": {
+       "description": "Optional covenant/target number to compare the result against, in the unit of the result (a multiple for a coverage ratio, a percent figure for a rate or a ratio). It is the number a document read in this job states, or the User said; never a default Pass it whenever the result will be judged against a minimum or maximum that a document states: the result then says above or below exactly.",
+       "type": "number"
+      },
+      "threshold_kind": {
+       "description": "Optional: 'min' (default; a floor such as a coverage minimum) or 'max' (a ceiling such as a leverage maximum)",
+       "enum": [
+        "min",
+        "max"
+       ],
+       "type": "string"
+      },
+      "total_distributions": {
+       "description": "equity_multiple: total cash distributions returned to equity",
+       "type": "number"
+      },
+      "unit": {
+       "description": "limit_check (optional): the unit of value and limit when they share it, as the documents write it (days, percent)",
+       "type": "string"
+      },
+      "value": {
+       "description": "cap_rate / debt_sizing: property purchase price or value; limit_check: the number to put against the limit",
+       "type": "number"
+      },
+      "value_unit": {
+       "description": "limit_check (optional): the unit the clause gives the value in, as the clause writes it",
+       "type": "string"
+      },
+      "years": {
+       "description": "mortgage / debt_sizing: amortization term in years (or pass months)",
+       "type": "number"
+      }
+     },
+     "required": [
+      "action"
+     ],
+     "type": "object"
+    }
+   },
+   "type": "function"
+  }
+ ]
+}

@@ -5,6 +5,8 @@ All DARK, one switch per item:
   c(2) HOUSE_MOUTH_PREBAKE_DRAWN_QUIET  with the drawn head (HOUSE_W2L=flashhead) the remaining sweep waits for a quiet stretch.
   c(3) HOUSE_FLASHHEAD_TILES_GHOST no tile choice while the drawn slot delivers; the choice runs on a missed frame only.
   c(4) HOUSE_FLASHHEAD_PASTE_CACHE paste_head's edge mask is cached; an announced line's rows are not re-walked on every pass.
+       (SPLIT in build 31, 12-24: the mask keeps this name and ships ON, proven the same bytes; the feed half is
+       HOUSE_FLASHHEAD_FEED_SKIP_ANNOUNCED, cured and dark: tests/test_paste_cache_split_20261224.py.)
 Methods are lifted from scripts/house-conductor.py as written and run with stand-ins (the house style); where they sit is pinned
 on the source. Model-free, no card, no port."""
 from __future__ import annotations
@@ -159,7 +161,9 @@ def test_the_switches_are_dark():
                       ("TILES_GHOST", "HOUSE_FLASHHEAD_TILES_GHOST")):
         line = next(l for l in SRC.splitlines() if l.startswith(name + " = "))
         assert env in line and '"0"' in line and 'in ("1", "true", "yes", "on")' in line, line
-    assert 'os.environ.get("HOUSE_FLASHHEAD_PASTE_CACHE", "0") == "1"' in (ROOT / "lib" / "flashhead_live.py").read_text()
+    fl = (ROOT / "lib" / "flashhead_live.py").read_text()
+    assert 'os.environ.get("HOUSE_FLASHHEAD_FEED_SKIP_ANNOUNCED", "0") == "1"' in fl      # (b31) the feed half: dark, under its own switch
+    assert 'os.environ.get("HOUSE_FLASHHEAD_PASTE_CACHE", "1")' in fl                     # (b31) the mask half: on (the same bytes, proven)
 
 
 # ---- c(2) the drawn head's quiet stretch -------------------------------------------------------------------------------
@@ -341,7 +345,7 @@ def test_an_announced_lines_rows_are_not_rewalked_and_the_slot_ends_the_same(mon
     monkeypatch.setenv("HOUSE_FLASHHEAD_ANNOUNCE", "1")
     states = []
     for cache in ("0", "1"):
-        monkeypatch.setenv("HOUSE_FLASHHEAD_PASTE_CACHE", cache)
+        monkeypatch.setenv("HOUSE_FLASHHEAD_FEED_SKIP_ANNOUNCED", cache)        # (b31) the feed half's own switch
         clock = _Clock(1000.0)
         live = FL.Live(url="http://127.0.0.1:9", start=False, clock=clock)
         assert live.announce("L", 1000.0, end=1040.0)["ok"]
@@ -357,5 +361,6 @@ def test_an_announced_lines_rows_are_not_rewalked_and_the_slot_ends_the_same(mon
 def test_announced_feed_returns_before_building_fresh():
     feed = (ROOT / "lib" / "flashhead_live.py").read_text().split("    def feed(self, rows: list, sr: int) -> None:", 1)[1]
     feed = feed.split("\n    def ", 1)[0]
-    early = feed.index("if paste_cache_on() and self._ann is not None and self._line == self._ann:")
+    early = feed.index("if (self._ann is not None and self._line == self._ann and feed_skip_announced_on()\n"
+                       "                    and not self._in_tail(now)):")      # (b31) its own switch; never inside the drawn tail
     assert feed.index("self._sr = int(sr or self._sr)") < early < feed.index("fresh = []")

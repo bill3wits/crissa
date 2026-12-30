@@ -8,10 +8,13 @@ that). With it on, this file is the one place the bridge's tools ask the module:
   close(why)              the documents are closed: the lock lifts; in Office the copy buffer clears (the module's doing)
   prompt_lines()          the lines added to the brain's instructions
   close_heard(text)       a short spoken "close the documents" (a pure detector, the keep_heard pattern)
+  brain_gate(url)         (build 31) before words leave for a brain: raises BrainNotHere in Office when the address is elsewhere
+  note_reader(name, args) (build 31) a tool that hands local text to the brain starts the lock in Office, by its declaration
 The module's own words are the module's; this file adds none of its own rules.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import sys
@@ -45,6 +48,90 @@ def _mod():
         return crissa_privacy_mode
     except Exception:  # noqa: BLE001 - no module in this pack: no lock
         return None
+
+
+class BrainNotHere(PermissionError):
+    """Office is on and the brain being called is not on this computer: nothing was sent. An OSError on purpose: a caller that
+    treats a brain that cannot be reached as a failed call treats this the same way, with no new except clause."""
+
+
+# what is said for a turn that was not sent (the owner hears it; the reply road answers with it instead of the reach-error line)
+BRAIN_NOT_HERE_SAY = ("Office mode is on, and my chat service is not on this computer, so I did not send that. Connect one on "
+                      "this computer, or choose Home on the Privacy row.")
+
+
+def _office_on_record() -> bool:
+    """With no module to ask, the state file itself: no file = nobody ever chose Office = False; a file that says Home = False;
+    a file that says Office, or one that is there and cannot be read = True."""
+    try:
+        d = json.loads((HOME / "privacy_mode.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        return True
+    return not isinstance(d, dict) or str(d.get("mode") or "home").strip().lower() == "office"
+
+
+OFFLINE_BRAIN_SAY = ("Offline mode is on, and my chat service is not on this computer or this network, so I did not send that. "
+                     "Connect one here, or turn offline mode off.")
+KILL_BRAIN_SAY = ("Kill-search is on, and my chat service is outside this network, so I did not send that. Connect one here, or "
+                  "turn kill-search off.")
+
+
+def _one_question(url) -> None:
+    """(build 31) The one outbound question (crissa_egress.refusal) for the brain's address: raises BrainNotHere, with the
+    sentence to speak in `.say`, when offline mode or kill-search refuses it. The Office lock keeps its own, stricter check
+    and its own sentence (brain_gate below). The module missing: offline mode still refuses any address but this computer."""
+    try:
+        import crissa_egress
+    except Exception:  # noqa: BLE001
+        e = os.environ
+        if (str(e.get("CRISSA_OFFLINE") or "").strip().lower() in ("1", "on", "true", "yes")
+                and str(e.get("CRISSA_ONE_QUESTION", "1")).strip().lower() not in ("0", "off", "false", "no", "report")
+                and _host(url) not in ("127.0.0.1", "localhost", "::1")):
+            err = BrainNotHere("Offline mode is on (CRISSA_OFFLINE) and its check could not be loaded, so nothing was sent to a "
+                               "brain that is not on this computer.")
+            err.say = OFFLINE_BRAIN_SAY
+            raise err
+        return
+    no = crissa_egress.refusal(str(url or ""), "the chat service")
+    if not no:
+        return
+    why = crissa_egress.why_killed()
+    if why == crissa_egress.OFFICE:
+        return
+    print("[one question] %s: the brain at %s is not on this network: not sent" % (why, _host(url) or "that address"), flush=True)
+    err = BrainNotHere(no)
+    err.say = OFFLINE_BRAIN_SAY if why == crissa_egress.OFFLINE else KILL_BRAIN_SAY
+    raise err
+
+
+def brain_gate(url) -> None:
+    """(build 31, CRISSA_OFFICE_BRAIN_HERE) asked at the bridge's wires just before a request leaves for a brain. An address on
+    this computer returns at once, no state read. In Office (or with its state unreadable) any other address raises
+    BrainNotHere. A module that cannot be loaded: the state file is read instead (a person in Home keeps a brain elsewhere).
+    (build 31, CRISSA_ONE_QUESTION) FIRST the one outbound question: in offline mode or under kill-search no words go to a brain
+    that is not on this computer or this network, privacy switch or no privacy switch."""
+    _one_question(url)
+    if not on():
+        return
+    try:
+        host = (urlsplit(str(url or "")).hostname or "").lower()
+    except ValueError:
+        host = ""
+    if host in ("127.0.0.1", "localhost", "::1"):
+        return
+    m = _mod()
+    if m is None or not hasattr(m, "brain_refusal"):
+        if str(os.environ.get("CRISSA_OFFICE_BRAIN_HERE", "1")).strip().lower() in ("0", "off", "false", "no"):
+            return
+        if not _office_on_record():
+            return
+        raise BrainNotHere(CANNOT_LOAD)
+    why = m.brain_refusal(url, HOME)
+    if why:
+        print("[privacy] Office is on and the brain at %s is not on this computer: not sent" % (host or "that address"), flush=True)
+        raise BrainNotHere(why)
 
 
 def close_heard(text: str) -> bool:
@@ -139,6 +226,57 @@ def note_open(name: str, args) -> None:
     except Exception as e:  # noqa: BLE001
         _UNRECORDED["n"] += 1
         print("[privacy] a document was opened but could not be recorded (%s): outside tools pause" % type(e).__name__, flush=True)
+
+
+# A READER OF LOCAL TEXT STARTS THE LOCK IN OFFICE (build 31; audit 12-23 finding 7). The lock used to start only where one of
+# the document tools recorded its own open; recall, read_source and the project tool hand the brain the User's own text and
+# started nothing, so the web tools stayed available beside it. Now the start is read from each tool's declaration
+# (tool_gate.lock_on_read): `call` = here, before the tool runs (tool road, display_call._run); `own_text` = the tool says so
+# itself when its result carried the User's own text (own_tools); `never` = names only. OFFICE ONLY: in Home nothing is
+# recorded and nothing changes. Kill: CRISSA_OFFICE_LOCK_ON_READ=0.
+READ_ENV = "CRISSA_OFFICE_LOCK_ON_READ"
+OWN_RECORD = ("read_document", "fill_template", "review_deliverable", "add_document", "ask_helpers", "approve_deliverable")   # these record their own open, with the path, in both modes
+
+
+def read_lock_on(env=None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get(READ_ENV, "1")).strip().lower() not in ("0", "off", "false", "no")     # build 31: in Office a tool that hands local text to the brain starts the document lock; 0 = as before
+
+
+def note_reader(name: str, args=None, *, own_text: bool = False) -> bool:
+    """True when the Office lock was started for this call. Never raises. A fact that cannot be written pauses the outbound
+    roads until a close, like note_open."""
+    if not on() or not read_lock_on():
+        return False
+    n = str(name or "")
+    if not own_text:
+        if n in OWN_RECORD:
+            return False
+        try:
+            from . import tool_gate_call
+            when = tool_gate_call.lock_on_read(n)
+        except Exception:  # noqa: BLE001 - what it reads cannot be known
+            when = "call"
+        if when != "call":
+            return False
+    m = _mod()
+    try:
+        if m is None:
+            if not _office_on_record():
+                return False
+            raise RuntimeError("no module")
+        if m.mode(HOME) != "office":
+            return False
+        m.note_doc_opened("(%s)" % (n or "a tool"), HOME)
+    except Exception as e:  # noqa: BLE001
+        _UNRECORDED["n"] += 1
+        print("[privacy] local text was read but could not be recorded (%s): outside tools pause" % type(e).__name__, flush=True)
+    try:
+        from . import office_clean
+        office_clean.note_open()                  # the next log line already knows
+    except Exception:  # noqa: BLE001
+        pass
+    return True
 
 
 def _own_page_passes(m, args) -> bool:

@@ -1759,6 +1759,33 @@ def t_work(st: "State") -> None:
         time.sleep(0.2)
 
 
+def t_office(st: "State") -> None:
+    """The Office lamp's own feed thread (lib/crissa_office_lamp.py; its own, so nothing else going slow or quiet can
+    leave the lamp unfed). Both glasses start it. A change wakes the film thread, so a still picture shows it at once."""
+    try:
+        import crissa_office_lamp
+        every = max(0.1, float(crissa_office_lamp.EVERY_S))
+    except Exception:  # noqa: BLE001
+        every = 0.5
+    last = None
+    while not st.stop.is_set():
+        got = office_tick()
+        if got != last:
+            last = got
+            st.frame_event.set()
+        st.stop.wait(every)
+
+
+def office_tick(now: float | None = None) -> bool:
+    """One reading of the Office lamp (CRISSA_OFFICE_LAMP): the privacy module's own answer, kept for the painters, with
+    one log row per change. Never raises; any failure is a dark lamp."""
+    try:
+        import crissa_office_lamp
+        return bool(crissa_office_lamp.feed(time.time() if now is None else now, log=log))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def work_tick(now: float | None = None, voice: bool | None = None) -> None:
     """12-19: the globe's feed (CRISSA_WORKING_DOT), at the sound poll's 5 Hz. The sound poll runs under the Tk and the Qt
     glass alike and does not depend on the dial being drawn or on HOUSE_WALL_THINKING_PULSE. Never raises."""
@@ -2710,7 +2737,7 @@ def run_glass(mode: str, fps: float, size: tuple[int, int] | None) -> int:
     photos = {}   # keep PhotoImage refs alive
 
     st = State()
-    for fn, args in ((t_frames, (st, fps)), (t_state, (st,)), (t_house, (st,)), (t_camera, (st,)), (t_sound, (st,)), (t_work, (st,)), (t_register, (st,)), (t_init, (st,)), (t_glass, (st,))):
+    for fn, args in ((t_frames, (st, fps)), (t_state, (st,)), (t_house, (st,)), (t_camera, (st,)), (t_sound, (st,)), (t_work, (st,)), (t_office, (st,)), (t_register, (st,)), (t_init, (st,)), (t_glass, (st,))):
         threading.Thread(target=fn, args=args, daemon=True).start()
     if REST_ON:
         threading.Thread(target=t_rest, args=(st,), daemon=True, name="wall-rest").start()
@@ -5265,15 +5292,16 @@ def run_glass(mode: str, fps: float, size: tuple[int, int] | None) -> int:
 
     def secure_single():
         log("secure click -> visit_click")
+        sec, lamp_now = {}, ""
         if not crissa_home.is_house():
             # ONE TOGGLE (round 17 follow-ups): a click out of Secure needs his face (presence checks it); say the ask
             with st.lock:
                 sec = (st.house or {}).get("security") if isinstance((st.house or {}).get("security"), dict) else {}
                 lamp_now = R.secure_state(st.house, st.presence)
-            if lamp_now == "sage" and sec.get("lock"):
-                _wall_toast(str(sec.get("ask") or "Look at the camera for a moment."), 5.0)
+            if lamp_now == "sage" and sec.get("lock") and crissa_home.ask_line(sec):
+                _wall_toast(crissa_home.ask_line(sec), 5.0)
 
-        def go():
+        def go():                                    # no late ask on the lamp click: it only runs in Secure, which never gets one
             res = _lamp_post("/v1/visit_lamp/click", {})
             if res is None:
                 res = _house_action("visit_click")

@@ -2,7 +2,8 @@
 # and the registration panel share it. Face work is MediaPipe Face Landmarker + AuraFace on onnxruntime (CPU).
 numpy>=1.26,<2.3
 opencv-python-headless>=4.10,<5
-mediapipe>=0.10.21
+# pinned to the build the kit has a start-check row for (lib/crissa_library_disable.TABLE), the one the lock files hold
+mediapipe==1.1.0
 onnxruntime>=1.18
 Pillow>=10.1
 python-pam>=2.0

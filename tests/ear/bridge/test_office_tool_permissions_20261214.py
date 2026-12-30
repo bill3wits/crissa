@@ -387,12 +387,18 @@ def test_only_the_one_road_runs_the_tool_modules():
     callers = sorted(p.name for p in bridge.glob("*.py") if p.name != "display_call.py" and pat.search(p.read_text()))
     # (b30 T3/T4) the helpers' calculator runs from helpers_call, itself one gated call (ask_helpers), and asks the gate again per sum
     # (b30 job chain) the chain's fill asks the same gate first, every time (job_chain._gated_fill), like the helpers' calculator
-    assert callers == ["helpers_call.py", "job_chain.py"], callers
+    # (b31 12-28) the open loop's calculator asks the same gate first, inside the job road, for every sum (open_loop._calc_runner)
+    assert callers == ["desk_round.py", "helpers_call.py", "job_chain.py", "open_loop.py"], callers
+    ol_src = (bridge / "open_loop.py").read_text()
+    assert ol_src.index("tool_gate_call.decide_call(calculate_call.NAME") < ol_src.index("calculate_call.run(calculate_call.NAME")
     src = (bridge / "helpers_call.py").read_text()
     assert src.index("tool_gate_call.decide_call(calculate_call.NAME") < src.index("calculate_call.run(calculate_call.NAME")
     src = (bridge / "job_chain.py").read_text()
     assert src.count("template_fill.run(") == 1
     assert src.index("tool_gate_call.decide_call(template_fill.NAME") < src.index("template_fill.run(template_fill.NAME")
+    # the desk pass (round 2 D) runs the document job's own leaves from its own process; it asks the SAME gate before each one
+    d = (bridge / "desk_round.py").read_text()
+    assert "tool_gate_call.decide_call" in d and d.count("_gated(") >= 3
 
 
 def test_auto_review_road_is_inside_the_gated_road_and_local():

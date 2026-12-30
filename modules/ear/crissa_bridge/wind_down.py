@@ -105,8 +105,15 @@ def tag_timeout_s(env=None) -> float:
 def unknown_mode(env=None) -> str:
     """EAR_BRIDGE_WIND_DOWN_UNKNOWN = resume (default) | route. A paused episode whose own-voice verdict is NOBODY, or UNMATCHED
     with a print under the ear's low dial (and no name / stop word in the words) gets her line RESUMED and its words go the road a
-    voice with no hold would have gone (not his guidance). route = the words take the hold's road as for any held voice."""
+    voice with no hold would have gone (not his guidance). route = the words take the hold's road as for any held voice.
+    EAR_PRINT_IS_FACT = 1 (place "slow_stop", build 31) answers route whatever this switch says: a low print undoes no pause."""
     e = os.environ if env is None else env
+    try:
+        from . import own_verdict
+        if own_verdict.print_fact_on("slow_stop", e):
+            return "route"
+    except Exception:  # noqa: BLE001 - the switch of this place alone
+        pass
     return "route" if str(e.get("EAR_BRIDGE_WIND_DOWN_UNKNOWN", "resume")).strip().lower() == "route" else "resume"
 
 

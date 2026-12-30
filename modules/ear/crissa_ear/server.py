@@ -107,12 +107,27 @@ def _maybe_post_voice_stamp(d: dict) -> None:
     sim = st.get("voice_emb_sim")
     if not pid or sim is None or st.get("source") not in _VOICE_STAMP_SOURCES:
         return
+    kw = {}
+    try:
+        # build 31, ONE BAR (EAR_PRINT_IS_FACT at 1, place "one_bar"): the ear's own yes for the User rides the post, so
+        # the camera side does not ask the same score again at its 0.48. Unset / report / 0: the post as it always was.
+        from . import own_verdict as _own_v
+        if _own_v.stamp_match(st) is True and _stamp_names_user(pid):
+            kw = {"match": True}
+    except Exception:  # noqa: BLE001 - the post as it always was
+        kw = {}
     try:
         threading.Thread(
-            target=post_user_voice, args=(str(pid), float(sim)), daemon=True
+            target=post_user_voice, args=(str(pid), float(sim)), kwargs=kw, daemon=True
         ).start()
     except Exception:
         pass
+
+
+def _stamp_names_user(pid) -> bool:
+    """Is the stamp's name the User's (the ear's own list of the User's ids)?"""
+    from .id_matrix import is_user_id
+    return bool(is_user_id(str(pid)))
 
 
 # A second voice scorer beside the ear, log only ("" = none). The house ran one; a pack ships none.
@@ -234,6 +249,12 @@ def attach_stamp(
                 st["beam_error"] = beam_meta.get("error")
         result.stamp = st
         result.person_id = st.get("person_id")
+        if not st.get("person_id") and voice_emb is not None:      # build 31 S84 (CRISSA_STRANGER_ID_FLOW=1): the print waits for the bridge
+            try:
+                from .stranger_print import remember as _sp_remember
+                _sp_remember(voice_emb)
+            except Exception:
+                pass
         if pcm and len(pcm) > 16000:
             import time as _time
 
@@ -873,6 +894,17 @@ def make_handler(cfg: Config):
                 if not isinstance(obj, dict):
                     obj = {}
                 return self._json(200, _vc_release(obj))
+            if path in ("/v1/security/keep_voice", "/security/keep_voice"):
+                # build 31 S84: keep the last unrecognised utterance's voice print (numbers, no audio) under a stranger ID
+                from .stranger_print import keep as _sp_keep
+
+                try:
+                    obj = json.loads(raw.decode() or "{}") if raw else {}
+                except Exception:
+                    obj = {}
+                if not isinstance(obj, dict):
+                    obj = {}
+                return self._json(200, _sp_keep(str(obj.get("stranger_id") or "")))
             if path in ("/v1/security/voice_clip", "/security/voice_clip"):
                 from .voice_cache import write_clip
 
@@ -1197,7 +1229,7 @@ def make_handler(cfg: Config):
                     if veto_first.enabled() and veto_first.in_scope(gate, dur, _vt.time()):
                         info = voice_fut.result(timeout=veto_first.EMBED_WAIT_S)
                         emb = info.get("emb") if isinstance(info, dict) else None
-                        vd = veto_first.decide(gate=gate, dur=dur, emb=emb)
+                        vd = veto_first.decide(gate=gate, dur=dur, emb=emb, evidence=veto_first.evidence_now())
                         veto_first.record(vd)
                         if vd.get("skip"):
                             _drop_log.note("tts_echo_veto_predecode", dur)

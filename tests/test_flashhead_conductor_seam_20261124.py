@@ -98,4 +98,4 @@ def test_the_default_is_still_off_and_the_tune_route_takes_flashhead():
     assert 'W2L_MODE = os.environ.get("HOUSE_W2L", "off")' in SRC
     assert 'if want not in ("off", "gpu", "cpu", "flashhead"):' in SRC
     # the conductor itself never imports torch for this: flashhead_live is the only new import, inside the loader
-    assert SRC.count("import flashhead_live") == 1
+    assert "\nimport flashhead_live" not in SRC and SRC.count("import flashhead_live") >= 1

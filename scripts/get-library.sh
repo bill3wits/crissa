@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fetch her library (films, tiles, playlists, the voice clips) into this clone from the release that matches it, and
+# Fetch Crissa's library (films, tiles, playlists, the voice clips) into this clone from the release that matches it, and
 # check it. usage: scripts/get-library.sh VERSION   (e.g. 1.0.0; CRISSA_LIBRARY_URL overrides the download address)
 set -euo pipefail
 V=${1:?usage: scripts/get-library.sh VERSION}
@@ -22,8 +22,8 @@ get "$tmp/$name" "$CRISSA_LIBRARY_URL"
 get "$tmp/$name.sha256" "$CRISSA_LIBRARY_URL.sha256"
 (cd "$tmp" && sha256sum -c "$name.sha256")
 tar -xzf "$tmp/$name" -C .
-# its closing line names what the tarball put down (2026-12-03, from the .101 tiles test): her face's library, Setup's films, the voice clips
+# its closing line names what the tarball put down (2026-12-03, from the .101 tiles test): the face's library, Setup's films, the voice clips
 # and the phone packs, each only if it is there
 have=""; for d in libraries/crissa-desk-v2 display/crissa-poses display/lila-poses display/setup-films modules/voice phone-packs; do
   [ -d "$d" ] && have="$have${have:+, }$d"; done
-echo "Her library is in place (${have:-nothing found: check the download}). Next: ./install.sh"
+echo "Crissa's library is in place (${have:-nothing found: check the download}). Next: ./install.sh"

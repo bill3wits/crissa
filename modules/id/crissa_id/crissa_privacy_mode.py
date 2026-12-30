@@ -12,6 +12,9 @@ by itself when the documents close. State lives in <state home>/privacy_mode.jso
 <state home>/logs/outside_lookups.jsonl (0600), one JSON line per outside lookup or upload.
 
 With the switch off nothing is read or written and every function says "home / not locked / ok to send".
+FAILS CLOSED (build 31, CRISSA_OFFICE_FAIL_CLOSED, default 1; 0 = as before): a state file that is THERE and cannot be read
+(not opened, not JSON, not a table) is taken as Office with one document open, by every reader and every writer here, until the
+User closes the documents or picks a mode on the Control Panel. No state file at all = nobody ever chose a mode = Home.
 Office needs a brain on THIS computer; the card memory figure for it is NOT MEASURED (config/crissa-card-memory.json row
 OFFICE_ROW): while it is not measured, eligibility is the local-brain check alone and no number is ever printed.
 Standard library only here; the agent, card and home modules are imported inside the functions that need them
@@ -45,11 +48,20 @@ FENCE_PAUSED = "paused for the rest of this turn because a private file was open
 FENCE_KEY = "fence"
 FENCE_MAX_S = 300.0          # a fence the next turn never cleared (a crash) lifts by itself after this long
 _ON = ("1", "on", "true", "yes")
+_OFF = ("0", "off", "false", "no")
+FAIL_CLOSED_SWITCH = "CRISSA_OFFICE_FAIL_CLOSED"
+UNREADABLE_DOC = "(the privacy state could not be read)"
 
 
 def on(env: dict | None = None) -> bool:
     e = os.environ if env is None else env
     return str(e.get(SWITCH) or "").strip().lower() in _ON
+
+
+def fail_closed(env: dict | None = None) -> bool:
+    """Build 31: a state that is there and cannot be read holds the lock. Kill: CRISSA_OFFICE_FAIL_CLOSED=0 (as before: Home)."""
+    e = os.environ if env is None else env
+    return str(e.get(FAIL_CLOSED_SWITCH, "1")).strip().lower() not in _OFF
 
 
 def _home(home: Path | None = None) -> Path:
@@ -73,12 +85,30 @@ def log_path(home: Path | None = None) -> Path:
     return _home(home) / "logs" / LOG_NAME
 
 
-def _read(home: Path | None = None) -> dict:
+def _load(home: Path | None = None) -> tuple:
+    """(state, how): how is 'ok', 'absent' (no file: nobody ever chose a mode) or 'unreadable' (the file is there and its
+    answer cannot be had: not opened, not JSON, not a table)."""
     try:
         d = json.loads(state_path(home).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}, "absent"
     except (OSError, ValueError):
-        return {}
-    return d if isinstance(d, dict) else {}
+        return {}, "unreadable"
+    return (d, "ok") if isinstance(d, dict) else ({}, "unreadable")
+
+
+def unreadable(home: Path | None = None, env: dict | None = None) -> bool:
+    """The switch is on, the state file is there and it cannot be read: Office could be in force and nobody can say."""
+    return on(env) and _load(home)[1] == "unreadable"
+
+
+def _read(home: Path | None = None, env: dict | None = None) -> dict:
+    """The state every reader and writer works from. A file that cannot be read is Office with one document open (fail closed), so
+    a writer that goes on from it writes Office back, never Home."""
+    d, how = _load(home)
+    if how == "unreadable" and fail_closed(env):
+        return {"mode": "office", "docs": [UNREADABLE_DOC]}
+    return d
 
 
 def _write(d: dict, home: Path | None = None) -> None:
@@ -119,10 +149,11 @@ class _Locked:
 
 
 def mode(home: Path | None = None, env: dict | None = None) -> str:
-    """'home' or 'office'. Always 'home' while the switch is off or the file says anything else."""
+    """'home' or 'office'. Always 'home' while the switch is off or the file says anything else; a file that is there and cannot
+    be read is 'office' (build 31, fail closed)."""
     if not on(env):
         return "home"
-    m = str(_read(home).get("mode") or "home").strip().lower()
+    m = str(_read(home, env).get("mode") or "home").strip().lower()
     return m if m in MODES else "home"
 
 
@@ -150,7 +181,7 @@ def enforcement(env: dict | None = None) -> dict:
 def documents_open(home: Path | None = None, env: dict | None = None) -> list:
     if not on(env):
         return []
-    d = _read(home).get("docs")
+    d = _read(home, env).get("docs")
     return [str(x) for x in d] if isinstance(d, list) else []
 
 
@@ -164,7 +195,7 @@ def fenced(home: Path | None = None, env: dict | None = None, now: float | None 
     that asks lib/crissa_egress.killed() pauses until the next turn clears it (or FENCE_MAX_S passes)."""
     if not on(env):
         return False
-    f = _read(home).get(FENCE_KEY)
+    f = _read(home, env).get(FENCE_KEY)
     try:
         ts = float(f.get("ts")) if isinstance(f, dict) else 0.0
     except (TypeError, ValueError):
@@ -177,7 +208,7 @@ def fence_set(home: Path | None = None, env: dict | None = None, now: float | No
     if not on(env):
         return False
     with _Locked(home):
-        d = _read(home)
+        d = _read(home, env)
         d[FENCE_KEY] = {"ts": time.time() if now is None else now}
         _write(d, home)
     return True
@@ -187,7 +218,7 @@ def fence_clear(home: Path | None = None, env: dict | None = None) -> bool:
     if not on(env) or not state_path(home).exists():
         return False
     with _Locked(home):
-        d = _read(home)
+        d = _read(home, env)
         if FENCE_KEY not in d:
             return False
         d.pop(FENCE_KEY, None)
@@ -200,7 +231,7 @@ def matter_set(path: str, by: str, home: Path | None = None, env: dict | None = 
     if not on(env) or by not in ("user_words", "panel"):
         return False
     with _Locked(home):
-        d = _read(home)
+        d = _read(home, env)
         d["matter"] = {"path": str(path), "by": by, "ts": time.time()}
         _write(d, home)
     return True
@@ -209,7 +240,7 @@ def matter_set(path: str, by: str, home: Path | None = None, env: dict | None = 
 def matter_get(home: Path | None = None, env: dict | None = None) -> str:
     if not on(env):
         return ""
-    m = _read(home).get("matter")
+    m = _read(home, env).get("matter")
     return str(m.get("path") or "") if isinstance(m, dict) else ""
 
 
@@ -217,7 +248,7 @@ def matter_clear(home: Path | None = None, env: dict | None = None) -> bool:
     if not on(env) or not state_path(home).exists():
         return False
     with _Locked(home):
-        d = _read(home)
+        d = _read(home, env)
         if "matter" not in d:
             return False
         d.pop("matter", None)
@@ -230,21 +261,30 @@ _CACHE: dict = {}
 
 def locked_fast(home: Path | None = None, env: dict | None = None) -> bool:
     """locked(), cheap enough for lib/crissa_egress.killed(), which is called often: one stat, and the file is read
-    again only when its modification time or size changed. Never raises."""
+    again only when its modification time or size changed. Never raises. FAILS CLOSED (build 31): no file = Home = not locked;
+    a file that is there and cannot be looked at or read, or any error on the way, = locked."""
     try:
         if not on(env):
             return False
+    except Exception:  # noqa: BLE001
+        return False
+    closed = True
+    try:
+        closed = fail_closed(env)
         p = state_path(home)
         try:
             st = p.stat()
-        except OSError:
+        except FileNotFoundError:
             _CACHE.pop(str(p), None)
             return False
-        key = (st.st_mtime_ns, st.st_size, st.st_ino)
+        except OSError:
+            _CACHE.pop(str(p), None)
+            return closed
+        key = (st.st_mtime_ns, st.st_size, st.st_ino, closed)
         hit = _CACHE.get(str(p))
         if hit and hit[0] == key:
             return hit[1] or (hit[2] > 0 and (time.time() - hit[2]) < FENCE_MAX_S)
-        d = _read(home)
+        d = _read(home, env)
         val = str(d.get("mode") or "home").strip().lower() == "office" and bool(d.get("docs"))
         f = d.get(FENCE_KEY)
         try:
@@ -254,7 +294,7 @@ def locked_fast(home: Path | None = None, env: dict | None = None) -> bool:
         _CACHE[str(p)] = (key, val, fts)
         return val or (fts > 0 and (time.time() - fts) < FENCE_MAX_S)
     except Exception:  # noqa: BLE001
-        return False
+        return closed
 
 
 # ---------------------------------------------------------------- Office eligibility
@@ -316,6 +356,38 @@ def brain_where(home: Path | None = None, env: dict | None = None) -> tuple:
     return "cloud", host
 
 
+# THE BRAIN STAYS ON THIS COMPUTER WHILE OFFICE IS ON (build 31; audit 12-23 finding 4). office_eligibility() asks where the brain
+# is ONCE, when Office is chosen; a brain connected afterwards was never asked again. brain_refusal() is the same question asked
+# where words leave for a brain: the bridge's wires, the kit's agent wire, the night run, and a saved connection. It judges the
+# ADDRESS BEING CALLED (not the stored connection: a launcher override or a hand edit is caught too). Office with no document
+# open refuses as well: that is what Office promised when it was chosen. Kill: CRISSA_OFFICE_BRAIN_HERE=0.
+BRAIN_SWITCH = "CRISSA_OFFICE_BRAIN_HERE"
+BRAIN_NOT_HERE = ("Office mode is on and it needs a brain on this computer; this one is somewhere else, so nothing was sent to it. "
+                  "Connect a brain on this computer, or choose Home on the Privacy row first.")
+
+
+def brain_here_on(env: dict | None = None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get(BRAIN_SWITCH, "1")).strip().lower() not in _OFF     # build 31: in Office no words go to a brain that is not on this computer; 0 = as before
+
+
+def brain_refusal(url, home: Path | None = None, env: dict | None = None) -> str:
+    """'' = words may go to the brain at this address. Else the plain reason: Office is on (or its state cannot be read) and
+    the address is not this computer. An address on this computer is never refused and reads no state. Never raises."""
+    try:
+        if not on(env) or not brain_here_on(env):
+            return ""
+        try:
+            host = (urllib.parse.urlsplit(str(url or "")).hostname or "").lower()
+        except ValueError:
+            host = ""
+        if host and _is_loopback(host):
+            return ""
+        return BRAIN_NOT_HERE if mode(home, env) == "office" else ""
+    except Exception:  # noqa: BLE001 - the answer cannot be had: nothing is sent
+        return BRAIN_NOT_HERE
+
+
 # the address a Custom request goes to; the panel's Custom key copies it on a click (his 12-13: "let them copy")
 ENQUIRY_EMAIL = "crissa@crissa.ai"
 
@@ -370,7 +442,7 @@ def set_mode(m: str, by: str, home: Path | None = None, env: dict | None = None,
         if not ok:
             return False, why
     with _Locked(home):
-        d = _read(home)
+        d = _read(home, env)
         d["mode"] = m
         d["by"] = str(by)[:40]
         d["ts"] = time.time()
@@ -389,7 +461,7 @@ def note_doc_opened(path, home: Path | None = None, env: dict | None = None) -> 
     if not s:
         return len(documents_open(home, env))
     with _Locked(home):
-        d = _read(home)
+        d = _read(home, env)
         docs = d.get("docs") if isinstance(d.get("docs"), list) else []
         if s not in docs:
             docs.append(s)
@@ -419,7 +491,7 @@ def close_documents(home: Path | None = None, env: dict | None = None) -> dict:
     if not on(env):
         return {"closed": [], "mode": "home", "buffer": ""}
     with _Locked(home):
-        d = _read(home)
+        d = _read(home, env)
         closed = d.get("docs") if isinstance(d.get("docs"), list) else []
         m = str(d.get("mode") or "home")
         if closed or "matter" in d:

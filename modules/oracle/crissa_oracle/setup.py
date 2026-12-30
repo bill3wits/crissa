@@ -35,7 +35,9 @@ AURAFACE_REPO = "fal/AuraFace-v1"
 AURAFACE_REV = "af6d057c9b0ec4071d4c49c80e3539258798b609"
 AURAFACE_FILE = "glintr100.onnx"          # the recognition model, and nothing else from that repository
 AURAFACE = MODELS / "auraface" / AURAFACE_FILE
-PACKAGES = ["mediapipe", "opencv-python-headless", "numpy"]
+# mediapipe is pinned to the one build the kit has a start-check row for (lib/crissa_library_disable.TABLE; 1.2.3 is the build the player
+# environment holds and was tested): a newer build would be an unknown one, and the face programs do not start on an unknown build.
+PACKAGES = ["mediapipe==1.2.3", "opencv-python-headless", "numpy"]
 AURAFACE_PACKAGES = ["onnxruntime"]
 
 
@@ -102,8 +104,28 @@ def auraface_url() -> str:
     return "https://huggingface.co/%s/resolve/%s/%s" % (AURAFACE_REPO, AURAFACE_REV, AURAFACE_FILE)
 
 
+def _lib_disable():
+    try:
+        from . import crissa_library_disable as D   # the copy a pack puts beside this file
+    except ImportError:
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
+        import crissa_library_disable as D          # noqa: E402
+    return D
+
+
+def close_library_reporting(log=print) -> list:
+    """NOTHING PHONES OUT BY ITSELF (b31 S47): the oracle's face library (mediapipe) is the user's own pip install, in this Python
+    or in the presence module's env (where the oracle runs when that module is installed). Close the usage reporter in each
+    libmediapipe.so there and put one line each in the install log; an unknown build is said in plain words and the launcher then
+    does not start the face programs."""
+    import sys
+    return _lib_disable().install_step([_home() / "presence" / "env", Path(sys.prefix)], log=log)
+
+
 def install(fetch=_fetch, env: dict | None = None, log=print) -> dict:
     """Fetch what is missing. Packages are the user's own `pip install` (see the README)."""
+    close_library_reporting(log)
     if not LANDMARKER.is_file() or (auraface_wanted(env) and not AURAFACE.is_file()):
         egress.refuse_install("the oracle's face models")
     if not LANDMARKER.is_file():

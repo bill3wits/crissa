@@ -4,6 +4,9 @@ Every manifest (modules/tools/<id>/tool.json) carries a `permissions` block:
     reads_local, writes_local, calls_out, calls_local_service, shows, spends   each true / false
     writes_confined   (optional) the tool writes only inside its one output folder, never elsewhere
     opens_document    (optional) a call opens a local document (the lock starts); `opens_when` = the argument that makes it so
+    lock_on_read      (optional; build 31) when a tool that hands local text to the brain starts the Office lock: call (the default
+                      for every tool with reads_local or opens_document, and for a tool nobody declared) | own_text (the tool
+                      itself starts it when its result carries the User's own text: recall, read_source) | never (names only)
     delegates         (optional) a text procedure (a skill): it has no effect of its own, the tools it names carry the rules
     office            what Office does with a document open: allowed | paused_with_document | needs_yes | refused
                       (DERIVED from the rest by derive_office(); a test holds that the written value equals the derived one)
@@ -73,7 +76,7 @@ def derive_office(p: dict) -> str:
         return "allowed"
     if p.get("spends"):
         return "needs_yes"
-    if p.get("calls_out"):
+    if p.get("calls_out") or p.get("senses_room"):
         return "paused_with_document"
     if p.get("writes_local") and not p.get("writes_confined"):
         return "needs_yes"
@@ -95,6 +98,27 @@ def export_mode(env=None) -> str:
     e = os.environ if env is None else env
     v = str(e.get(EXPORT_ENV, "report")).strip().lower()
     return "on" if v in ("1", "true", "yes", "on") else "off" if v in ("0", "false", "no", "off", "") else "report"
+
+
+# AN APPROVAL NAMES ITS RISK (build 31, 12-25, the User's sitting item 37). A manifest may carry `approves_for_person: true`: the
+# call clears, approves or confirms ON A PERSON'S BEHALF (its own description says so; no tool name is listed in code). Such a call
+# needs THIS TURN's own proof of the person (the turn's voice matched as the User's, or a fresh look at the User's face), not the
+# Secure hold or an open session alone: an echo, a television or a visitor heard while Secure is held must not approve.
+# CRISSA_APPROVAL_NAMES_RISK = report | 1 | 0 (code default 0; the kit ships report): report writes a row <home>/logs/tool-gate-report.jsonl
+# {check: approval_voice, would: refuse} and the call goes; 1 refuses with a sentence; 0 does nothing.
+APPROVES_KEY = "approves_for_person"
+APPROVAL_ENV = "CRISSA_APPROVAL_NAMES_RISK"
+
+
+def approval_mode(env=None) -> str:
+    e = os.environ if env is None else env
+    v = str(e.get(APPROVAL_ENV, "0")).strip().lower()
+    return "on" if v in ("1", "true", "yes", "on") else "report" if v == "report" else "off"
+
+
+def approves_for_person(perms) -> bool:
+    """The tool's own declaration says the call approves, clears or confirms on a person's behalf."""
+    return bool(isinstance(perms, dict) and perms.get(APPROVES_KEY) is True)
 
 
 LOCAL_SHOW_ENV = "CRISSA_EXPORT_LOCAL_SHOW"   # 1 (default) | 0: showing what is made or held on this machine, on the User's own screen, is no export
@@ -181,9 +205,12 @@ def _export_args_match(p: dict, args) -> bool:
 
 
 def decide_export(tool: str, perms, args=None, document_open: bool = False, fresh_face: bool = False,
-                  listed: bool = False) -> Decision:
+                  listed: bool = False, no_camera_road: str = "", no_camera_mode: str = "") -> Decision:
     """The export decision for one call. `fresh_face` = a LIVE face lock of the User newer than the off-camera hold (never grace,
-    never a look in flight, never Secure: document exports ignore the room). `listed` = on an approved export list."""
+    never a look in flight, never Secure: document exports ignore the room). `listed` = on an approved export list.
+    (12-27, S86, CRISSA_EXPORT_NO_CAMERA) Only where no camera answers: `no_camera_road` ('password' | 'voice') = the proof that was
+    given, which lets the call go; `no_camera_mode` ('password' | 'voice') = the road that is acting, which words the refusal
+    when no proof was given. Both empty = the decision as it always was."""
     name = str(tool or "")
     if not isinstance(perms, dict):
         return Decision(ALLOW, "", "undeclared (the Office gate decides)")
@@ -196,6 +223,16 @@ def decide_export(tool: str, perms, args=None, document_open: bool = False, fres
         return Decision(ALLOW, "", "fresh face")
     if listed:
         return Decision(ALLOW, "", "on an approved list")
+    if no_camera_road:
+        return Decision(ALLOW, "", "no camera: " + ("login password proof" if no_camera_road == "password" else "voice only"))
+    if no_camera_mode in ("password", "voice"):
+        try:
+            import crissa_export_no_camera as _nc
+            ask = _nc.ASK_PASSWORD if no_camera_mode == "password" else _nc.ASK_VOICE
+        except ImportError:
+            ask = ""
+        if ask:
+            return Decision(NEEDS_FACE, ask % name, "export: %s (no camera: %s)" % (need, no_camera_mode))
     return Decision(NEEDS_FACE, "NOT DONE: %s needs a fresh look at the User's face first (a document or file leaving this computer "
                     "does, every time). The camera is turning to the User now: ask the User to look at it, then ask again." % name,
                     "export: " + need)
@@ -221,6 +258,13 @@ def valid(p) -> str:
     ea = p.get("export_face_args")
     if ea is not None and not (isinstance(ea, dict) and isinstance(ea.get("arg"), str) and isinstance(ea.get("values"), list)):
         return "permissions.export_face_args must be {arg, values[, infer]}"
+    if p.get(APPROVES_KEY) is not None and not isinstance(p.get(APPROVES_KEY), bool):
+        return "permissions.%s must be true or false" % APPROVES_KEY
+    if p.get("senses_room") is not None and not isinstance(p.get("senses_room"), bool):
+        return "permissions.senses_room must be true or false"
+    lr = p.get("lock_on_read")
+    if lr is not None and lr not in LOCK_ON_READ_VALUES:
+        return "permissions.lock_on_read must be one of %s" % ", ".join(LOCK_ON_READ_VALUES)
     return ""
 
 
@@ -292,6 +336,23 @@ def merge_local(manifests: dict, local) -> dict:
     return out
 
 
+LOCK_ON_READ_VALUES = ("call", "own_text", "never")
+
+
+def lock_on_read(p) -> str:
+    """(build 31) When a call of this tool starts the Office lock because it hands local text to the brain, from its declaration
+    alone: 'call' | 'own_text' | 'never', or '' for a tool that reads nothing local. A tool with no declaration is 'call' (in
+    Office what it reads cannot be known). A text procedure (delegates) is '': the tools it names carry the rule."""
+    if not isinstance(p, dict):
+        return "call"
+    if p.get("delegates"):
+        return ""
+    if not (p.get("reads_local") or p.get("opens_document")):
+        return ""
+    v = p.get("lock_on_read")
+    return v if v in LOCK_ON_READ_VALUES else "call"
+
+
 def opens_tools(perms: dict) -> tuple:
     """The names whose call opens a local document (the lock starts): derived from the declarations."""
     return tuple(sorted(n for n, p in perms.items() if isinstance(p, dict) and p.get("opens_document")))
@@ -341,6 +402,12 @@ def decide(tool: str, mode: str, document_open: bool, who: str = "user", args=No
         return Decision(ALLOW, "", "office, this call stays inside")
     val = perms["office"]
     if val == "paused_with_document":
+        if perms.get("senses_room") and not perms.get("calls_out"):
+            return Decision(
+                PAUSE,
+                "NOT DONE: %s is paused while documents are open in Office mode. Close the documents first, then ask again." % name,
+                "senses_room",
+            )
         return Decision(PAUSE, _say(name, PAUSE), "calls_out")
     if val == "needs_yes":
         return Decision(NEEDS_YES, _say(name, NEEDS_YES, where), "writes_local, no place says yes")

@@ -143,7 +143,8 @@ def newest_tag(items) -> str:
 def http_fetch(url: str):
     """The real read: a GET with a normal User-Agent, parsed as JSON. Raises on any failure."""
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"})
-    with urllib.request.urlopen(req, timeout=FETCH_TIMEOUT_S) as r:  # noqa: S310 - fixed https URL
+    import crissa_egress  # noqa: PLC0415
+    with crissa_egress.road_urlopen(req, FETCH_TIMEOUT_S, "the update check") as r:  # build 31: through the one outbound question
         return json.loads(r.read().decode("utf-8"))
 
 

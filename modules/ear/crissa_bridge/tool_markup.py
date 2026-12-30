@@ -57,7 +57,7 @@ RUN_ENV = "EAR_BRIDGE_TOOL_MARKUP_RUN"
 _ALLOWED = {                                   # tool -> the parameters it knows (from its own schema)
     "skill": {"action", "name"},
     "list_documents": {"folder", "query"},
-    "read_document": {"path", "sheet", "page_start", "page_end", "list_only"},
+    "read_document": {"path", "sheet", "page_start", "page_end", "list_only", "part", "changes"},
     "recall": {"query"},
 }
 _SKILL_ACTIONS = ("read", "list")

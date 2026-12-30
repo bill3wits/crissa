@@ -35,6 +35,7 @@ Description=crissa-audio8 - the announcer's voice (Audio8 TTS, CPU, loopback)
 
 [Service]
 Type=simple
+Environment=ORT_DISABLE_TELEMETRY=1
 ExecStart={python} {script} --port {port}
 Restart=on-failure
 RestartSec=5

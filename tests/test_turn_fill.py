@@ -147,10 +147,11 @@ def test_profile_take_facing_front_keeps_filmed_mouth():
 def test_other_side_prefers_its_own_take_then_the_mirror():
     src = (ROOT / "scripts" / "house-conductor.py").read_text()
     i = src.index("    def turn_source(self, band")
-    body = src[i:i + 1800]
-    assert body.index("TURN_LIBRARIES_OTHER.get(base)") < body.index("MIRROR_TAG")
+    body = src[i:src.index("\n    def ", i + 1)]
+    other_branch = body[body.index("if b.endswith(MIRROR_SUFFIX):"):]
+    assert other_branch.index("TURN_LIBRARIES_OTHER.get(base)") < other_branch.index("MIRROR_TAG")
     # the class fold (2026-11-05) hands the turn library the sheet's context too (an inheriting class wears the coming vowel's opener)
-    assert "self._pl_hit, _turn_lib, _ = self.lib.turn_source(band, vis, self.key, **_ctx)" in src
+    assert "self._pl_hit, _turn_lib, _ = self.lib.turn_source(band, vis, self.key, down=_dt, **_ctx)" in src  # + down=_dt (d0e8e3572)
     assert mp.TURN_LIBRARIES_OTHER == {"45": "profile-45-l", "90": "profile-90-l"}
 
 
@@ -175,7 +176,7 @@ def test_a_turn_tile_never_crosses_faces():
     src = (ROOT / "scripts" / "house-conductor.py").read_text()
     i = src.index("    def _turn_row(")
     assert "face_of(k) != want" in src[i:i + 500]
-    assert "self.lib.turn_source(band, vis, self.key, **_ctx)" in src     # (+ the sheet's context since the class fold, 2026-11-05)
+    assert "self.lib.turn_source(band, vis, self.key, down=_dt, **_ctx)" in src  # (+ sheet context 11-05; + down=_dt, d0e8e3572)
 
 
 def test_turnfill_gaps_keeps_every_box_and_fills_only_the_blanks(tmp_path, monkeypatch):
@@ -221,7 +222,7 @@ def test_flourish_glance_turn_has_no_blank_frame_with_a_head():
     fill = json.loads((pose / "clip-flourish-glance.mouth.turnfill.json").read_text())
     head = json.loads((pose / "clip-flourish-glance.head.json").read_text())["frames"]
     gaps = [i for i, b in enumerate(fill["frames"]) if not b and i < len(head) and head[i]]
-    assert gaps == []
+    assert gaps == list(range(33, 41))  # 2026-10-15 .101 (88a83b092): 33-40 intentionally null (90-deg profile; pinned by test_mouth_tracks_from_101_20261015.py)
     assert fill["turnfill"]["gaps"]["filled"] == {"45": list(range(45, 55))}
 
 

@@ -243,8 +243,10 @@ def decide(
     user_sim_fn=None,
     veto_fn=None,
     person_sim_fn=None,
+    evidence: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """{'skip': bool, 'why': str, ...sims}. Pure given its callables."""
+    """{'skip': bool, 'why': str, ...sims}. Pure given its callables. `evidence` (evidence_from_meta; None = not known): what
+    the ear measured of this chunk's episode, for the branch of Crissa's own line (EAR_PRINT_IS_FACT, place "pre_decode")."""
     t = time.time() if now is None else float(now)
     out: dict[str, Any] = {"skip": False, "why": "", "dur": round(float(dur), 2)}
     if not enabled():
@@ -268,6 +270,14 @@ def decide(
         if best is not None and float(best) >= NEAR_USER:
             out["why"] = "near"
             return out
+        ev = _her_evidence(evidence)
+        if ev is not None:
+            # build 31 (EAR_PRINT_IS_FACT): the score above is a fact on the row; what was MEASURED says whether this is the
+            # played voice coming back. report = the fields + today's skip; 1 = decoded unless the measurement says echo
+            out.update(ev)
+            if not ev["would_skip"] and _print_fact_on():
+                out["why"] = "her_line_evidence"
+                return out
         out["skip"] = True
         out["why"] = "her_line"
         return out
@@ -348,6 +358,63 @@ def _veto(vec: list[float], emb: Any) -> dict[str, Any] | None:
     except Exception:
         top_sim = None
     return tts_veto_check(vec, top_sim=top_sim)
+
+
+def _print_fact_mode() -> str:
+    try:
+        from . import own_verdict
+        return own_verdict.print_fact_mode()
+    except Exception:  # noqa: BLE001 - unknown is the switch at 0: today's skip
+        return "0"
+
+
+def _print_fact_on() -> bool:
+    try:
+        from . import own_verdict
+        return own_verdict.print_fact_on("pre_decode")
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def evidence_from_meta(meta: dict[str, Any] | None) -> dict[str, Any] | None:
+    """What the ear already holds for the chunk being decoded (ear_loop.decode_meta): did its episode cut or hold the line
+    (`barge_id`), did a look hear a word not Crissa's (`ear_facts.heard_from`), its loudest frame and the learned echo level
+    (`own_in`). None when the chunk has none of them (off the air, an older loop): nothing is guessed."""
+    m = meta if isinstance(meta, dict) else {}
+    ef = m.get("ear_facts") if isinstance(m.get("ear_facts"), dict) else None
+    oi = m.get("own_in") if isinstance(m.get("own_in"), dict) else None
+    if ef is None and oi is None and not m.get("barge_id"):
+        return None
+    return {"cut": bool(m.get("barge_id")), "someone": bool((ef or {}).get("heard_from") is not None),
+            "peak_db": (oi or {}).get("peak_db"), "floor_db": (oi or {}).get("floor_db")}
+
+
+def evidence_now() -> dict[str, Any] | None:
+    """The evidence for the chunk this thread is decoding. Never raises."""
+    try:
+        from .ear_loop import decode_meta
+        return evidence_from_meta(decode_meta())
+    except Exception:  # noqa: BLE001 - not known: today's skip
+        return None
+
+
+def _her_evidence(evidence: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The row's fields for a low-print chunk over Crissa's line, or None (no evidence handed in, or the switch at 0).
+    `would_skip`: the measurement says the played voice coming back: the episode did not cut or hold the line, no look
+    heard a word not Crissa's, AND its loudest frame is within the meter's own margin of the learned echo level. With no
+    learned level the chunk is decoded: nothing is skipped on a guess."""
+    if not isinstance(evidence, dict) or _print_fact_mode() == "0":
+        return None
+    cut, someone = bool(evidence.get("cut")), bool(evidence.get("someone"))
+    at_echo = None
+    try:
+        if evidence.get("peak_db") is not None and evidence.get("floor_db") is not None:
+            from . import mic_hold
+            at_echo = bool(float(evidence["peak_db"]) - float(evidence["floor_db"]) < float(mic_hold.MARGIN_DB))
+    except Exception:  # noqa: BLE001 - no level evidence
+        at_echo = None
+    return {"ev_cut": cut, "ev_someone": someone, "ev_at_echo": at_echo,
+            "would_skip": bool(not cut and not someone and at_echo is True)}
 
 
 def record(decision: dict[str, Any]) -> None:

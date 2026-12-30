@@ -201,7 +201,7 @@ import work_return_beat  # noqa: E402   up on Hey, one full listen pass, down by
 import tool_work_down  # noqa: E402   heads down while she works a tool, HOUSE_TOOL_WORK_DOWN (2026-11-29; dark)
 
 from conductor import (  # noqa: E402
-    comms_cores_with, listen_cores,
+    comms_cores_with, listen_cores, listen_warm_on as _listen_warm_on,
     REGISTERS, Graph, Sequencer, envelope_at, viseme_at, mouth_painting, coming_classes,
     mouth_on_air, mouth_paints_on, MOUTH_TAIL_S, HOME, USER_TALK_KEY,
     USER_TALK_ENTER, USER_TALK_LEAVE, USER_TALK_CUT_S, USER_TALK_FADE_S,
@@ -2280,6 +2280,26 @@ def may_reuse(painted: tuple | None, key, i, *, air: bool, now: float, at: float
     if not (DISTINCT_ONLY if on is None else on) or air or painted is None:
         return False
     return painted == (key, i) and (now - at) < refresh_s
+
+
+# A TICK THAT KEEPS THE LAST PICTURE DECODES NO FILM FRAME (build 31, 12-24, measured on a scratch kit: an idle, watched
+# player spent about two thirds of its paint thread in Reel.__getitem__). The loop ticks RENDER_FPS (60) times a second
+# and, with nothing on air, DISTINCT_ONLY keeps the last JPEG on 36 of those 60 ticks; but the clip frame was decoded
+# first on every tick (2.7 ms each at 1280x720) and thrown away on the kept ones. Now the keep is decided BEFORE the
+# decode. Only the order changes: the kept JPEG, the film clock, the headers and every composite call are as before
+# (tests/test_player_idle_decode_20261224.py compares the published bytes with the switch on and off). A filmed rise in
+# hand keeps the old order (its blend rule is asked on every tick). Kill: HOUSE_CONDUCTOR_DECODE_ON_PAINT=0.
+DECODE_ON_PAINT = os.environ.get("HOUSE_CONDUCTOR_DECODE_ON_PAINT", "1").strip().lower() not in ("0", "false", "no", "off")   # the player decodes a film frame only on a tick that paints one; 0 = on every tick, as before
+_NOT_DECODED = object()      # stands for the film frame on a tick that keeps the last JPEG: never painted, never encoded
+
+
+def keeps_without_decode(painted: tuple | None, key, i, *, air: bool, now: float, at: float, rise=None,
+                         on: bool | None = None) -> bool:
+    """True when this tick will keep the last JPEG (may_reuse) and so needs no film frame decoded. Never during a filmed
+    rise (the blend rule sees every tick, as before)."""
+    if not (DECODE_ON_PAINT if on is None else on) or rise is not None:
+        return False
+    return may_reuse(painted, key, i, air=air, now=now, at=at)
 
 
 def looked_at() -> None:
@@ -6946,6 +6966,9 @@ def _lock_paint_digest(f) -> str:
 
 _PATCH_NOT_DIALS = ("BOOT_T", "MOUTH_XFADE_MS", "MOUTH_FAST_TRACK", "XFADE_FOLLOW", "LILA_PAINTS", "MOUTH_HUSH",
                     "PREBAKE_ALL", "PREBAKE_INHERIT", "PREBAKE_LINES", "PAINT_AHEAD",
+                    # build 31 (12-24): WHEN a film frame is decoded (only on a pass that paints one), never which pixels: in the key it would
+                    # re-key every mouth store at the update
+                    "DECODE_ON_PAINT",
                     # crissa-ed 2026-11-21: the paint ahead's tunables decide WHEN and WHICH rows are baked, never which pixels (a row's mix is its
                     # own key part); in the key they re-keyed every store whatever the switch said
                     "AHEAD_POLL_S", "AHEAD_SLICE", "AHEAD_LOG_EVERY", "AHEAD_GC_IDLE", "AHEAD_NEAR_S", "AHEAD_WARMUP", "AHEAD_DROP_S", "AHEAD_BOUNDARY",
@@ -7946,6 +7969,24 @@ def _flashhead_field() -> dict:
                           **_flashhead_loop_clock()}}
 
 
+def _tune_record_answer() -> dict:
+    """(b31 S95 mend 1) the three facts the drawn-head readers fall back on when this player is late: on, answering, service.
+    The player writes them itself on a slow beat (lib/crissa_tune_last_good.beat_loop), from the slot's last word: no film is
+    read, no clock, nothing waits (the /v1/mouth-tune answer's loop clock may decode a cold film; this never does)."""
+    if W2L_MODE != "flashhead":
+        return {}
+    live = _w2l_live() if _w2l_device() == "flashhead" else None
+    ready = getattr(live, "lead_ready", None)
+    try:
+        answering = bool(ready()) if callable(ready) else False
+    except Exception:  # noqa: BLE001
+        answering = False
+    if (globals().get("_render_card_held") or (lambda: ""))():
+        answering = False
+    return {"flashhead": {"on": live is not None, "answering": answering,
+                          **({"service": live.url} if getattr(live, "url", None) else {})}}
+
+
 def _render_card_held() -> str:
     """(CRISSA_RENDER_FACE_HOLD, 95 12-05) '' or why the card is drawing a Render page picture; '' with the switch off."""
     try:
@@ -8287,6 +8328,40 @@ def _stall_warm_keys(keys) -> None:
 def _stall_hooks_attach() -> None:
     """(2026-11-29) a stall picks warm films only and asks this warm thread for a cold one (lib/tool_work_down.attach)."""
     tool_work_down.attach(ready=_stall_ready, warm=_stall_warm_keys)
+
+
+def _listen_warm_at_start() -> None:
+    """(b31 12-27, his 'tiles mouth at start'; share FINDING-20261227-first-line-all-tiles-at-drill-start.md) the listening films a
+    wake's heads-up can land on, decoded at the player's start on their own thread like the stall films (the first heads-up of a
+    session decoded v2-listen-door cold while the player's answers were late). The set is the library's own
+    (Graph.heads_up_films). Kill: CRISSA_LISTEN_WARM_AT_START=0."""
+    for th in threading.enumerate():           # after the stall films' own warm, never beside it (one decode at a time at a start)
+        if th.name == "stall-warm-start" and th is not threading.current_thread():
+            th.join(150.0)
+    t_end = time.time() + 120.0
+    while STATE.get("playhead") is None and time.time() < t_end:
+        time.sleep(0.5)
+    ph = STATE.get("playhead")
+    if ph is None:
+        print("[conductor] listening films warm: no player in 120 s", flush=True)
+        return
+    try:
+        keys = list(ph.seq.graph.heads_up_films())
+    except Exception as e:  # noqa: BLE001 - a report, never costs the player
+        print("[conductor] listening films warm: unreadable (%s)" % e, flush=True)
+        return
+    t0, ok, bad = time.time(), 0, []
+    for k in keys:
+        try:
+            arr = ph.lib.frames(k)
+            if arr is None or not len(arr):
+                bad.append("%s (no frames)" % k)
+            else:
+                ok += 1
+        except Exception as e:  # noqa: BLE001
+            bad.append("%s (%s)" % (k, type(e).__name__))
+    print("[conductor] listening films warm: %d of %d in %.2f s%s" % (ok, len(keys), time.time() - t0,
+                                                                      ("; failed: " + ", ".join(bad)) if bad else ""), flush=True)
 
 
 def _stall_warm_at_start() -> None:
@@ -18024,7 +18099,10 @@ class Playhead:
                 if TOOL_WORK_DOWN and not getattr(self.seq, "knees_in_pose", lambda _k: False)(self.key):    # (12-14) not from the hug-knees pose: the move to the desk first
                     try:
                         tool_work_down.STATE.tick(self, busy=bool(say_pending()), anchors=_tool_work_anchors(),
-                                                  ready=lambda k: k in getattr(self.lib, "_frames", {}))
+                                                  ready=lambda k: k in getattr(self.lib, "_frames", {}),
+                                                  home=crissa_home.HOME,
+                                                  warm=lambda: threading.Thread(target=_tool_work_warm, args=(self,),
+                                                                                name="tool-work-warm", daemon=True).start())
                     except Exception as _e:  # noqa: BLE001 - never stops a paint
                         print("[tool-work] tick: %s" % _e, flush=True)
                 if STALL_PLAY:
@@ -18057,7 +18135,10 @@ class Playhead:
                 else:
                     frame = overlay
             elif arr is not None:
-                raw = arr[self.i % len(arr)]
+                # (build 31) decided before the decode: a tick that keeps the last JPEG decodes nothing (DECODE_ON_PAINT)
+                raw = (None if (DECODE_ON_PAINT and keeps_without_decode(self._painted, self.key, self.i, air=self._on_air(),
+                                                                         now=now, at=self._painted_at, rise=self._rise))
+                       else arr[self.i % len(arr)])           # the switch off = the old line: every tick decodes, nothing else is asked
                 self._base_ki = (self.key, int(self.i))       # which frame `raw` IS (_cheeks_maps refuses the cache if a seek moves i mid-paint)
                 if self._rise is not None:
                     raw = self._rise_pic(raw)                 # (build 29) the filmed rise's first frames: the frozen frame blended in
@@ -18073,9 +18154,12 @@ class Playhead:
                         clip_id = None
                 air = self._on_air()
                 if may_reuse(self._painted, self.key, self.i, air=air, now=now, at=self._painted_at):
-                    frame = raw                  # the same frame, nothing on air: keep the last JPEG (DISTINCT_ONLY)
+                    frame = raw if raw is not None else _NOT_DECODED   # the same frame, nothing on air: keep the last JPEG (DISTINCT_ONLY)
                     reuse = True
                 else:
+                    if raw is None:
+                        # a voice began between the two looks: the composite never sees a frame that was not decoded
+                        raw = arr[self.i % len(arr)]
                     _tc = time.perf_counter()
                     self._head_box = None
                     frame = self._composite_safe(raw, dt)
@@ -20334,6 +20418,10 @@ class Handler(BaseHTTPRequestHandler):
             st = tool_work_down.STALL
             if ph is None:
                 return self._json(200, {"ok": True, "played": None, "lands_at": None, "why": "no player"})
+            if op == "end" and TOOL_WORK_DOWN and tool_work_down.pose_follows_globe_on():
+                _stall_why = str(body.get("why") or "").lower()
+                if "barge" in _stall_why or "heard" in _stall_why:
+                    _tool_work_up("voice")
             if STALL_LAND and op == "land":
                 # (2026-11-29, HOUSE_STALL_LAND) {"loop_frame": N, "at": T, "line"}: off the stall the moment her pictures are
                 # ready, onto the plate loop at frame N at T; answers the REAL time frame N is on the glass
@@ -22513,14 +22601,22 @@ def mouth_patch_setup(ph) -> None:
                 pass
         k_ = prefill_worker_count() if (PREBAKE_ALL and not BAKE_SPREAD and not prebake_walk_skipped()) else 0
         _PATCH_PREFILL["spawn"] = lambda w_: _prefill_spawn(w_, 1 if BAKE_SPREAD else k_ + 1, _child_setup)
-        _PATCH_PREFILL["proc"] = _PATCH_PREFILL["spawn"](0)
-        _PATCH_PREFILL["workers"] = {w_: _PATCH_PREFILL["spawn"](w_) for w_ in range(1, k_ + 1)}
-        print("[conductor] mouth patch build: pid %d + %d sweep workers %s (asked %d; %.0f GB available)" % (
-            _PATCH_PREFILL["proc"].pid, k_, [p_.pid for p_ in _PATCH_PREFILL["workers"].values()], PREBAKE_WORKERS, mem_available_gb()), flush=True)
-        if PREBAKE_RESPAWN:
-            threading.Thread(target=_prefill_watch, daemon=True, name="build-watch").start()
-        if BAKE_SPREAD and PREBAKE_ALL and not prebake_walk_skipped():
-            threading.Thread(target=_spread_loop, daemon=True, name="build-spread").start()
+
+        def _start_build(why_: str = "") -> None:
+            _PATCH_PREFILL["proc"] = _PATCH_PREFILL["spawn"](0)
+            _PATCH_PREFILL["workers"] = {w_: _PATCH_PREFILL["spawn"](w_) for w_ in range(1, k_ + 1)}
+            print("[conductor] mouth patch build: pid %d + %d sweep workers %s (asked %d; %.0f GB available)%s" % (
+                _PATCH_PREFILL["proc"].pid, k_, [p_.pid for p_ in _PATCH_PREFILL["workers"].values()], PREBAKE_WORKERS, mem_available_gb(),
+                ("; " + why_) if why_ else ""), flush=True)
+            if PREBAKE_RESPAWN:
+                threading.Thread(target=_prefill_watch, daemon=True, name="build-watch").start()
+            if BAKE_SPREAD and PREBAKE_ALL and not prebake_walk_skipped():
+                threading.Thread(target=_spread_loop, daemon=True, name="build-spread").start()
+        if prefill_calm_on() and _PREBAKE_CALM_WAIT_S > 0:
+            # (b31 start-burst) the drawn head warms up first: the build is started by the wait's own thread, never before it is ready
+            threading.Thread(target=_prefill_start_after_head, args=(_start_build,), daemon=True, name="build-start").start()
+        else:
+            _start_build()
     except Exception as e:  # noqa: BLE001 - the build never costs the player its boot
         print("[conductor] mouth patch build: %s" % e, flush=True)
 
@@ -22532,6 +22628,9 @@ def _prefill_spawn(w: int, n: int, preexec):
     cmd = [sys.executable, str(Path(__file__).resolve()), "--mouth-patch-prefill"]
     if w >= 1 and shutil.which("systemd-run"):
         cmd = ["systemd-run", "--user", "--scope", "--quiet", "--collect", "-p", "CPUQuota=%s" % PREBAKE_WORKER_QUOTA] + cmd
+    if w == 0 and prefill_calm_on():          # (b31 start-burst) with the drawn head: one cool core, one-thread pools
+        env = prefill_calm_env(env)
+        preexec = _prefill_preexec(preexec, prefill_calm_cpus())
     return subprocess.Popen(cmd, env=env, cwd=str(ROOT), preexec_fn=preexec)
 
 
@@ -22952,6 +23051,128 @@ def drawn_quiet_wait(disk_dir, since: float, now: float | None = None, on: bool 
     return ("drawn head: waiting for %.0f s of quiet (%.0f s left)" % (q, left)) if left > 0 else ""
 
 
+# THE BUILD STARTS AFTER THE DRAWN HEAD, ON ONE COOL CORE (b31 start-burst, 2026-12-24; share SCAN-20261224-heat-long-reading.md verdict 5:
+# the hottest moment is a START. The drawn head warms up at one core flat out for about 45 s while this build child, started with the player,
+# ran 1.4 to 2 cores on any core the scheduler liked, at SCHED_IDLE / nice 19 only, which gives way to nobody on an idle chip: 95.1 C and 92.6 C
+# on the fast half at two starts of 12-24). With the drawn head as the mouth (HOUSE_W2L=flashhead: the tiles are the fallback there, not the
+# mouth) the build now (1) is started only once the drawn head's own /health says ready, or after _PREBAKE_CALM_WAIT_S when it never does
+# (a drawn head that is down or waiting for room on the card: the tiles are then needed, so the build is never lost); (2) is held to ONE
+# physical core of the chip's lower-ranked half (lib/paint_cores.cool_one_core_cpus: the half the heat settings already give the drawn head,
+# read from the machine, nothing pinned where there is one cache group); (3) has its thread pools capped at one thread (the numeric
+# libraries by their environment names at the spawn, OpenCV by its own call in the child: an OpenCV pool is as wide as the machine).
+# The child (w 0) only: a sweep worker keeps its own one-core scope. Tiles mode and a Composer bench are byte for byte as before (there
+# the tiles ARE the mouth, or the work in hand, and their build is not slowed). The player's paint is not touched: the wait is one short loopback GET every 2 s on a thread of its
+# own, which after the start only sleeps (it must not end: see _prefill_start_after_head); the hold while Crissa is on air (SIGSTOP) and
+# the played line first (LINE_FIRST) are as they were.
+# Named with an underscore: WHEN and WHERE the build runs, never which pixels, so no patch key moves (tests/test_mouth_patch_key_names).
+# Kill HOUSE_MOUTH_PREBAKE_CALM_START=0 (started with the player, unpinned, as before). HOUSE_MOUTH_PREBAKE_CALM_ONE_CORE=0 keeps the wait
+# and the one-thread pools without the pin; HOUSE_MOUTH_PREBAKE_CALM_WAIT_S=0 keeps the pin and the pools without the wait.
+_PREBAKE_CALM_START = os.environ.get("HOUSE_MOUTH_PREBAKE_CALM_START", "1").strip().lower() not in ("0", "false", "off", "no")   # with the drawn head the tile build starts after it reports ready, on one cool core, one-thread pools; 0 = with the player, unpinned
+_PREBAKE_CALM_WAIT_S = float(os.environ.get("HOUSE_MOUTH_PREBAKE_CALM_WAIT_S", "240") or 0)   # the longest the tile build waits for the drawn head to report ready, seconds; 0 = no wait
+_PREBAKE_CALM_ONE_CORE = os.environ.get("HOUSE_MOUTH_PREBAKE_CALM_ONE_CORE", "1").strip().lower() not in ("0", "false", "off", "no")   # the tile build child is held to one core of the lower-ranked half of the chip; 0 = no pin
+_PREBAKE_CALM_THREAD_ENV = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS", "VECLIB_MAXIMUM_THREADS",
+                            "OPENCV_FOR_THREADS_NUM")
+
+
+def prefill_calm_on(on=None, mode=None, bench=None) -> bool:
+    """The calm start applies: the switch is on, the drawn head is the mouth, and this is the Wall's player (a Composer bench is where
+    the tiles are worked on: its build keeps every core it had)."""
+    return bool((_PREBAKE_CALM_START if on is None else on) and (W2L_MODE if mode is None else mode) == "flashhead"
+                and not (IS_BENCH if bench is None else bench))
+
+
+def prefill_calm_env(env: dict) -> dict:
+    """A copy of the build child's environment with every thread pool at one thread, and the mark the child reads to cap OpenCV itself."""
+    out = dict(env)
+    for name in _PREBAKE_CALM_THREAD_ENV:
+        out[name] = "1"
+    out["HOUSE_MOUTH_PREFILL_CALM"] = "1"
+    return out
+
+
+def prefill_calm_cpus() -> set | None:
+    """The one cool core the build child is held to, or None (no pin: switched off, or a machine with no lower-ranked half)."""
+    if not _PREBAKE_CALM_ONE_CORE:
+        return None
+    try:
+        return paint_cores.cool_one_core_cpus() or None
+    except Exception:  # noqa: BLE001 - a pin that cannot be worked out is no pin
+        return None
+
+
+def _prefill_preexec(preexec, cpus):
+    """What the child runs before it becomes the build: the given step, then the pin (one system call; the cores were worked out before)."""
+    if not cpus:
+        return preexec
+    cpus = set(cpus)
+
+    def _both():
+        if preexec is not None:
+            preexec()
+        try:
+            os.sched_setaffinity(0, cpus)
+        except (AttributeError, OSError, ValueError):
+            pass
+    return _both
+
+
+def _prefill_calm_child(env=None, cv=None) -> bool:
+    """In the build child: OpenCV's own pool at one thread when the player marked this child calm. True when it was capped."""
+    if str((os.environ if env is None else env).get("HOUSE_MOUTH_PREFILL_CALM", "0")) != "1":
+        return False
+    try:
+        if cv is None:
+            import cv2 as cv
+        cv.setNumThreads(1)
+        return True
+    except Exception:  # noqa: BLE001 - a cap that cannot be set never stops the build
+        return False
+
+
+def prefill_start_wait(ready, limit_s: float, every_s: float = 2.0, clock=time.monotonic, sleep=time.sleep, stop=None) -> tuple:
+    """Wait until ready() is true: ("ready", waited s); at most limit_s: ("time limit", waited s). ready() raising = not ready
+    (a service that is not up yet). stop() true ends the wait at once (the mouth is no longer the drawn head)."""
+    t0 = clock()
+    while True:
+        if stop is not None and stop():
+            return "the drawn head is not the mouth now", clock() - t0
+        try:
+            if ready():
+                return "ready", clock() - t0
+        except Exception:  # noqa: BLE001
+            pass
+        if clock() - t0 >= float(limit_s):
+            return "time limit", clock() - t0
+        sleep(max(0.2, float(every_s)))
+
+
+def _drawn_head_ready() -> bool:
+    """The drawn head's own word (GET /health, "ready"), by the slot's client and address. Raises when nothing answers."""
+    import flashhead_live
+    return bool(flashhead_live.HttpTransport(timeout=1.0).get("/health").get("ready"))
+
+
+def _prefill_start_after_head(start, ready=None, limit_s=None, log=print, park=None, **kw) -> str:
+    """On a thread of its own: wait for the drawn head (prefill_start_wait), then start(why). The build is started whatever the wait did.
+    THIS THREAD THEN STAYS (park): the child asks the kernel to end it when its parent dies (prctl PR_SET_PDEATHSIG in mouth_patch_setup),
+    and to the kernel the parent is the THREAD that started it, so a starting thread that returned would take the build with it."""
+    limit = _PREBAKE_CALM_WAIT_S if limit_s is None else float(limit_s)
+    try:
+        log("[conductor] mouth patch build: waits for the drawn head to report ready (at most %.0f s; HOUSE_MOUTH_PREBAKE_CALM_START)" % limit)
+        kw.setdefault("stop", lambda: W2L_MODE != "flashhead")
+        how, waited = prefill_start_wait(_drawn_head_ready if ready is None else ready, limit, **kw)
+        why = "after the drawn head: %s, waited %.0f s" % (how, waited)
+    except Exception as e:  # noqa: BLE001 - a wait that breaks never loses the build
+        how = "the wait failed (%s)" % type(e).__name__
+        why = how
+    try:
+        start(why)
+    except Exception as e:  # noqa: BLE001 - the build never costs the player anything
+        log("[conductor] mouth patch build: %s" % e)
+    (threading.Event().wait if park is None else park)()
+    return how
+
+
 # THE PRE-BAKE CHILD STOPS RE-WALKING (b29 part E, 2026-12-11; measured on the owner's Wall: "done: 0 written, 137788 on disk already", 155,946
 # jobs and over a core for about 14 processor-minutes at every player start, on a Wall that never shows tiles). Two switches, both named with an
 # underscore so no plain global joins the patch key (an uppercase one would orphan every store):
@@ -23118,6 +23339,11 @@ def mouth_patch_prefill_main() -> None:
     # <<< PAINT_AHEAD
     os.environ["HOUSE_MOUTH_PATCH_MB"] = "0"          # the child keeps nothing in memory: it writes the disk
     tag = "[mouth-patch build]"
+    if _prefill_calm_child():                         # (b31 start-burst) OpenCV's pool at one thread; the other pools were capped at the spawn
+        try:
+            print("%s calm start: one-thread pools, cpus %s" % (tag, sorted(os.sched_getaffinity(0))), flush=True)
+        except (AttributeError, OSError):
+            print("%s calm start: one-thread pools" % tag, flush=True)
     inv = inv_load()
     clips, pools = inv["clips"], (inv.get("pools") or {})
     lib = Library(merge_face_bank_clips(clips))
@@ -23830,6 +24056,18 @@ def main() -> None:
     if STALL_PLAY:
         _stall_hooks_attach()
         threading.Thread(target=_stall_warm_at_start, name="stall-warm-start", daemon=True).start()
+    if _listen_warm_on():
+        threading.Thread(target=_listen_warm_at_start, name="listen-warm-start", daemon=True).start()
+    try:                                        # (b31 S95 mend 1) the player writes the drawn head's record for the readers; mode 0 writes nothing
+        import crissa_tune_last_good as _tune_lg
+        if _tune_lg.mode() != "0" and not IS_BENCH:
+            _tune_stop = threading.Event()
+            import atexit
+            atexit.register(_tune_stop.set)
+            atexit.register(_tune_lg.clear)
+            threading.Thread(target=_tune_lg.beat_loop, args=(_tune_record_answer, _tune_stop), name="tune-record", daemon=True).start()
+    except Exception as e:  # noqa: BLE001 - a record that cannot be kept is the old road
+        print("[conductor] tune record: not kept (%s)" % e, flush=True)
     if STALL_PLAY and STALL_SPOKEN:
         # (2026-11-29) each spoken pool with its count, and any film left out for a missing wav
         try:

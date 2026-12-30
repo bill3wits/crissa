@@ -206,6 +206,9 @@ def pull_newest(item, h, env=None, may_look=True) -> dict:
     sentence, said = "", ""
     if iu.offline(item):
         return {"ok": False, "why": OFFLINE_LINE, "version": ""}
+    _no = iu.outside_refusal(item, "the runner pull")      # build 31: the one question (kill-search, the Office lock)
+    if _no:
+        return {"ok": False, "why": _no, "version": ""}
     try:
         row = next((r for r in item.rows() if r.get("untested")), None)
         if row is None:
@@ -253,6 +256,9 @@ def pull_tested(item, h, env=None) -> dict:
     tested = rr.pin()
     if iu.offline(item):
         return {"ok": False, "why": OFFLINE_LINE, "version": ""}
+    _no = iu.outside_refusal(item, "the runner pull")      # build 31: the one question (kill-search, the Office lock)
+    if _no:
+        return {"ok": False, "why": _no, "version": ""}
     try:
         got = rr.pull(h, runner=item.world.run, p=tested, env=item.world.env)
         said = ("ComfyUI %s is installed." % tested["version"]) if got.get("ok") else \

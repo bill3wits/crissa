@@ -38,6 +38,7 @@ import json
 import os
 import re
 import time
+from pathlib import Path
 from typing import Any, Callable
 
 from .home import EAR, PACK_ROOT
@@ -155,6 +156,50 @@ def any_voice_wakes(stamp: dict | None) -> bool:
 def grace_end(why: str = "") -> None:
     """The face grace is over: the session closed, or another face came (see ROUND 20, ID-ONLY ACTIONS)."""
     _GRACE.update(t=0.0, uid="", sim=None, why=why)
+    _CONV.update(t=0.0, uid="", how="", why=why)         # build 31: the conversation's proof ends with it
+
+
+# THE OPEN CONVERSATION IS EVIDENCE TOO (build 31, 12-24; own_verdict.recognised_by, EAR_PRINT_IS_FACT report | 1 | 0, place
+# "conversation"). The User 12-23: no voice is demoted because its print did not match; 12-24: "Stranger gets polite talk
+# but no tools". In ID-only a turn is recognised by the face now, the face's 30 s grace, the Secure hold, or THIS turn's
+# voice label at the bar: so the User walking about, the grace over and one label under the bar, is a stranger mid-conversation.
+# The rule (at 1): a turn in the conversation the User was recognised in (by face or by voice, within conversation_s(), the
+# window Security On gives a spoken command) is still the User's when nothing says another person: no other face at the camera, and
+# this turn's label does not name someone else by voice. The proof is kept only by a real recognition, never by this rule
+# itself, and ends with the session (grace_end). report = today's answer + a `print_fact` key on the turn's verdict.
+_CONV: dict = {"t": 0.0, "uid": "", "how": ""}
+
+
+def conversation_s() -> float:
+    """How long a recognition counts inside the open conversation: Security On's own window (user_mode.TIER1_MAX_AGE_S)."""
+    from .user_mode import TIER1_MAX_AGE_S
+    return float(TIER1_MAX_AGE_S)
+
+
+def _proven(uid: str, how: str) -> None:
+    """The User was recognised now (the face, or this turn's voice): the conversation's proof."""
+    try:
+        from . import own_verdict
+        if own_verdict.print_fact_mode() != "0":
+            _CONV.update(t=time.time(), uid=uid, how=how)
+    except Exception:  # noqa: BLE001 - no proof kept is the rule before this build
+        pass
+
+
+def _conversation(p: dict, uid: str, now: float | None = None) -> bool:
+    """Was the User recognised in this still-open conversation moments ago, with nothing since that says another person?"""
+    if not _CONV.get("t") or _CONV.get("uid") != uid:
+        return False
+    now = time.time() if now is None else float(now)
+    if now - float(_CONV["t"]) > conversation_s():
+        return False
+    if p and _another_face(p, uid):
+        _CONV.update(t=0.0, uid="", how="", why="another_face")   # this rule's own record only: a report changes nothing else
+        return False
+    lab = turn_label()
+    if lab and lab.get("via") in _VOICE_VIA and str(lab.get("who") or "").strip().lower() not in ("", uid):
+        return False                                   # this turn's voice was named another person's: evidence, not a miss
+    return True
 
 
 def turn_text(text: str) -> None:
@@ -192,11 +237,11 @@ def _grace(p: dict, uid: str, now: float | None = None) -> float | None:
     return _GRACE.get("sim") if _GRACE.get("sim") is not None else 0.0
 
 
-def _voice(uid: str) -> float | None:
+def _voice(uid: str, after_name: bool | None = None) -> float | None:
     """This turn's ear label naming the User by voice at VOICE_MIN_SIM or better: its sim, else None."""
     if not VOICE_FALLBACK:
         return None
-    lab = turn_label()
+    lab = turn_label(after_name=after_name)
     if not lab or str(lab.get("who") or "").strip().lower() != uid or lab.get("via") not in _VOICE_VIA:
         return None
     try:
@@ -226,6 +271,7 @@ def act_face(presence: dict | None, uid: str | None = None) -> tuple[bool, float
                 grace_end("another_face")          # his face now counts; with someone beside him it opens no grace
             else:
                 _GRACE.update(t=time.time(), uid=u, sim=sim, why="face")
+                _proven(u, "face")
             return True, sim, "face"
         miss = (False, sim, "not_seen" if fresh or not live else "stale")
     if u:
@@ -234,7 +280,11 @@ def act_face(presence: dict | None, uid: str | None = None) -> tuple[bool, float
             return True, (g or None), "face_grace"
         v = _voice(u)
         if v is not None:
+            _proven(u, "voice")
             return True, v, "voice"
+        from . import own_verdict
+        if own_verdict.print_fact_on("conversation") and _conversation(p, u):
+            return True, None, "conversation"      # build 31: a missed match alone does not make the User a stranger
     return miss
 
 
@@ -255,7 +305,11 @@ def owner_verdict(presence: dict | None, stamp: dict | None, *, person_id: str |
         ok, sim, how = act_face(presence, uid)
         why = ("id_only" if how == "face" else "id_only_" + how) if ok else "id_only_no_face:" + how
     by_face = bool(ok) and how in ("face", "face_grace")
+    after = None
+    if m == "id_only" and not ok and label_after_name() == "report":
+        after = _voice(uid, after_name=True)     # build 31, REPORT: the label this turn has once the name is allowed for
     return {
+        **({"voice_after_name": after} if after is not None else {}),
         "mode": "security_" + m,
         "security": m,
         "user_id": uid,
@@ -287,7 +341,30 @@ def owner_verdict(presence: dict | None, stamp: dict | None, *, person_id: str |
         "stamp_certain": st.get("certain"),
         "top_sim": st.get("top_sim"),
         "speaker_id": person_id,
+        **_would_conversation(m, ok, presence, uid, why),
+        # build 31: the one definition's answer for this turn (own_verdict.stranger); ID-only knows a turn by act_face
+        # alone, so it is "not recognised" as wave 1 built it. Off: nobody is a stranger.
+        "stranger": bool(m == "id_only" and _is_stranger(ok, how)),
     }
+
+
+def _is_stranger(ok: bool, how: str) -> bool:
+    from . import own_verdict
+    return own_verdict.stranger(voice=bool(ok and how == "voice"), face=bool(ok and how in ("face", "face_grace")),
+                                conversation=bool(ok and how == "conversation"))
+
+
+def _would_conversation(m: str, ok: bool, presence: dict | None, uid: str | None, why: str) -> dict:
+    """build 31, report: the turn was not recognised, and the open conversation would have recognised it."""
+    try:
+        from . import own_verdict
+        u = str(uid or "").strip().lower()
+        if m == "id_only" and not ok and u and own_verdict.print_fact_report() \
+                and _conversation(presence if isinstance(presence, dict) else {}, u):
+            return {"print_fact": {"would": "recognised", "by": "conversation", "did": why}}
+    except Exception:  # noqa: BLE001 - a report never changes a verdict
+        pass
+    return {}
 
 
 def act_authed(presence: dict | None) -> bool | None:
@@ -363,6 +440,8 @@ def act_check(presence: dict | None, fetch: Callable[[], dict] | None = None,
 
 
 def act_line(why: str) -> str:
+    if why == "no_camera" and stranger_rule_on() and mode() == "id_only":
+        return stranger_line(False)             # build 31: no camera answers, so no line of Crissa's names one
     if sequence_on():
         H = _zh()
         return H.face_line(why) or H.FACE_SEQ_FAIL
@@ -382,7 +461,13 @@ def house_command(user: str, meta: dict, presence: dict | None, *, speak: Callab
     p = presence if isinstance(presence, dict) else {}
     if cmd != "cancel":
         seq = sequence_on()
-        ok, why, p = act_check(p, fetch, ask=speak if seq else None, look=presence_look if seq else None)
+        if stranger_rule_on() and mode() == "id_only" and not camera_answers(p):
+            # build 31: no camera answers on this computer, so nobody is asked to look at one and nothing waits for a
+            # face: this turn's voice (act_face's own fallback) decides at once
+            ok, _sim, why = act_face(p)
+            why = why if ok else "no_camera"
+        else:
+            ok, why, p = act_check(p, fetch, ask=speak if seq else None, look=presence_look if seq else None)
         if not ok:
             log({"event": "house_cmd_face_refused", "cmd": cmd, "why": why, "security": mode()})
             speak(act_line(why))
@@ -391,6 +476,145 @@ def house_command(user: str, meta: dict, presence: dict | None, *, speak: Callab
         log({"event": "house_cmd_handled", "user": user[:120], "security": mode()})
         return True
     return False
+
+
+# ---- a person who is not recognised: polite talk, no tools (build 31) --------------------------------------------------
+# THE USER 2026-12-24: "Stranger gets polite talk but no tools" and "default mode would have camera even laptops have
+# camera ... we collect at init. Same with voice". THE FAULT (the 2.0.0 record test, ID-only, no camera, no voice print):
+# the note of round 17 told the brain "ask them plainly to look at the camera ... and do not act" while the same request
+# offered the public tools; the brain obeyed one or the other ("I'll need you at the camera" on a computer with none).
+# The note was one yes / no; it knew nothing of this computer.
+#   WHO     Security ID-only, a turn the bridge's own verdict did not recognise (act_face: no face of the User's now,
+#           none in its grace, and this turn's voice not named the User's), spoken or typed. How a turn is recognised
+#           is NOT changed here: this reads the verdict, it adds no bar and no demotion.
+#   WHAT    the request carries no tool (the bridge's own fetch of a reading too); the note states the facts (not
+#           recognised; talk politely; no tools this turn) and how the User is recognised ON THIS COMPUTER: the face
+#           only when one was saved at Setup AND a camera answers now, the voice only when one was saved (and the voice
+#           fallback is on). A line Crissa says for a refusal follows the same facts (stranger_line).
+#   NOT     Off; a turn Crissa goes on with by the bridge's own "Go on." (nobody spoke: the bridge keeps today's request
+#           there).
+# CRISSA_STRANGER_NO_TOOLS=1 turns it on (the kit ships 1, config/crissa-wall-defaults.json); unset or 0 = round 17's note
+# and the public tools of 12-05, byte for byte.
+# SECURITY ON TOO (build 31, wave 3; the same switch, the same decision point). Its guest road kept 12-05's public things:
+# the weather glance and a fetched reading at the guest level, the web tools for a held session with no voice. The User's
+# ruling of 12-24 replaces that for a stranger. But under Security On the guest level is NOT "a stranger": a missed voice
+# match makes the User the guest (the User 12-23: a missed match never demotes). So there the decision reads the turn's own
+# verdict, key `stranger` (user_mode.evaluate_turn, built from own_verdict.stranger, the one definition): the road closes
+# only for a turn nothing recognises or one measured for another voice; the User at the guest level keeps the road as it
+# was. A turn that comes with no verdict is never closed under Security On. Nothing the brain reads is new there: the
+# guest level's own words and the held session's "do NOT use tools this turn" already say it.
+STRANGER_ENV = "CRISSA_STRANGER_NO_TOOLS"
+STRANGER_NOTE = ("Security is ID-only on this computer, and the person talking to you now is not recognised as the User. "
+                 "Talk with them politely, as you would with a visitor. No tools are available this turn and nothing can "
+                 "be put on the screen: answer in words from what you know, and when they ask for something that needs a "
+                 "tool or an action on this computer, tell them plainly that you can do it once you recognise them. ")
+HOW_FACE_OR_VOICE = ("On this computer the User is recognised by their face at the camera or by their voice, both saved "
+                     "at Setup.")
+HOW_FACE = "On this computer the User is recognised by their face at the camera, saved at Setup."
+HOW_VOICE = "On this computer the User is recognised by their voice, saved at Setup."
+HOW_NOTHING = ("Neither a saved face nor a saved voice of the User is in use on this computer right now, so no one can be "
+               "recognised at this moment; Voice ID on the Crissa menu saves the User's voice.")
+NO_CAMERA_FACT = " No camera is in use on this computer right now."
+LINE_FACE_OR_VOICE = "I can do that once I recognise you, by your face at the camera or by your voice."
+LINE_FACE = "I can do that once I recognise you, by your face at the camera."
+LINE_VOICE = "I can do that once I recognise your voice."
+LINE_NOTHING = ("I can't do that yet: I have no way to recognise you on this computer right now. Voice ID on the menu "
+                "saves your voice.")
+_HOW = {("face", "voice"): HOW_FACE_OR_VOICE, ("face",): HOW_FACE, ("voice",): HOW_VOICE, (): HOW_NOTHING}
+_LINE = {("face", "voice"): LINE_FACE_OR_VOICE, ("face",): LINE_FACE, ("voice",): LINE_VOICE, (): LINE_NOTHING}
+
+
+def stranger_rule_on(env=None) -> bool:
+    e = os.environ if env is None else env
+    # 1 = a person who is not recognised gets polite talk and no tools (Security ID-only and On); 0 or unset = the
+    # earlier notes and the public tools
+    return str(e.get(STRANGER_ENV, "0")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def stranger_turn(level: str, act_ok: bool, verdict: dict | None = None) -> bool:
+    """THE ONE DECISION POINT: is this turn's person NOT recognised as the User (the rule on)? `act_ok` is what the bridge
+    already holds for the turn (the verdict's tools_ok). ID-only: a turn whose tools are not allowed, or a typed line at
+    the guest level (wave 1, unchanged; the verdict is not asked). Security On: such a turn AND its verdict saying so
+    (`stranger` True, the one definition); with no verdict handed in, never. Off: never."""
+    if not stranger_rule_on():
+        return False
+    m = mode()
+    lv = str(level or "")
+    low = lv == "guest" or (lv in ("bau", "allow") and not act_ok)
+    if m == "id_only":
+        return low
+    if m != "on":
+        return False
+    return bool(low and isinstance(verdict, dict) and verdict.get("stranger") is True)
+
+
+def camera_answers(presence: dict | None) -> bool:
+    """Does a camera answer on this computer now? No with the launcher's no-camera flag, with nothing from presence
+    (act_face's own "no_camera"), or when presence itself says there is none."""
+    try:
+        from .settings import camera_off
+        if camera_off():
+            return False
+    except Exception:  # noqa: BLE001
+        pass
+    p = presence if isinstance(presence, dict) else {}
+    if not p or (p.get("error") and not isinstance(p.get("face"), dict)):
+        return False
+    try:
+        return _zh().camera_kind_of(p) != "none"
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def _face_saved(uid: str) -> bool:
+    """Did Setup save a face of the User's: enroll.json's number lists (what presence matches), else a face record
+    with numbers in the identity store."""
+    from . import home as _home
+    try:
+        doc = json.loads((_home.HOME / "enroll.json").read_text(encoding="utf-8"))
+        if isinstance(doc, dict) and any(isinstance(f, list) and f for f in (doc.get("faces") or [])):
+            return True
+    except (OSError, ValueError):
+        pass
+    root = os.environ.get("CRISSA_IDENTITY") or os.environ.get("HOUSE_ID_ROOT") or str(_home.HOME / "identity")
+    try:
+        for f in sorted((Path(root) / "people" / uid / "face").glob("*.json")) if uid else []:
+            rec = json.loads(f.read_text(encoding="utf-8")) or {}
+            enc = rec.get("encoding") or rec.get("embedding")
+            if isinstance(enc, list) and len(enc) >= 8:
+                return True
+    except (OSError, ValueError):
+        pass
+    return False
+
+
+def recognised_by(camera: bool) -> list:
+    """The ways the User can be recognised on this computer now, in order: "face" (one saved at Setup and a camera
+    answering), "voice" (a print saved, and the voice fallback on). [] = nothing can."""
+    from .user_mode import user_id_from_mode, user_voice_prints
+    try:
+        uid = str(user_id_from_mode() or "").strip().lower()
+    except Exception:  # noqa: BLE001
+        uid = ""
+    ways = []
+    if camera and _face_saved(uid):
+        ways.append("face")
+    try:
+        if VOICE_FALLBACK and (user_voice_prints(uid) or 0) > 0:
+            ways.append("voice")
+    except Exception:  # noqa: BLE001
+        pass
+    return ways
+
+
+def stranger_note(camera: bool) -> str:
+    """The brain's note for a turn of a person who is not recognised (the system text's first line)."""
+    return STRANGER_NOTE + _HOW[tuple(recognised_by(camera))] + ("" if camera else NO_CAMERA_FACT) + "\n"
+
+
+def stranger_line(camera: bool) -> str:
+    """What Crissa says when something asked cannot run for a person who is not recognised."""
+    return _LINE[tuple(recognised_by(camera))]
 
 
 # ---- her reply (crissa_reply) -----------------------------------------------------------------------------------------
@@ -512,13 +736,13 @@ def turn_scores(text: str | None = None, now: float | None = None) -> dict | Non
     now = time.time() if now is None else float(now)
     rows = _label_rows()
     best = None
+    after = label_after_name() == "1"
     for d in rows:
         try:
             ts = float(d.get("ts") or 0)
         except (TypeError, ValueError):
             continue
-        lt = _norm(d.get("text") or "")
-        if lt and lt in t and now - ts <= TURN_LABEL_S and (best is None or ts > best):
+        if _row_in_turn(d.get("text"), t, after) and now - ts <= TURN_LABEL_S and (best is None or ts > best):
             best = ts
     if best is None:
         return None
@@ -623,23 +847,61 @@ def _norm(s: str) -> str:
     return " ".join(re.sub(r"[^a-z0-9' ]+", " ", str(s or "").lower()).split())
 
 
-def turn_label(text: str | None = None, now: float | None = None) -> dict | None:
+# THE NAME IS TAKEN OFF A NAMED REQUEST BEFORE THE TURN IS DECIDED (build 31 finding, 2026-12-24). The ear's label row
+# carries the pickup as it was heard ("Crissa, search the web for the lighthouse"); the bridge decides the turn on the
+# words AFTER the name ("search the web for the lighthouse": its gather buffer starts with the wake matcher's residual).
+# The match below asks for the row's words inside the turn's words, so the pickup that carries the name never matches:
+# a request said in one breath with the name has NO voice label, whoever said it, and only a face can recognise the
+# User on it. CRISSA_LABEL_AFTER_NAME: 1 = a row also matches by its words after the name (the wake matcher's own
+# residual, the same words the bridge kept); report (the code's default) = nothing changes, and a turn that was not
+# recognised carries `voice_after_name` (the sim that label would have given) in its verdict, which the dispatch row
+# logs; 0 = off. No bar is changed: the same row, the same speaker, the same 0.50.
+LABEL_AFTER_NAME_ENV = "CRISSA_LABEL_AFTER_NAME"
+
+
+def label_after_name(env=None) -> str:
+    e = os.environ if env is None else env
+    # 1 = a label row also matches its turn by the words after the name; report (default) = logged only; 0 = off
+    v = str(e.get(LABEL_AFTER_NAME_ENV, "report")).strip().lower()
+    return "1" if v in ("1", "true", "yes", "on") else ("0" if v in ("0", "off", "false", "no") else "report")
+
+
+def _row_in_turn(row_text, t: str, after_name: bool) -> bool:
+    """Are this label row's words part of the turn's words `t` (normalised)? With after_name, also by the row's words
+    after the name."""
+    lt = _norm(row_text or "")
+    if not lt:
+        return False
+    if lt in t:
+        return True
+    if not after_name:
+        return False
+    try:
+        from .wake import wake_match
+        wm = wake_match(str(row_text or ""))
+    except Exception:  # noqa: BLE001
+        return False
+    rest = _norm(wm.get("residual") or "") if wm.get("hit") else ""
+    return bool(rest) and rest in t
+
+
+def turn_label(text: str | None = None, now: float | None = None, after_name: bool | None = None) -> dict | None:
     """The ear's label for THIS turn: the newest turn (by its ring ts, within TURN_LABEL_S) whose words are part of
     `text` (else the words turn_text last named), its best row - a name by voice over a name by face over none.
-    {"who", "via", "sim", "ts"} or None. Her own voice is never the speaker."""
+    {"who", "via", "sim", "ts"} or None. Her own voice is never the speaker. after_name: see above (None = the switch)."""
     t = _norm(_TURN.get("text") if text is None else text)
     if not t:
         return None
     now = time.time() if now is None else float(now)
     rows = _label_rows()
     best = None
+    after = (label_after_name() == "1") if after_name is None else bool(after_name)
     for d in rows:
         try:
             ts = float(d.get("ts") or 0)
         except (TypeError, ValueError):
             continue
-        lt = _norm(d.get("text") or "")
-        if lt and lt in t and now - ts <= TURN_LABEL_S and (best is None or ts > best):
+        if _row_in_turn(d.get("text"), t, after) and now - ts <= TURN_LABEL_S and (best is None or ts > best):
             best = ts
     if best is None:
         return None

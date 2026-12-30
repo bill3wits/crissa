@@ -227,6 +227,30 @@ def source_url(p: dict | None = None) -> str:
     return "%s/tree/%s" % (repo, tag) if (tag and repo.startswith("https://") and len(repo) > 8) else ""
 
 
+def press_source(h, p: dict | None = None) -> str:
+    """b31 J13 B (kill switch CRISSA_RENDER_FROM_TRUE, default on): the address the Pull key will REALLY fetch from. With the
+    'newest ComfyUI' choice on, the press takes the newest release (read at the press), so the line names the project's
+    releases page, or the release's own page when the saved answer already names one newer than the tested pin. Otherwise
+    the tested pin's page. No network. Never raises."""
+    p = p or pin()
+    tested = source_url(p)
+    if not tested or str(os.environ.get("CRISSA_RENDER_FROM_TRUE", "1")).strip().lower() in ("0", "off", "false", "no"):
+        return tested
+    try:
+        import crissa_render_newest as nw  # noqa: PLC0415
+        if not nw.chosen(h):
+            return tested
+        got = nw.row_for(h)
+        repo = str(p.get("repo") or "").strip().rstrip("/")
+        if got.get("ok"):
+            return "%s/tree/%s" % (repo, got["tag"])
+        if got.get("tag"):                      # the saved answer: nothing newer (or tried and failed): the tested one is built
+            return tested
+        return repo + "/releases"               # not read yet: the press reads it, then takes it
+    except Exception:  # noqa: BLE001
+        return tested
+
+
 def licence_words(p: dict | None = None) -> str:
     p = p or pin()
     return LICENCE_WORDS % (p.get("repo", "").replace("https://", ""), p.get("license", "GPL-3.0"))
@@ -426,6 +450,8 @@ def status(h=None, p: dict | None = None) -> dict:
     if have:                    # this computer already has a ComfyUI the kit did not pull: named, never marked ready
         return dict(out, state="found", words="ComfyUI %s" % have["version"], version=have["version"], found=have,
                     hover="ComfyUI %s is in %s: this computer already has it." % (have["version"], have["dir"]))
+    if out.get("source"):
+        out["source"] = press_source(h, p) or out["source"]       # the two states whose key presses a pull
     if pl.get("state") == "failed":
         return dict(out, state="failed", words="Pull failed", hover=str(pl.get("why") or "The pull did not finish."))
     return dict(out, state="missing", words="Runner missing",
@@ -597,6 +623,33 @@ def free_gb(h) -> float:
     return shutil.disk_usage(p).free / 1e9
 
 
+try:
+    from crissa_update import DISK_LIMIT_PCT
+except Exception:  # noqa: BLE001
+    DISK_LIMIT_PCT = 89                      # the kit's own rule for every update (lib/crissa_update.py)
+
+
+def disk_after(path, need_gb: float) -> int:
+    """Percent of the drive that would be used AFTER the pull, read the way every kit update reads it (lib/crissa_update.py:
+    (used + need) * 100 / (used + free), truncated, on the folder the new build goes to). One rule, one place."""
+    p = Path(path)
+    while not p.exists() and p != p.parent:
+        p = p.parent
+    try:
+        from crissa_update import Sys  # noqa: PLC0415
+        used, free = Sys().disk(p)
+    except ImportError:
+        u = shutil.disk_usage(str(p))
+        used, free = u.used, u.free
+    return int((used + float(need_gb) * (1 << 30)) * 100 / max(1, used + free))
+
+
+def disk_rule_on(env=None) -> bool:
+    """CRISSA_RENDER_PULL_DISK_RULE (build 31, kill only, default 1): a FIRST pull obeys the 89 % rule like every update."""
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_RENDER_PULL_DISK_RULE", "1")).strip().lower() not in ("0", "off", "false", "no")
+
+
 def pull(h=None, *, runner=subprocess.run, p: dict | None = None, env=None, say=lambda s: None,
          activate: bool = True) -> dict:
     """Fetch and build the pinned runner beside any other version; switch to it only on a pass. Returns {"ok", "why",
@@ -655,6 +708,10 @@ def _pull(h: Path, p: dict, pp: dict, out: dict, runner, env, say, activate: boo
     need = float(p.get("need_gb", 12))
     if free_gb(h) < need:
         return fail("needs %g GB free on the drive of %s; %.0f GB free" % (need, h, free_gb(h)))
+    if disk_rule_on(e):
+        after = disk_after(pp["base"], need)
+        if after >= DISK_LIMIT_PCT:
+            return fail("the disk would be at about %d%% after the pull (about %g GB): free room first" % (after, need))
     uv = shutil.which("uv", path=e.get("PATH")) or str(Path.home() / ".local" / "bin" / "uv")
     if not Path(uv).is_file():
         return fail("uv is not on this computer (the kit's installer puts it there)")

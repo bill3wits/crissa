@@ -369,7 +369,7 @@ function paintBox(){
   h.appendChild(ibtn(host==="page"?"popout":"back",host==="page"?"pop out to its own window":"back into the page",popOut)); h.appendChild(ibtn("close","close",closePress)); box.appendChild(h);
   if(boxMsg){ box.appendChild(el("div","v2line",boxMsg)); }
   if(prim&&prim.also&&prim.also.length){ var als=prim.also.filter(function(a){return a.unit.indexOf("build:")!==0;}).map(function(a){return a.unit;}); if(als.length){ var al=el("div","v2seg"); [prim.unit].concat(als).forEach(function(un){ var ab=el("button","v2v",un.replace(/^(crissa-|crissa-)/,"")); ab.type="button"; ab.setAttribute("data-also",un); ab.setAttribute("aria-selected",un===boxUnit?"true":"false"); ab.onclick=function(){boxUnit=un;paintBox();}; al.appendChild(ab);}); box.appendChild(al); } }
-  var vb=el("div","v2seg"); [["logs","Logs"],["script","Script"],["restart","Restart"],["diagram","Diagram"]].forEach(function(p){ var b=el("button","v2v",p[1]); b.type="button"; b.setAttribute("data-view",p[0]); b.setAttribute("aria-selected",boxView===p[0]?"true":"false"); b.onclick=function(){boxView=p[0];paintBox();}; vb.appendChild(b);}); box.appendChild(vb);
+  var vb=el("div","v2seg"); [["logs","Logs"],["script","Script"],["restart","Restart"],["diagram","Diagram"]].filter(function(p){ return !(it&&it.brain_log)||p[0]==="logs"; }).forEach(function(p){ var b=el("button","v2v",p[1]); b.type="button"; b.setAttribute("data-view",p[0]); b.setAttribute("aria-selected",boxView===p[0]?"true":"false"); b.onclick=function(){boxView=p[0];paintBox();}; vb.appendChild(b);}); box.appendChild(vb);
   var body=el("div","v2body"); box.appendChild(body); var u=boxUnit.indexOf("st:")===0?"":boxUnit;
   var res=el("div","v2line"); res.id="v2result";
   function rbtn(){ var b=el("button","v2btn","Restart"); b.type="button"; b.setAttribute("data-v2","restart"); b.onclick=function(){restart(u,res);}; return b; }
@@ -382,9 +382,10 @@ function paintBox(){
     pb.onclick=function(){ st.paused=!st.paused; pb.replaceChild(icon(st.paused?"play":"pause"),pb.firstChild); pb.title=st.paused?"resume the live log":"pause the live log"; if(st.paused) lampSet("paused","paused"); else { lampSet("","live"); tick(); } };
     a.appendChild(lamp); a.appendChild(pb); a.appendChild(ibtn("refresh","reload the log",function(){paintBox();}));
     if(boxTool&&boxTool.unit===u){ var fb=el("button","v2btn","only "+boxTool.name+" \u2715"); fb.type="button"; fb.setAttribute("data-v2","toolfilter"); fb.title="show every line of this log"; fb.onclick=function(){ boxTool=null; boxMsg=""; paintBox(); }; a.appendChild(fb); }
-    if(u){ a.appendChild(rbtn());
+    var bl=!!(it&&it.brain_log);   /* the brain tile: no Restart (the server owns it) and no CLI (a terminal would skip the Office rule) */
+    if(u){ if(!bl) a.appendChild(rbtn());
       var bb=el("button","v2btn"); bb.type="button"; bb.setAttribute("data-v2","browser"); bb.title="the live log in its own browser window, large type"; bb.appendChild(icon("globe",15)); bb.appendChild(document.createTextNode(" Browser")); bb.onclick=popOutOnly; a.appendChild(bb);
-      var cb=el("button","v2btn"); cb.type="button"; cb.setAttribute("data-v2","cli"); cb.title="a terminal window on this desktop following the same log (or the command, copied, if none can open)"; cb.appendChild(icon("term",15)); cb.appendChild(document.createTextNode(" CLI")); cb.onclick=function(){ cliOpen(u,res); }; a.appendChild(cb); }
+      var cb=el("button","v2btn"); cb.type="button"; cb.setAttribute("data-v2","cli"); cb.title="a terminal window on this desktop following the same log (or the command, copied, if none can open)"; cb.appendChild(icon("term",15)); cb.appendChild(document.createTextNode(" CLI")); cb.onclick=function(){ cliOpen(u,res); }; if(!bl) a.appendChild(cb); }
     body.appendChild(a); body.appendChild(res);
     var info=el("div","v2line","\u2026"); body.appendChild(info); var pre=el("pre",null,"\u2026"); pre.id="v2log"; body.appendChild(pre);
     function alive(){ return my===seq&&boxUnit&&shown(); }

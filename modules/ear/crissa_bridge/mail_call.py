@@ -251,6 +251,9 @@ def _check_in() -> str | None:
         return "NOT DONE: mail works only for the person who is identified."
     try:
         from . import tool_gate_call
+        _off = tool_gate_call._offline_refusal("mail")      # build 31: offline mode answers in its own words
+        if _off:
+            return _off
         lock = tool_gate_call.leaf_refusal("mail", "calls_out")
     except Exception:  # noqa: BLE001
         lock = OFFICE                                  # the check could not be read: fail closed

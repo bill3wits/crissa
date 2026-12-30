@@ -32,6 +32,14 @@ except ImportError:                              # the source tree keeps it in l
     _sys.path.append(str(Path(__file__).resolve().parents[3] / "lib"))
     import crissa_procgroup as _PG
 
+try:
+    from . import crissa_tune_last_good as _TL   # the pack's vendored copy (the manifest's `vendor`)
+except ImportError:                              # the source tree keeps it in lib/
+    try:
+        import crissa_tune_last_good as _TL
+    except ImportError:                          # a lay that missed both: the old ask below, never a bridge that cannot start
+        _TL = None
+
 
 def on() -> bool:
     return str(os.environ.get("EAR_BRIDGE_PREPARE_HOLD", "0")).strip().lower() in ("1", "true", "yes", "on")
@@ -45,26 +53,47 @@ def tiles_on() -> bool:
     return str(os.environ.get("EAR_BRIDGE_PREPARE_HOLD_TILES", "0")).strip().lower() in ("1", "true", "yes", "on")
 
 
-def wanted(player: str, post=None) -> bool:
+def wanted(player: str, post=None, log=None) -> bool:
     """Prepare and hold this clause? The drawn route under EAR_BRIDGE_PREPARE_HOLD (as before); tiles - the drawn head off or
     not answering - under EAR_BRIDGE_PREPARE_HOLD_TILES. Both off: False without asking the player anything (today)."""
     hold, tiles = on(), tiles_on()
     if not (hold or tiles):
         return False
-    drawn = drawn_head_on(player, post=post)
+    drawn = drawn_head_on(player, post=post, log=log)
     return (hold and drawn) or (tiles and not drawn)
 
 
-def drawn_head_on(player: str, timeout: float = 0.3, post=None) -> bool:
-    """The player's own answer (its /v1/mouth-tune `flashhead` block): the drawn head is on and its service answers."""
+def drawn_head_on(player: str, timeout: float | None = None, post=None, log=None) -> bool:
+    """The player's own answer (its /v1/mouth-tune `flashhead` block): the drawn head is on and its service answers.
+    12-27 (build 31): "no answer in the wait" is no longer "no drawn head" when the last good answer is young enough
+    (CRISSA_TUNE_LAST_GOOD, lib/crissa_tune_last_good.py; `log` gets its row). `timeout` None = the shared setting (0.3 s)."""
+    def fetch(wait: float) -> dict:
+        if post is not None:
+            return post()
+        req = urllib.request.Request(player.rstrip("/") + "/v1/mouth-tune", data=b"{}",
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=wait if timeout is None else timeout) as r:
+            return json.loads(r.read() or b"{}")
+    box: dict = {}
+
+    def traced(wait: float) -> dict:                 # what the plain ask saw, so a fault in the shared reading never costs the answer
+        try:
+            box["d"] = fetch(wait)
+            return box["d"]
+        except Exception as e:  # noqa: BLE001
+            box["exc"] = e
+            raise
     try:
-        if post is None:
-            req = urllib.request.Request(player.rstrip("/") + "/v1/mouth-tune", data=b"{}",
-                                         headers={"Content-Type": "application/json"}, method="POST")
-            with urllib.request.urlopen(req, timeout=timeout) as r:
-                d = json.loads(r.read() or b"{}")
-        else:
-            d = post()
+        d = None
+        if _TL is not None:
+            try:
+                d = _TL.read(traced, who="prepare_hold", log=log)
+            except Exception:  # noqa: BLE001
+                if "exc" in box:
+                    raise                            # the player did not answer and nothing stands in: today's path
+                d = box.get("d")                     # the shared reading itself failed: use the answer it fetched, else ask plainly
+        if d is None:
+            d = fetch(0.3 if timeout is None else timeout)
         fh = (d or {}).get("flashhead") or {}
         return bool(fh.get("on") and fh.get("answering"))
     except Exception:  # noqa: BLE001 - no answer: today's path

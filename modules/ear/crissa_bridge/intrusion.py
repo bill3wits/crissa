@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.request
@@ -211,6 +212,8 @@ def report_intrusion(
     t_start: float | None = None,
     t_end: float | None = None,
     face=None,
+    stranger_id: str | None = None,
+    extra: dict | None = None,
 ) -> dict[str, Any]:
     """File an intrusion attempt. Best-effort: never raises into the caller.
 
@@ -295,7 +298,7 @@ def report_intrusion(
         #    filed somewhere new. It goes over HTTP because record_event embeds
         #    with the face check, and the face check lives in the presence process.
         stranger = None
-        if face_path is not None:
+        if face_path is not None and not stranger_id:        # S84: the flow already grouped this face under its ID
             try:
                 import base64
 
@@ -354,10 +357,15 @@ def report_intrusion(
         # SecurityTag: the stamped X# and when, in one readable token, so a row
         # in a log can name the incident and the folder can be found by eye.
         xid = None
-        if isinstance(stranger, dict) and stranger.get("ok"):
-            xid = stranger.get("xid") or stranger.get("person_id")
+        if stranger_id:
+            xid = str(stranger_id)
+        elif isinstance(stranger, dict) and stranger.get("ok"):
+            xid = stranger.get("xid") or stranger.get("person_id") or stranger.get("id")
         stamp_ts = time.strftime("%Y%m%d-%H%M%S", time.localtime(ts))
-        tag = f"SEC-{(xid or 'unknown').upper()}-{stamp_ts}"
+        _x = str(xid or "")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", _x):      # S87: an id becomes a folder name and a card id: letters, digits, dash, underscore, 32 at most
+            _x = ""
+        tag = f"SEC-{(_x or 'unknown').upper()}-{stamp_ts}"
 
         # File under the security name BEFORE writing the report, so the paths
         # recorded inside it are the paths that will still exist. Renaming
@@ -443,6 +451,8 @@ def report_intrusion(
                 if face_info.get("may_be_user") else ""
             ),
         }
+        if isinstance(extra, dict) and extra:
+            report.update({k: v for k, v in extra.items() if k not in report})
         (dest / "report.json").write_text(
             json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
         )
@@ -471,8 +481,8 @@ def report_intrusion(
 # including the User. Strangers at the door still get their own S# identity
 # file; that is stranger_x/enrollments and is untouched by this.
 #
-# One refusal is a person misunderstanding what she does. Two is someone
-# finding out. Only the second one is worth a picture.
+# One refusal is a person misunderstanding what she does. After the decline,
+# two more tries is someone finding out (S89, the owner 12-27). Only that one is worth a picture.
 _STRIKES: dict[str, list[float]] = {}
 # Where each speaker's next span starts: the door entry for the first event,
 # then the previous attempt for every one after it.
@@ -481,10 +491,16 @@ try:
     STRIKE_WINDOW_SEC = float(os.environ.get("RAIL_INTRUSION_WINDOW_SEC", "900"))
 except (TypeError, ValueError):
     STRIKE_WINDOW_SEC = 900.0
-try:
-    STRIKES_TO_FILE = max(1, int(os.environ.get("RAIL_INTRUSION_STRIKES", "2")))
-except (TypeError, ValueError):
-    STRIKES_TO_FILE = 2
+
+
+def strikes_to_file() -> int:
+    """The refused ask that files (S89): ONE number for both roads, read in stranger_flow.incident_at (CRISSA_INCIDENT_TRIES_AFTER_DECLINE,
+    ships 2 = the third ask; the old total's name is honoured by that function when the new name is not set)."""
+    try:
+        from . import stranger_flow
+        return stranger_flow.incident_at()
+    except Exception:  # noqa: BLE001
+        return 3
 
 
 def _speaker_key(meta: dict | None, presence: dict | None) -> str:
@@ -508,7 +524,7 @@ def strike_state() -> dict[str, Any]:
     now = time.time()
     return {
         "window_sec": STRIKE_WINDOW_SEC,
-        "strikes_to_file": STRIKES_TO_FILE,
+        "strikes_to_file": strikes_to_file(),
         "pending": {
             k: len([t for t in v if now - t < STRIKE_WINDOW_SEC])
             for k, v in _STRIKES.items()
@@ -721,8 +737,17 @@ def maybe_report(
     meta: dict | None,
     presence: dict | None,
     face=None,
+    calls: list | None = None,
 ) -> dict[str, Any]:
-    """Call at a denial site. Files on the SECOND refusal, whoever asked. ``face``: see report_intrusion."""
+    """Call at a denial site. Files on the refusal numbered stranger_flow.incident_at() (the THIRD at the shipped value: one decline,
+    then two tries), whoever asked. ``face``: see report_intrusion. ``calls``: the tool calls asked for (None = an ask that is no tool
+    call); an ask outside the scope's class (stranger_flow.counts_in_scope: an export or an outside look-up) is declined and counts nothing."""
+    try:
+        from . import stranger_flow
+        if not stranger_flow.counts_in_scope(calls):
+            return {"filed": False, "reason": "not_counted", "scope": stranger_flow.scope_setting()}
+    except Exception:  # noqa: BLE001
+        pass                                                  # the module cannot be read: the old rule, every ask counts
     now = time.time()
     key = _speaker_key(meta, presence)
     # prune every bucket so a long-running ear does not accumulate names
@@ -735,11 +760,12 @@ def maybe_report(
             _MARKERS.pop(k, None)
     hits = _STRIKES.setdefault(key, [])
     hits.append(now)
-    if len(hits) < STRIKES_TO_FILE:
-        # First try is a person misunderstanding what she does. Nothing filed,
-        # but remember when it was — the first event's footage starts here.
+    _need = strikes_to_file()
+    if len(hits) < _need:
+        # The decline, then the tries: nothing filed, but remember when the
+        # first was — the first event's footage starts here.
         return {"filed": False, "reason": "first_refusal",
-                "strikes": len(hits), "of": STRIKES_TO_FILE}
+                "strikes": len(hits), "of": _need}
     # EVERY attempt from the second on is its own event, and the counter does
     # NOT reset (the User 2026-08-31): "3x keep it logging from the 2x to the 3x as
     # another event. Keep logging each next event and store from entry log to

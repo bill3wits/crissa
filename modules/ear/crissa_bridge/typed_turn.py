@@ -107,6 +107,24 @@ def decide(presence: dict, gating: bool, env=None) -> dict:
     return {"level": "bau", "note": "", "strike": False}
 
 
+# NO CAMERA, A TYPED LINE (12-27, S86; the User: "typed line needs his password once per session"; CRISSA_EXPORT_NO_CAMERA = report |
+# password | voice | 0). On a computer whose camera does not answer, decide() above returns the User for anyone who types. When the
+# switch acts (password or voice: a typed line has no voice, so both ask the same), a typed line there is a guest (polite talk, no
+# tools) until the login password was given once this session. Not under Security Off (no identity checks at all), never for a
+# verdict that is already a guest, and never when a camera answers. report / 0 = the verdict as it was.
+def no_camera_adjust(d: dict, presence: dict, security_mode: str, env=None, home=None) -> dict:
+    try:
+        import crissa_export_no_camera as X
+        if d.get("level") != "bau" or str(security_mode or "") == "off" or X.camera_state(presence, env) != "none":
+            return d                                  # only the FACT "no camera": presence down or unknown = the verdict as it was
+        m = X.mode(home, env, state="none")
+        if not X.acts(m) or X.proven():
+            return d
+        return {"level": "guest", "note": X.PROOF_NOTE, "strike": False}
+    except Exception:  # noqa: BLE001 - never a new refusal from a failed read
+        return d
+
+
 # 12-05 09:24 (95, his "just like voice"): his camera rests on the DOOR, so headcount is 0 while he types at the desk.
 # Before a no-face verdict under Secure, ONE silent desk face hunt (the spoken road's _ensure_auth_for_command, no voice);
 # the box's note line reads HUNT_NOTE meanwhile (GET /v1/turn phase "hunting").

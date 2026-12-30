@@ -546,7 +546,8 @@ def _open_sale(url: str, limit: int = MAX_BYTES):
     pack, lib/crissa_skin_add, passes this disk's room)."""
     import urllib.request
     req = urllib.request.Request(url, headers={"User-Agent": "Crissa"})
-    resp = urllib.request.urlopen(req, timeout=60)  # noqa: S310  the address was checked
+    import crissa_egress  # noqa: PLC0415
+    resp = crissa_egress.road_urlopen(req, 60, "the store's pack")  # build 31: the address was checked; now the one outbound question too
     streamed = False
     try:
         name = "pack.zip"

@@ -728,13 +728,51 @@ def resolve_sheet_lead_ms(env: dict | None = None, ask=None) -> tuple[float, str
 _WALL: dict = {}      # the wall's answer, asked ONCE a line: the lead and the tune ride one request
 
 
+def _tune_last_good_log(row: dict) -> None:
+    """(b31 12-27) the row of lib/crissa_tune_last_good.py: in the line's log and on stderr (the other 'drawn head:' lines)."""
+    _LINE["tune_last_good"] = row
+    print("drawn head: the player did not answer in time - %s (%s%s)" % (
+        "the last good answer is used" if row.get("used") else (
+            "the last good answer WOULD be used (report)" if row.get("would_use") else "the old road: no drawn head assumed"),
+        row.get("why", ""), (", %.1f s old" % row["age_s"]) if "age_s" in row else ""), file=sys.stderr, flush=True)
+
+
 def _ask_wall() -> dict:
     if _WALL.get("d") is None:
         import urllib.request
-        req = urllib.request.Request(_player_url("/v1/mouth-tune"), data=b"{}",
-                                     headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=0.3) as r:
-            _WALL["d"] = json.loads(r.read().decode() or "{}")
+
+        def fetch(wait: float) -> dict:
+            req = urllib.request.Request(_player_url("/v1/mouth-tune"), data=b"{}",
+                                         headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=wait) as r:
+                return json.loads(r.read().decode() or "{}")
+        try:
+            _lib = str(Path(__file__).resolve().parent.parent / "lib")
+            if _lib not in sys.path:
+                sys.path.insert(0, _lib)
+            import crissa_tune_last_good as _tl      # build 31: a late answer is not 'no drawn head'
+        except ImportError:                          # a lay that missed the module: the old ask, never a line that cannot start
+            _tl = None
+        box: dict = {}
+
+        def traced(wait: float) -> dict:
+            try:
+                box["d"] = fetch(wait)
+                return box["d"]
+            except Exception as e:  # noqa: BLE001
+                box["exc"] = e
+                raise
+        d = None
+        if _tl is not None:
+            try:
+                d = _tl.read(traced, who="house-speak", log=_tune_last_good_log)
+            except Exception:  # noqa: BLE001
+                if "exc" in box:
+                    raise                            # the player did not answer and nothing stands in: the old road
+                d = box.get("d")                     # the shared reading itself failed: the answer it fetched, else ask plainly
+        if d is None:
+            d = fetch(0.3)
+        _WALL["d"] = d
     return _WALL["d"]
 
 

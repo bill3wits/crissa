@@ -1,9 +1,18 @@
 {
- "_about": "ONE table: what each feature needs of the card (build 29, part O, 2026-12-12). free_gb_needed = card memory that must be FREE for the feature to be offered (the gate). held_gb = the most the feature holds while running, or a measured peak. weights_gb = files on disk (never card memory). null = not measured; a figure is never estimated. The config files named in each row's source stay the readers' source; tests/test_card_memory_table_20261212.py holds this table equal to them. The docs table is written from this file by scripts/card-memory-docs.py. lib/crissa_card_memory.py reads it; no product code does yet.",
+ "_about": "ONE table: what each feature needs of the card (build 29, part O, 2026-12-12). free_gb_needed = card memory that must be FREE for the feature to be offered (the gate). held_gb = the most the feature holds while running, or a measured peak. weights_gb = files on disk (never card memory). null = not measured; a figure is never estimated. The config files named in each row's source stay the readers' source; tests/test_card_memory_table_20261212.py holds this table equal to them. The docs table is written from this file by scripts/card-memory-docs.py. lib/crissa_card_memory.py reads it. Build 31 (2026-12-24): a row with status \"measured\" holds a card run's own figures (held_gb = the measured hold, free_gb_needed = that hold + brain_start.margin_gb), its `start` block is the start that was measured, and the brain start rule \"need\" and the pack button's second-brain decision read those rows; measured_gb on a render row is a card run's figure beside the gate's (the gate is not lowered by it). A brain row's GB is 1,024 MiB, the card's own count.",
  "render_headroom_gb": 4,
  "render_runner_reserve_gb": 6,
  "render_headroom_source": "config/crissa-render-engines.json:headroom_gib",
  "render_runner_reserve_source": "config/crissa-render-runner.json:reserve_vram_gb",
+ "brain_start": {
+  "_about": "THE BRAIN START RULE \"need\" (build 31, 2026-12-24; the switch CRISSA_BRAIN_START_RULE: \"free\", the shipped value, is the rule as it was, a share of whatever is free at the start; \"need\" gives a measured brain the memory it was measured with). An engine's share setting is a share of the memory FREE when it starts, so the same share is a different amount on every card and beside every neighbour. With \"need\" the share is worked out so the engine gets the amount of the measured start: measured share x (the card's free memory at the measured start - engine_own_hold_gb), divided by (the free memory now - engine_own_hold_gb), rounded up to three places. It is used only when a row is measured and has a start block, the free memory now (less the room a drawn head that is not loaded yet still needs) is at least the row's free_gb_needed, and the share stays at or under share_top; otherwise the lane keeps the rule as it was and says why.",
+  "margin_gb": 2.0,
+  "margin_source": "build record page RESULT-20261223-brain-hold-bench.md (\"+ the 2 GiB margin\"), 2026-12-23",
+  "engine_own_hold_gb": 1.2,
+  "engine_own_hold_source": "the engines' own start logs of 2026-12-23 (the same page's rows qwen4-f33, qwen4-f40 and qwen27-f44): each engine counted 94.3 GB free where the card showed 95.5 GB free before the start (97,887 MiB less 62 used); after its pool each log shows that 94.3 x (1 - share) still free",
+  "share_top": 0.85,
+  "share_top_source": "scripts/qwen4-lane.sh (TOP, the highest share the rule as it was gives); no start with less room left over has been measured"
+ },
  "rows": [
   {
    "id": "face-drawn-full",
@@ -126,13 +135,16 @@
    "label": "Render: SDXL still picture",
    "free_gb_needed": 14,
    "held_gb": 10,
+   "measured_gb": 7.5,
    "weights_gb": 6.9,
-   "measured": "not measured (the engine file's figure of 10 plus 4 GB kept free; its source is not stated)",
+   "measured": "the job added about 7.5 GB (card peak 11,288 MiB against 3,577 before) for one 1024 x 1024 picture of 25 steps on the RTX PRO 6000 (96 GB), runner v0.48.1, 2026-12-10. The gate is still the engine file's figure of 10 plus 4 GB kept free.",
+   "measured_short": "Measured 2026-12-10 on the 96 GB reference card: one picture added about 7.5 GB; the gate's figures are not lowered by it.",
    "too_small": "The Render page greys the row with a one-line reason. It still fits if the drawn head steps down to painted tiles while it draws.",
    "source": {
     "free_gb_needed": "config/crissa-render-engines.json:engines[sdxl].vram_gib + headroom_gib",
     "held_gb": "config/crissa-render-engines.json:engines[sdxl].vram_gib",
-    "weights_gb": "config/tested-pulls.json:pulls[sdxl].files (sum, GB)"
+    "weights_gb": "config/tested-pulls.json:pulls[sdxl].files (sum, GB)",
+    "measured_gb": "build 28's card proof of 2026-12-10 (card-proof-3.log, stage draw-sdxl: 'card peak 11288 MiB used (3577 before) = this job added about 7.5 GB')"
    },
    "status": "gate"
   },
@@ -142,13 +154,16 @@
    "label": "Render: Qwen image still picture",
    "free_gb_needed": 34,
    "held_gb": 30,
+   "measured_gb": 29.2,
    "weights_gb": 30.1,
-   "measured": "not measured (the engine file's figure of 30 plus 4 GB kept free; its source is not stated)",
+   "measured": "28.5 GB (card peak 84,215 MiB against 55,680 before: 28,535 MiB, written as 28.5 GB by that day's page) and 29.2 GB on a second run with the agent speaking, for one 1328 x 1328 picture of 20 steps on the RTX PRO 6000 (96 GB), 2026-12-05. The gate is the engine file's figure of 30 plus 4 GB kept free.",
+   "measured_short": "Measured 2026-12-05 on the 96 GB reference card: one picture took 28.5 to 29.2 GB.",
    "too_small": "The Render page greys the row with a one-line reason. It still fits if the drawn head steps down to painted tiles while it draws.",
    "source": {
     "free_gb_needed": "config/crissa-render-engines.json:engines[qwen-image-2512].vram_gib + headroom_gib",
     "held_gb": "config/crissa-render-engines.json:engines[qwen-image-2512].vram_gib",
-    "weights_gb": "config/tested-pulls.json:pulls[qwen-image-2512].files (sum, GB)"
+    "weights_gb": "config/tested-pulls.json:pulls[qwen-image-2512].files (sum, GB)",
+    "measured_gb": "build record page RESULT-20261205-render-first-picture.md, runs 1 and 2 (2026-12-05); the larger of the two is the figure"
    },
    "status": "gate"
   },
@@ -158,13 +173,16 @@
    "label": "Render: Wan 2.2 still picture",
    "free_gb_needed": 44,
    "held_gb": 40,
+   "measured_gb": 21.3,
    "weights_gb": 21.3,
-   "measured": "not measured (the engine file's figure of 40 plus 4 GB kept free; its source is not stated)",
+   "measured": "the job added about 21.3 GB (card peak 25,424 MiB against 3,577 before) for one 1280 x 720 still of 20 steps (the high-noise expert only) on the RTX PRO 6000 (96 GB), runner v0.48.1, 2026-12-10. The gate is still the engine file's figure of 40 plus 4 GB kept free.",
+   "measured_short": "Measured 2026-12-10 on the 96 GB reference card: one still added about 21.3 GB; the gate's figures are not lowered by it.",
    "too_small": "The Render page greys the row; it needs most of the card, and the agent's brain may have to leave the card.",
    "source": {
     "free_gb_needed": "config/crissa-render-engines.json:engines[wan22-t2i].vram_gib + headroom_gib",
     "held_gb": "config/crissa-render-engines.json:engines[wan22-t2i].vram_gib",
-    "weights_gb": "config/tested-pulls.json:pulls[wan22-t2i].files (sum, GB)"
+    "weights_gb": "config/tested-pulls.json:pulls[wan22-t2i].files (sum, GB)",
+    "measured_gb": "build 28's card proof of 2026-12-10 (card-proof-3.log, stage draw-wan: 'card peak 25424 MiB used (3577 before) = this job added about 21.3 GB')"
    },
    "status": "gate"
   },
@@ -184,45 +202,158 @@
    "id": "brain-qwen4",
    "group": "brain",
    "label": "Local brain: Qwen4 35B",
-   "free_gb_needed": null,
-   "held_gb": null,
+   "free_gb_needed": 40.1,
+   "held_gb": 38.1,
    "weights_gb": 46.9,
-   "measured": "not measured",
-   "too_small": "The Control Panel shows the card change only after the brain has run once on this computer; before that it shows \"card: unknown\".",
+   "measured": "39,027 MiB (38.1 GB) held after the test load, alone on the RTX PRO 6000 (96 GB) of the mini-ITX reference computer, 2026-12-23: started at a share of 0.33 of what was free, a pool of 335,680 tokens, 6 requests at once; a 106,494-token request (4.3 s) and six of 35,797 tokens together (8.4 s) all answered. The embedding table stays in ordinary memory, so the hold is under the size of the files. The need adds 2 GB kept free. Beside the drawn head: not measured.",
+   "measured_short": "Measured 2026-12-23 with the brain alone on the 96 GB reference card, serving 131,072 tokens a request and six requests together; beside the drawn head: not measured.",
+   "too_small": "A brain started in less room than this gets a smaller pool than measured or does not start, and says so in its own log; the kit does not refuse the start.",
    "source": {
-    "weights_gb": "config/tested-pulls.json:pulls[qwen4].files (sum, GB)"
+    "weights_gb": "config/tested-pulls.json:pulls[qwen4].files (sum, GB)",
+    "free_gb_needed": "held_gb + brain_start.margin_gb (build record page RESULT-20261223-brain-hold-bench.md, 2026-12-23)",
+    "held_gb": "build record page RESULT-20261223-brain-hold-bench.md, row qwen4-f33: the card after the test load, 39,027 of 97,887 MiB (62 MiB used before the start)",
+    "start": "the same row: its start settings and the engine's own start log"
    },
-   "status": "depends",
-   "card_need_text": "at least the weights (46.9 GB); with room for context: not measured"
+   "status": "measured",
+   "preset": "qwen4",
+   "start": {
+    "share": 0.33,
+    "card_free_mib": 97825,
+    "held_mib": 39027,
+    "held_after_start_mib": 37115,
+    "pool_tokens": 335680,
+    "pool_cap_tokens": 0,
+    "at_once": 6,
+    "context": 1048576,
+    "lane": "scripts/qwen4-lane.sh",
+    "measured_on": "2026-12-23"
+   }
   },
   {
    "id": "brain-qwen38-27b",
    "group": "brain",
    "label": "Local brain: Qwen3.8 27B dense",
-   "free_gb_needed": null,
-   "held_gb": null,
+   "free_gb_needed": 43.3,
+   "held_gb": 41.3,
    "weights_gb": 21.9,
-   "measured": "not measured",
-   "too_small": "The Control Panel shows the card change only after the brain has run once on this computer; before that it shows \"card: unknown\".",
+   "measured": "42,329 MiB (41.3 GB) held after the test load, alone on the RTX PRO 6000 (96 GB) of the mini-ITX reference computer, 2026-12-23: started at a share of 0.44 of what was free, a pool of 312,093 tokens, 8 requests at once; a 107,003-token request (19.7 s) and six of 35,942 tokens together (23.7 s) all answered. A share of 0.30 did not start; between 0.30 and 0.44: not measured. The engine's start log passes a higher point than the settled hold (about 43 GB before its graphs are drawn): a start in a room of just the need is not measured. The need adds 2 GB kept free. Beside the drawn head: not measured.",
+   "measured_short": "Measured 2026-12-23 with the brain alone on the 96 GB reference card, serving 131,072 tokens a request and six requests together; beside the drawn head: not measured.",
+   "too_small": "A brain started in less room than this gets a smaller pool than measured or does not start, and says so in its own log; the kit does not refuse the start.",
    "source": {
-    "weights_gb": "config/tested-pulls.json:pulls[qwen38-27b].files (sum, GB)"
+    "weights_gb": "config/tested-pulls.json:pulls[qwen38-27b].files (sum, GB)",
+    "free_gb_needed": "held_gb + brain_start.margin_gb (build record page RESULT-20261223-brain-hold-bench.md, 2026-12-23)",
+    "held_gb": "build record page RESULT-20261223-brain-hold-bench.md, row qwen27-f44: the card after the test load, 42,329 of 97,887 MiB (62 MiB used before the start)",
+    "start": "the same row: its start settings and the engine's own start log"
    },
-   "status": "depends",
-   "card_need_text": "at least the weights (21.9 GB); with room for context: not measured"
+   "status": "measured",
+   "preset": "qwen38-27b",
+   "start": {
+    "share": 0.44,
+    "card_free_mib": 97825,
+    "held_mib": 42329,
+    "held_after_start_mib": 42257,
+    "pool_tokens": 312093,
+    "pool_cap_tokens": 0,
+    "at_once": 8,
+    "context": 131072,
+    "lane": "scripts/sglang-lane.sh",
+    "measured_on": "2026-12-23"
+   }
   },
   {
    "id": "brain-inkling-mini",
    "group": "brain",
    "label": "Local brain: Inkling-2-Mini (on trial)",
-   "free_gb_needed": null,
-   "held_gb": null,
-   "weights_gb": 19,
-   "measured": "not measured",
-   "too_small": "unknown (it has no row in the tested list, so its Pull key stays grey)",
+   "free_gb_needed": 42.3,
+   "held_gb": 40.3,
+   "weights_gb": 20.2,
+   "measured": "41,252 MiB (40.3 GB) held after the test load, alone on the RTX PRO 6000 (96 GB) of the mini-ITX reference computer, 2026-12-23: started at a share of 0.35 of what was free, a pool of 262,144 tokens, 4 requests at once; a 103,036-token request (7.3 s) and six of 34,912 tokens together (7.8 to 11.8 s) were all served, but every answer came back empty or cut short at the 48 tokens asked for (its reasoning used them). The pool was capped at 262,144 tokens, the kit preset's own cap. The page's own table wrote 41,156 MiB, the card after the start; the row's summary reads 41,252 after the load, the figure used here like the other two. The need adds 2 GB kept free. Beside the drawn head: not measured.",
+   "measured_short": "Measured 2026-12-23 with the brain alone on the 96 GB reference card, serving 131,072 tokens a request, four requests at a time; in that run its answers came back empty or cut short at the 48 tokens asked for; beside the drawn head: not measured.",
+   "too_small": "A brain started in less room than this gets a smaller pool than measured or does not start, and says so in its own log; the kit does not refuse the start.",
    "source": {
-    "weights_gb": "config/crissa-brain-presets.json:presets.inkling.notes ('19 GB on disk')"
+    "weights_gb": "config/tested-pulls.json:pulls[inkling].files (sum, GB)",
+    "free_gb_needed": "held_gb + brain_start.margin_gb (build record page RESULT-20261223-brain-hold-bench.md, 2026-12-23)",
+    "held_gb": "build record page RESULT-20261223-brain-hold-bench.md, row inkling-f35: the card after the test load, 41,252 of 97,887 MiB (62 MiB used before the start)",
+    "start": "the same row: its start settings and the engine's own start log"
    },
-   "status": "not measured"
+   "status": "measured",
+   "preset": "inkling",
+   "start": {
+    "share": 0.35,
+    "card_free_mib": 97825,
+    "held_mib": 41252,
+    "held_after_start_mib": 41156,
+    "pool_tokens": 262144,
+    "pool_cap_tokens": 262144,
+    "at_once": 4,
+    "context": 131072,
+    "lane": "scripts/inkling-lane.sh",
+    "measured_on": "2026-12-23"
+   }
+  },
+  {
+   "id": "brain-nemotron-lightning",
+   "group": "brain",
+   "extra": true,
+   "label": "Local brain: Nemotron 3.5 Lightning 30B (not offered)",
+   "free_gb_needed": 39.2,
+   "held_gb": 37.2,
+   "weights_gb": 21.6,
+   "measured": "38,066 MiB (37.2 GB) held on the card after the probe (one sample, 12-26): the RTX PRO 6000 (96 GB) of the mini-ITX reference computer with the drawn head's stack beside it (12,080 MiB used before the start), started at a share of 0.40 of what was free, no network, a pool of 3,888,645 tokens, 6 requests at once, 131,072 tokens a request; ready in 386 s with no tuning cache. The card held 36,952 MiB when it was ready and 38,066 MiB after the probe; the engine's own process alone held 36,946 MiB when it was ready (that figure counted in thousands of MiB is the 36.9 quoted on 12-26). The probe's answers were right (a tool call, a schema answer) at about 392 tokens a second with thinking off. Beside a second brain: not measured. The need adds 2 GB kept free.",
+   "measured_short": "One sample, 12-26: measured with the brain beside the drawn head's stack on the 96 GB reference card, 131,072 tokens a request, six requests together; beside a second brain: not measured.",
+   "too_small": "A brain started in less room than this gets a smaller pool than measured or does not start, and says so in its own log; the kit does not refuse the start.",
+   "source": {
+    "weights_gb": "config/tested-pulls.json:pulls[nemotron-lightning].files (sum, GB)",
+    "free_gb_needed": "held_gb + brain_start.margin_gb (the same rule as the rows measured 2026-12-23)",
+    "held_gb": "build record page TOOLS/BRAIN-WINDOW-20261226/out/window.log (card used after the probe 50146 MiB less the 12080 MiB used before the start), one sample",
+    "start": "the same window: its start line (config/crissa-brain-presets.json:presets[nemotron-lightning].engine) and the engine's own start log"
+   },
+   "status": "measured",
+   "preset": "nemotron-lightning",
+   "start": {
+    "share": 0.4,
+    "card_free_mib": 85807,
+    "held_mib": 38066,
+    "held_after_start_mib": 36952,
+    "pool_tokens": 3888645,
+    "pool_cap_tokens": 0,
+    "at_once": 6,
+    "context": 131072,
+    "lane": "none yet: started by hand in a card window with no network, 2026-12-26",
+    "measured_on": "2026-12-26"
+   }
+  },
+  {
+   "id": "brain-muse-glimmer",
+   "group": "brain",
+   "extra": true,
+   "label": "Local brain: Muse Glimmer 1.5 30B (not offered)",
+   "free_gb_needed": 55.8,
+   "held_gb": 53.8,
+   "weights_gb": 17.4,
+   "measured": "55,141 MiB (53.8 GB) held on the card after the probe (one sample, 12-26): the RTX PRO 6000 (96 GB) of the mini-ITX reference computer with the drawn head's stack beside it (12,080 MiB used before the start), started at a share of 0.40 of what was free with its drafter, no network, a pool of 214,625 tokens, up to 48 requests at once, 1,048,576 tokens of context; ready in 212 s. The card held 55,119 MiB when it was ready and 55,141 MiB after the probe; the engine's scheduler process alone held 54,412 MiB when it was ready (that figure counted in thousands of MiB is the 54.4 quoted on 12-26). The probe's answers were right (a tool call, a schema answer); with reasoning_effort low it still thought (545 to 1,613 characters in a 500-token answer). Beside a second brain: not measured. The need adds 2 GB kept free.",
+   "measured_short": "One sample, 12-26: measured with the brain and its drafter beside the drawn head's stack on the 96 GB reference card; its thinking cannot be switched off; beside a second brain: not measured.",
+   "too_small": "A brain started in less room than this gets a smaller pool than measured or does not start, and says so in its own log; the kit does not refuse the start.",
+   "source": {
+    "weights_gb": "config/tested-pulls.json:pulls[muse-glimmer].files (sum, GB)",
+    "free_gb_needed": "held_gb + brain_start.margin_gb (the same rule as the rows measured 2026-12-23)",
+    "held_gb": "build record page TOOLS/BRAIN-WINDOW-20261226/out/window.log (card used after the probe 67221 MiB less the 12080 MiB used before the start), one sample",
+    "start": "the same window: its start line (config/crissa-brain-presets.json:presets[muse-glimmer].engine) and the engine's own start log"
+   },
+   "status": "measured",
+   "preset": "muse-glimmer",
+   "start": {
+    "share": 0.4,
+    "card_free_mib": 85807,
+    "held_mib": 55141,
+    "held_after_start_mib": 55119,
+    "pool_tokens": 214625,
+    "pool_cap_tokens": 0,
+    "at_once": 48,
+    "context": 1048576,
+    "lane": "none yet: started by hand in a card window with no network, 2026-12-26",
+    "measured_on": "2026-12-26"
+   }
   },
   {
    "id": "brain-smallest-document-job",
@@ -255,13 +386,13 @@
    "free_gb_needed": null,
    "held_gb": null,
    "weights_gb": null,
-   "measured": "the rule is read from the code; no card run measured here",
+   "measured": "the rule is read from the code; the Crew brain's own hold is its measured row in this table; no two brains have been measured together",
    "too_small": "Krew uses the brain already running and says so in one sentence.",
    "source": {
-    "rule": "lib/crissa_pack_brain.py: SAFETY_GB 2.0"
+    "rule": "lib/crissa_pack_brain.py: SAFETY_GB 2.0; need_and_source() reads the brain rows of this table (kill switch CRISSA_KREW_NEED_FROM_TABLE=0: the size of the model's files, as before build 31)"
    },
    "status": "depends",
-   "card_need_text": "the model's size + 2 GB kept free + the drawn head's share (12 GB until it is loaded) must all fit in what is free"
+   "card_need_text": "the Crew brain's measured hold from this table (the size of its files when it has no measured row) + 2 GB kept free + the drawn head's share (12 GB until it is loaded) must all fit in what is free"
   },
   {
    "id": "krew-model-list",
@@ -311,7 +442,7 @@
    "places": [
     {
      "file": "lib/crissa_render_page.py",
-     "line": 172,
+     "line": 185,
      "contains": "\"13\"",
      "value": 13
     },
@@ -340,7 +471,7 @@
    "places": [
     {
      "file": "lib/crissa_pack_brain.py",
-     "line": 156,
+     "line": 167,
      "contains": "float(cfg[\"vram_cap_gb\"]) + float(cfg[\"headroom_gb\"])",
      "value": 12
     },
@@ -357,13 +488,13 @@
    "places": [
     {
      "file": "config/tested-pulls.json",
-     "line": 104,
+     "line": 105,
      "contains": "\"need_gb\": 47",
      "value": 47
     },
     {
      "file": "config/tested-pulls.json",
-     "line": 155,
+     "line": 157,
      "contains": "\"need_gb\": 22",
      "value": 22
     }

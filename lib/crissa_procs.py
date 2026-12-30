@@ -331,6 +331,10 @@ def tile(name: str, c: dict, alive: bool, why_launcher: str, port_up=_port_up, p
         r.update(active="inactive", sub="stopped", health="warn", parked=True,
                  note=(why if why.startswith("Close Agent") else      # held by Close Agent (round 15): says so
                        "stopped from the panel %s - Start brings it back" % str(c.get("stopped") or "").replace("T", " ")[11:16]))
+    elif st == "refused":
+        # NOT STARTED ON PURPOSE (b31 S48): the launcher looked before the start and the program's face library could not be shown
+        # closed (lib/crissa_library_disable.start_refusal). The row reads "refused" and the note is the plain why, as for a closed lane.
+        r.update(active="failed", sub="refused", health="bad", note=str(c.get("why") or "not started"))
     elif st == "closed":
         r.update(active="inactive", sub="closed", health="warn", parked=True, note=str(c.get("why") or "closed on purpose"))
     elif st == "served":

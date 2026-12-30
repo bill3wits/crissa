@@ -25,7 +25,18 @@ TWO PARTS, each with its own switch:
     While the window is live the end does not throw away the open job's kept results or clear the board: those wait for the
     window's end (the bridge asks hold_clears()). A job she runs is never stopped by an end.
 
-Pure state and text: no sound, no network. The bridge speaks the check and makes the reopen. Standard library only.
+(3) THE BRAIN JUDGES THE LINE (b31 12-29, EAR_BRIDGE_AFTER_END_BRAIN: report, the shipped value | 1 | 0; his words: 'Can we use
+    a turn to eval any new message for %prob of ToMe?', and his rule that judgement comes from the brain, not word patterns).
+    Each line of the User's in the window, except his plain yes / no to a check already asked, gets one short ask: to_me (reopen
+    and answer at once, no check) | unsure (the one check) | not_to_me (quiet, kept). The ask runs beside the bridge's loop with
+    a limit of ASK_LIMIT_S; a brain that is busy, down, late or unreadable leaves the word rule above to decide, exactly. An
+    answer overtaken by a newer line, a wake word, a session, the window's end or a privacy lock does nothing. 'report' asks and
+    logs what it would have done beside what the word rule did, changes nothing and signals nothing. Words said after a
+    session never leave this machine: with a brain whose address is not this computer there is no ask at any value. A line that
+    ends the window (a wake word, another voice, his no / yes to the check, a greeting to someone else, the window's time)
+    is handled as before and never asked about.
+
+No sound and no network of its own: the bridge sends the ask, speaks the check and makes the reopen. Standard library only.
 """
 from __future__ import annotations
 
@@ -34,6 +45,7 @@ import os
 import re
 import threading
 import time
+from collections import deque
 from pathlib import Path
 
 SWITCH_ENV = "EAR_BRIDGE_AFTER_END"
@@ -46,9 +58,15 @@ JOB_IDLE_MIN_S = 60.0
 MAX_LINES = 30
 MAX_CHARS = 2400
 OPENS_ON = ("timeout", "pause_request", "voice_pause")      # a voice switched off ('voice_edge') opens nothing
+BRAIN_ENV = "EAR_BRIDGE_AFTER_END_BRAIN"
+ASK_LIMIT_S = 1.5
+BEFORE_LINES = 3
 
 _LOCK = threading.RLock()
 _W: dict = {}
+_SESSION: deque = deque(maxlen=BEFORE_LINES)     # the User's last lines in the open session
+_ASK: dict = {}                                   # the one ask in flight ({"job": ...}); the newest replaces it
+_WID = {"n": 0}                                   # window ids, so an old answer cannot act on a new window
 
 
 def _env(name: str, default: str, env=None) -> str:
@@ -90,6 +108,15 @@ def owns_answer(now: float | None = None, env=None) -> bool:
         return False
     with _LOCK:
         return bool(_W.get("open") and _W.get("mode") == "on" and _W.get("asked")) and live(now)
+
+
+def brain_mode(env=None) -> str:
+    v = _env(BRAIN_ENV, "report", env)
+    if v in ("0", "off", "false", "no"):
+        return "off"
+    if v in ("1", "on", "true", "yes"):
+        return "on"
+    return "report"
 
 
 def job_min_s(env=None) -> float:
@@ -190,20 +217,47 @@ def check_line(name: str) -> str:
 def reset() -> None:
     with _LOCK:
         _W.clear()
+        _SESSION.clear()
+        _ASK.clear()
+
+
+def session_line(text: str, pid: str | None, uid: str) -> None:
+    """A line taken in an open session: the User's last few are what the brain is told the conversation was."""
+    p = str(pid or "").strip().lower()
+    t = " ".join(str(text or "").split())
+    if t and p and p == str(uid or "").strip().lower():
+        with _LOCK:
+            _SESSION.append(t[-200:])
+
+
+def forget() -> None:
+    """An Office close: what was said before is forgotten, and an ask in flight is dropped. An OPEN window keeps its own
+    lines: they are what the User said after the end, a close lands seconds into the window (the board clear is not held in
+    Office), and his yes to the check is still owed them. A closed window's lines are cleared."""
+    with _LOCK:
+        _SESSION.clear()
+        _ASK.clear()
+        if _W:
+            _W.update(before=[], unsent=[])
+            if not _W.get("open"):
+                _W["lines"] = []
 
 
 def note_end(now: float, why: str, *, env=None) -> bool:
     """The session ended: open the window (True) for an idle end or a pause; nothing for a voice switched off."""
     with _LOCK:
         _W.clear()
+        before = list(_SESSION)
+        _SESSION.clear()
         m = mode(env)
         if m == "off" or str(why or "") not in OPENS_ON:
             return False
         span = judge_s(env)
         if span <= 0:
             return False
+        _WID["n"] += 1
         _W.update(open=True, mode=m, start=float(now), until=float(now) + span, why=str(why), lines=[], asked=0.0,
-                  closed="")
+                  closed="", id=_WID["n"], n=0, before=before, unsent=[])
         return True
 
 
@@ -253,7 +307,9 @@ def hear(text: str, *, pid: str | None, uid: str, now: float | None = None, wake
       ask      relevant: say {"say"} once; the line is kept
       reopen   his yes: open the session and send {"turn"} (every line since the end, in order)
       close    the window ended ({"why"}: no / two_party / called); nothing is said
-    In report mode 'ask' and 'reopen' come back with "report": True (the bridge only logs them)."""
+      judge    (EAR_BRIDGE_AFTER_END_BRAIN = 1) ask the brain about line {"n"} of window {"wid"}, then call answer()
+    In report mode 'ask' and 'reopen' come back with "report": True (the bridge only logs them). With the brain switch at
+    'report' the word rule's result also carries "judge": {wid, n}: ask, log, change nothing."""
     now = time.time() if now is None else float(now)
     with _LOCK:
         if not _W.get("open"):
@@ -273,6 +329,9 @@ def hear(text: str, *, pid: str | None, uid: str, now: float | None = None, wake
         t = str(text or "").strip()
         if not t:
             return {"act": "none", "why": "empty"}
+        brain = brain_mode(env)
+        if brain == "on" and rep:
+            brain = "report"                      # the window itself only reports: so does the brain
         if _W.get("asked"):
             if _NO.match(t):
                 return {"act": "close", "why": "no", **close("no")}
@@ -285,16 +344,168 @@ def hear(text: str, *, pid: str | None, uid: str, now: float | None = None, wake
                 n = len(lines)
                 close("yes")
                 return {"act": "reopen", "why": "to_her_after_end", "turn": turn, "lines": n, "report": rep}
+            if brain == "on":
+                _keep(t, now)
+                return _to_judge(t, False, "after_check", brain)
             _keep(t, now)
-            return {"act": "log", "why": "after_check"}
+            r = {"act": "log", "why": "after_check"}
+            return r if brain == "off" else dict(r, judge=_to_judge(t, False, "after_check", brain))
         rel, why = relevant(t, work_open=work_open)
         if why == "to_someone_else":
+            # ends the window at every value of the brain switch: a line that ends it never reaches the brain
             return {"act": "close", "why": "two_party", "line": t[:80], **close("two_party")}
         _keep(t, now)
+        if brain == "on":
+            return _to_judge(t, rel, why, brain)
+        judge = None if brain == "off" else _to_judge(t, rel, why, brain)
         if not rel:
-            return {"act": "log", "why": why}
-        _W["asked"] = now
-        return {"act": "ask", "why": why, "say": check_line(user_name(u)), "report": rep}
+            r = {"act": "log", "why": why}
+        else:
+            _W["asked"] = now
+            r = {"act": "ask", "why": why, "say": check_line(user_name(u)), "report": rep}
+        return r if judge is None else dict(r, judge=judge)
+
+
+def _to_judge(text: str, rel: bool, why: str, brain: str) -> dict:
+    """Note a line for the brain (under _LOCK), with what the word rule makes of it, for the fallback."""
+    _W["n"] = int(_W.get("n") or 0) + 1
+    unsent = _W.setdefault("unsent", [])
+    unsent.append((text, rel, why))
+    del unsent[:-MAX_LINES]
+    return {"act": "judge", "why": why, "wid": _W.get("id"), "n": _W["n"], "report": brain == "report"}
+
+
+def current(wid, n) -> bool:
+    """Is line n of window wid still the newest, in a window that is still open?"""
+    with _LOCK:
+        return bool(_W.get("open") and _W.get("id") == wid and _W.get("n") == n)
+
+
+def first_refusal(wid) -> bool:
+    """True once a window: the one log row that says why its lines are not asked about."""
+    with _LOCK:
+        if _W.get("id") != wid or _W.get("refused"):
+            return False
+        _W["refused"] = True
+        return True
+
+
+def judged(wid, n) -> None:
+    """Report mode: the brain has seen these lines; the next ask carries only newer ones."""
+    with _LOCK:
+        if current(wid, n):
+            _W["unsent"] = []
+
+
+def answer(wid, n, verdict: str | None, *, uid: str = "", now: float | None = None) -> dict:
+    """The brain's verdict on line n (and the ones it carries), in 'on' mode. None = no answer: the word rule decides over
+    the carried lines in order, as it would have line by line. Same {"act": ...} shapes as hear()."""
+    now = time.time() if now is None else float(now)
+    with _LOCK:
+        if not current(wid, n):
+            return {"act": "none", "why": "stale"}
+        unsent, _W["unsent"] = list(_W.get("unsent") or []), []
+        asked = bool(_W.get("asked"))
+        say = check_line(user_name(str(uid or "").strip().lower()))
+        if verdict == "to_me":
+            lines = list(_W.get("lines") or [])
+            turn = _joined(lines)
+            close("yes")                          # the same closed state as his yes: the session goes on
+            return {"act": "reopen", "why": "brain_to_me", "turn": turn, "lines": len(lines), "report": False}
+        if verdict == "unsure" and not asked:
+            _W["asked"] = now
+            return {"act": "ask", "why": "brain_unsure", "say": say, "report": False}
+        if verdict:
+            return {"act": "log", "why": "brain_" + verdict}
+        if asked:
+            return {"act": "log", "why": "after_check"}
+        last = "remark"
+        for _t, rel, why in unsent:
+            if rel:
+                _W["asked"] = now
+                return {"act": "ask", "why": why, "say": say, "report": False}
+            last = why
+        return {"act": "log", "why": last}
+
+
+# ── (3) the brain's question ────────────────────────────────────────────────────────────────────────────────────────
+SYSTEM = (
+    "You are Crissa, a voice assistant. Your conversation with a person ended a short while ago and you still hear the room. "
+    "Judge whether what they have just said is meant for you. Reply with ONE line of JSON and nothing else: "
+    "{\"to_me\": true|false, \"unclear\": true|false}. to_me: true when they are asking you, telling you or answering you, or "
+    "following up on what you were working on together; false when they are talking to someone else, to themselves, or about "
+    "you. unclear: true only when you cannot tell and one short question, 'is that to me?', would settle it.")
+
+
+def brain_messages(her_last: str, work_open: bool) -> list:
+    """The ask: the line (with the ones not yet judged), her last words, the ended session's last lines, work open or not."""
+    with _LOCK:
+        before = list(_W.get("before") or [])
+        said = " ".join(t for t, _r, _w in (_W.get("unsent") or []))
+    out = []
+    if before:
+        out.append("Their last lines in the conversation that ended: " + " / ".join('"%s"' % t for t in before))
+    last = " ".join(str(her_last or "").split())[-300:]
+    if last:
+        out.append('The last thing you said: "%s"' % last)
+    out.append("A job or document is open: " + ("yes" if work_open else "no"))
+    out.append('They have now said: "%s"' % " ".join(said.split())[-600:])
+    return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": "\n".join(out)}]
+
+
+def parse(raw: str | None) -> str | None:
+    """'to_me' | 'unsure' | 'not_to_me'; None when the reply cannot be read."""
+    m = re.search(r"\{.*?\}", str(raw or ""), re.S)
+    if not m:
+        return None
+    try:
+        d = json.loads(m.group(0))
+    except ValueError:
+        return None
+    if not isinstance(d, dict) or not isinstance(d.get("to_me"), bool):
+        return None
+    if d.get("unclear") is True:
+        return "unsure"
+    return "to_me" if d["to_me"] else "not_to_me"
+
+
+def ask_start(send, msgs: list, **tag) -> None:
+    """send(msgs) -> reply text or None, on its own thread. The tag comes back with the answer from ask_due()."""
+    job = dict(tag, raw=None, done=False, t0=time.monotonic(), t1=0.0)
+
+    def _run() -> None:
+        try:
+            job["raw"] = send(msgs)
+        except Exception:  # noqa: BLE001 - down = no answer
+            job["raw"] = None
+        job["t1"] = time.monotonic()
+        job["done"] = True
+
+    with _LOCK:
+        _ASK["job"] = job
+    threading.Thread(target=_run, name="after-end-ask", daemon=True).start()
+
+
+def ask_clear() -> None:
+    with _LOCK:
+        _ASK.clear()
+
+
+def ask_due() -> dict | None:
+    """The ask's outcome, once: when it answered, or when ASK_LIMIT_S is past. {"verdict", "fail", "ms", **tag}."""
+    with _LOCK:
+        job = _ASK.get("job")
+        if not job:
+            return None
+        done = job["done"]
+        took = (job["t1"] if done else time.monotonic()) - job["t0"]
+        if not done and took <= ASK_LIMIT_S:
+            return None
+        _ASK.clear()
+    late = took > ASK_LIMIT_S
+    verdict = None if late else parse(job["raw"])
+    fail = "" if verdict else "late" if late else "unread" if job["raw"] else "no_answer"
+    return dict(job, verdict=verdict, fail=fail, ms=int(took * 1000))
 
 
 def hold_clears(now: float | None = None) -> bool:

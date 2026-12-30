@@ -11,6 +11,9 @@ ACTIONS:
   - npv:      textbook t=0 NPV (cf[0] + sum(cf[t]/(1+r)^t for t>=1)); also prints PV(t=1..n) = Excel NPV(r, CF1..n)
   - irr:      bracketed bisection + Newton-Raphson solving sum(cf[t]/(1+r)^t) = 0, verified by NPV residual
   - date_diff: exact calendar days / years between ISO dates (YYYY-MM-DD), or add_days to start_date
+  - date_add / date_between / weekday / working_day (b31 date-math, CRISSA_FILL_DATE_SUMS): a date plus or minus years, months and
+    days; whole months and days between two dates; the weekday of a date; the next or previous Monday-to-Friday day;
+    business_days (b31 12-28): a date plus or minus Monday-to-Friday days, or the count of them between two dates, minus the holidays the caller passes in
 """
 from __future__ import annotations
 
@@ -34,6 +37,12 @@ THRESHOLD_HINT = (" Pass it whenever the result will be judged against a minimum
 CORE_ACTIONS = ("expr", "cap_rate", "mortgage", "npv", "irr", "date_diff")
 CRE_EXTRA_ACTIONS = ("xnpv", "xirr", "debt_sizing", "equity_multiple", "sensitivity")
 ACTIONS = CORE_ACTIONS + CRE_EXTRA_ACTIONS
+DATE_SUMS_ENV = "CRISSA_FILL_DATE_SUMS"
+DATE_ACTIONS = ("date_add", "date_between", "weekday", "working_day")
+BUSINESS_ACTIONS = ("business_days",)       # b31 12-28: offered and run ONLY inside the open loop (business_days_offered); every other road is as before
+LIMIT_SUMS_ENV = "CRISSA_FILL_LIMIT_SUMS"
+LIMIT_ACTIONS = ("limit_check",)
+LIMIT_DATES_ENV = "CRISSA_FILL_LIMIT_DATES"
 MAX_RESULT_CHARS = 4000
 MAX_EXPR_CHARS = 500
 MAX_AST_NODES = 200
@@ -187,12 +196,57 @@ def threshold_hint_on(env=None) -> bool:
 def tools() -> list:
     if not on():
         return []
-    if not threshold_hint_on():
+    if not threshold_hint_on() and not date_actions_on() and not limit_actions_on():
         return [TOOL]
     import copy
     t = copy.deepcopy(TOOL)
-    th = t["function"]["parameters"]["properties"]["threshold"]
-    th["description"] = th["description"] + THRESHOLD_HINT
+    if threshold_hint_on():
+        th = t["function"]["parameters"]["properties"]["threshold"]
+        th["description"] = th["description"] + THRESHOLD_HINT
+    if date_actions_on():
+        _add_date_schema(t)
+    if limit_actions_on():
+        _add_limit_schema(t)
+    return [t]
+
+
+_BUSINESS = threading.local()
+
+
+class business_days_offered:
+    """b31 12-28: `with calculate_call.business_days_offered():` the business_days action is allowed in this thread (the open loop's own
+    calculator road). Everywhere else it is neither shown nor run, so today's tool text is the same as before."""
+
+    def __enter__(self):
+        _BUSINESS.on = True
+        return self
+
+    def __exit__(self, *a):
+        _BUSINESS.on = False
+        return False
+
+
+def business_on(env=None) -> bool:
+    return bool(getattr(_BUSINESS, "on", False)) and date_actions_on(env)
+
+
+def loop_tools() -> list:
+    """The calculator's tool for the open loop: tools() as it stands (nothing when the calculator's own switch is off) with business_days
+    added when the date actions are on."""
+    base = tools()
+    if not base or not date_actions_on():
+        return base
+    import copy
+    t = copy.deepcopy(base[0])
+    f = t["function"]
+    p = f["parameters"]["properties"]
+    p["action"]["enum"] = list(p["action"]["enum"]) + list(BUSINESS_ACTIONS)
+    f["description"] = f["description"].replace("Works only for the identified User.", (
+        "action=business_days adds add_business_days (signed) Monday-to-Friday days to start_date, or, given end_date, counts the Monday-to-Friday days "
+        "after start_date up to and including end_date (negative when end_date is earlier); the calculation knows no calendar of its own, "
+        "so the days off to skip are passed in as holidays (a list of YYYY-MM-DD dates). Works only for the identified User."), 1)
+    p["add_business_days"] = {"type": "integer", "description": "business_days: signed number of Monday-to-Friday days to add to start_date (leave out when counting to end_date)"}
+    p["holidays"] = {"type": "array", "items": {"type": "string"}, "description": "business_days: dates (YYYY-MM-DD) that are not business days; the calculation has no calendar of its own"}
     return [t]
 
 
@@ -964,7 +1018,8 @@ def _coerce_num(v):
 
 
 def _coerce_numbers(a: dict) -> dict:
-    skip = {"expression", "action", "label", "metric", "threshold_kind", "start_date", "end_date", "dates"}
+    skip = {"expression", "action", "label", "metric", "threshold_kind", "start_date", "end_date", "dates", "limit_kind", "unit", "value_unit", "limit_unit", "standard",
+            "value_date", "limit_date", "holidays"}
     out = {}
     for k, v in a.items():
         if k in skip:
@@ -982,6 +1037,12 @@ def _run_inner(name: str, args: dict) -> str:
     a = _coerce_numbers(args if isinstance(args, dict) else {})
     act = str(a.get("action") or "").strip().lower()
     allowed = ACTIONS if cre_extras_on() else CORE_ACTIONS
+    if date_actions_on():
+        allowed = allowed + DATE_ACTIONS
+    if business_on():
+        allowed = allowed + BUSINESS_ACTIONS
+    if limit_actions_on():
+        allowed = allowed + LIMIT_ACTIONS
     if act not in allowed:
         return "calculate: action must be " + ", ".join(allowed) + "."
 
@@ -1168,6 +1229,11 @@ def _run_inner(name: str, args: dict) -> str:
             lines.append("| " + " | ".join([rlbl] + cells) + " |")
         return "\n".join(lines)
 
+    if act in DATE_ACTIONS or act in BUSINESS_ACTIONS:
+        return _run_date(act, a)
+    if act in LIMIT_ACTIONS:
+        return _run_limit(a)
+
     r = calc_date_diff(
         start_date=str(a.get("start_date") or ""),
         end_date=str(a.get("end_date") or ""),
@@ -1180,6 +1246,475 @@ def _run_inner(name: str, args: dict) -> str:
         f"{r['start_date']} to {r['end_date']}: {r['days']:,} days "
         f"(~{r['approx_months']:.2f} months / ~{r['approx_years']:.2f} years)"
     )
+
+
+# ------------------------------------------------------------------ date actions (b31 date-math, CRISSA_FILL_DATE_SUMS)
+# Why: a lease row that needs "the last day for the notice" or "the time left" was worked as arithmetic on year numbers (28 months where the
+# time left was 19 and a half). These actions work dates as dates. Every result states its inputs, so the figure trace can prove it.
+MAX_DATE_SHIFT = 10000          # years / months / days a single call may add
+NO_HOLIDAY_NOTE = "public holidays are not known to this calculation, so a holiday that falls on the day is not taken out"
+MONTH_END_NOTE = "the target month is shorter than the start day, so the date is that month's last day"
+_WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+
+
+def date_actions_on(env=None) -> bool:
+    """(CRISSA_FILL_DATE_SUMS, code default 0 = as before: the four date actions below are not offered). 1 = date_add, date_between,
+    weekday and working_day are offered by the calculator, and the sums and fill asks of a job carry the date lines."""
+    e = os.environ if env is None else env
+    return str(e.get(DATE_SUMS_ENV, "0")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _add_date_schema(t: dict) -> None:
+    f = t["function"]
+    p = f["parameters"]["properties"]
+    p["action"]["enum"] = list(p["action"]["enum"]) + list(DATE_ACTIONS)
+    f["description"] = f["description"].replace("Works only for the identified User.", (
+        "action=date_add adds years, months and days (each may be negative) to start_date (a month shorter than the start day gives that month's last day); action=date_between gives the whole months "
+        "and the days left between start_date and end_date; action=weekday names the weekday of start_date; action=working_day gives the "
+        "next or previous Monday-to-Friday day on or after / before start_date (direction). Dates are YYYY-MM-DD. "
+        "Works only for the identified User."), 1)
+    p["add_years"] = {"type": "integer", "description": "date_add: signed whole years to add to start_date"}
+    p["add_months"] = {"type": "integer", "description": "date_add: signed whole months to add to start_date"}
+    p["direction"] = {"type": "string", "enum": ["next", "previous"], "description": "working_day: next (default) or previous"}
+    for k in ("start_date", "end_date"):
+        p[k]["description"] = p[k]["description"].replace("date_diff:", "date_diff / date_add / date_between / weekday / working_day:", 1)
+    p["add_days"]["description"] = p["add_days"]["description"].replace("date_diff:", "date_diff / date_add:", 1)
+
+
+def _iso(text: str, what: str) -> datetime.date:
+    try:
+        return datetime.date.fromisoformat(str(text or "").strip())
+    except ValueError:
+        raise ValueError("%s must be an ISO date YYYY-MM-DD, not %r" % (what, str(text or "")[:30]))
+
+
+def _long(d: datetime.date) -> str:
+    return "%d %s %d" % (d.day, d.strftime("%B"), d.year)
+
+
+def _show(d: datetime.date) -> str:
+    """'31 July 2027 (2027-07-31, Saturday)': the date as a document writes it, as the calculator takes it, and its weekday."""
+    return "%s (%s, %s)" % (_long(d), d.isoformat(), _WEEKDAYS[d.weekday()])
+
+
+def add_months(d: datetime.date, n: int) -> datetime.date:
+    """d plus n whole months (n may be negative). The month-end rule: when the target month is shorter than d's day, the result is that
+    month's last day (31 January plus 1 month = 28 February, 29 in a leap year). Years are 12 months each, taken before the days."""
+    idx = d.year * 12 + (d.month - 1) + int(n)
+    y, m = divmod(idx, 12)
+    if not 1 <= y <= 9998:
+        raise ValueError("the date would leave the years 1 to 9998")
+    last = (datetime.date(y + (m + 1) // 12, (m + 1) % 12 + 1, 1) - datetime.timedelta(days=1)).day
+    return datetime.date(y, m + 1, min(d.day, last))
+
+
+def _whole(x) -> int:
+    if x in (None, ""):
+        return 0
+    f = float(x)
+    if f != int(f):
+        raise ValueError("an amount to add must be a whole number, not %s" % x)
+    return int(f)
+
+
+def calc_date_add(*, start_date: str, add_years=0, add_months=0, add_days=0) -> dict:
+    d0 = _iso(start_date, "start_date")
+    ny, nm, nd = (_whole(x) for x in (add_years, add_months, add_days))
+    if max(abs(ny), abs(nm), abs(nd)) > MAX_DATE_SHIFT:
+        raise ValueError("an amount to add is larger than %d" % MAX_DATE_SHIFT)
+    mid = add_months_fn(d0, ny * 12 + nm)
+    return {"start": d0, "years": ny, "months": nm, "days": nd, "result": mid + datetime.timedelta(days=nd)}
+
+
+add_months_fn = add_months      # (calc_date_add has a parameter of the same name)
+
+
+def calc_date_between(*, start_date: str, end_date: str) -> dict:
+    """Whole calendar months from the earlier date, then the days left; total days; before=True when end_date is the earlier."""
+    a, b = _iso(start_date, "start_date"), _iso(end_date, "end_date")
+    before = b < a
+    lo, hi = (b, a) if before else (a, b)
+    m = (hi.year - lo.year) * 12 + hi.month - lo.month
+    if add_months_fn(lo, m) > hi:
+        m -= 1
+    rest = (hi - add_months_fn(lo, m)).days
+    return {"start": a, "end": b, "months": m, "days": rest, "total_days": (b - a).days, "before": before}
+
+
+def calc_working_day(*, start_date: str, direction: str = "next") -> dict:
+    d0 = _iso(start_date, "start_date")
+    way = str(direction or "next").strip().lower()
+    if way not in ("next", "previous"):
+        raise ValueError("direction must be next or previous")
+    step = datetime.timedelta(days=1 if way == "next" else -1)
+    d1 = d0
+    while d1.weekday() >= 5:
+        d1 += step
+    return {"start": d0, "direction": way, "result": d1}
+
+
+MAX_BUSINESS_SPAN = 20000       # business days one call may move, or calendar days it may count across
+
+
+def _holiday_set(raw) -> set:
+    if raw in (None, ""):
+        return set()
+    items = raw if isinstance(raw, (list, tuple)) else [x for x in str(raw).replace(";", ",").split(",")]
+    return {_iso(x, "a holiday") for x in items if str(x).strip()}
+
+
+def calc_business_days(*, start_date: str, add_business_days=None, end_date: str = "", holidays=None) -> dict:
+    """A date plus or minus business days (Monday to Friday, minus the holidays passed in), or the count of business days after start_date up to
+    and including end_date (negative when end_date is the earlier). No calendar of its own."""
+    d0 = _iso(start_date, "start_date")
+    hol = _holiday_set(holidays)
+    ok = lambda d: d.weekday() < 5 and d not in hol          # noqa: E731
+    if add_business_days in (None, "") and str(end_date or "").strip():
+        d1 = _iso(end_date, "end_date")
+        lo, hi = (d0, d1) if d1 >= d0 else (d1, d0)
+        if (hi - lo).days > MAX_BUSINESS_SPAN:
+            raise ValueError("the span is longer than %d days" % MAX_BUSINESS_SPAN)
+        n, d = 0, lo
+        while d < hi:
+            d += datetime.timedelta(days=1)
+            n += 1 if ok(d) else 0
+        return {"start": d0, "end": d1, "count": n if d1 >= d0 else -n, "holidays": sorted(hol)}
+    n = _whole(add_business_days)
+    if abs(n) > MAX_BUSINESS_SPAN:
+        raise ValueError("the number of business days is larger than %d" % MAX_BUSINESS_SPAN)
+    step = datetime.timedelta(days=1 if n >= 0 else -1)
+    d, left = d0, abs(n)
+    while left:
+        d += step
+        if ok(d):
+            left -= 1
+    return {"start": d0, "add": n, "result": d, "holidays": sorted(hol)}
+
+
+def _plural(n: int, word: str) -> str:
+    return "%d %s%s" % (n, word, "" if abs(n) == 1 else "s")
+
+
+def _run_date(act: str, a: dict) -> str:
+    if act == "weekday":
+        d0 = _iso(a.get("start_date"), "start_date")
+        _note(headline=_WEEKDAYS[d0.weekday()], label="Weekday")
+        return "%s is a %s." % (_show(d0), _WEEKDAYS[d0.weekday()])
+    if act == "working_day":
+        r = calc_working_day(start_date=a.get("start_date"), direction=a.get("direction") or "next")
+        _note(headline=r["result"].isoformat(), label="Working day")
+        on_or = "on or after" if r["direction"] == "next" else "on or before"
+        same = " It is already a Monday-to-Friday day." if r["result"] == r["start"] else ""
+        return "The %s working day (Monday to Friday) %s %s is %s.%s Note: %s." % (
+            r["direction"], on_or, _show(r["start"]), _show(r["result"]), same, NO_HOLIDAY_NOTE)
+    if act == "business_days":
+        r = calc_business_days(start_date=a.get("start_date"), add_business_days=a.get("add_business_days"), end_date=a.get("end_date"),
+                               holidays=a.get("holidays"))
+        hol = ("; days off skipped: %s" % ", ".join(h.isoformat() for h in r["holidays"])) if r["holidays"] else "; no days off were given, so none is skipped"
+        if "count" in r:
+            _note(headline=str(r["count"]), label="Business days")
+            return "%d business day%s (Monday to Friday) after %s up to and including %s%s." % (
+                r["count"], "" if abs(r["count"]) == 1 else "s", _show(r["start"]), _show(r["end"]), hol)
+        _note(headline=r["result"].isoformat(), label="Date")
+        return "%s %s %s business day%s (Monday to Friday) is %s%s." % (
+            _show(r["start"]), "plus" if r["add"] >= 0 else "minus", abs(r["add"]), "" if abs(r["add"]) == 1 else "s", _show(r["result"]), hol)
+    if act == "date_add":
+        r = calc_date_add(start_date=a.get("start_date"), add_years=a.get("add_years"), add_months=a.get("add_months"),
+                          add_days=a.get("add_days"))
+        parts = [("%s %s" % ("plus" if n > 0 else "minus", _plural(abs(n), w))) for n, w in
+                 ((r["years"], "year"), (r["months"], "month"), (r["days"], "day")) if n]
+        _note(headline=r["result"].isoformat(), label="Date")
+        clipped = (r["years"] or r["months"]) and add_months_fn(r["start"], r["years"] * 12 + r["months"]).day != r["start"].day
+        return "%s %s is %s.%s" % (_show(r["start"]), " ".join(parts) or "plus nothing", _show(r["result"]),
+                                   (" Month-end rule: %s." % MONTH_END_NOTE) if clipped else "")
+    r = calc_date_between(start_date=a.get("start_date"), end_date=a.get("end_date"))
+    _note(headline="%d months, %d days" % (r["months"], r["days"]), label="Dates")
+    way = "before" if r["before"] else "after"
+    return "%s is %s and %s %s %s (whole calendar months first, then the days left); %s days between them." % (
+        _show(r["end"]), _plural(r["months"], "month"), _plural(r["days"], "day"), way, _show(r["start"]),
+        "{:,}".format(abs(r["total_days"])))
+
+
+# ------------------------------------------------------------------ the limit action (b31 limit-sum, CRISSA_FILL_LIMIT_SUMS)
+# Why: a checklist standard 'returned within 60 days' met by a clause of forty-five days was written 'shorter than the standard, does not
+# meet' in 5 of 6 first drafts (the brain had every fact and turned the comparison round). This action works the comparison as a sum and
+# states it in one plain sentence. The BRAIN says which kind of limit the standard sets (limit_kind); code never reads the standard's
+# words, it does the arithmetic and shows both numbers. b31 limit-direction: four kinds, each named by what satisfies the standard
+# (at_most: the limit or anything under it; at_least: the limit or anything over it; more_than: only a value over the limit; less_than:
+# only a value under it); the older words most / least stay accepted as inputs and read as at_most / at_least.
+_KINDS = {"most": "most", "max": "most", "least": "least", "min": "least",
+          "at_most": "at_most", "at_least": "at_least", "more_than": "more_than", "less_than": "less_than"}
+_KIND_WORDS = {"most": "at most", "least": "at least", "at_most": "at most", "at_least": "at least", "more_than": "more than", "less_than": "less than"}
+_UPPER_KINDS = ("most", "at_most", "less_than")                # the standard is met by values under the limit
+_STRICT_KINDS = ("more_than", "less_than")                      # a value exactly on the limit does not meet the standard
+
+
+# b31 S38 / S40 (CRISSA_FILL_LIMIT_DATES): a limit_check may also relate a day to a day. The calculator states how the two days stand to each other
+# (the earlier day first) and gives no verdict and no kind: the fill reads the relation against the printed standard.
+
+
+def limit_dates_on(env=None) -> bool:
+    """(CRISSA_FILL_LIMIT_DATES, code default 0 = as before). 1, with the limit sums on, = limit_check also takes value_date and limit_date (two days,
+    no limit_kind), and the sums ask names them."""
+    e = os.environ if env is None else env
+    return limit_actions_on(e) and str(e.get(LIMIT_DATES_ENV, "0")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def limit_kind_of(word) -> str:
+    """The kind a limit_kind word names ('' for a word that is none): case, spaces and hyphens do not matter."""
+    return _KINDS.get("_".join(str(word or "").strip().lower().replace("-", " ").split()), "")
+
+
+def limit_direction(word) -> str:
+    """'upper' (met by values under the limit), 'lower' (met by values over it) or '' for a word that is no kind."""
+    k = limit_kind_of(word)
+    if not k:
+        return ""
+    return "upper" if k in _UPPER_KINDS else "lower"
+
+
+def limit_actions_on(env=None) -> bool:
+    """(CRISSA_FILL_LIMIT_SUMS, code default 0 = as before: limit_check is not offered). 1 = the calculator offers limit_check and the sums
+    ask of a job names it and shows the rows' printed standards."""
+    e = os.environ if env is None else env
+    return str(e.get(LIMIT_SUMS_ENV, "0")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def sums_actions(env=None) -> tuple:
+    """The actions a job's sums step may run: the calculator's own, plus the date actions and the limit action when their switches are on."""
+    return ACTIONS + (DATE_ACTIONS if date_actions_on(env) else ()) + (LIMIT_ACTIONS if limit_actions_on(env) else ())
+
+
+LIMIT_DATES_TOOL_TEXT = ("limit_check also compares two days: when the standard or the clause speaks of a day (a last day, a deadline, a date), give "
+                         "value_date (the day the clause gives) and limit_date (the day the standard gives), each as YYYY-MM-DD from a document or from a date "
+                         "sum of this job, and a label that says what each day is; the calculator states which day is earlier and by how much. "
+                         "When it speaks of an amount or a length, give value, limit and limit_kind as above. One limit_check holds numbers or days.")
+
+
+def _add_limit_schema(t: dict) -> None:
+    f = t["function"]
+    p = f["parameters"]["properties"]
+    p["action"]["enum"] = list(p["action"]["enum"]) + list(LIMIT_ACTIONS)
+    f["description"] = f["description"].replace("Works only for the identified User.", (
+        "action=limit_check puts a value against a limit and says in one sentence whether the value is inside or outside it: value (the "
+        "number a clause gives), limit (the number a standard gives), limit_kind (how the printed standard reads: at_most, at_least, more_than or "
+        "less_than) and unit. Works only for the identified User."), 1)
+    p["limit"] = {"type": "number", "description": "limit_check: the number the standard sets as its limit"}
+    p["limit_kind"] = {"type": "string", "enum": ["at_most", "at_least", "more_than", "less_than"],
+                       "description": "limit_check: what satisfies the standard. at_most = the limit or anything under it; at_least = the limit or anything over it; more_than = only a value over the limit; less_than = only a value under the limit"}
+    p["unit"] = {"type": "string", "description": "limit_check (optional): the unit of value and limit when they share it, as the documents write it (days, percent)"}
+    p["value_unit"] = {"type": "string", "description": "limit_check (optional): the unit the clause gives the value in, as the clause writes it"}
+    p["limit_unit"] = {"type": "string", "description": "limit_check (optional): the unit the standard gives the limit in, as the standard writes it; days, Business Days, weeks, months and years are related by the calculator itself, so each figure is given in the unit its own text writes"}
+    p["value"]["description"] = p["value"]["description"] + "; limit_check: the number to put against the limit"
+    if limit_dates_on():
+        f["description"] = f["description"].replace("Works only for the identified User.", LIMIT_DATES_TOOL_TEXT + " Works only for the identified User.", 1)
+        p["value_date"] = {"type": "string", "description": "limit_check with days: the day the clause gives, from a document or from a date sum of this job, as YYYY-MM-DD"}
+        p["limit_date"] = {"type": "string", "description": "limit_check with days: the day the standard gives, from a document or from a date sum of this job, as YYYY-MM-DD"}
+
+
+def _unit_key(u) -> str:
+    return " ".join(str(u or "").lower().split())
+
+
+_QUALIFIER = re.compile(r"\s+(?:per|of|for|in|on|under|over|within)\s+.*$|\s*[(,;/].*$")
+
+
+def _unit_base(u) -> str:
+    """The unit itself, as the documents write it, without what qualifies it ('dollars per claim' and 'dollars' are dollars; 'percent of the
+    monthly fee' and 'percent' are percent): the words before the first qualifier, lower-cased, a plural worn to its singular."""
+    t = _QUALIFIER.sub("", _unit_key(u))
+    return " ".join(w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w for w in t.split())
+
+
+# TIME UNITS (tool knowledge, tested): what the calculator can truly relate. A calendar unit is a span of calendar days (a month 28 to 31,
+# a year 365 or 366, a week 7); a Business Day is a Monday-to-Friday day, no holiday list (as the date actions say).
+_BUSINESS_WORDS = {"business", "working", "weekday"}
+_CAL_SPAN = {"day": (1, 1), "week": (7, 7), "month": (28, 31), "year": (365, 366)}
+
+
+def _time_unit(u):
+    """('bd', 1, 1) for a Business Day unit, ('cal', lo, hi) for a calendar unit (calendar days per one unit), None for any other unit."""
+    ws = _unit_base(u).replace("-", " ").split()
+    if not ws or len(ws) > 3:
+        return None
+    if "day" in ws and set(ws) & _BUSINESS_WORDS and set(ws) <= (_BUSINESS_WORDS | {"day"}):
+        return ("bd", 1, 1)
+    if "day" in ws and set(ws) <= {"calendar", "day"}:
+        return ("cal",) + _CAL_SPAN["day"]
+    if len(ws) == 1 and ws[0] in _CAL_SPAN:
+        return ("cal",) + _CAL_SPAN[ws[0]]
+    return None
+
+
+def _bd_max(days: int) -> int:
+    return 5 * (days // 7) + min(days % 7, 5)
+
+
+def _bd_min(days: int) -> int:
+    return 5 * (days // 7) + max(0, days % 7 - 2)
+
+
+def _span(n: float, unit):
+    """The quantity n of a time unit as an interval (lo, hi) in calendar days, or None when a calendar quantity is not whole days."""
+    k, lo, hi = unit
+    return (n * lo, n * hi)
+
+
+def _time_relate(v: float, vt, lim: float, lt, kind: str):
+    """For a value and a limit in time units that differ: (basis, (v_lo, v_hi), (l_lo, l_hi), inside) in the unit both are brought to
+    (Business Days when either is one, else calendar days); inside True / False when every possible length settles it, else None.
+    None when the figures are not whole days of a calendar unit."""
+    if vt[0] == "bd" or lt[0] == "bd":
+        basis = "Business Days"
+        def to_bd(n, t):
+            if t[0] == "bd":
+                return (n, n)
+            lo, hi = _span(n, t)
+            if lo != int(lo) or hi != int(hi) or lo < 0:
+                return None
+            return (min(_bd_min(d) for d in range(int(lo), int(hi) + 1)), max(_bd_max(d) for d in range(int(lo), int(hi) + 1)))
+        a, b = to_bd(v, vt), to_bd(lim, lt)
+    else:
+        basis = "calendar days"
+        a, b = _span(v, vt), _span(lim, lt)
+    if a is None or b is None:
+        return None
+    if kind == "more_than":
+        inside = True if a[0] > b[1] else (False if a[1] <= b[0] else None)
+    elif kind == "less_than":
+        inside = True if a[1] < b[0] else (False if a[0] >= b[1] else None)
+    elif kind in _UPPER_KINDS:
+        inside = True if a[1] <= b[0] else (False if a[0] > b[1] else None)
+    else:
+        inside = True if a[0] >= b[1] else (False if a[1] < b[0] else None)
+    return basis, a, b, inside
+
+
+def limit_units_differ(a: dict) -> bool:
+    """(b31 S65) True when a limit_check's value unit and limit unit are not one unit as calc_limit reads them (unit for both, or value_unit and limit_unit;
+    a qualifier set aside: 'dollars per claim' and 'dollars' are one unit). A unit left out says nothing: False."""
+    a = a if isinstance(a, dict) else {}
+    vu = str(a.get("value_unit") or a.get("unit") or "").strip()[:30]
+    lu = str(a.get("limit_unit") or a.get("unit") or "").strip()[:30]
+    return bool(vu and lu and _unit_base(vu) != _unit_base(lu))
+
+
+def calc_limit(value, limit, limit_kind, unit="", value_unit="", limit_unit="") -> dict:
+    """The arithmetic of limit_check. {value, limit, kind (in its canonical word: at_most, at_least, more_than, less_than, or the older most /
+    least), value_unit, limit_unit, units_differ, relation, basis, gap (>= 0), side ('under' | 'over' | 'on'), inside (bool, or None when no
+    inside / outside can be given)}. A value exactly on the limit is inside for at_most / at_least (and most / least) and OUTSIDE for
+    more_than / less_than. The units are the brain's own words (unit for both, or value_unit and limit_unit). RELATION: 'same' = the same unit once a
+    qualifier is set aside ('dollars per claim' against 'dollars'): the numbers are compared and both units are given as worded; 'time' = two
+    time units the calculator can relate (days, Business Days, weeks, months, years): both are brought to one basis and the answer is given
+    when every possible length settles it; 'none' = two units it cannot relate: units_differ is True and nothing is called inside or outside.
+    A value or limit that is not a number, or a kind that is not most / least, is a plain stop, never a guess."""
+    kind = limit_kind_of(limit_kind)
+    if not kind:
+        raise ValueError("limit_check needs limit_kind at_most, at_least, more_than or less_than (what satisfies the standard)")
+    nums = []
+    for name, v in (("value", value), ("limit", limit)):
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            raise ValueError("limit_check needs %s as a plain number" % name)
+        nums.append(float(v))
+    v, lim = nums
+    vu = str(value_unit or unit or "").strip()[:30]
+    lu = str(limit_unit or unit or "").strip()[:30]
+    gap = round(abs(v - lim), 10)
+    side = "on" if gap == 0 else ("under" if v < lim else "over")
+    out = {"value": v, "limit": lim, "kind": kind, "value_unit": vu, "limit_unit": lu, "units_differ": False, "relation": "same", "basis": "",
+           "gap": gap, "side": side,
+           "inside": (side != "on" and (side == "under") == (kind in _UPPER_KINDS)) if kind in _STRICT_KINDS else (side == "on" or (side == "under") == (kind in _UPPER_KINDS))}
+    if vu and lu and _unit_base(vu) != _unit_base(lu):
+        vt, lt = _time_unit(vu), _time_unit(lu)
+        rel = _time_relate(v, vt, lim, lt, kind) if (vt and lt) else None
+        if rel is None:
+            out.update(units_differ=True, relation="none", inside=None)
+        else:
+            basis, a, b, inside = rel
+            out.update(relation="time", basis=basis, v_range=a, l_range=b, inside=inside)
+    return out
+
+
+def calc_limit_dates(first_day, second_day) -> dict:
+    """The calendar side of the day form of limit_check (CRISSA_FILL_LIMIT_DATES). {earlier, later (datetime.date), side ('earlier' | 'same'), total_days
+    (>= 0), months, days (whole calendar months and the days left, from the earlier day)}. It states how the two days stand to each other and nothing
+    else: no kind, no verdict, no roles; the result is the same whichever way the two days are handed over."""
+    a, b = _iso(first_day, "value_date"), _iso(second_day, "limit_date")
+    lo, hi = (a, b) if a <= b else (b, a)
+    r = calc_date_between(start_date=lo.isoformat(), end_date=hi.isoformat())
+    return {"earlier": lo, "later": hi, "side": "same" if lo == hi else "earlier", "total_days": abs(r["total_days"]), "months": r["months"], "days": r["days"]}
+
+
+def _run_limit_dates(a: dict) -> str:
+    if any(a.get(k) not in (None, "") for k in ("value", "limit")):
+        raise RuntimeError("A limit_check holds numbers (value, limit) or days (value_date, limit_date); this one holds both.")
+    if a.get("limit_kind") not in (None, ""):
+        raise RuntimeError("A day comparison takes two days and nothing else (value_date, limit_date); limit_kind goes with numbers (value, limit).")
+    try:
+        r = calc_limit_dates(a.get("value_date"), a.get("limit_date"))
+    except ValueError as exc:
+        raise RuntimeError(str(exc))
+    lbl = str(a.get("label") or "").strip()
+    if r["side"] == "same":
+        way = "the same day as"
+    else:
+        whole = (" (%s)" % _plural(r["months"], "month")) if r["days"] == 0 and r["months"] > 0 else ""
+        way = "%s%s earlier than" % (_plural(r["total_days"], "day"), whole)
+    std = " ".join(str(a.get("standard") or "").split())
+    tail = (' Standard as printed: "%s".' % std) if std else ""
+    _note(headline="days related", label=lbl or "Days")
+    return "%s%s is %s %s.%s" % ((lbl + ": ") if lbl else "", _show(r["earlier"]), way, _show(r["later"]), tail)
+
+
+def _one_of(n: float, unit: str) -> str:
+    """The unit as one of it when the number is 1 (its own form: a plural worn to its singular, as _unit_base reads it)."""
+    if abs(n - 1) > 1e-9 or not unit:
+        return unit
+    m = _QUALIFIER.search(unit)
+    base, rest = (unit[:m.start()], unit[m.start():]) if m else (unit, "")
+    ws = base.split(" ")
+    w = ws[-1]
+    if len(w) > 3 and w.endswith("s") and not w.endswith("ss"):
+        ws[-1] = w[:-1]
+    return " ".join(ws) + rest
+
+
+def _run_limit(a: dict) -> str:
+    if limit_dates_on() and (a.get("value_date") or a.get("limit_date")):
+        return _run_limit_dates(a)
+    try:
+        r = calc_limit(a.get("value"), a.get("limit"), a.get("limit_kind"), a.get("unit"), a.get("value_unit"), a.get("limit_unit"))
+    except ValueError as exc:
+        raise RuntimeError(str(exc))
+    n = lambda x: _fmt_num(x)  # noqa: E731
+    vu = (" " + _one_of(r["value"], r["value_unit"])) if r["value_unit"] else ""
+    lu = (" " + _one_of(r["limit"], r["limit_unit"])) if r["limit_unit"] else ""
+    lbl = str(a.get("label") or "").strip()
+    head = "%sLimit: %s %s%s. Value: %s%s. " % ((lbl + ": ") if lbl else "", _KIND_WORDS[r["kind"]], n(r["limit"]), lu, n(r["value"]), vu)
+    std = " ".join(str(a.get("standard") or "").split())            # b31 row-block: the standard as the template prints it, so the kind of limit can be read against it
+    tail = (' Standard as printed: "%s".' % std) if std else ""
+    if r["relation"] == "none":
+        _note(headline="units not related", label=lbl or "Limit")
+        return head + ("The value is in %s and the limit is in %s: the calculator relates days, Business Days, weeks, months and years and "
+                       "the same unit, and states no inside or outside for these two units." % (r["value_unit"], r["limit_unit"])) + tail
+    if r["relation"] == "time":
+        def part(num, unit_s, t):
+            rng = n(t[0]) if t[0] == t[1] else "%s to %s" % (n(t[0]), n(t[1]))
+            return "%s%s %s %s %s" % (n(num), unit_s, "is" if t[0] == t[1] else "holds", rng, r["basis"])
+        what = "%s; %s" % (part(r["value"], vu, r["v_range"]), part(r["limit"], lu, r["l_range"]))
+        if r["basis"] == "Business Days":
+            what += " (Monday to Friday; %s)" % NO_HOLIDAY_NOTE
+        if r["inside"] is None:
+            _note(headline="not settled by the units", label=lbl or "Limit")
+            return head + "%s: the lengths overlap, so the calculator gives no inside or outside." % what + tail
+        _note(headline="inside the limit" if r["inside"] else "outside the limit", label=lbl or "Limit")
+        return head + "%s: %s the limit." % (what, "inside" if r["inside"] else "outside") + tail
+    gu = (" " + _one_of(r["gap"], r["limit_unit"])) if r["limit_unit"] else vu          # the gap is told in the limit's own unit (a qualifier on the value's unit is not the gap's)
+    way = "exactly on the limit" if r["side"] == "on" else "%s%s %s the limit" % (n(r["gap"]), gu, r["side"])
+    if r["side"] == "on" and r["kind"] in _STRICT_KINDS:
+        way += ", and the standard asks for a value %s the limit" % ("over" if r["kind"] == "more_than" else "under")
+    _note(headline="inside the limit" if r["inside"] else "outside the limit", label=lbl or "Limit")
+    return head + "%s%s is %s: %s the limit." % (n(r["value"]), vu, way, "inside" if r["inside"] else "outside") + tail
 
 
 SOURCE_NOTE_ENV = "CRISSA_CALC_SOURCE_NOTE"
@@ -1246,10 +1781,84 @@ def _source_note(args: dict) -> str:
     return " | NOTE: " + "; ".join(notes) if notes else ""
 
 
+def _office_open() -> bool:
+    try:
+        from . import file_skill_call
+        return bool(file_skill_call.office())
+    except Exception:  # noqa: BLE001
+        return True                                      # fail closed: shape only
+
+
+def _log_check(kind: str, facts: str, m: str) -> None:
+    """One row in logs/calc-check.jsonl (shape only while a document is open in Office)."""
+    try:
+        import json
+        import time
+        from pathlib import Path
+        from .home import HOME
+        row = {"event": "calc_check", "ts": round(time.time(), 1), "mode": m, "kind": kind, "facts": facts}
+        if _office_open():
+            row["facts"] = len(facts)
+        try:                                              # the same row to the bridge's own log (the turn's record), where the bridge set one
+            from . import display_call
+            fn = display_call._JWLOG["fn"]
+            if fn is not None:
+                fn(dict(row, event="calc_check_user_figure" if kind == "user" else "calc_check_would"))
+        except Exception:  # noqa: BLE001
+            pass
+        p = Path(HOME) / "logs" / "calc-check.jsonl"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with open(p, "a", encoding="utf-8") as f:
+            f.write(json.dumps(row) + "\n")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+LAST_CHECK: dict = {}      # b31 one road: the last call's notes (calc_check_would / calc_check_user_figure), for the turn's record; take_check() empties it
+
+
+def take_check() -> dict:
+    d = dict(LAST_CHECK)
+    LAST_CHECK.clear()
+    return d
+
+
+def _one_road_check(args) -> tuple:
+    """b31 CRISSA_CALC_ONE_ROAD_CHECKS: (kind, text) the calculator's input checks (calc_checks) state about this call, ('', '') for none.
+    Never raises. Not asked on the job's road (the job ran the same rule on its own data before it came here)."""
+    try:
+        from . import calc_checks
+        if calc_checks.mode() == "off" or not isinstance(args, dict):
+            return "", ""
+        from . import tool_gate_call
+        if getattr(tool_gate_call._ROAD, "job", 0):
+            return "", ""
+        from . import review_ledger
+        snap = review_ledger.snapshot(figs=True)
+        figures = [tuple(f) for e in snap["reads"] for f in e.get("figs") or []]
+        io = any(e.get("io") for e in snap["reads"])
+        results = [str(e.get("result") or "") for e in snap["calcs"]]
+        a = _coerce_numbers(args)
+        return calc_checks.road_facts(str(a.get("action") or ""), a, results, io, figures)
+    except Exception:  # noqa: BLE001
+        return "", ""
+
+
 def run(name: str, args: dict) -> str:
     """One call. Never raises; every return path passes through cap_tool_output (D-5)."""
     LAST_DETAIL.clear()
+    LAST_CHECK.clear()
     try:
+        kind, facts = _one_road_check(args)
+        if kind:
+            from . import calc_checks
+            m = calc_checks.mode()
+            key = "calc_check_user_figure" if kind == "user" else "calc_check_would"
+            LAST_CHECK[key] = len(facts) if _office_open() else facts      # Office with a document open: shape, never the figures
+            LAST_CHECK["mode"] = m
+            _log_check(kind, facts, m)
+            if kind == "refuse" and m == "on":
+                return cap_tool_output(facts, MAX_RESULT_CHARS)
         raw = _run_inner(name, args)
         try:
             raw += _source_note(_coerce_numbers(args) if isinstance(args, dict) else {})
@@ -1262,7 +1871,7 @@ def run(name: str, args: dict) -> str:
                 if k in ("action", "label") or v in (None, ""):
                     continue
                 inputs[str(k)] = (", ".join(str(x) for x in list(v)[:24]) if isinstance(v, (list, tuple)) else str(v))[:300]
-            LAST_DETAIL.update(ok=act in ACTIONS and "headline" in LAST_DETAIL, action=act, inputs=inputs,
+            LAST_DETAIL.update(ok=(act in ACTIONS or act in DATE_ACTIONS or act in BUSINESS_ACTIONS or act in LIMIT_ACTIONS) and "headline" in LAST_DETAIL, action=act, inputs=inputs,
                                formula=_FORMULAS.get(act, ""))
     except NumberNotRead as exc:
         raw = f"NOT DONE: {exc}; nothing was calculated"

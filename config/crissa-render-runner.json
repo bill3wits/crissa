@@ -27,6 +27,7 @@
   ],
   "mem_max": "30G",
   "mem_avail_min_gb": 35,
+  "mem_avail_min_note": "The free-memory floor (GB) the runner wants before it starts a picture job. 35 is the figure of the 96 GB box the runner was first tried on (a heavy engine plus the agent's own programs); a smaller computer may set its own with CRISSA_RENDER_MEM_FLOOR_GB, or by editing this value before a pull.",
   "reserve_vram_gb": 6,
   "runtime_max_s": 7200,
   "load_max": 30,

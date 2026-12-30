@@ -891,10 +891,23 @@ class MenuHost:
 
         threading.Thread(target=run, daemon=True).start()
 
-    def _post(self, body: dict, title: str, *, preface: str = "", ok_note: str = "") -> None:
+    def _late_ask(self, title: str, late: str, in_place: bool = False):
+        """The view skipped the ask: if no answer comes in ASK_LATE_S, show it while the player is awaited. Returns cancel() or None."""
+        if not late:
+            return None
+        import crissa_home
+        show = (lambda t: self._say(title, t)) if in_place else (lambda t: self._deliver(title, [t]))   # a v2 switch row: a line in place
+        return crissa_home.late_ask(lambda t: self.win.call_soon(lambda: show(t)), late)
+
+    def _post(self, body: dict, title: str, *, preface: str = "", ok_note: str = "", late: str = "") -> None:
         def run():
             import crissa_wall_key as key
-            return key._post(self.feed, body)
+            cancel = self._late_ask(title, late)
+            try:
+                return key._post(self.feed, body)
+            finally:
+                if cancel is not None:
+                    cancel()
 
         def back(got):
             lines = []
@@ -1027,7 +1040,10 @@ class MenuHost:
         ask = str(plan.get("ask_first") or "") or key.needs_ask(self.view, body)
         if ask:
             self._show_note(title, [ask])
-        self._post(body, title, preface=ask, ok_note=str(plan.get("ok_note") or ""))
+        import crissa_home
+        late = "" if ask or not key.ask_gated(self.view, body) else \
+            crissa_home.late_ask_applies((self.view or {}).get("security"))
+        self._post(body, title, preface=ask, ok_note=str(plan.get("ok_note") or ""), late=late)
 
     def _open(self, plan: dict) -> None:
         url = str(plan.get("url") or "")

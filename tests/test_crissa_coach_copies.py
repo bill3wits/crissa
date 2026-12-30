@@ -152,7 +152,11 @@ def test_a_pack_records_voice_id_from_the_default_input(copy, monkeypatch, tmp_p
     monkeypatch.delenv("HOUSE_ENROLL_MIC_REQUIRED", raising=False)
     bare = vr.Site(root=tmp_path, site_id="crissa", display="This room", raw={"schema": "house_site/v1"})
     monkeypatch.setattr(copy.paths, "is_house", lambda: False)
+    monkeypatch.setattr(vr, "ear_source", lambda *a, **k: "")     # no ear microphone answers: this computer's own source is not part of the case
     assert vr.room_mic_for(bare, None, "desk") == "@DEFAULT_SOURCE@" == vr.DEFAULT_SOURCE
+    monkeypatch.setattr(vr, "ear_source", lambda *a, **k: "ear-mic")     # the ear's microphone by name wins over the server default (2026-10-10)
+    assert vr.room_mic_for(bare, None, "desk") == "ear-mic"
+    monkeypatch.setattr(vr, "ear_source", lambda *a, **k: "")
     assert vr.room_mic_for(bare, "my-usb-mic", "desk") == "my-usb-mic", "a named microphone wins"
     named = vr.Site(root=tmp_path, site_id="crissa", display="x", raw={"audio": {"mic": "room-mic"}})
     assert vr.room_mic_for(named, None, "desk") == "room-mic", "site.json's audio.mic wins over the default"

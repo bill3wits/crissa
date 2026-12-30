@@ -32,7 +32,7 @@ os.environ["TZ"] = os.environ.get("CRISSA_TEST_TZ", "America/New_York")
 time.tzset()
 
 
-# Tests that pass on the reference machine but not in a code-only clone (they read her library, which is a release
+# Tests that pass on the reference machine but not in a code-only clone (they read the library, which is a release
 # download, or a file only the reference install carries). Skipped by name, with the reason; --no-ci-skip runs them.
 CI_SKIP = Path(__file__).with_name("ci-skip.txt")
 
@@ -47,7 +47,7 @@ def _ci_skip() -> set[str]:
 
 def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption("--no-ci-skip", action="store_true", default=False,
-                     help="also run the tests listed in tests/ci-skip.txt (with her library in place)")
+                     help="also run the tests listed in tests/ci-skip.txt (with the library in place)")
     parser.addoption("--live", action="store_true", default=False, help="run tests marked live (need running services)")
     parser.addoption("--disruptive", action="store_true", default=False,
                      help="run tests marked disruptive (speak / camera / restart)")
@@ -57,7 +57,7 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     skip_live = pytest.mark.skip(reason="needs --live (running services)")
     skip_dis = pytest.mark.skip(reason="needs --disruptive")
     listed = set() if config.getoption("--no-ci-skip") else _ci_skip()
-    skip_ci = pytest.mark.skip(reason="tests/ci-skip.txt: needs her library (scripts/get-library.sh) or a file only the "
+    skip_ci = pytest.mark.skip(reason="tests/ci-skip.txt: needs the library (scripts/get-library.sh) or a file only the "
                                       "reference install carries")
     for item in items:
         if item.nodeid in listed:

@@ -1,0 +1,224 @@
+{
+"template": "template_issue_list.xlsx",
+"output": "r-lease-issues-CHECKED.xlsx",
+"status": "CHECKED",
+"made_at": 1798402473.8505237,
+"reviews": 1,
+"deals": [
+"/x/Projects/Deal"
+],
+"deal": "/x/Projects/Deal",
+"last_flags": [],
+"last_reasons": [],
+"traced": 75,
+"checked_on": "2026-12-27",
+"checked_file": "r-lease-issues-CHECKED.xlsx",
+"draft": "issue_list_draft-DRAFT.xlsx",
+"fields": [
+{
+"name": "clause_1",
+"value": "Clause 3.1 (02_office_lease_invented.docx); Clause 2 (03_first_amendment_to_lease_invented.docx)",
+"origin": "document"
+},
+{
+"name": "clause_10",
+"value": "Clause 19.2 (02_office_lease_invented.docx)",
+"origin": "document"
+},
+{
+"name": "clause_11",
+"value": "Clause 11.1 (02_office_lease_invented.docx); Clause 11.3 (02_office_lease_invented.docx)",
+"origin": "document"
+},
+{
+"name": "clause_12",
+"value": "Clause 17.1 (02_office_lease_invented.docx); Clause 17.2 (02_office_lease_invented.docx)",
+"origin": "document"
+},
+{
+"name": "clause_13",
+"value": "Clause 18.1 (02_office_lease_invented.docx)",
+"origin": "document"
+},
+{
+"name": "clause_14",
+"value": "Clause 22.1 (02_office_lease_invented.docx); Clause 10 (03_first_amendment_to_lease_invented.docx)",
+"origin": "document"
+},
+{
+"name": "clause_2",
+"value": "Clause 5 (03_first_amendment_to_lease_invented.docx); Clause 3.3 (02_office_lease_invented.docx)",
+"origin": "document"
+},
+{
+"name": "clause_3",
+"value": "Clause 3.4 (02_office_lease_invented.docx)",
+"origin": "document"
+},
+{
+"name": "clause_4",
+"value": "Clause 6 (03_first_amendment_to_lease_invented.docx); Clause 3.5 (02_office_lease_invented.docx)",
+"origin": "document"
+},
+{
+"name": "clause_5",
+"value": "Clause 4.1 (02_office_lease_invented.docx); Clause 4.2 (03_first_amendment_to_lease_invented.docx)",
+"origin": "document"
+},
+{
+"name": "clause_6",
+"value": "Clause 4.2 (03_first_amendment_to_lease_invented.docx)",
+"origin": "document"
+},
+{
+"name": "clause_7",
+"value": "Clause 1.8 (02_office_lease_invented.docx); Clause 7 (03_first_amendment_to_lease_invented.docx); Clause 5.4 (02_office_lease_invented.docx)",
+"origin": "document"
+},
+{
+"name": "clause_8",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing",
+"footnote": "* Audit right: Clause reference: Not stated: no document read for this job gives it."
+},
+{
+"name": "clause_9",
+"value": "Clause 6.3 (02_office_lease_invented.docx)",
+"origin": "document"
+},
+{
+"name": "finding_1",
+"value": "Clause 3.1 (02_office_lease_invented.docx) states \"The initial term of this Lease is five (5) Lease Years beginning on the Commencement Date (the 'Initial Term').\" Clause 2 (03_first_amendment_to_lease_invented.docx) states \"The Term is extended for a period of twenty-four (24) months beginning on 1 August 2026 and ending on 31 July 2028 (the 'Extension Term'). From the Amendment Date the Expiration Date is 31 July 2028.\" The initial term is five Lease Years from the Commencement Date. The First Amendment extends the Expiration Date to 31 July 2028. At the review date of 14 December 2026, 19 months and 17 days remain, which is more than 12 months. This meets the firm's standard.",
+"origin": "document"
+},
+{
+"name": "finding_10",
+"value": "Clause 19.2 (02_office_lease_invented.docx) states \"If Tenant stays in the Premises after the Expiration Date without Landlord's written consent, Tenant occupies from month to month and will pay, for each month or part of a month, one hundred and fifty percent (150%) of the Base Rent payable for the last month of the Term.\" Holdover rent is 150% of the last month's Base Rent. The firm's standard allows holdover rent of no more than 150 percent. This is exactly at the limit. This meets the standard.",
+"origin": "document"
+},
+{
+"name": "finding_11",
+"value": "Clause 11.1 (02_office_lease_invented.docx) states \"Tenant will not assign this Lease or sublet the Premises without Landlord's prior written consent, which will not be unreasonably withheld, conditioned or delayed.\" Clause 11.3 (02_office_lease_invented.docx) states \"Tenant may, without Landlord's consent, assign this Lease or sublet the Premises to an entity that controls, is controlled by or is under common control with Tenant, or to a successor to all or substantially all of Tenant's business, if Tenant gives Landlord notice at least ten (10) days before the transfer.\" Landlord's consent to assignment or subletting will not be unreasonably withheld, conditioned or delayed. An affiliate or successor to Tenant's business may take an assignment or sublet without consent on ten (10) days' notice. This meets the firm's standard.",
+"origin": "document"
+},
+{
+"name": "finding_12",
+"value": "Clause 17.1 (02_office_lease_invented.docx) states \"Within ten (10) days after receiving Landlord's written request, Tenant will sign and deliver to Landlord a certificate\". Clause 17.2 (02_office_lease_invented.docx) states \"If Tenant does not deliver the certificate within that period, the statements in the form of certificate that Landlord sent with its request are treated as confirmed by Tenant, and Landlord and any lender or buyer may rely on them.\" Tenant has ten (10) calendar days to answer a request, which holds approximately 6 to 8 Business Days, fewer than the 10 Business Days the firm's standard requires. Section 17.2 treats silence as agreement, which the firm's standard prohibits. This does not meet the standard.",
+"origin": "document"
+},
+{
+"name": "finding_13",
+"value": "Clause 18.1 (02_office_lease_invented.docx) states \"Tenant does not pay Rent within five (5) Business Days after Landlord gives written notice that it is overdue\". Clause 18.1 (02_office_lease_invented.docx) states \"Tenant does not perform any other obligation under this Lease within thirty (30) days after Landlord gives written notice of the failure\". Written notice is required. Tenant has five (5) Business Days to cure a payment default and thirty (30) days to cure any other default. The firm's standard requires at least 5 Business Days for payment defaults and at least 30 days for other defaults. Both are exactly at the limit. This meets the standard.",
+"origin": "document"
+},
+{
+"name": "finding_14",
+"value": "Clause 22.1 (02_office_lease_invented.docx) states \"A notice under this Lease must be in writing and delivered by hand or by a nationally recognised courier with proof of delivery. A notice sent only by email is not effective.\" Clause 10 (03_first_amendment_to_lease_invented.docx) states \"The address for notices to Landlord in Section 22.1 of the Lease is replaced with: Saltmarsh Lantern Properties LP, Asset Management, 9th Floor, 77 Heronsgate Quay, Easton City, State of Easton (invented). A notice delivered to the Building's management office is not notice to Landlord.\" Notices must be delivered by hand or courier. A notice sent only by email is not effective. The First Amendment replaces Landlord's notice address and confirms that delivery to the Building's management office is not notice to Landlord. The firm's standard requires email to be an accepted way to give notice. This does not meet the standard.",
+"origin": "document"
+},
+{
+"name": "finding_2",
+"value": "Clause 5 (03_first_amendment_to_lease_invented.docx) states \"Landlord must receive that notice not earlier than eighteen (18) months and not later than twelve (12) months before the Expiration Date.\" Clause 3.3 (02_office_lease_invented.docx) states \"Landlord must receive that notice not earlier than twelve (12) months and not later than nine (9) months before the Expiration Date.\" The First Amendment replaces Section 3.3 and sets the last day for renewal notice at not later than twelve (12) months before the Expiration Date. The original lease had nine (9) months. The landlord's letter of 9 December 2026 states the deadline is nine (9) months (31 October 2027), which is incorrect under the amended lease. The correct last day is 31 July 2027. The firm's standard allows up to 9 months; the amended lease requires 12 months, which is earlier and does not meet the standard.",
+"origin": "document"
+},
+{
+"name": "finding_3",
+"value": "Clause 3.4 (02_office_lease_invented.docx) states \"Base Rent for the Renewal Term is the fair market rent for the Premises, as determined by Landlord in its reasonable judgment and notified to Tenant within thirty (30) days after Landlord receives Tenant's notice under Section 3.3, but not less than one hundred and two percent (102%) of the Base Rent payable for the last month of the Term before the Renewal Term.\" Renewal rent is fair market rent determined by Landlord in its reasonable judgment, with a floor of 102% of the last month's Base Rent. The firm's standard requires fair market rent with no floor, decided by a neutral appraiser if the parties do not agree. The lease gives the determination to Landlord rather than a neutral appraiser and imposes a 102% floor. This does not meet the standard.",
+"origin": "document"
+},
+{
+"name": "finding_4",
+"value": "Clause 6 (03_first_amendment_to_lease_invented.docx) states \"Section 3.5 of the Lease (Early termination by Tenant) is deleted. From the Amendment Date Tenant has no right to end the Lease before the Expiration Date, except under Article 14 (Casualty) and Article 15 (Condemnation) of the Lease.\" Clause 3.5 (02_office_lease_invented.docx) states \"At any time after the end of the third (3rd) Lease Year, Tenant may end this Lease by giving Landlord not less than twelve (12) months' written notice and paying, with the notice, a termination fee equal to four (4) months of the Base Rent payable when the notice is given.\" The original lease gave Tenant an early termination right after the third Lease Year on twelve (12) months' notice and a fee of four months' Base Rent. The First Amendment deletes Section 3.5 entirely. Tenant has no early termination right from the Amendment Date. The firm's standard requires the tenant to hold an early termination right needing no more than 12 months' notice. This does not meet the standard.",
+"origin": "document"
+},
+{
+"name": "finding_5",
+"value": "Clause 4.1 (02_office_lease_invented.docx) states \"Tenant will pay Base Rent for the Premises at the following annual rates, in equal monthly instalments in advance on the first day of each calendar month\". Clause 4.2 (03_first_amendment_to_lease_invented.docx) states \"For the Extension Term, Tenant will pay Base Rent for the whole Premises at the following rates, and this table replaces the table in Section 4.1 of the Lease for that period\". Clause 4.1 of the Lease sets Base Rent in a table for five Lease Years. The First Amendment clause 4.2 replaces the table for the Extension Term with rates of $54,250.00 and $55,877.50 monthly. Year-over-year increases in the original table are 1.027027, 1.026316, 1.025641, and 1.025, all under 3 percent. The increase from the first to second Extension Term period is approximately 3 percent. Base rent is fixed in a table and yearly increases do not exceed 3 percent. This meets the standard.",
+"origin": "calculation",
+"starred": true,
+"mark": "worked",
+"footnote": "* Base rent and yearly increase: Finding: worked out, not stated in the documents: expr: 471,200 / 458,800; expr: 483,600 / 471,200 gives Clause 4.1 (02_office_lease_invented.docx) states \"Tenant will pay Base Rent for the Premises at the following annual rates, in equal monthly instalments in advance on the first day of each calendar month\". Clause 4.2 (03_first_amendment_to_lease_invented.docx) states \"For the Extension Term, Tenant will pay Base Rent for the whole Premises at the following rates, and this table replaces the table in Section 4.1 of the Lease for that period\". Clause 4.1 of the Lease sets Base Rent in a table for five Lease Years. The First Amendment clause 4.2 replaces the table for the Extension Term with rates of $54,250.00 and $55,877.50 monthly. Year-over-year increases in the original table are 1.027027, 1.026316, 1.025641, and 1.025, all under 3 percent. The increase from the first to second Extension Term period is approximately 3 percent. Base rent is fixed in a table and yearly increases do not exceed 3 percent. This meets the standard.. Inputs: 471,200 in 02_office_lease_invented.docx, line 60; 458,800 in 02_office_lease_invented.docx, line 59; 483,600 in 02_office_lease_invented.docx, line 61."
+},
+{
+"name": "finding_6",
+"value": "Clause 4.2 (03_first_amendment_to_lease_invented.docx) states \"1 August 2026 to 31 July 2027 | $42.00 | $651,000.00 | $54,250.00\". Clause 4.2 (03_first_amendment_to_lease_invented.docx) states \"1 August 2027 to 31 July 2028 | $43.26 | $670,530.00 | $55,877.50\". The First Amendment sets monthly Base Rent at $54,250.00 for 1 August 2026 to 31 July 2027 and $55,877.50 for 1 August 2027 to 31 July 2028. The landlord's 2027 rent statement charges $55,877.50 from January 2027, applying the higher rate seven months early. Seven of twelve periods in 2027 are billed at the wrong rate, with a net overcharge of $11,392.50. The landlord's latest rent statement does not charge the rent in force. This does not meet the standard.",
+"origin": "calculation",
+"starred": true,
+"mark": "worked",
+"footnote": "* Rent charged: Finding: worked out, not stated in the documents: date_between; date_between gives Clause 4.2 (03_first_amendment_to_lease_invented.docx) states \"1 August 2026 to 31 July 2027 | $42.00 | $651,000.00 | $54,250.00\". Clause 4.2 (03_first_amendment_to_lease_invented.docx) states \"1 August 2027 to 31 July 2028 | $43.26 | $670,530.00 | $55,877.50\". The First Amendment sets monthly Base Rent at $54,250.00 for 1 August 2026 to 31 July 2027 and $55,877.50 for 1 August 2027 to 31 July 2028. The landlord's 2027 rent statement charges $55,877.50 from January 2027, applying the higher rate seven months early. Seven of twelve periods in 2027 are billed at the wrong rate, with a net overcharge of $11,392.50. The landlord's latest rent statement does not charge the rent in force. This does not meet the standard.. Inputs: none."
+},
+{
+"name": "finding_7",
+"value": "Clause 1.8 (02_office_lease_invented.docx) states \"'Base Year' means calendar year 2022.\" Clause 7 (03_first_amendment_to_lease_invented.docx) states \"For periods on and after 1 August 2026, 'Base Year' means calendar year 2026. Section 5.4 of the Lease (the limit on Controllable Operating Expenses) continues to apply.\" Clause 5.4 (02_office_lease_invented.docx) states \"Controllable Operating Expenses for a calendar year will not be treated as exceeding Controllable Operating Expenses for the preceding calendar year by more than four percent (4%).\" The original Base Year was calendar year 2022. The First Amendment resets the Base Year to calendar year 2026 for periods on and after 1 August 2026, so the base year is reset on the extension. The controllable expense cap is 4%, which is under the firm's 5% limit. This meets the standard.",
+"origin": "document"
+},
+{
+"name": "finding_8",
+"value": "Not stated. No clause in any document provides for a tenant audit right over the landlord's operating-expense records. The firm's standard requires the tenant to have at least 12 months after each yearly statement to audit. This does not meet the standard.",
+"origin": "words"
+},
+{
+"name": "finding_9",
+"value": "Clause 6.3 (02_office_lease_invented.docx) states \"Landlord will return the Security Deposit, less any amount properly applied, within forty-five (45) days after the Expiration Date and Tenant's surrender of the Premises.\" The lease requires return of the Security Deposit within forty-five (45) days after the Expiration Date and Tenant's surrender. The firm's standard requires return within 60 days after the lease ends. Forty-five days is within 60 days. This meets the standard.",
+"origin": "document"
+},
+{
+"name": "note_1",
+"value": ""
+},
+{
+"name": "note_10",
+"value": ""
+},
+{
+"name": "note_11",
+"value": ""
+},
+{
+"name": "note_12",
+"value": ""
+},
+{
+"name": "note_13",
+"value": ""
+},
+{
+"name": "note_14",
+"value": ""
+},
+{
+"name": "note_2",
+"value": ""
+},
+{
+"name": "note_3",
+"value": ""
+},
+{
+"name": "note_4",
+"value": ""
+},
+{
+"name": "note_5",
+"value": ""
+},
+{
+"name": "note_6",
+"value": ""
+},
+{
+"name": "note_7",
+"value": ""
+},
+{
+"name": "note_8",
+"value": ""
+},
+{
+"name": "note_9",
+"value": ""
+}
+]
+}

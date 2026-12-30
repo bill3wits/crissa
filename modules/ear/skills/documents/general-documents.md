@@ -1,0 +1,20 @@
+This page is how we handle any folder of papers and any template here. The firm may edit it by hand at any time.
+- Read the goal and the template first, so you know what you are looking for. Then read every paper in the folder before you answer anything. Do not stop at the first paper that seems to have the answer.
+- Make a short list of the papers as you go: title, date, who wrote it, and what it is: signed, draft, unsigned copy, or a summary or letter from someone with an interest in the outcome.
+- Take each label in the template at its word, including its unit and its period. If a label is unclear, say how you read it and carry on.
+- Papers change over time. Read them by date. A later paper can change an earlier one, even if it never names the part it changes.
+- When papers disagree, decide which one governs and say why: signed over unsigned, the original record over a summary of it, a later agreed change over the earlier text, unless the papers themselves set another order. Give the other version too, with where it came from.
+- Keep three things apart: what a paper states, what you worked out from the papers, and what you could not find. Mark each value as one of the three.
+- When the template asks for a figure to be worked out, work it out yourself from the underlying records. Someone's summary is a claim to compare against what you find, not the answer.
+- Check units and periods before you combine numbers: monthly or yearly, thousands or whole amounts, which currency, which dates.
+- Use the tools for arithmetic and for dates. Do not do sums or count days in your head.
+- For every value, give your source: the paper and the place in it, the table and the cells, or the calculation you ran. Quote the words a value rests on when the wording matters.
+- If the papers do not say, write "not stated". A blank in a paper is not a zero, and silence is not a no.
+- If a paper could not be read, or a page seems to be missing, say so. Never fill a blank with a guess.
+- If something in a paper looks wrong, such as a total that does not add up or a date that cannot be right, do not correct it quietly. Note it and show both.
+- Stay inside the folder for facts unless the person asks otherwise. If an answer needs something the folder does not hold, say what is missing.
+- Stop and ask the person when the papers point two ways and the choice changes the result, when something needed is missing, or when the goal and the template ask for different things. Ask once, plainly, and say what you will do in the meantime.
+- Keep working notes as you go, so someone else could follow them and reach the same result.
+- Before you finish, go down the template once more: every item has a value or an honest "not stated", a source, and a note where you were unsure.
+- Put what the person most needs to know at the top: open questions, disagreements between papers, and anything you could not read.
+- Your work is a draft until someone has checked it. Say so on it.

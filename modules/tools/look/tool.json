@@ -1,0 +1,38 @@
+{
+  "schema": "crissa-tool/v1",
+  "id": "look",
+  "title": "Look through the room camera (one still frame, nothing kept)",
+  "version": "1.0.31",
+  "provides": [
+    "look"
+  ],
+  "kind": "tool",
+  "needs": {
+    "wall": [],
+    "hardware": [
+      "camera"
+    ],
+    "services": [
+      "camera"
+    ],
+    "env": []
+  },
+  "switch": {
+    "env": "CRISSA_CAMERA_TOOL",
+    "default": "off"
+  },
+  "test": "tests/ear/bridge/test_camera_tool_20261227.py::test_stand_in_camera_facts_and_vision_gating",
+  "licence": "Apache-2.0",
+  "permissions": {
+    "reads_local": true,
+    "writes_local": false,
+    "calls_out": false,
+    "calls_local_service": true,
+    "shows": false,
+    "spends": false,
+    "senses_room": true,
+    "lock_on_read": "own_text",
+    "office": "paused_with_document",
+    "export_face": "none"
+  }
+}

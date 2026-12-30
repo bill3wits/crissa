@@ -27,6 +27,16 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
 
+def _pins():
+    """lib/crissa_pinned_pulls.py unless CRISSA_PINNED_KREW_PULL=0 (build 31, K9). "report" (SHIPPED): the earlier pull runs
+    unchanged and lines say what the pinned road would have done; 1: it acts (tested version, pinned revision, fingerprint check)."""
+    try:
+        import crissa_pinned_pulls as pp
+        return pp if pp.mode("krew_pull") != "0" else None
+    except Exception:  # noqa: BLE001  a missing module is the earlier road
+        return None
+
+
 def _mod():
     for name in ("crissa_panel_krew_models", "crissa_panel_krew_models"):
         try:
@@ -69,11 +79,15 @@ def ensure_hub_lib(run=subprocess.run, which=shutil.which, exe: str | None = Non
     exe = exe or sys.executable
     if in_venv is None:
         in_venv = sys.prefix != getattr(sys, "base_prefix", sys.prefix)
-    pip = [exe, "-m", "pip", "install"] + ([] if in_venv else ["--user"]) + ["huggingface_hub"]
+    pp = _pins()
+    spec = pp.hub_lib_spec()[0] if pp and pp.acts("krew_pull") else "huggingface_hub"      # the tested version (acting only)
+    if pp and pp.reporting("krew_pull"):
+        pp.would("pinned road would install %s; the earlier road installs huggingface_hub (no version)" % pp.hub_lib_spec()[0])
+    pip = [exe, "-m", "pip", "install"] + ([] if in_venv else ["--user"]) + [spec]
     roads = []
     uv = which("uv") if in_venv else None
     if uv:
-        roads.append([[uv, "pip", "install", "--python", exe, "huggingface_hub"]])
+        roads.append([[uv, "pip", "install", "--python", exe, spec]])
     roads.append([pip])
     if in_venv:
         roads.append([[exe, "-m", "ensurepip", "--upgrade"], pip])
@@ -125,9 +139,17 @@ def model_facts(repo: str) -> dict:
     return {"license": str(lic or ""), "bytes": size or None}
 
 
-def fetch(repo: str, cache) -> str:
+def fetch(repo: str, cache, revision: str | None = None) -> str:
     from huggingface_hub import snapshot_download  # noqa: PLC0415
+    if revision:
+        return snapshot_download(repo, cache_dir=cache, revision=revision)
     return snapshot_download(repo, cache_dir=cache)
+
+
+def _one_question(url: str, what: str) -> str:
+    """Build 31: the one outbound question (lib/crissa_egress.refusal): "" = go, else the plain sentence. Opens nothing."""
+    import crissa_egress  # noqa: PLC0415
+    return crissa_egress.refusal(url, what)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -140,6 +162,20 @@ def main(argv: list[str] | None = None) -> int:
     if not mod.REPO_OK.match(args.repo):
         _write(status, phase="failed", repo=args.repo, note="a model id looks like Org/Name")
         return 2
+    pp = _pins()
+    tested = pp.tested_model(args.repo) if pp else None          # the brain row of config/tested-pulls.json for this repository
+    if pp:
+        why = pp.offline_refusal("pulling %s" % args.repo, "https://huggingface.co")
+        if why:
+            _write(status, phase="failed", repo=args.repo, note=why)
+            return 1
+        if tested is None and str(os.environ.get("CRISSA_KREW_PULL_UNLISTED", "report")).strip().lower() == "refuse":
+            _write(status, phase="failed", repo=args.repo, note="%s is not on the tested list, so nothing was pulled." % args.repo)
+            return 1
+    _no = _one_question("https://huggingface.co", "pulling %s" % args.repo)      # build 31: the one outbound question, whatever the pins switch says
+    if _no:
+        _write(status, phase="failed", repo=args.repo, note=_no)
+        return 1
     try:
         if not mod.hub_lib_present():
             _write(status, phase="install", repo=args.repo, pid=os.getpid(),
@@ -155,9 +191,28 @@ def main(argv: list[str] | None = None) -> int:
             _write(status, phase="failed", repo=args.repo, note=why)
             return 1
         lic = facts.get("license") or "not stated on its page"
+        where = ""
+        if pp:                                               # the address really used, and whether the tested list holds this model
+            if tested and pp.reporting("krew_pull"):
+                where = " %s" % pp.from_line("https://huggingface.co/%s" % args.repo, "the earlier road: latest revision")
+            elif tested:
+                where = " %s" % pp.from_line("https://huggingface.co/%s/tree/%s" % (args.repo, tested["revision"]),
+                                             "tested revision")
+            else:
+                where = " %s" % pp.from_line("https://huggingface.co/%s" % args.repo,
+                                             "not on the tested list: unverified")
         _write(status, phase="pulling", repo=args.repo, pid=os.getpid(),
-               note="downloading into this user's hub. Licence: %s." % lic)
-        folder = fetch(args.repo, _cache_dir())
+               note="downloading into this user's hub. Licence: %s.%s" % (lic, where))
+        folder = fetch(args.repo, _cache_dir(), tested["revision"]) if tested and pp.acts("krew_pull") else fetch(args.repo, _cache_dir())
+        if tested and pp.reporting("krew_pull"):       # report (shipped): nothing refused; one line says what the pinned road would do
+            ok, why = pp.verify_snapshot(folder, tested)
+            pp.would("pinned road would fetch %s at %s; the earlier road fetched the latest revision; fingerprints: %s%s"
+                     % (args.repo, tested["revision"][:12], "match" if ok else "DO NOT MATCH", "" if ok else " (" + why + ")"))
+        elif tested:
+            ok, why = pp.verify_snapshot(folder, tested)
+            if not ok:
+                _write(status, phase="failed", repo=args.repo, note="the pulled files do not match the tested list: %s" % why)
+                return 1
     except Exception as e:  # noqa: BLE001
         _write(status, phase="failed", repo=args.repo, note=str(e)[:300])
         return 1

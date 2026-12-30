@@ -619,6 +619,13 @@ class Door:
         return len(live)
 
 
+def _one_question(host: str, port: int) -> str:
+    """Build 31: the one outbound question (lib/crissa_egress.refusal) for the brain this door fronts: "" = go (a brain on
+    this computer or this network always goes); else the plain sentence, and the ask is answered 503 with it. Opens nothing."""
+    import crissa_egress  # noqa: PLC0415
+    return crissa_egress.refusal("http://%s:%d" % (host, int(port)), "the chat service behind the door")
+
+
 def handler_for(door: Door):
     class H(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -792,6 +799,9 @@ def handler_for(door: Door):
         def _once(self, body: bytes):
             """One whole ask of her brain: (status, content type, bytes), or None when the door cut it."""
             host, port, base = door.up
+            _no = _one_question(host, port)             # build 31: the one outbound question for the brain behind the door
+            if _no:
+                return 503, "application/json", json.dumps({"error": {"type": "outside_refused", "message": _no}}).encode()
             conn = http.client.HTTPConnection(host, port, timeout=300)
             with door.lock:
                 door.live.add(conn)
@@ -855,6 +865,9 @@ def handler_for(door: Door):
                                   retry=True)
             host, port, base = door.up
             path = upstream_path(self.path, base)
+            _no = _one_question(host, port)             # build 31: the one outbound question for the brain behind the door
+            if _no:
+                return self._json(503, {"error": {"type": "outside_refused", "message": _no}})
             conn = http.client.HTTPConnection(host, port, timeout=300)
             with door.lock:
                 door.live.add(conn)

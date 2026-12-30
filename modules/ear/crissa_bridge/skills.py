@@ -38,6 +38,8 @@ ROOT = HOME / "skills"
 SHIPPED = PACK_ROOT / "modules" / "ear" / "skills"    # the kit's own skills (light-board), read only; a same-named one
                                                       # in ROOT (hers) wins, and delete never touches these
 LOG = HOME / "logs" / "skills.jsonl"
+# (b31 12-28, CRISSA_WORKSPACE_PAGES, ships 0) four shipped pages of how an office keeps its workspace: listed only with that switch on
+WORKSPACE_SKILLS = ("workspace", "agent-notes", "finance-workspace", "legal-workspace")
 MAX_LISTED = 12
 MAX_SKILLS = 40
 DESC_MIN, DESC_MAX = 20, 300
@@ -76,6 +78,11 @@ NOTE_HEAD = (" A SKILL OF YOURS FITS THIS REQUEST: %s. It is a written procedure
 STOP = frozenset(("use", "when", "the", "and", "for", "with", "you", "your", "him", "his", "her", "she", "asks", "ask",
                   "user", "crissa", "that", "this", "then", "into", "from", "what", "show", "keep", "one", "say",
                   "tell", "about", "have", "will", "just", "can", "are", "was", "out", "all", "any", "how", "who"))
+
+
+def workspace_pages_on(env=None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_WORKSPACE_PAGES", "0")).strip().lower() in ("1", "true", "yes", "on")
 
 
 def on(env=None) -> bool:
@@ -128,7 +135,8 @@ def load() -> list:
     one of hers of the same name. A shipped skill carries shipped=True."""
     mine = _load_dir(ROOT)
     have = {s["name"] for s in mine}
-    shipped = [dict(s, shipped=True) for s in _load_dir(SHIPPED) if s["name"] not in have]
+    shipped = [dict(s, shipped=True) for s in _load_dir(SHIPPED) if s["name"] not in have
+               and (s["name"] not in WORKSPACE_SKILLS or workspace_pages_on())]
     return sorted(mine + shipped, key=lambda s: s["name"])[:MAX_SKILLS]
 
 
@@ -182,9 +190,26 @@ def match(user_text: str, skills: list) -> dict | None:
     return best
 
 
+_DROPPED = {"last": ()}
+
+
+def _note_dropped(names: list) -> None:
+    """A skill the cap leaves off the line is named in the skills log (once per change of the set), never dropped silently."""
+    t = tuple(names)
+    if _DROPPED["last"] != t:
+        _DROPPED["last"] = t
+        _log({"action": "not_listed", "reason": "past the %d the line holds" % MAX_LISTED, "names": list(t)})
+
+
 def listed_line(skills: list) -> str:
     if not skills:
         return ""
+    if workspace_pages_on():
+        # b31 12-28: the shipped workspace pages take ONE place on the line (`workspace`); the other three are opened by name with the
+        # skill tool (action=read), and are still matched to the words of a turn like any skill
+        skills = [s for s in skills if not (s.get("shipped") and s["name"] in WORKSPACE_SKILLS[1:])]
+        if len(skills) > MAX_LISTED:
+            _note_dropped([s["name"] for s in skills[MAX_LISTED:]])
     parts = ["%s: %s" % (s["name"], s["description"][:DESC_MAX]) for s in skills[:MAX_LISTED]]
     return LINE_HEAD + " | ".join(parts) + "."
 
@@ -219,6 +244,29 @@ def note_call(name: str) -> None:
 
 # ---- a skill is never read aloud -----------------------------------------------------------------------------------------
 SKILL_TEXT = re.compile(r"SKILL\.md|\[skill[:\]\s]|(?:^|[/\\])skills[/\\]|^description:\s*Use when", re.I | re.M)
+
+
+GOES_ON_ENV = "CRISSA_SKILL_READ_GOES_ON"
+
+
+def read_goes_on_on(env=None) -> bool:
+    """(b31 12-24, CRISSA_SKILL_READ_GOES_ON, default 1; 0 = the round after a skill read gets no tools, as before)."""
+    e = os.environ if env is None else env
+    return str(e.get(GOES_ON_ENV, "1")).strip().lower() not in ("0", "false", "no", "off", "")
+
+
+def read_goes_on(c: dict) -> bool:
+    """True for a `skill` call that READ a skill's steps: a read is a step of the turn, not its answer, so the next ask keeps the tools
+    and the tool the steps name can be called in the same turn. Judged from the call's own action, never from the User's words."""
+    if not (read_goes_on_on() and handles((c or {}).get("name"))):
+        return False
+    a = (c or {}).get("args")
+    if isinstance(a, str):
+        try:
+            a = json.loads(a or "{}")
+        except ValueError:
+            a = {}
+    return isinstance(a, dict) and str(a.get("action") or "") == "read"
 
 
 def read_a_skill(ran: list) -> bool:

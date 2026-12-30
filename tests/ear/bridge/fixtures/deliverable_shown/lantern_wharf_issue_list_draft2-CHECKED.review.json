@@ -1,0 +1,219 @@
+{
+"template": "template_issue_list.xlsx",
+"output": "lantern_wharf_issue_list_draft2-DRAFT.xlsx",
+"status": "CHECKED",
+"made_at": 1798399377.9534378,
+"reviews": 1,
+"deals": [
+"/x/Projects/Deal"
+],
+"deal": "/x/Projects/Deal",
+"last_flags": [],
+"last_reasons": [],
+"traced": 50,
+"checked_on": "2026-12-27",
+"checked_file": "lantern_wharf_issue_list_draft2-CHECKED.xlsx",
+"draft": "lantern_wharf_issue_list_draft2-DRAFT.xlsx",
+"fields": [
+{
+"name": "clause_1",
+"value": "Section 3.1",
+"origin": "document"
+},
+{
+"name": "clause_10",
+"value": "Section 19.2",
+"origin": "document"
+},
+{
+"name": "clause_11",
+"value": "Section 11",
+"origin": "document"
+},
+{
+"name": "clause_12",
+"value": "Section 17",
+"origin": "document"
+},
+{
+"name": "clause_13",
+"value": "Section 18",
+"origin": "document"
+},
+{
+"name": "clause_14",
+"value": "Section 22",
+"origin": "document"
+},
+{
+"name": "clause_2",
+"value": "Section 3.3",
+"origin": "document"
+},
+{
+"name": "clause_3",
+"value": "Section 3.4",
+"origin": "document"
+},
+{
+"name": "clause_4",
+"value": "Section 3.5",
+"origin": "document"
+},
+{
+"name": "clause_5",
+"value": "Section 4.1",
+"origin": "document"
+},
+{
+"name": "clause_6",
+"value": "Section 4.1",
+"origin": "document"
+},
+{
+"name": "clause_7",
+"value": "Section 5.1",
+"origin": "document"
+},
+{
+"name": "clause_8",
+"value": "Not stated",
+"origin": "none",
+"starred": true,
+"mark": "missing"
+},
+{
+"name": "clause_9",
+"value": "Section 6.3",
+"origin": "document"
+},
+{
+"name": "finding_1",
+"value": "Section 3.1 states the initial term is \"five (5) Lease Years beginning on the Commencement Date\". The Commencement Date Memorandum confirms the Commencement Date is 19 July 2021 and the Expiration Date of the Initial Term is 31 July 2026. The First Amendment extends the Term to 31 July 2028. At the date of review (14 December 2026), 19 months and 17 days remain, which is more than 12 months. This meets the standard.",
+"origin": "document"
+},
+{
+"name": "finding_10",
+"value": "Section 19.2 states that if Tenant stays after the Expiration Date without Landlord's written consent, Tenant \"will pay, for each month or part of a month, one hundred and fifty percent (150%) of the Base Rent payable for the last month of the Term.\" The holdover rent is 150 percent, which is exactly at the limit of no more than 150 percent. This meets the standard.",
+"origin": "document"
+},
+{
+"name": "finding_11",
+"value": "Section 11.1 states Tenant will not assign or sublet without Landlord's prior written consent, \"which will not be unreasonably withheld, conditioned or delayed.\" Section 11.3 permits assignment or subletting to an affiliate or successor to Tenant's business without consent, on 10 days' notice. This meets the standard.",
+"origin": "document"
+},
+{
+"name": "finding_12",
+"value": "Section 17.1 gives Tenant \"ten (10) days\" to deliver an estoppel certificate. Section 17.2 states that if Tenant does not deliver within that period, \"the statements in the form of certificate that Landlord sent with its request are treated as confirmed by Tenant.\" The 10 days are calendar days, not Business Days, and silence is treated as agreement. This does not meet the standard.",
+"origin": "document"
+},
+{
+"name": "finding_13",
+"value": "Section 18.1(a) gives Tenant \"five (5) Business Days\" after written notice to cure a payment default. Section 18.1(b) gives \"thirty (30) days\" to cure any other default. This meets the standard.",
+"origin": "document"
+},
+{
+"name": "finding_14",
+"value": "Section 22.1 states a notice must be delivered by hand or by courier and \"A notice sent only by email is not effective.\" This does not meet the standard.",
+"origin": "document"
+},
+{
+"name": "finding_2",
+"value": "Section 3.3 of the Lease required notice \"not later than nine (9) months before the Expiration Date.\" The First Amendment (clause 5) replaced Section 3.3, requiring notice \"not later than twelve (12) months before the Expiration Date.\" The last day for notice is 12 months before the Expiration Date, which is earlier than 9 months. This does not meet the standard.",
+"origin": "document"
+},
+{
+"name": "finding_3",
+"value": "Section 3.4 states renewal Base Rent is fair market rent \"as determined by Landlord in its reasonable judgment\" with a floor of \"not less than one hundred and two percent (102%) of the Base Rent payable for the last month of the Term.\" The standard requires fair market rent with no floor, decided by a neutral appraiser. The lease gives the determination to Landlord, not a neutral appraiser, and imposes a 102% floor. This does not meet the standard.",
+"origin": "document"
+},
+{
+"name": "finding_4",
+"value": "Section 3.5 of the Lease gave Tenant the right to end the Lease after the third Lease Year on \"not less than twelve (12) months' written notice\" plus a termination fee of four months' Base Rent. The First Amendment (clause 6) deleted Section 3.5 entirely: \"From the Amendment Date Tenant has no right to end the Lease before the Expiration Date.\" The tenant's stated plan to use the early termination right is not supported by the current lease terms. This does not meet the standard.",
+"origin": "document"
+},
+{
+"name": "finding_5",
+"value": "Clause 4.1 of the Lease: \"Tenant will pay Base Rent for the Premises at the following annual rates, in equal monthly instalments in advance on the first day of each calendar month\". The table sets Base Rent per rentable square foot at $37.00, $38.00, $39.00, $40.00 for Lease Years 1\u20134, each a step of approximately 2.7 percent. The First Amendment (clause 4.2) replaces the table for the Extension Term: $42.00 per rentable square foot for year 1 and $43.26 for year 2, a 3 percent increase. The standard allows no yearly increase of more than 3 percent. The increase is exactly 3 percent, which is at the limit. This meets the standard.",
+"origin": "calculation",
+"starred": true,
+"mark": "worked"
+},
+{
+"name": "finding_6",
+"value": "Clause 4.1 of the Lease: \"Tenant will pay Base Rent for the Premises at the following annual rates, in equal monthly instalments in advance on the first day of each calendar month\". The landlord's rent statement shows total annual base rent for 2027 of $670,530, which implies monthly Base Rent of $55,877.50. The First Amendment sets monthly Base Rent for 1 August 2027 to 31 July 2028 at $55,877.50. The landlord's letter states Monthly Base Rent for 2027 is $55,877.50. The base rent charged matches the amount in force. This meets the standard.",
+"origin": "document"
+},
+{
+"name": "finding_7",
+"value": "The First Amendment (clause 7) resets the Base Year to calendar year 2026 for periods on and after 1 August 2026. Section 5.4 of the Lease limits Controllable Operating Expenses to a rise of \"four percent (4%)\" per year. The base year is reset on the extension and the 4 percent cap is within the 5 percent limit. This meets the standard.",
+"origin": "document"
+},
+{
+"name": "finding_8",
+"value": "Not stated. Clause 4.1 of the Lease was searched: \"Tenant will pay Base Rent for the Premises at the following annual rates, in equal monthly instalments in advance on the first day of each calendar month\". No clause in any document provides for a tenant audit right over the landlord's operating-expense records. The standard requires at least 12 months; the value is 0 months, which is outside the limit.",
+"origin": "document"
+},
+{
+"name": "finding_9",
+"value": "Section 6.3 states Landlord will return the Security Deposit \"within forty-five (45) days after the Expiration Date and Tenant's surrender of the Premises.\" Forty-five days is within the 60-day limit. This meets the standard.",
+"origin": "document"
+},
+{
+"name": "note_1",
+"value": "Not stated"
+},
+{
+"name": "note_10",
+"value": "Not stated"
+},
+{
+"name": "note_11",
+"value": "Not stated"
+},
+{
+"name": "note_12",
+"value": "Not stated"
+},
+{
+"name": "note_13",
+"value": "Not stated"
+},
+{
+"name": "note_14",
+"value": "Not stated"
+},
+{
+"name": "note_2",
+"value": "Not stated"
+},
+{
+"name": "note_3",
+"value": "Not stated"
+},
+{
+"name": "note_4",
+"value": "Not stated"
+},
+{
+"name": "note_5",
+"value": "Not stated"
+},
+{
+"name": "note_6",
+"value": "Not stated"
+},
+{
+"name": "note_7",
+"value": "Not stated"
+},
+{
+"name": "note_8",
+"value": "Not stated"
+},
+{
+"name": "note_9",
+"value": "Not stated"
+}
+]
+}

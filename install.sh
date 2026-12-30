@@ -26,7 +26,7 @@ if ! command -v uv >/dev/null; then
   export PATH="$HOME/.local/bin:$PATH"
   command -v uv >/dev/null || { echo "install.sh could not fetch uv; install it, then run ./install.sh again: https://docs.astral.sh/uv/getting-started/installation/"; exit 1; }
 fi
-[ -f display/crissa-poses/inventory.json ] || { echo "Her library is missing: run scripts/get-library.sh <version> first (the release download already carries it)."; exit 1; }
+[ -f display/crissa-poses/inventory.json ] || { echo "Crissa's library is missing: run scripts/get-library.sh <version> first (the release download already carries it)."; exit 1; }
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python -r requirements.txt
 for m in voice oracle feed; do uv pip install --python .venv/bin/python -r requirements/$m.txt; done
@@ -35,7 +35,7 @@ if [ "$QT" = 1 ]; then
   if [ -f "$QTLOCK" ]; then
     # pinned with sha256; the wheels need glibc >= 2.34 (x86-64) or 2.39 (Arm). If they cannot be installed here the Wall stays the Tk glass.
     if uv pip install --python .venv/bin/python --require-hashes --no-deps -r "$QTLOCK"; then
-      echo "The Qt glass is installed and is her Wall. HOUSE_WALL_QT=0 in ~/.crissa goes back to the Tk glass (docs/CONFIGURATION.md)."
+      echo "The Qt glass is installed and is Crissa's Wall. HOUSE_WALL_QT=0 in ~/.crissa goes back to the Tk glass (docs/CONFIGURATION.md)."
     else
       echo "install.sh: the Qt glass could not be installed on this computer; the Wall will be the Tk glass (docs/TROUBLESHOOTING.md)."
     fi
@@ -103,7 +103,7 @@ for s in modules/oracle/scripts/crissa-oracle.py modules/presence/scripts/crissa
          scripts/crissa-voice-tier.py modules/render/scripts/crissa-render.py; do
   .venv/bin/python "$s" --install
 done
-# her knowledge lane (what she recalls: this kit's docs, the release's docs, the files you approve): its own small env
+# Crissa's knowledge lane (what Crissa recalls: this kit's docs, the release's docs, the files you approve): its own small env
 # (about 156 MB, from a hash lock) and one embedding model (about 490 MB, sha256 checked), fetched once. Without the
 # model it runs on keywords; Setup's "Your files" needs it installed.
 if [ -f modules/knowledge/scripts/crissa-knowledge.py ]; then
@@ -111,7 +111,7 @@ if [ -f modules/knowledge/scripts/crissa-knowledge.py ]; then
 fi
 if [ -d phone-packs ]; then                       # the phone module's loops (the library download carries them)
   mkdir -p "$HOME/.crissa/phone/packs" && cp -a phone-packs/. "$HOME/.crissa/phone/packs/"
-  echo "Your phone: her phone loops are in ~/.crissa/phone/packs (the menu's Your phone shows the code to scan)."
+  echo "Your phone: Crissa's phone loops are in ~/.crissa/phone/packs (the menu's Your phone shows the code to scan)."
 fi
 # BEGIN card-fan offer
 # One optional root step for an NVIDIA card: a steeper fan curve and a power cap only while speech is drawn. This only SHOWS
@@ -135,5 +135,5 @@ if [ "$(uname -s)" = Linux ] && [ -f lib/crissa_install_offers.py ]; then
 fi
 # END night-review offer
 echo
-echo "Crissa is installed. Start her (Setup runs on the first start):"
+echo "Crissa is installed. Start Crissa (Setup runs on the first start):"
 echo "    .venv/bin/python scripts/crissa.py"

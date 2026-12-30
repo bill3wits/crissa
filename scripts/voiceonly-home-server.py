@@ -547,6 +547,21 @@ WANTED_FLAG = STATE / "wanted-poster"
 KREW_RENDER_POINTER = STATE / "krew-render.json"
 
 
+
+def http_error_answer(act: str, status: int, raw: bytes) -> dict:
+    """What a Voice-master / presence 4xx answer becomes for the page. A body that is JSON with an `error` sentence (presence's
+    brake on the password hold: {"locked": true, "error": "Too many wrong login passwords ..."}) gives that sentence as `error` and
+    the whole answer as `result`, so the Wall's toast, the Qt glass and the panel show the words and not the raw JSON (S88). Any
+    other body is the old shape: its first 200 bytes as the error."""
+    text = (raw or b"")[:8000].decode("utf-8", "replace")
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        parsed = None
+    if isinstance(parsed, dict) and isinstance(parsed.get("error"), str) and parsed.get("error"):
+        return {"ok": False, "action": act, "status": status, "error": parsed["error"][:300], "result": parsed}
+    return {"ok": False, "action": act, "status": status, "error": text[:200]}
+
 def _krew_render() -> dict:
     try:
         d = json.loads(KREW_RENDER_POINTER.read_text(encoding="utf-8"))
@@ -5244,15 +5259,38 @@ def _voice_health_url() -> str:
     return str(_PANEL.get("voice_health_url") or "")
 
 
-def _systemctl(args: list[str], scope: str) -> str:
+# A `show` IS KEPT A FEW SECONDS (build 31, 2026-12-24): the pages and the panel rows asked systemctl for the same unit
+# about 17 times a second on the Wall at idle. Only `show` (a read) is kept, for CRISSA_HOME_SYSTEMCTL_CACHE_S (2 s);
+# a restart / stop of this server's own clears it with the service-row cache. Kill: CRISSA_HOME_SYSTEMCTL_CACHE_S=0.
+_sysctl_cache: dict = {}
+
+
+def _sysctl_ttl() -> float:
+    try:
+        return max(0.0, float(os.environ.get("CRISSA_HOME_SYSTEMCTL_CACHE_S", "2.0")))
+    except (TypeError, ValueError):
+        return 2.0
+
+
+def _systemctl(args: list[str], scope: str, now: float | None = None) -> str:
     if _rows:
         args = _rows.systemctl_args(args, scope)   # a per-profile gateway row is asked of the host unit
     cmd = ["systemctl"] + (["--user"] if scope == "user" else []) + args
+    ttl = _sysctl_ttl() if args and args[0] == "show" else 0.0
+    key = tuple(cmd)
+    if ttl > 0:
+        now = time.time() if now is None else now
+        hit = _sysctl_cache.get(key)
+        if hit is not None and 0.0 <= now - hit[0] < ttl:
+            return hit[1]
     try:
-        return subprocess.run(cmd, capture_output=True, text=True,
-                              timeout=8).stdout.strip()
+        out = subprocess.run(cmd, capture_output=True, text=True,
+                             timeout=8).stdout.strip()
     except Exception:
         return ""
+    if ttl > 0:
+        _sysctl_cache[key] = (now, out)
+    return out
 
 
 def unit_status(name: str) -> dict:
@@ -6541,14 +6579,14 @@ class Handler(BaseHTTPRequestHandler):
             if act in ("house_off", "house_on"):
                 fwd = pack_os_power_action(act)
                 if fwd is not None:
-                    _svc_cache["ts"] = 0.0
+                    _svc_cache["ts"] = 0.0; _sysctl_cache.clear()
                     return self._json(200, fwd)
                 return self._json(200, {"ok": False, "action": act, "error": "All OS Off has no server half here"})
 
             if act in ("mode_render", "mode_normal", "mode_beast", "mode_off"):
                 routed = os_power_route(act)
                 if routed is not None:
-                    _svc_cache["ts"] = 0.0
+                    _svc_cache["ts"] = 0.0; _sysctl_cache.clear()
                     return self._json(200, routed)
                 if not HOUSE_MODE_BIN.is_file():
                     return self._json(500, {"ok": False, "error": "house-mode missing"})
@@ -6614,7 +6652,7 @@ class Handler(BaseHTTPRequestHandler):
                     )
                 except Exception as e:
                     return self._json(200, {"ok": False, "action": act, "error": str(e)[:160]})
-                _svc_cache["ts"] = 0.0
+                _svc_cache["ts"] = 0.0; _sysctl_cache.clear()
                 return self._json(200, {
                     "ok": True,
                     "action": act,
@@ -6734,11 +6772,11 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     owed = gateway_restart_to_window(unit)
                 if owed is not None:
-                    _svc_cache["ts"] = 0.0
+                    _svc_cache["ts"] = 0.0; _sysctl_cache.clear()
                     return self._json(200, dict(owed, action="restart", unit=unit,
                                                 scope=scope, occupancy=mode))
                 res = panel_units.start_restart(unit, scope, ports.get(unit))
-                _svc_cache["ts"] = 0.0
+                _svc_cache["ts"] = 0.0; _sysctl_cache.clear()
                 return self._json(200, dict(res, action="restart", unit=unit,
                                             scope=scope, occupancy=mode))
 
@@ -6886,7 +6924,7 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     import glass_mode  # lib/, on sys.path above
                     r = glass_mode.apply("brave")
-                    _svc_cache["ts"] = 0.0
+                    _svc_cache["ts"] = 0.0; _sysctl_cache.clear()
                     _svc_cache["data"] = None
                     return self._json(200, dict(r, ok=True, action=act))
                 except Exception as e:
@@ -6903,7 +6941,7 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     import glass_mode  # lib/, on sys.path above
                     r = glass_mode.hand_to_wallpaper()
-                    _svc_cache["ts"] = 0.0
+                    _svc_cache["ts"] = 0.0; _sysctl_cache.clear()
                     _svc_cache["data"] = None
                     return self._json(200, dict(r, ok=True, action=act))
                 except Exception as e:
@@ -6942,7 +6980,7 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception as e:
                     log(f"window state change failed ({e!r}) — mode flag still set")
                 try:
-                    _svc_cache["ts"] = 0.0
+                    _svc_cache["ts"] = 0.0; _sysctl_cache.clear()
                     _svc_cache["data"] = None
                     return self._json(200, {
                         "ok": True,
@@ -7051,8 +7089,7 @@ class Handler(BaseHTTPRequestHandler):
                 # 403 from the Voice master is the local-only guard doing its job
                 if desk_cleared:
                     threading.Thread(target=lambda: wall_routine_desk(False), name="wall-desk", daemon=True).start()
-                return self._json(200, {"ok": False, "action": act, "status": e.code,
-                                        "error": e.read(200).decode("utf-8", "replace")})
+                return self._json(200, http_error_answer(act, e.code, e.read(8000)))
             except Exception as e:
                 if desk_cleared:
                     threading.Thread(target=lambda: wall_routine_desk(False), name="wall-desk", daemon=True).start()

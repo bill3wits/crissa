@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import time
 import urllib.error
@@ -167,6 +168,44 @@ def _up(base: str) -> bool:
         return False
 
 
+_REFUSAL_FLOOR = ("The computer has %s GB of free memory and the picture runner wants at least %s GB before it starts. Close "
+                  "other programs and try again. (The %s GB is this kit's own figure; CRISSA_RENDER_MEM_FLOOR_GB sets another.)")
+
+
+def mem_floor_env(env=None) -> str:
+    """b31 J13 D: the person's own free-memory floor in GB for the runner (CRISSA_RENDER_MEM_FLOOR_GB), '' = the runner's own
+    figure (config/crissa-render-runner.json, mem_avail_min_gb). Only a positive whole number counts."""
+    v = _get("CRISSA_RENDER_MEM_FLOOR_GB", env)
+    try:
+        return str(int(float(v))) if v and float(v) > 0 else ""
+    except ValueError:
+        return ""
+
+
+def refusal_words(out: str, code, env=None) -> str:
+    """b31 J13 D (kill switch CRISSA_RENDER_RUNNER_REASON, default on): the runner's own reason in plain words. `out` = what the
+    runner script printed (its 'REFUSED: ...' line). With nothing printed, or the switch off: the old line with the code."""
+    old = "ComfyUI did not come up (its runner ended, code %s)." % code
+    if str(_get("CRISSA_RENDER_RUNNER_REASON", env) or "1").strip().lower() in ("0", "off", "false", "no"):
+        return old
+    line = next((ln.strip() for ln in reversed((out or "").splitlines()) if ln.strip().startswith("REFUSED:")), "")
+    if not line:
+        return old
+    body = line[len("REFUSED:"):].strip()
+    m = re.search(r"MemAvailable (\d+) GB is under (\d+) GB", body)
+    if m:
+        return "ComfyUI was not started: " + _REFUSAL_FLOOR % (m.group(1), m.group(2), m.group(2))
+    if "already in use" in body:
+        return "ComfyUI was not started: its %s is already in use. Another picture job, or another program, holds it." % body.split(" is ")[0]
+    if "card lock" in body:
+        return "ComfyUI was not started: another job holds the card's lock right now. Try again when it ends."
+    if "not built" in body:
+        return "ComfyUI was not started: the runner is not built on this computer. Press Pull to fetch it again."
+    if "not allowed" in body or "not a render port" in body:
+        return "ComfyUI was not started: the port is not one the runner may use (%s)." % body
+    return "ComfyUI was not started: " + body[:240] + "."
+
+
 class JobError(RuntimeError):
     pass
 
@@ -204,16 +243,25 @@ def run_job(row: dict, values: dict, work: str, env=None, log=None) -> list:
         child_env["MEM_MAX"] = _get("CRISSA_RENDER_COMFY_MEM", env)
     if _get("CRISSA_RENDER_MODELS", env):          # the setting's models folder (lib/crissa_render_pull.py): the runner's extra
         child_env["CRISSA_RENDER_MODELS"] = _get("CRISSA_RENDER_MODELS", env)   # model folder
+    floor = mem_floor_env(env)
+    if floor:
+        child_env["RENDER_MEM_AVAIL_MIN"] = floor          # the script's own override (its figure is baked in at the pull)
     t0 = time.time()
-    child = subprocess.Popen(start_cmd(run, port, work, card_lock(env)),  # noqa: S603
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=child_env,
-                             start_new_session=True)
+    said = Path(work) / "runner.out"                       # what the runner prints (its refusal reason) stays readable
+    with open(said, "w", encoding="utf-8") as sink:
+        child = subprocess.Popen(start_cmd(run, port, work, card_lock(env)),  # noqa: S603
+                                 stdout=sink, stderr=subprocess.STDOUT, env=child_env,
+                                 start_new_session=True)
     say("comfy start port=%d pid=%d" % (port, child.pid))
     try:
         up_by = time.time() + _secs("CRISSA_RENDER_COMFY_UP_S", env, 300)
         while not _up(base):
             if child.poll() is not None:
-                raise JobError("ComfyUI did not come up (its runner ended, code %s)." % child.returncode)
+                try:
+                    heard = said.read_text(encoding="utf-8", errors="replace")[-4000:]
+                except OSError:
+                    heard = ""
+                raise JobError(refusal_words(heard, child.returncode, env))
             if time.time() > up_by:
                 raise JobError("ComfyUI did not come up in time.")
             time.sleep(POLL_S)

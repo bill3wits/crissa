@@ -196,6 +196,13 @@ def test_r1_only_the_desks_own_box_is_taken(rig, by):
 # ---- 12-05 09:1x, his words: no face = Guest mode + an intrusion strike; Secure off = any face; fault (n) -----------------
 @pytest.fixture
 def incidents(monkeypatch, tmp_path):
+    """S89 (the owner 12-27: one decline, then TWO more tries; only an export or an outside look-up counts): these cases pin the typed road's
+    mechanics (a typed line with no face is a guest turn, the strike goes through the one door) and read 'the second typed line files',
+    with no tool call at all. They run at the old count (tries 1) and the old scope (every ask counts); the shipped rule is tested in
+    test_one_decline_two_tries_20261227.py (a typed or spoken ask with no tool call counts nothing there)."""
+    from crissa_bridge import stranger_flow as _SF
+    monkeypatch.setattr(_SF, "SHIPPED_TRIES", 1)
+    monkeypatch.setattr(_SF, "SHIPPED_SCOPE", "auto")
     from crissa_bridge import intrusion as I
     monkeypatch.setenv("RAIL_INTRUSION_ROOT", str(tmp_path))          # report_intrusion's own test fence
     monkeypatch.setattr(I, "INCIDENTS", tmp_path / "incidents")

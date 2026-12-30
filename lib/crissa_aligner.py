@@ -58,6 +58,7 @@ from pathlib import Path
 
 import crissa_egress
 import crissa_home
+import crissa_pinned_pulls as pp
 import crissa_procgroup as _PG
 
 ROOT = crissa_home.HOME / "aligner"
@@ -233,7 +234,7 @@ def status() -> dict:
         out["owner"] = "launcher" if lane_owned() else ("player" if p is not None and p.poll() is None else "none")
     if str(os.environ.get("CRISSA_PULL_SOURCE_LINE", "1")).strip().lower() not in ("0", "off", "false", "no"):
         # build 30: where the Better mouths tick fetches from (text only; the three hosts the install reads)
-        out["sources"] = ["https://micro.mamba.pm/api/micromamba/%s/latest" % _conda_platform(),
+        out["sources"] = [_micromamba_url(),
                           "https://conda.anaconda.org/conda-forge",
                           "https://huggingface.co/%s/tree/%s" % (MODEL_REPO, MODEL_REV)]
     return out
@@ -254,9 +255,23 @@ def _fetch(url: str, dest: Path, timeout: float = 120.0) -> None:
     """Download to dest atomically. Tests replace this."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_name(dest.name + ".part")
+    if pp.mode("aligner") != "0":            # build 31 (K9), report and 1: offline mode refuses before any call; the address really used is said
+        why = pp.offline_refusal("the aligner download", url)
+        if why:
+            raise RuntimeError(why)
+        print(pp.from_line(url), flush=True)
     with crissa_egress.urlopen(url, timeout, "the aligner download") as r, open(tmp, "wb") as f:
         shutil.copyfileobj(r, f, 1 << 20)
     os.replace(tmp, dest)
+
+
+def _micromamba_url() -> str:
+    """The address micromamba is fetched from: the tested list's version (config/tested-pulls.json, build 31 K9), not `latest`.
+    Only CRISSA_PINNED_ALIGNER=1 uses it; "report" (shipped) and 0 keep the earlier address (latest)."""
+    rw = pp.row("micromamba") if pp.acts("aligner") else None
+    if rw and rw.get("version") and rw.get("address"):
+        return str(rw["address"]).replace("{platform}", _conda_platform()).replace("{version}", str(rw["version"]))
+    return "https://micro.mamba.pm/api/micromamba/%s/latest" % _conda_platform()
 
 
 def _get_micromamba(dest: Path | None = None, scratch: Path | None = None) -> None:
@@ -264,7 +279,17 @@ def _get_micromamba(dest: Path | None = None, scratch: Path | None = None) -> No
     if dest.is_file():
         return
     arc = scratch / "micromamba.tar.bz2"
-    _fetch("https://micro.mamba.pm/api/micromamba/%s/latest" % _conda_platform(), arc)
+    _fetch(_micromamba_url(), arc)
+    rw = pp.row("micromamba") if not pp.mode("aligner") == "0" else None
+    if rw and pp.reporting("aligner"):       # report (shipped): nothing refused; one line says what the pinned road would have done
+        got = pp.sha256_file(arc)
+        pp.would(pp.compare_line("micromamba", rw.get("version"), "latest", (rw.get("sha256") or {}).get(_conda_platform()), got)
+                 + " (sha256 fetched %s)" % got[:16])
+    elif rw:                     # the tested list's fingerprint for this platform (null = pinned version only, said in the log)
+        ok, why = pp.verify_file(arc, (rw.get("sha256") or {}).get(_conda_platform()))
+        print("aligner: micromamba %s: %s" % (rw.get("version"), why), flush=True)
+        if not ok:
+            raise RuntimeError("micromamba: " + why)
     with tarfile.open(arc, "r:bz2") as t:
         member = t.getmember("bin/micromamba")
         member.name = dest.name
@@ -297,6 +322,16 @@ def _get_models(dest: Path | None = None, scratch: Path | None = None) -> None:
     dest, scratch = dest or MODELS, scratch or ROOT
     if (dest / "acoustic").is_dir() and (dest / ".complete").is_file():
         return
+    rw = pp.row("aligner-model") if not pp.mode("aligner") == "0" else None
+    if rw and rw.get("files") and rw.get("revision") == MODEL_REV and pp.acts("aligner"):
+        # build 31 (K9): the tested list names the files; each is checked against its sha256 and a bad one is removed
+        for f in rw["files"]:
+            _fetch("https://huggingface.co/%s/resolve/%s/%s" % (MODEL_REPO, MODEL_REV, f["path"]), dest / f["path"])
+            ok, why = pp.verify_file(dest / f["path"], f.get("sha256"))
+            if not ok:
+                raise RuntimeError("%s: %s" % (f["path"], why))
+        (dest / ".complete").write_text(MODEL_REV + "\n")
+        return
     api = "https://huggingface.co/api/models/%s/tree/%s?recursive=1" % (MODEL_REPO, MODEL_REV)
     listing = scratch / "model-tree.json"
     _fetch(api, listing)
@@ -306,6 +341,13 @@ def _get_models(dest: Path | None = None, scratch: Path | None = None) -> None:
         raise RuntimeError("the model listing named no files")
     for rel in files:
         _fetch("https://huggingface.co/%s/resolve/%s/%s" % (MODEL_REPO, MODEL_REV, rel), dest / rel)
+    if rw and pp.reporting("aligner"):       # report (shipped): nothing refused or removed; one line says what the pinned road would do
+        want = {f["path"]: f for f in rw.get("files") or []}
+        bad = [r for r in files if r in want and (dest / r).is_file() and want[r].get("sha256")
+               and pp.sha256_file(dest / r).lower() != want[r]["sha256"].lower()]
+        pp.would("pinned road would fetch %d model files at %s; the earlier road fetched %d from the live listing; %d not on the tested list; "
+                 "fingerprint %s" % (len(want), MODEL_REV[:12], len(files), len([r for r in files if r not in want]),
+                                     ("DOES NOT MATCH for " + ", ".join(bad)) if bad else "matches"))
     (dest / ".complete").write_text(MODEL_REV + "\n")
     listing.unlink()
 

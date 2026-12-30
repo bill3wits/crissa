@@ -113,6 +113,8 @@ button,select{font:inherit;color:inherit}
   opacity:0;
 }
 .drawn-pointer.visible{opacity:1}
+.sheet-frame.live .drawn-pointer{transition:none}
+.sheet-frame.live .sheet-body{scroll-behavior:auto}
 .pointer-halo{
   position:absolute;top:-11px;left:-11px;width:26px;height:26px;border-radius:50%;
   background:radial-gradient(circle,rgba(229,160,59,.45) 0%,rgba(229,160,59,0) 72%);
@@ -132,6 +134,9 @@ button,select{font:inherit;color:inherit}
   color:#6c1b18;font-size:13px;display:flex;align-items:flex-start;gap:8px;
 }
 .flag-strip b{color:#8c1d18}
+.flag-strip.finished-banner{display:block;padding:13px 16px;margin-bottom:16px}
+.flag-strip.finished-banner h3{margin:0 0 4px;font-family:var(--serif);font-size:17px}
+.flag-strip.finished-banner .path{font-family:var(--mono);font-size:12.5px;font-weight:700}
 
 .doc-pre{
   font-family:var(--serif);font-size:14.5px;line-height:1.62;color:#24221e;
@@ -151,6 +156,9 @@ button,select{font:inherit;color:inherit}
 .sheet-table td{padding:6px 9px;border-bottom:1px solid var(--paper-line);vertical-align:top}
 .sheet-table tr.hl td{background:var(--hi-bg);font-weight:600}
 .sheet-table tr.hl td:first-child{box-shadow:inset 3px 0 0 var(--hi-border)}
+.sheet-table.fit{table-layout:fixed}
+.sheet-table.fit td,.sheet-table.fit th{overflow-wrap:anywhere}
+.sheet-scroll{overflow-x:auto}
 .sheet-table tr.clickable{cursor:pointer}
 .sheet-table tr.clickable:hover td{background:#f7f2e4}
 
@@ -296,6 +304,7 @@ button,select{font:inherit;color:inherit}
       <button id="btnReset" class="btn" type="button" title="Back to the first step (R)">Restart</button>
       <span class="ctrl-sep" aria-hidden="true"></span>
       <select id="selDwell" class="sel" aria-label="Step pace" title="How long to stay on each step during the walkthrough. The work itself is not slowed.">
+        <option value="live">Pace: Live</option>
         <option value="1500" selected>Pace: 1.5s Fast</option>
         <option value="3000">Pace: 3.0s Calm</option>
         <option value="5000">Pace: 5.0s Slow</option>
@@ -346,8 +355,10 @@ let steps = [];            // every step received, in order
 let after = 0, job = null;
 let showAll = false;       // partner view by default
 let playing = true;        // the replay starts by itself and waits at the end for the next step
-let idx = 0, timerId = null, walkTimers = [];
+let idx = 0, timerId = null, pollTimerId = null, walkTimers = [];
 let offMsg = "";
+function isLive() { return $("selDwell").value === "live"; }
+function syncLive() { const sf = $("sheetFrame"); if (sf && sf.classList) sf.classList.toggle("live", isLive()); }
 
 function esc(s) { return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
 function $(id) { return document.getElementById(id); }
@@ -356,8 +367,23 @@ function $(id) { return document.getElementById(id); }
 function summaryStep() {
   const fills = steps.filter(s => s.stage === "template_fill");
   const disp = steps.filter(s => s.stage === "display");
-  if (!fills.length && !disp.length) return null;
-  return { seq: 0, round: 0, tool: "summary", stage: "finished", title: "Finished: the file and the items to look at", payload: {}, flag: "", highlight: "", source_ref: "" };
+  const checks = checksNow();
+  if (!fills.length && !disp.length && !checks.some(c => c.payload.state !== "pending")) return null;
+  const unclear = checks.some(c => c.payload.state !== "passed");
+  return { seq: 0, round: 0, tool: "summary", stage: "finished", title: (unclear ? "Draft" : "Finished") + ": the file and the items to look at", payload: {}, flag: "", highlight: "", source_ref: "" };
+}
+/* where each checked file stands: the last check step the job sent for it (none = the job sent no check) */
+function checksNow() {
+  const last = new Map();
+  steps.filter(s => s.stage === "check").forEach(s => last.set((s.payload || {}).deliverable, s));
+  return Array.from(last.values());
+}
+function checkSay(p) {
+  const f = p.deliverable || "the file";
+  if (p.state === "passed") return "The check passed" + (p.checked_file ? ": " + p.checked_file : ": " + f);
+  if (p.state === "open") return "The check was made and left rows open: " + ((p.open_rows || []).join(", ") || "see the file") + ". " + f + " stays a draft." + (p.why ? " (" + p.why + ")" : "");
+  if (p.state === "not_made") return "The check could not be made: " + (p.why || "no reason was given") + ". " + f + " stays a draft.";
+  return "The check is not made yet. " + f + " stays a draft.";
 }
 /* the file the Finished card names: the CHECKED copy when a review step carries one for the last fill's output (b30 12-21) */
 function finishedFile() {
@@ -404,21 +430,43 @@ function movePointerTo(el, tag) {
   const relTop = (e.top - b.top) + body.scrollTop, relLeft = (e.left - b.left) + body.scrollLeft;
   const y = Math.max(12, relTop + Math.min(20, e.height * 0.45));
   const x = Math.max(18, Math.min(body.clientWidth - 150, relLeft + Math.min(180, e.width * 0.32)));
-  if (relTop < body.scrollTop + 20 || relTop > body.scrollTop + body.clientHeight - 70) body.scrollTo({ top: Math.max(0, relTop - 85), behavior: "smooth" });
+  if (relTop < body.scrollTop + 20 || relTop > body.scrollTop + body.clientHeight - 70) body.scrollTo({ top: Math.max(0, relTop - 85), behavior: isLive() ? "auto" : "smooth" });
   ptr.style.transform = "translate3d(" + Math.round(x) + "px," + Math.round(y) + "px,0)";
   ptr.classList.add("visible");
 }
 
-function parseTable(text) {
-  const rows = [];
+/* A read of a workbook is ONE text: "## Sheet: NAME (n rows)" then that sheet's own markdown table, a blank line, the next sheet.
+   Each sheet is its own table with its own columns; a cell's escaped pipe ("\\|") is text, not a column break. */
+function splitCells(t) { return t.slice(1, -1).split(/(?<!\\)\|/).map(c => c.replace(/\\\|/g, "|").trim()); }
+function parseTables(text) {
+  const out = []; let cur = null, title = "";
   String(text || "").split("\n").forEach(ln => {
     const t = ln.trim();
+    const h = /^##\s+(.*)$/.exec(t);
+    if (h) { title = h[1]; cur = null; return; }
     if (t.startsWith("|") && t.endsWith("|")) {
-      const cells = t.slice(1, -1).split("|").map(c => c.trim());
-      if (!cells.every(c => /^:?-{2,}:?$/.test(c))) rows.push(cells);
-    }
+      const cells = splitCells(t);
+      if (cells.every(c => /^:?-{2,}:?$/.test(c))) return;
+      if (!cur) { cur = { title: title, rows: [] }; out.push(cur); title = ""; }
+      cur.rows.push(cells);
+    } else if (!t) { cur = null; }
   });
-  return rows;
+  return out;
+}
+function parseTable(text) { const t = parseTables(text); return t.length ? t[0].rows : []; }
+
+/* A read sheet's columns (his 12-27 'narrow column'): trailing columns with nothing in them are not drawn; each column's width
+   follows its longest cell (bounded), the first (label) column takes at most a third, the rest share the card's whole width;
+   a sheet with very many columns keeps a floor per column and scrolls sideways inside the card. */
+function sheetColumns(rows) {
+  let n = Math.max(0, ...rows.map(r => r.length));
+  while (n > 1 && rows.every(r => !String(r[n - 1] || "").trim())) n -= 1;
+  const w = [];
+  for (let i = 0; i < n; i++) w.push(Math.min(80, Math.max(8, ...rows.map(r => String(r[i] || "").length))));
+  let tot = w.reduce((a, b) => a + b, 0), pct = w.map(x => 100 * x / tot);
+  if (n > 2 && pct[0] > 33.3) { const rest = 100 - 33.3, other = 100 - pct[0]; pct = pct.map((x, i) => i === 0 ? 33.3 : x * rest / other); }
+  else if (n === 2 && pct[0] > 33.3) pct = [33.3, 66.7];
+  return { n: n, pct: pct, scroll: n * 70 };
 }
 
 function docLines(text, needles) {
@@ -433,7 +481,8 @@ function docLines(text, needles) {
 
 function flagsAll() {
   const out = [];
-  steps.forEach(s => { if (s.flag) out.push({ seq: s.seq, label: s.title, text: s.flag, src: s.source_ref || s.tool }); });
+  const now = checksNow();
+  steps.forEach(s => { if (s.flag && (s.stage !== "check" || now.includes(s))) out.push({ seq: s.seq, label: s.title, text: s.flag, src: s.source_ref || s.tool }); });
   steps.filter(s => s.stage === "template_fill").forEach(s => ((s.payload || {}).fields || []).forEach(f => {
     if (/^not stated$/i.test(String(f.value || "").trim())) out.push({ seq: s.seq, label: f.name, text: "Marked Not stated: the documents did not give it.", src: s.title });
   }));
@@ -462,13 +511,17 @@ function renderStep(step) {
     foot = "File: " + (p.file || "");
   } else if (step.stage === "table") {
     cls += " doc"; badge = "READ SOURCE"; ptrTag = "Checking figure";
-    const rows = parseTable(p.text);
+    const tables = parseTables(p.text).filter(t => t.rows.length);
     html += '<p style="margin:0 0 8px;color:var(--paper-muted);font-family:var(--mono);font-size:11.5px">' + esc(p.file + (p.sheet ? " · Sheet: " + p.sheet : "")) + '</p>';
-    if (rows.length) {
-      html += '<table class="sheet-table"><thead><tr>' + rows[0].map(h => "<th>" + esc(h) + "</th>").join("") + "</tr></thead><tbody>";
+    if (tables.length) {
       let marked = false;
-      rows.slice(1).forEach(r => { const hl = lineHits(r.join(" "), needles); const ptr = (hl && !marked) ? (marked = true, ' data-ptr="1"') : ""; html += '<tr class="' + (hl ? "hl" : "") + '"' + ptr + ">" + r.map(c => "<td>" + esc(c) + "</td>").join("") + "</tr>"; });
-      html += "</tbody></table>";
+      tables.forEach((tb, ti) => {
+        const rows = tb.rows, sc = sheetColumns(rows), cut = r => Array.from({ length: sc.n }, (_, i) => r[i] || "");
+        if (tables.length > 1 && tb.title) html += '<p style="margin:' + (ti ? 18 : 0) + 'px 0 0;color:var(--paper-muted);font-family:var(--mono);font-size:11.5px">' + esc(tb.title) + "</p>";
+        html += '<div' + (sc.n > 12 ? ' class="sheet-scroll"' : "") + '><table class="sheet-table fit" style="min-width:' + sc.scroll + 'px"><colgroup>' + sc.pct.map(x => '<col style="width:' + x.toFixed(2) + '%">').join("") + "</colgroup><thead><tr>" + cut(rows[0]).map(h => "<th>" + esc(h) + "</th>").join("") + "</tr></thead><tbody>";
+        rows.slice(1).forEach(r => { const hl = lineHits(r.join(" "), needles); const ptr = (hl && !marked) ? (marked = true, ' data-ptr="1"') : ""; html += '<tr class="' + (hl ? "hl" : "") + '"' + ptr + ">" + cut(r).map(c => "<td>" + esc(c) + "</td>").join("") + "</tr>"; });
+        html += "</tbody></table></div>";
+      });
     } else { html += docLines(p.text, needles); }
     if (p.truncated) html += '<p class="pace-note" style="color:var(--paper-muted)">Only the first part of this file is shown on the sheet.</p>';
     foot = "Source: " + (step.source_ref || p.file || "");
@@ -485,7 +538,7 @@ function renderStep(step) {
     foot = "Tool: calculate(" + (p.action || "") + ")";
   } else if (step.stage === "template_inspect") {
     cls += " fill"; badge = "TEMPLATE"; ptrTag = (p.fields || []).length + " fields found";
-    html += '<div class="calc-card"><div class="calc-label">Template: ' + esc(p.template) + '</div><p style="margin:0 0 8px;font-size:13px;color:var(--paper-muted)">Found <strong>' + (p.fields || []).length + '</strong> fields to fill.</p><div class="chip-grid">' + (p.fields || []).map((n, i) => '<span class="ph-chip' + (i === 0 ? ' hl" data-ptr="1' : "") + '">{{' + esc(n) + "}}</span>").join("") + "</div></div>";
+    html += '<div class="calc-card"><div class="calc-label">Template: ' + esc(p.template) + '</div><p style="margin:0 0 8px;font-size:13px;color:var(--paper-muted)">Found <strong>' + (p.fields || []).length + '</strong> fields to fill.</p><div class="chip-grid">' + (p.fields || []).map((n, i) => '<span class="ph-chip' + (i === 0 ? ' hl" data-ptr="1' : "") + '">' + esc(n) + "</span>").join("") + "</div></div>";
     foot = "Tool: fill_template (look only)";
   } else if (step.stage === "template_fill") {
     cls += " fill"; badge = "TEMPLATE"; ptrTag = "Filling field";
@@ -493,7 +546,7 @@ function renderStep(step) {
     if (p.banner) html += '<div class="flag-strip draft-mark" style="margin-bottom:10px;text-align:center"><b style="color:#c00000;font-size:17px;letter-spacing:.04em">' + esc(p.banner) + "</b></div>";
     html += '<div class="done-banner" style="margin-bottom:12px"><h3>Filled ' + esc(p.filled) + " of " + esc(p.found) + ' fields into <code>' + esc(p.output) + '</code></h3></div>';
     html += '<table class="sheet-table"><thead><tr><th style="width:26%">Template Field</th><th>Value Written</th><th style="width:24%">Where It Was Found</th></tr></thead><tbody>';
-    f.forEach((r, i) => { const ns = /^not stated\*?$/i.test(String(r.shown || r.value || "").trim()); html += '<tr class="clickable' + (ns ? " hl" : "") + '" data-field="' + esc(r.name) + '" title="Move the pointer to this field"' + (i === 0 ? ' data-ptr="1"' : "") + "><td><code>{{" + esc(r.name) + "}}</code></td><td>" + esc(r.shown || r.value) + '</td><td><span class="src-pill ' + (ns ? "open" : (/^calculate/.test(r.source || "") ? "calc" : "")) + '">' + esc(r.source || (ns ? "Not stated" : "typed in the step")) + "</span></td></tr>"; });
+    f.forEach((r, i) => { const ns = /^not stated\*?$/i.test(String(r.shown || r.value || "").trim()); html += '<tr class="clickable' + (ns ? " hl" : "") + '" data-field="' + esc(r.name) + '" title="Move the pointer to this field"' + (i === 0 ? ' data-ptr="1"' : "") + "><td><code>" + esc(r.name) + "</code></td><td>" + esc(r.shown || r.value) + '</td><td><span class="src-pill ' + (ns ? "open" : (/^calculate/.test(r.source || "") ? "calc" : "")) + '">' + esc(r.source || (ns ? "Not stated" : "typed in the step")) + "</span></td></tr>"; });
     html += "</tbody></table>";
     const notes = f.filter(r => r.footnote);
     if (notes.length) html += '<div class="fill-notes" style="margin-top:12px;font-size:13px;line-height:1.5"><b>Notes</b>' + notes.map(r => '<p style="margin:4px 0 0">' + esc(r.footnote) + "</p>").join("") + "</div>";
@@ -506,6 +559,10 @@ function renderStep(step) {
     (p.rows || []).forEach(r => { const nt = r.status === "NOT TRACED"; html += "<tr" + (nt ? ' class="hl"' : "") + "><td><code>" + esc(r.field) + "</code></td><td>" + esc(r.value) + '</td><td><span class="src-pill ' + (nt ? "flag" : "") + '">' + esc(r.status) + (r.where ? " - " + esc(r.where) : "") + "</span></td></tr>"; });
     html += "</tbody></table>";
     foot = "Tool: review_deliverable" + (p.checked_file ? " - wrote " + p.checked_file : "");
+  } else if (step.stage === "check") {
+    const ok = p.state === "passed"; cls += ok ? " fill" : " flag"; badge = ok ? "CHECKED" : (p.state === "open" ? "ROWS OPEN" : "NOT CHECKED"); ptrTag = "The check";
+    html += '<div class="' + (ok ? "done-banner" : "flag-strip") + '" data-ptr="1" style="text-align:center"><b>' + esc(checkSay(p)) + "</b></div>";
+    foot = "Check of " + (p.deliverable || "");
   } else if (step.stage === "display") {
     cls += " calc"; badge = "WRAP-UP"; ptrTag = "Summary posted";
     html += '<div class="calc-card" data-ptr="1"><div class="calc-label">' + esc(p.title || "Summary") + '</div><div class="doc-pre">' + esc(p.text) + "</div></div>";
@@ -514,9 +571,12 @@ function renderStep(step) {
     cls += " calc"; badge = "DELIVERABLE"; ptrTag = "Done";
     const last = finishedFile();
     const fl = flagsAll();
-    html += '<div class="done-banner" data-ptr="1"><h3>' + (last ? "Finished file written" : "Finished") + "</h3>" + (last ? '<div class="path">' + esc(last.name) + (last.checked ? " &middot; checked" : "") + " &middot; " + esc(last.filled) + " of " + esc(last.found) + " fields filled</div>" : "") + "</div>";
+    const checks = checksNow(), has = st => checks.some(c => c.payload.state === st);
+    const head = has("not_made") ? "Draft: the check could not be made" : has("open") ? "Draft: the check left rows open" : has("pending") ? "Draft: the check is not made yet"
+      : has("passed") ? "Finished: the check passed" : (last ? "Finished file written" : "Finished");
+    html += '<div class="' + (has("not_made") || has("open") || has("pending") ? "flag-strip finished-banner" : "done-banner") + '" data-ptr="1"><h3>' + head + "</h3>" + (last ? '<div class="path">' + esc(last.name) + (last.checked ? " &middot; checked" : "") + " &middot; " + esc(last.filled) + " of " + esc(last.found) + " fields filled</div>" : "") + checks.map(c => '<div class="path">' + esc(checkSay(c.payload)) + "</div>").join("") + "</div>";
     html += '<div class="calc-label" style="margin-bottom:8px">Flagged items (' + fl.length + ")</div>";
-    html += fl.length ? '<div class="flags-list">' + fl.map(x => '<div class="flag-card" data-jump="' + x.seq + '" title="Go to the step that raised this"><h4><span>&#9888; ' + esc(x.label) + '</span><span class="src-pill flag">step #' + (visible().findIndex(s => s.seq === x.seq) + 1 || x.seq) + "</span></h4><p>" + esc(x.text) + '</p><div class="fsrc">' + esc(x.src) + "</div></div>").join("") + "</div>" : '<p class="pace-note" style="color:var(--paper-muted)">Nothing was flagged.</p>';
+    html += fl.length ? '<div class="flags-list">' + fl.map(x => '<div class="flag-card" data-jump="' + x.seq + '" title="Go to the step that raised this"><h4><span>&#9888; ' + esc(x.label) + '</span><span class="src-pill flag">step #' + (visible().findIndex(s => s.seq === x.seq) + 1 || x.seq) + "</span></h4><p>" + esc(x.text) + '</p><div class="fsrc">' + esc(x.src) + "</div></div>").join("") + "</div>" : '<p class="pace-note" style="color:var(--paper-muted)">' + (has("pending") ? "No flags so far; the check is not made yet." : "Nothing was flagged.") + "</p>";
     const d = steps.filter(s => s.stage === "display").pop();
     if (d) html += '<div class="calc-card"><div class="calc-label">Summary shown at the end</div><div class="doc-pre">' + esc((d.payload || {}).text) + "</div></div>";
     foot = "Complete";
@@ -531,7 +591,7 @@ function renderStep(step) {
   c.querySelectorAll("[data-jump]").forEach(card => card.addEventListener("click", () => { const l = visible(); const i = l.findIndex(s => s.seq === Number(card.dataset.jump)); if (i >= 0) { stopPlay(); idx = i; syncAll(); } }));
   requestAnimationFrame(() => {
     movePointerTo(c.querySelector('[data-ptr="1"]') || c.firstElementChild, ptrTag);
-    if (step.stage === "template_fill") {
+    if (step.stage === "template_fill" && !isLive()) {
       const rows = Array.from(c.querySelectorAll("tr[data-field]")), n = Math.min(6, rows.length);
       for (let k = 1; k < n; k++) { const row = rows[Math.floor(k * (rows.length - 1) / (n - 1))]; walkTimers.push(setTimeout(() => { c.querySelectorAll("tr[data-field]").forEach(r => r.classList.remove("hl")); row.classList.add("hl"); movePointerTo(row, "Filled: " + row.dataset.field); }, 450 + k * 650)); }
     }
@@ -565,15 +625,23 @@ function syncAll() {
   renderRail(); syncButtons();
   // 12-23 (the User: the tool finishes well before the walkthrough, "it could be confusing"): the sheet says whether the work
   // is already done and this is only the replay, and where the replay stands
-  $("brandSub").textContent = l.length ? ((workDone() ? "The work is done. This is the replay: step " : "Replaying the steps so far: step ") + (idx + 1) + " of " + l.length) : (offMsg || "Waiting for the first step");
+  $("brandSub").textContent = l.length ? (isLive() ? ((workDone() ? "Live: the work is done, step " : "Live: step ") + (idx + 1) + " of " + l.length) : ((workDone() ? "The work is done. This is the replay: step " : "Replaying the steps so far: step ") + (idx + 1) + " of " + l.length)) : (offMsg || "Waiting for the first step");
 }
 
 // the work is done when the last recorded step is its review or its wrap-up (nothing was recorded after it)
-function workDone() { const a = steps[steps.length - 1]; return !!a && (a.stage === "review" || a.stage === "display"); }
+function workDone() { const a = steps[steps.length - 1]; return !!a && (a.stage === "review" || a.stage === "display" || (a.stage === "check" && (a.payload || {}).state !== "pending")); }
+function liveIdx() {
+  const l = visible();
+  if (!l.length) return 0;
+  if (workDone()) return l.length - 1;
+  for (let i = l.length - 1; i >= 0; i--) { if (l[i].stage !== "finished") return i; }
+  return l.length - 1;
+}
 function dwellMs() { return Number($("selDwell").value); }
 function stopPlay() { playing = false; if (timerId) { clearTimeout(timerId); timerId = null; } syncButtons(); }
 function schedule() {
   if (timerId) { clearTimeout(timerId); timerId = null; }
+  if (isLive()) return;
   if (!playing) return;
   const d = dwellMs(); if (d <= 0) return;      // Manual: stay put
   const l = visible(), cur = l[idx];
@@ -586,7 +654,7 @@ $("btnPlay").addEventListener("click", () => { if (playing) stopPlay(); else sta
 $("btnPrev").addEventListener("click", () => { stopPlay(); if (idx > 0) { idx -= 1; syncAll(); } });
 $("btnNext").addEventListener("click", () => { stopPlay(); if (idx < visible().length - 1) { idx += 1; syncAll(); } });
 $("btnReset").addEventListener("click", () => { stopPlay(); idx = 0; syncAll(); });
-$("selDwell").addEventListener("change", () => { try { localStorage.setItem("work_dwell", $("selDwell").value); } catch (e) {} if (playing) schedule(); });
+$("selDwell").addEventListener("change", () => { try { localStorage.setItem("work_dwell", $("selDwell").value); } catch (e) {} syncLive(); if (isLive()) { playing = true; idx = liveIdx(); if (timerId) { clearTimeout(timerId); timerId = null; } syncAll(); } else { syncAll(); if (playing) schedule(); } schedulePoll(); });
 $("btnAll").addEventListener("click", () => { const l = visible(), cur = l[idx]; showAll = !showAll; const l2 = visible(); const i = cur ? l2.findIndex(s => s.seq === cur.seq && s.stage === cur.stage) : -1; idx = i >= 0 ? i : Math.min(idx, Math.max(0, l2.length - 1)); syncAll(); schedule(); });
 window.addEventListener("keydown", e => {
   if (e.target && (e.target.tagName === "SELECT" || e.target.tagName === "INPUT")) return;
@@ -609,14 +677,19 @@ async function poll() {
   const fresh = (v.steps || []).filter(s => s.seq > after);       // a late answer never doubles a step
   if (fresh.length) {
     fresh.forEach(s => { steps.push(s); after = Math.max(after, s.seq); });
+    if (isLive()) idx = liveIdx();
     syncAll();
     schedule();
   } else if (!steps.length) { syncAll(); }
 }
+function schedulePoll() {
+  if (pollTimerId) { clearTimeout(pollTimerId); pollTimerId = null; }
+  pollTimerId = setTimeout(async () => { pollTimerId = null; await poll(); schedulePoll(); }, isLive() ? 250 : 1000);
+}
 try { const d = localStorage.getItem("work_dwell"); if (d !== null) $("selDwell").value = d; } catch (e) {}
+syncLive();
 syncAll();
-poll();
-setInterval(poll, 1000);
+poll().then(schedulePoll);
 </script>
 </body>
 </html>

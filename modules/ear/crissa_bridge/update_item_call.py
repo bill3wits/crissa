@@ -194,6 +194,9 @@ def run(name: str, args: dict, *, item=None, spawn=None, aw=None) -> str:
             return _not_offered(iu, it, own) or "There is no newer tested version, so nothing is updated."
         if iu.offline(it):
             return "Offline mode is on (CRISSA_OFFLINE), so nothing is fetched or built."
+        _no = iu.outside_refusal(it)             # build 31: the one outbound question (kill-search, the Office lock)
+        if _no:
+            return _no
         busy = it.busy()
         if busy:
             return "%s. An update waits until it is done." % busy.rstrip(".")

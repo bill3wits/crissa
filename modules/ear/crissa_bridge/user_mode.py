@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from . import own_verdict
 from .home import HOME
 
 HOUSE_MODE_PATH = Path(
@@ -490,6 +491,39 @@ def _voice_sim(stamp: dict) -> float | None:
         return None
 
 
+# A NEAR MISS OF THE USER'S VOICE IS NEVER TREATED WORSE THAN A CLEAR MISS (build 31, 12-25; the User 12-23: "a voice print is a
+# fact, never a gate"). THE FAULT (the log of 12-25 09:58:52, the clip at 0.4434): the ear's VOICE PATH named the owner at its naming
+# bar (0.44 on his machine) and only the stricter is-the-owner gate (0.45) did not confirm it; the guard stripped the stamp under the
+# name "is_user_block", the same name a measured "another voice" gets, and the ladder read the NAME as proof of another voice. A
+# clearer miss carries no stamp and kept the session and the Secure hold. THE NARROW CURE (the foreman's read-back): ONLY the ear's
+# own near-miss name, is_user_uncertain_voice (the guard's case voice_user_without_gate: the voice path named the owner, the gate said
+# None), with its score at or over the not-me bar, is read as no evidence of another voice. A near miss sets nothing aside (no
+# force_reprove; the session and the Secure hold give what they give) and where nothing else holds the turn is answered at the guest
+# level as before, never dropped. is_user_uncertain_sole, a plain is_user_block, a stamped score under the not-me bar and
+# is_user False are read exactly as before. A stamp without the is_user key is old data. CRISSA_NEAR_MISS_UNCERTAIN=0 restores the
+# old reading and the old source name.
+NEAR_MISS_ENV = "CRISSA_NEAR_MISS_UNCERTAIN"
+NEAR_MISS_SOURCE = "is_user_uncertain_voice"
+
+
+def near_miss_uncertain_on(env=None) -> bool:
+    """CRISSA_NEAR_MISS_UNCERTAIN: 1 (default, acting) | 0 (kill). Read per call."""
+    e = os.environ if env is None else env
+    return str(e.get(NEAR_MISS_ENV, "1")).strip().lower() not in ("0", "off", "false", "no")
+
+
+def stamp_voice_uncertain(stamp: dict | None) -> bool:
+    """A NEAR MISS: the ear's voice path named the owner and its gate did not confirm (source is_user_uncertain_voice, is_user
+    present and None) with a score at or over the not-me bar. Nothing else is uncertain here."""
+    st = stamp if isinstance(stamp, dict) else {}
+    if "is_user" not in st or st.get("is_user") is not None:
+        return False
+    if str(st.get("source") or "").lower() != NEAR_MISS_SOURCE:
+        return False
+    sim = _voice_sim(st)
+    return sim is not None and sim >= NOT_USER_VOICE_SIM
+
+
 def _not_user_voice_evidence(
     stamp: dict, uid: str
 ) -> tuple[bool, float | None, str]:
@@ -506,9 +540,12 @@ def _not_user_voice_evidence(
 
     if stamp.get("is_user") is False:
         return True, sim_f, "is_user_false"
-    if src in ("is_user_block",) or src.startswith("is_user_block"):
+    _near = near_miss_uncertain_on() and stamp_voice_uncertain(stamp)     # the ear's near miss: no evidence either way
+    if not _near and (src in ("is_user_block",) or src.startswith("is_user_block")):
         return True, sim_f, "is_user_block"
-    if src in ("is_user_uncertain_sole",) or "is_user_uncertain" in src:
+    if not _near and src == NEAR_MISS_SOURCE:
+        return True, sim_f, "is_user_block"                 # a near-miss name with no usable score: read as the name it replaced
+    if not _near and (src in ("is_user_uncertain_sole",) or "is_user_uncertain" in src):
         return True, sim_f, "is_user_uncertain_sole"
 
     # b30 12-22 (own_verdict.py, EAR_OWN_VERDICT=1 only): the UNSTAMPED TWIN of the low_user_sim rule below. That rule needs a
@@ -626,8 +663,17 @@ def is_house_task(text: str) -> bool:
     return False
 
 
-def _voice_is_user(stamp: dict, pid: str | None, uid: str) -> tuple[bool, float | None]:
-    """Current utterance is User voice (stamp person_id + emb strength)."""
+def _voice_is_user(stamp: dict, pid: str | None, uid: str, *, one_bar: bool | None = None) -> tuple[bool, float | None]:
+    """Current utterance is User voice (stamp person_id + emb strength).
+
+    ONE BAR (build 31, 12-24, the foreman's ruling; EAR_PRINT_IS_FACT place "one_bar"). TWO BARS ASKED THE SAME SCORE: the
+    ear says a voice is the User's at 0.45 with its margin over every other voice (crissa_ear/id_matrix.py) and names the
+    stamp; this function then asked the same score again at USER_VOICE_MIN_SIM (0.48), three times below. THE FAULT (the
+    log of 12-24 11:20): "Chapter One." at 0.477, the ear's verdict the User's, was refused here and the turn left silent.
+    With the one bar the ear's own yes (own_verdict.ear_says_user) is the verdict read and the second question is not asked;
+    a stamp with no verdict of the ear's on it is asked at 0.48 as before, so nothing that passed before is refused.
+    one_bar: None = the switch decides (acts only at 1, for the place); True / False = the caller names the bar (the
+    report asks both)."""
     stamp = stamp if isinstance(stamp, dict) else {}
     pid = (pid or stamp.get("person_id") or "").strip().lower()
     # Explicit not-User evidence wins even if person_id lagged as the user
@@ -638,6 +684,9 @@ def _voice_is_user(stamp: dict, pid: str | None, uid: str) -> tuple[bool, float 
         return False, None
     sim_f = _voice_sim(stamp)
     src = str(stamp.get("source") or "").lower()
+    if one_bar is None:
+        one_bar = own_verdict.print_fact_on("one_bar")
+    ear_yes = bool(one_bar) and own_verdict.ear_says_user(stamp, pid, uid)     # the ear's verdict stands in for the 0.48 bar
     # Strong paths: voice emb match; sole_present only if sim ok or certain
     if src in (
         "voice_emb",
@@ -645,20 +694,40 @@ def _voice_is_user(stamp: dict, pid: str | None, uid: str) -> tuple[bool, float 
         "voice_emb_vs_sole",
         "voice_emb_weak_open",
     ):
-        if sim_f is not None and sim_f < USER_VOICE_MIN_SIM:
+        if sim_f is not None and sim_f < USER_VOICE_MIN_SIM and not ear_yes:
             return False, sim_f
         if src == "voice_emb_weak_open":
             return False, sim_f
         return True, sim_f
     if src == "sole_present" and stamp.get("certain"):
         # face-sole without voice emb is not enough for BAU in user_auth_only
-        if sim_f is not None and sim_f >= USER_VOICE_MIN_SIM:
+        if sim_f is not None and (sim_f >= USER_VOICE_MIN_SIM or ear_yes):
             return True, sim_f
         return False, sim_f
     # person_id=the user from emb with sim
-    if sim_f is not None and sim_f >= USER_VOICE_MIN_SIM and pid == uid:
+    if sim_f is not None and (sim_f >= USER_VOICE_MIN_SIM or ear_yes) and pid == uid:
         return True, sim_f
     return False, sim_f
+
+
+# THE CONVERSATION'S PROOF, KEPT BY THE BRIDGE ITSELF (build 31, 12-24): when this turn's voice was last matched to the User
+# under Security On. The camera side keeps such an age too (strong_voice_age_s), but only while it holds the User's face:
+# with the face away it publishes none. THE LOG (11-08 to 12-24): 27 turns at the guest level came within three minutes of
+# the User's own matched voice, the face away, and carried no such age. Read ONLY by the stranger fact below (it keeps a
+# road open, it grants nothing); the ladder and its tiers never read it.
+_VOICE_PROOF: dict[str, Any] = {"t": 0.0, "uid": ""}
+
+
+def _voice_proof_note(uid: str, now: float | None = None) -> None:
+    _VOICE_PROOF.update(t=time.time() if now is None else float(now), uid=str(uid or "").strip().lower())
+
+
+def _voice_proof_fresh(uid: str, now: float | None = None) -> bool:
+    """Was this the User's matched voice within the window a spoken command is given (TIER1_MAX_AGE_S)?"""
+    if not _VOICE_PROOF.get("t") or _VOICE_PROOF.get("uid") != str(uid or "").strip().lower():
+        return False
+    age = (time.time() if now is None else float(now)) - float(_VOICE_PROOF["t"])
+    return 0.0 <= age <= TIER1_MAX_AGE_S
 
 
 def face_why(presence: dict | None, uid: str, *, oracle_face: bool | None = None) -> dict[str, Any]:
@@ -797,6 +866,7 @@ def evaluate_turn(
         and stamp_pid not in ("", "unknown", "none")
     )
     not_me, not_me_sim, not_me_why = _not_user_voice_evidence(stamp, uid)
+    near_miss = bool(near_miss_uncertain_on() and stamp_voice_uncertain(stamp))
 
     # b30 GRACE: proven by face and voice now -> the grace starts again; not present now -> would grace hold him?
     _g_mode, _g_min = grace_minutes()
@@ -811,6 +881,44 @@ def evaluate_turn(
         and not (isinstance(presence.get("face"), dict) and _other_face_in_fov(presence["face"], uid))
         and not (ublk.get("auth_reason") == "host_locked" or presence.get("user_auth_reason") == "host_locked"))
     _grace_now = bool(_grace_would and _g_mode == "on")
+
+    # THE PRINT IS A FACT, NOT THE WHOLE OF WHO IS RECOGNISED (build 31, 12-24; own_verdict.recognised_by, EAR_PRINT_IS_FACT
+    # report | 1 | 0, place "recognised"). The User 12-23: no voice is demoted because its print did not match (the User's
+    # own voice misses the match while moving about); 12-24: "Stranger gets polite talk but no tools". THE FAULT (the log of
+    # 12-22 13:56: the User's face seen, the ear's score 0.443 against its 0.45 bar): the turn ran as a guest's, tools off,
+    # "prove again", even inside the Secure hold, on the score alone. The rule: a turn whose voice was NOT matched this turn, with
+    # nothing measured FOR another voice (a known other person's stamp, the ear's is_user False, an open-set match to someone
+    # else), is the User's when other evidence holds: the Secure hold, the User's face for this turn, or the open conversation
+    # the User holds with a strong voice match in it moments ago (the window a spoken command is given, TIER1_MAX_AGE_S). With none of
+    # them the turn is a stranger's as before. A security or identity action (tier 2) still asks for this turn's voice.
+    _pf_by = ""
+    _pf_mode = own_verdict.print_fact_mode()
+    _conv = bool(session_held and strong_age is not None and strong_age < TIER1_MAX_AGE_S)
+    if (_pf_mode != "0" and not lights_out and is_user_auth_only(mode) and present_a and not voice_ok and not oracle_face
+            and not other_speaker and (not not_me or own_verdict.miss_only(not_me_why, stamp))):
+        _pf_by = own_verdict.recognised_by(secure=_secure_held(presence), face=_face_real, conversation=_conv)
+    _pf_act = bool(_pf_by) and own_verdict.print_fact_on("recognised")
+
+    # IS THIS TURN A STRANGER'S? (build 31, 12-24; own_verdict.stranger, the one definition; read by id_gate.stranger_turn,
+    # CRISSA_STRANGER_NO_TOOLS). The User 12-24: "Stranger gets polite talk but no tools"; 12-23: a missed voice match never
+    # demotes. THE FAULT a plain "guest level = stranger" would make: under Security On a missed match makes the User the
+    # guest (the log: 38 turns with the face seen, 35 with the voice matched and the face away), so closing the guest
+    # level's road would take the weather and a reading from the User. The fact is built from what was MEASURED this turn:
+    # a stranger = something measured for another voice, or nothing recognising the person (no matched voice now, by the
+    # ladder's bar or by the ear's own yes; no Secure hold; no face of the User's; no open conversation with the User's
+    # voice matched in it under TIER1_MAX_AGE_S ago, by the camera side's age or by the bridge's own). It changes no level and
+    # no tool grant here; the switch that reads it is the stranger rule's. None = not this ladder's turn (lights out, the
+    # open mode).
+    _stranger = None
+    _ear_yes = False
+    if not lights_out and is_user_auth_only(mode):
+        _ear_yes = _voice_is_user(stamp, stamp_pid or None, uid, one_bar=True)[0]
+        if (voice_ok or _ear_yes) and not other_speaker and not not_me:
+            _voice_proof_note(uid)
+        _stranger = own_verdict.stranger(
+            voice=bool(voice_ok or oracle_face or _ear_yes), secure=_secure_held(presence), face=_face_real,
+            conversation=bool(_conv or _grace_now or _voice_proof_fresh(uid)),
+            another=bool(other_speaker or (not_me and not own_verdict.miss_only(not_me_why, stamp))))
 
     if lights_out:
         reason = "lights_out"
@@ -850,6 +958,11 @@ def evaluate_turn(
         reason = "oracle_face"
         auth = True
         level = "bau"
+    elif _pf_act:
+        # build 31: the voice was not matched this turn and nothing says another person: the other evidence recognises the User
+        reason = "print_fact:" + _pf_by
+        auth = True
+        level = "bau"
     elif other_speaker or not_me:
         # A yes + B no — still here; this utterance is not me.
         # Guest tools-off. Do NOT clear sticky AUTH on presence.
@@ -874,6 +987,11 @@ def evaluate_turn(
         reason = "await_voice"
         auth = True  # A still holds; ear stays quiet until B
         level = "silent"
+        if near_miss:
+            # a near miss never makes the reply WORSE than before the cure: nothing else holds, so it is answered as the guest's
+            # polite reply (no tools), as the old "not my voice" branch did, but with nothing set aside
+            reason = "near_miss_guest"
+            level = "silent" if guest_policy(mode) == "silent" else "guest"
 
     # Tools / injection: only A + this-turn User voice (never session_held alone) - or the Oracle's live face - or
     # SECURE WITH HIS AUTH HELD (the User 2026-10-26, his walk of 1.0.1 under Security On: "I already am in user
@@ -882,7 +1000,7 @@ def evaluate_turn(
     # it pauses the face tracking, and a password or a keyboard hold is his act, so a turn under it is his for tools
     # and house commands; tier2 (security and identity) stays this-turn voice. Kill CRISSA_SECURE_IS_USER=0.
     secure_held = bool(auth and _secure_held(presence) and not force_reprove)
-    tools_ok = bool(auth and (voice_ok or oracle_face or secure_held) and not force_reprove)
+    tools_ok = bool(auth and (voice_ok or oracle_face or secure_held or _pf_act) and not force_reprove)
 
     # Risk tiers for the dispatcher (ad-hoc re-auth, not a timer):
     #   tier1_ok — house commands: this-turn User voice OR a strong match
@@ -895,6 +1013,7 @@ def evaluate_turn(
             voice_ok
             or oracle_face
             or secure_held
+            or _pf_act
             or (
                 session_held
                 and strong_age is not None
@@ -930,8 +1049,20 @@ def evaluate_turn(
         "bau": level == "bau",
         "tools_ok": tools_ok,
         "secure_held": secure_held,
+        # build 31: is this turn a stranger's by the one definition (None: not this ladder's turn)
+        **({"stranger": _stranger} if _stranger is not None else {}),
+        # build 31, report (place "one_bar"): the ear said the User's and the ladder's own bar said no
+        **({"one_bar": {"would_voice": True, "did_voice": False, "sim": voice_sim, "bar": USER_VOICE_MIN_SIM,
+                        "did": reason, "did_level": level}}
+           if (_pf_mode == "report" and _stranger is not None and not voice_ok and _ear_yes) else {}),
+        # build 31, report: what the other evidence would have made of this turn (only when it differs from what was done)
+        **({"print_fact": {"would": "recognised", "by": _pf_by, "did": reason, "did_level": level, "did_tools": tools_ok}}
+           if (_pf_by and not _pf_act and _pf_mode == "report" and (level != "bau" or not tools_ok)) else {}),
         **({"grace": True, "grace_age_s": round(_g_age or 0.0, 1)} if _grace_now else {}),
         **({"grace_would": True, "grace_age_s": round(_g_age or 0.0, 1)} if (_grace_would and not _grace_now) else {}),
+        # build 31 (CRISSA_NEAR_MISS_UNCERTAIN): the ear's result was UNCERTAIN (a near miss), read as no stamp, so a log reader can
+        # tell the three results (the User's, another voice, uncertain) apart
+        **({"voice_result": "uncertain"} if near_miss else {}),
         "lights_out": lights_out,
         "session_held": session_held and not force_reprove,
         "strong_voice_age_s": strong_age,

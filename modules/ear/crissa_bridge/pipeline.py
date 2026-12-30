@@ -32,8 +32,19 @@ def user_at_chair_ok(stamp: dict | None, presence: dict | None = None) -> bool:
     return "user" in names
 
 
+def _one_question(url: str, what: str) -> None:
+    """Build 31: the one outbound question (crissa_egress.refusal) for an address this pipeline was configured with: an
+    address on this computer or this network goes as before; one elsewhere raises PermissionError with the plain sentence
+    while offline mode, kill-search or the Office lock says no. Opens nothing."""
+    import crissa_egress  # noqa: PLC0415
+    no = crissa_egress.refusal(str(url or ""), what)
+    if no:
+        raise PermissionError(no)
+
+
 def stt_pcm16(pcm: bytes, sr: int = 16000) -> dict:
     """Full STT JSON including ear-join stamp/person_id when rail-stt provides it."""
+    _one_question(C.STT_URL, "the ear's service")
     req = urllib.request.Request(
         C.STT_URL, data=pcm, method="POST",
         headers={"Content-Type": "application/octet-stream", "X-Sample-Rate": str(sr)},
@@ -99,6 +110,7 @@ def llm_reply(user_text: str, *, person_id: str | None = None, presence: dict | 
     headers = {"Content-Type": "application/json"}
     if getattr(C, "LLM_KEY", ""):
         headers["Authorization"] = f"Bearer {C.LLM_KEY}"
+    _one_question(C.LLM_URL, "the chat service")
     req = urllib.request.Request(
         C.LLM_URL, data=json.dumps(payload).encode(), method="POST",
         headers=headers,
@@ -130,6 +142,7 @@ def tts_pcm(text: str, voice: str | None = None) -> tuple[bytes, int]:
         "Connection: close\r\n"
         f"Content-Length: {len(payload)}\r\n\r\n"
     ).encode() + payload
+    _one_question(C.TTS_URL or "http://127.0.0.1", "the voice service")
     sock = socket.create_connection((host, port), timeout=30)
     sock.settimeout(180)
     try:

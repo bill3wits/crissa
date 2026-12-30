@@ -20,13 +20,39 @@ var css=el("style"); css.textContent=
 "#brainCard .key{background:#1f2430;color:#e6e8ec;border:1px solid #262a33;border-radius:8px;padding:2px 10px;cursor:pointer;font-size:12px}#brainCard .key[disabled]{opacity:.45;cursor:not-allowed}"+
 "#brainCard .sub{color:#8b93a3;font-size:12px}#brainCustom{margin-top:.5rem}#brainCustom select{background:#15171c;color:#e6e8ec;border:1px solid #262a33;border-radius:8px;padding:3px 6px;font:inherit;max-width:100%}"+
 "#brainCard .from{flex-basis:100%;color:#8b93a3;font-size:12px;word-break:break-all;user-select:text}#brainCard .from a{color:#9fb7d8}"+
+"#brainCard .why{flex-basis:100%;color:#8b93a3;font-size:12px}"+
+"#brainRoads{margin-top:.6rem;padding-top:.45rem;border-top:1px solid #262a33;color:#8b93a3;font-size:12px}"+
+"#brainRoads .cmd{font-family:ui-monospace,Menlo,Consolas,monospace;color:#b9c0cc;word-break:break-all;user-select:text}"+
+"#brainRoads ol{margin:.15rem 0 0 1.3rem;padding:0}#brainWould{margin-top:.35rem}"+
 "#brainFree{margin-left:auto;color:#8b93a3;font-size:12px;align-self:center;cursor:help}";
 document.head.appendChild(css);
 function gb(n){ return Math.abs(n)>=10?n.toFixed(0):n.toFixed(1); }
 var PHASE={measuring:["working","a"],waiting:["waiting for a quiet moment","a"],switching:["switching","a"],testing:["testing","a"],
   putting_back:["putting the old one back","a"],passed:["switched · tested ✓","g"],put_back:["failed its test · put back ✓","r"],
-  put_back_down:["failed its test · the old one did not come back","r"],not_switched:["not switched","r"]};
-var HOVER_SWITCH="Switches at the next quiet moment, then tests the new brain: it answers, uses a tool, both side asks answer, and it keeps its speed. If the test fails, the old brain comes back by itself. The agent is quiet meanwhile.";
+  put_back_down:["failed its test · the old one did not come back","r"],
+  interrupted:["stopped unexpectedly · which brain serves is not known","r"],not_switched:["not switched","r"]};
+var HOVER_SWITCH="Switches at the next quiet moment, then checks that the new brain is the one answering and tests it: it answers, uses a tool, both side asks answer, and it keeps its speed. If the check or the test fails, the old brain comes back by itself. The agent is quiet meanwhile.";
+/* THE BRAIN REALLY SERVING AND THE START ROAD (build 31, lib/crissa_brain_serving.py, crissa_panel_brain.road_refusal). B.serving = one line
+   under the title: the model folder the server runs, "unknown" when it cannot be told, or that no brain answers; its hover says where it was read.
+   B.road.ok === false = no way to start another brain from here: every switch key is greyed and disabled and ONE line says why, before any press. */
+function servingLine(card){ var sv=B&&B.serving; if(!sv||!sv.line) return; var d=el("div","sub",sv.line); d.title=sv.hover||""; d.setAttribute("data-serving",sv.state||""); d.style.margin="0 .1rem .5rem"; card.appendChild(d); }
+/* THE STORED START AND STOP PAIRS (build 31, lib/crissa_brain_roads.py; CRISSA_BRAIN_SWAP_ROAD report | 1 | 0). B.roads = a read-out row under the
+   status: one line per brain with its start and stop command as stored on this computer, which brain a boot starts, and for the pointed-at brain
+   what a press runs (or, at report, WOULD run), command by command. Text only (textContent): nothing here runs, writes or posts a command.
+   A brain's own road (c.road, set when the stored pairs are the road) wins over the card's general one (B.road). */
+function roadOf(c){ return (c&&c.road)?c.road:((B&&B.road)||null); }
+function noRoad(c){ var r=roadOf(c); return !!(r&&r.ok===false); }
+function roadKey(b,c){ if(!noRoad(c)) return false; b.disabled=true; b.title=roadOf(c).why||""; b.setAttribute("data-noroad","1"); return true; }
+function roadLine(st,c){ if(!noRoad(c)) return; var d=el("div","why",roadOf(c).why||""); d.setAttribute("data-noroad","line"); st.appendChild(d); }
+function drawWould(id){ var w=$("brainWould"); if(!w) return; w.textContent=""; var R=B&&B.roads, p=(R&&R.would&&id)?R.would[id]:null;
+  w.hidden=!(p&&p.head)||running(); if(w.hidden) return; w.setAttribute("data-roads-would",id); w.appendChild(el("div","sub",p.head));
+  var ol=el("ol"); (p.ok?(p.lines||[]):[p.why||""]).forEach(function(t){ ol.appendChild(el("li","cmd",t)); }); w.appendChild(ol); }
+function roadsRow(card,id){ var R=B&&B.roads; if(!R) return; var d=el("div"); d.id="brainRoads"; d.setAttribute("data-roads",R.mode||""); d.title=R.hover||"";
+  d.appendChild(el("div","sub",R.line||""));
+  (R.rows||[]).forEach(function(x){ var r=el("div","cmd",x.line||""); r.setAttribute("data-roads-row",x.key||""); if(x.boot) r.title="The stored boot brain"; d.appendChild(r); });
+  (R.problems||[]).forEach(function(t){ var q=el("div","sub",t); q.setAttribute("data-roads-problem","1"); d.appendChild(q); });
+  if(R.boot&&R.boot.line){ var b=el("div","sub",R.boot.line); b.title=R.boot.hover||""; b.setAttribute("data-roads-boot",R.boot.key||""); d.appendChild(b); }
+  var w=el("div"); w.id="brainWould"; w.hidden=true; d.appendChild(w); card.appendChild(d); drawWould(id); }
 /* WHERE THE CARD SITS (build 27): Core holds the Ops and Crew loads, so with the second look (#v2root) the brain card
    heads the "Core" tab's view right under the tab bar; on any other tab it is off the page. V2 redraws its view every
    few seconds (root.textContent=""), so a watcher puts the card back after each redraw, before the frame is painted.
@@ -80,7 +106,9 @@ function draw(){
   var fr=$("brainFree"), f=(B&&B.free)||{}; fr.textContent=f.line||""; fr.title=f.hover||"Read when this page is drawn"; fr.hidden=!f.line;
   if(!B||B.ok===false){ var h0=el("h2"); h0.appendChild(el("span","lamp")); h0.appendChild(document.createTextNode("Brain")); card.appendChild(h0); card.appendChild(el("div","sub",(B&&B.error)?"cannot read: "+B.error:"reading…")); return; }
   var h=el("h2"), lamp=el("span","lamp "+(running()?"warn":(B.running?"ok":"bad")));
-  lamp.title=B.running?("In use: "+(B.model||"")):"No brain answers"; h.appendChild(lamp); h.appendChild(document.createTextNode("Brain")); card.appendChild(h);
+  if(B.serving&&!running()) lamp.className="lamp "+(B.serving.state==="serving"?"ok":(B.serving.state==="down"?"bad":"warn"));
+  lamp.title=(B.serving&&B.serving.line)?B.serving.line:(B.running?("In use: "+(B.model||"")):"No brain answers"); h.appendChild(lamp); h.appendChild(document.createTextNode("Brain")); card.appendChild(h);
+  servingLine(card);
   var seg=el("div","seg"); seg.title=(B.hover||"")+((B.switch&&B.switch.note)?" "+B.switch.note:""); seg.setAttribute("role","radiogroup");
   var ids=B.choices.map(function(c){return c.id;}); if(pt==null||(ids.indexOf(pt)<0&&pt!=="custom")) pt=B.in_use||ids[0];
   B.choices.forEach(function(c){ var b=el("button",(c.state==="in_use"?"lit":"")+(pt===c.id&&c.state!=="in_use"?" pt":"")+(c.state==="off"?" off":""),c.label);
@@ -90,19 +118,30 @@ function draw(){
   cu.title=B.custom.length?"The brains already on this computer: "+B.custom.map(function(x){return x.label;}).join(", "):"No other brain on this computer";
   if(B.picker===false){ cu.disabled=true; cu.className+=" off"; } else cu.onclick=function(){ pt="custom"; draw(); }; seg.appendChild(cu); card.appendChild(seg);
   var st=el("div","status"); st.id="brainStatus"; card.appendChild(st);
+  roadsRow(card,(pt==="custom")?(B.custom.length?"custom:"+B.custom[0].path:""):pt);
   if(B.picker===false){ var nl=el("span","sub",B.nopicker||""); nl.setAttribute("data-nopicker","1"); nl.title=B.hover||""; st.appendChild(nl);
-    var sv=B.served||{}; var sl=el("span","sub",sv.line||""); sl.setAttribute("data-served","1"); sl.title=sv.hover||""; st.appendChild(document.createElement("br")); st.appendChild(sl); return; }
+    var sv=B.served||{}; var sl=el("span","sub",sv.line||""); sl.setAttribute("data-served","1"); sl.title=sv.hover||""; if(!(B.serving&&B.serving.line)){ st.appendChild(document.createElement("br")); st.appendChild(sl); } return; }
   if(running()||(B.switch&&PHASE[B.switch.phase]&&B.switch.target)){ var ph=PHASE[B.switch.phase]; var sp=el("span","pill "+ph[1],ph[0]); sp.setAttribute("data-phase",B.switch.phase);
     var why=[B.switch.target]; if(B.switch.why) why.push(B.switch.why); var ck=B.switch.checks||{}; var bad=Object.keys(ck).filter(function(k){return !ck[k];}); if(bad.length) why.push("failed: "+bad.join(", ").replace(/_/g," "));
-    if(B.switch.tok_s) why.push(B.switch.tok_s+" tokens a second"); if(B.switch.age_s!=null&&!running()) why.push(B.switch.age_s<90?"just now":Math.round(B.switch.age_s/60)+" min ago"); sp.title=why.join(" · "); st.appendChild(sp);
-    if(!running()){ var x=el("button","key","✕"); x.type="button"; x.title="hide"; x.onclick=function(){ B.switch={}; draw(); }; st.appendChild(x); }
-    if(running()) return; }
+    if(B.switch.tok_s) why.push(B.switch.tok_s+" tokens a second"); (B.switch.ran||[]).forEach(function(r){ why.push("ran: "+r.command+" (exit "+r.exit+")"); }); if(B.switch.age_s!=null&&!running()) why.push(B.switch.age_s<90?"just now":Math.round(B.switch.age_s/60)+" min ago"); sp.title=why.join(" · "); st.appendChild(sp);
+    if(!running()){ var x=el("button","key","✕"); x.type="button"; x.title="hide"; x.onclick=function(){ B.switch={}; draw(); }; st.appendChild(x);
+      if(B.switch.why&&B.switch.phase!=="passed"){ var wy=el("div","why",B.switch.why); wy.setAttribute("data-why","1"); st.appendChild(wy); } }
+    if(running()){
+      if(["switching","testing","putting_back"].indexOf(B.switch.phase)>=0 && B.roads&&B.roads.during&&B.roads.during.line){
+        var dl=el("div","why",B.roads.during.line); dl.setAttribute("data-during","1"); st.appendChild(dl);
+      }
+      return; } }
   if(pt==="custom"){ var box=el("div"); box.id="brainCustom"; if(!B.custom.length){ st.appendChild(el("span","sub","none on this computer")); return; }
     var sel=el("select"); sel.title="The brains already on this computer. Nothing is downloaded."; B.custom.forEach(function(x){ var o=el("option",null,x.label+(x.in_use?" (in use)":"")); o.value=x.path; o.title=x.hover; sel.appendChild(o); });
     var go=el("button","key","switch"); go.type="button"; go.title=HOVER_SWITCH; go.setAttribute("data-switch","custom");
-    go.onclick=function(){ var x=B.custom[sel.selectedIndex]; if(x.in_use) return; ask("Switch to "+x.label+"?",function(){ post({custom:x.path}); }); };
-    st.appendChild(sel); st.appendChild(go); return; }
+    var why0=null, setRoad=function(){ var x=B.custom[sel.selectedIndex]; go.disabled=false; go.title=HOVER_SWITCH; go.removeAttribute("data-noroad"); go.onclick=null; if(why0&&why0.parentNode) why0.parentNode.removeChild(why0);
+      if(!roadKey(go,x)) go.onclick=function(){ if(x.in_use) return; ask("Switch to "+x.label+"?",function(){ post({custom:x.path}); }); };
+      roadLine(st,x); why0=st.querySelector('[data-noroad="line"]'); drawWould("custom:"+x.path); };
+    sel.onchange=setRoad; st.appendChild(sel); st.appendChild(go); setRoad(); return; }
   var c=B.choices.filter(function(x){return x.id===pt;})[0]; if(!c) return;
+  if(c.tested&&c.tested.line){ var tl=el("span","sub",c.tested.line); tl.setAttribute("data-tested",c.tested.state||""); st.appendChild(tl); }
+  if(c.proven_for&&c.proven_for.line){ var pf=el("span","sub",c.proven_for.line); pf.setAttribute("data-proven-for",c.id); st.appendChild(pf); }
+  if(c.offered===false){ var no=el("span","sub","Not offered: shown on this computer only."); no.setAttribute("data-offered","0"); st.appendChild(no); }
   if(c.state==="in_use"){ st.appendChild(el("span","pill g","in use")); return; }
   if(c.state==="off"){ var o=el("span","pill","off here"); o.title=c.refused; st.appendChild(o); return; }
   if(c.state==="absent"){ var pu=c.pull||{}, pb=el("button","key","Pull"); pb.type="button"; pb.disabled=!pu.ok; pb.title=withSrc(pu.why,pu); pb.setAttribute("data-pull",c.id);
@@ -114,8 +153,9 @@ function draw(){
   var fp=el("span","pill"+(c.fit&&c.fit.card_gb!=null?(c.fit.card_gb<=((f.card_gb!=null)?f.card_gb:Infinity)?" g":" r"):""),(c.fit&&c.fit.text)||"card: unknown"); fp.title=(c.fit&&c.fit.hover)||""; fp.setAttribute("data-fit",c.id); st.appendChild(fp);
   if(c.disk_gb!=null){ var dk=el("span","sub",gb(c.disk_gb)+" GB on disk"); dk.title="Its folder's size. Both brains stay on disk so the switch back is quick."; st.appendChild(dk); }
   var sw=el("button","key","switch"); sw.type="button"; sw.title=HOVER_SWITCH; sw.setAttribute("data-switch",c.id);
-  sw.onclick=function(){ ask("Switch to "+c.label+"?",function(){ post({choice:c.id}); }); }; st.appendChild(sw);
+  if(!roadKey(sw,c)) sw.onclick=function(){ ask("Switch to "+c.label+"?"+((c.proven_for&&c.proven_for.line)?" "+c.proven_for.line:""),function(){ post({choice:c.id}); }); }; st.appendChild(sw);
   if(B.pair&&B.pair.ok===false){ var pw=el("span","pill r","!"); pw.title=B.pair.why; st.appendChild(pw); }
+  roadLine(st,c);
 }
 function msg(t){ var st=$("brainStatus"); if(!st) return; var m=el("span","pill r",t.length>60?t.slice(0,57)+"…":t); m.title=t; m.setAttribute("data-brainmsg","1"); st.appendChild(m); }
 function post(body){

@@ -17,12 +17,17 @@ Writes are confined to Projects/ (a name is cleaned, a path is resolved and chec
 os.replace; there is NO delete verb (a project is parked, never removed). An Office close does not touch these files (they are the
 User's); the board's copy is cleared by the board's own close step, as before. The identified User's turn only.
 
-CRISSA_PROJECTS, default 1 (0 = nothing changes: no tool, no asks, no folder)."""
+CRISSA_PROJECTS, default 1 (0 = nothing changes: no tool, no asks, no folder).
+
+(b31 12-24) THE CURRENT PROJECT is project_current.py's (CRISSA_PROJECT_CURRENT, default 1): three more verbs (switch | current | leave),
+an open makes the project current, a verb given no name works on the current project, and every plan written here keeps the part
+'## Kept current' that the keep-current job writes under the pieces. Off = this file behaves as it did."""
 from __future__ import annotations
 
 import json
 import os
 import re
+import sys
 import threading
 import time
 from pathlib import Path
@@ -75,12 +80,36 @@ def on(env=None) -> bool:
     return str(e.get(ENV, "1")).strip().lower() not in ("0", "off", "false", "no", "")
 
 
+def _current():
+    """project_current when its switch is on, else None (b31 12-24). Imported late: that module reads this one."""
+    try:
+        from . import project_current
+        return project_current if project_current.on() else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def tools() -> list:
-    return [TOOL] if on() else []
+    if not on():
+        return []
+    pc = _current()
+    base = _pages().tool(TOOL) if pages_on() else TOOL      # b31 12-28 (CRISSA_WORKSPACE_PAGES, ships 0)
+    return [pc.tool(base)] if pc else [base]
 
 
 def handles(name: str) -> bool:
     return on() and str(name or "") == NAME
+
+
+def pages_on(env=None) -> bool:
+    """(b31 12-28, CRISSA_WORKSPACE_PAGES, ships 0) AGENT.md, `under`, the verbs note and example, AGENT.md read back on open. 0 = as before."""
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_WORKSPACE_PAGES", "0")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _pages():
+    from . import workspace_pages
+    return workspace_pages
 
 
 def note_asker(level, user_voice) -> None:
@@ -135,6 +164,13 @@ def folder_name(name: str) -> str:
 
 
 def find(query: str) -> Path | None:
+    d = _find_top(query)
+    if d is None and pages_on():                 # b31 12-28: a project below a fund / client folder (made with `under`)
+        d = _pages().find_nested(sys.modules[__name__], query)
+    return d
+
+
+def _find_top(query: str) -> Path | None:
     """The project folder a name points at: the exact name, else every word of the query is in the folder's name."""
     q = _clean(query, 120)
     if not q:
@@ -154,6 +190,14 @@ def find(query: str) -> Path | None:
 # ---------------------------------------------------------------- PLAN.md
 
 PIECE = re.compile(r"^\s*(\d+)\.\s+\[(open|doing|for review|done)\]\s+\((Crissa|You)\)\s+(.*?)(?:\s+(?:--|—)\s+handoff:\s*(.*))?\s*$")
+
+
+def _plan_out(d: Path, goal: str, pieces: list) -> str:
+    """The text PLAN.md gets: the plan, and under it the part the keep-current job keeps (b31 12-24; none with the switch off, or for
+    a project nothing was done in)."""
+    text = _plan_text(d.name, goal, pieces)
+    pc = _current()
+    return pc.plan_with_kept(d, text, goal, pieces) if pc else text
 
 
 def _plan_text(name: str, goal: str, pieces: list) -> str:
@@ -313,6 +357,9 @@ def to_board(name: str, pieces: list, replace_mine_only: bool = True) -> str:
 
 def _need(name) -> tuple[Path | None, str]:
     d = find(name)
+    if d is None and not _clean(name, 120):
+        pc = _current()                      # b31 12-24: a verb given no name works on the current project
+        d = pc.folder() if pc else None
     if d is None:
         have = names()
         return None, ("There is no project like \"%s\"." % _clean(name, 60)) + ((" I have: %s." % ", ".join(have[:8])) if have else " There are none yet.")
@@ -323,29 +370,41 @@ def v_new(a: dict) -> str:
     name = folder_name(a.get("name") or "")
     if not name or name == "Untitled":
         return "project new needs a name."
-    if (root() / name).exists() or any(n.lower() == name.lower() for n in names()):
-        return "There is already a project called \"%s\"; nothing was changed." % name
     ensure()
-    d = root() / name
+    pages = pages_on()
+    base = _pages().under_dir(sys.modules[__name__], a.get("under")) if pages else root()      # b31 12-28: a refused path = 'project stopped: ValueError'
+    if (base / name).exists() or (base == root() and any(n.lower() == name.lower() for n in names())):
+        return "There is already a project called \"%s\"; nothing was changed." % name
+    if pages and name.lower() in _pages().BARRED:
+        return "project new: a project cannot be called sources, drafts or notes; nothing was changed."
+    d = base / name
     goal, whom = _clean(a.get("goal")), _clean(a.get("for_whom"), 160)
     for s in SUBDIRS:
         (d / s).mkdir(parents=True, exist_ok=True)
     pieces = [p for p in (_piece(x) for x in (a.get("pieces") or [])[:MAX_PIECES]) if p]
-    _write(d / "PLAN.md", _plan_text(name, goal, pieces))
+    _write(d / "PLAN.md", _plan_out(d, goal, pieces))
     _write(d / "README.md", _readme(name, goal, whom, _status_word(pieces), pieces))
+    if pages:
+        wp = _pages()
+        _write(d / "AGENT.md", wp.agent_text(name, goal, whom, wp.where_line(sys.modules[__name__], d)))
     return ("Made the project \"%s\" in Projects, with a README, a PLAN and folders for notes, drafts and sources. %s" %
-            (name, "Next: rough out the plan together." if not pieces else "The plan has %d pieces." % len(pieces)))
+            (name, "Next: rough out the plan together." if not pieces else "The plan has %d pieces." % len(pieces))) + (
+        (" It is in Projects/%s, with AGENT.md, the folder's memory." % d.relative_to(root()).as_posix()) if pages else "")
 
 
 def v_list(a: dict) -> str:
-    ns = names()
+    ns = [(n, root() / n) for n in names()]
+    if pages_on():                           # b31 12-28: the projects below a fund / client folder, with their path below Projects
+        ns += [(_pages().rel_of(sys.modules[__name__], d), d) for d in _pages().nested_projects(sys.modules[__name__])]
     if not ns:
         return "There are no projects yet."
     out = []
-    for n in ns:
-        g, ps = read_plan(root() / n)
+    pc = _current()
+    cur = pc.name() if pc else ""
+    for n, d in ns:
+        g, ps = read_plan(d)
         open_n = sum(1 for p in ps if p["status"] != "done")
-        out.append("%s: %s, %d open of %d" % (n, _status_word(ps), open_n, len(ps)))
+        out.append("%s: %s, %d open of %d%s" % (n, _status_word(ps), open_n, len(ps), " (current)" if n == cur else ""))
     return "Projects (%d):\n%s" % (len(ns), "\n".join(out))
 
 
@@ -355,6 +414,9 @@ def v_open(a: dict) -> str:
         return bad
     goal, pieces = read_plan(d)
     OPENED["name"] = d.name
+    pc = _current()
+    if pc:
+        pc.opened(d)                         # b31 12-24: an opened project is the current one, kept over a restart
     lead, rows = "", []
     if view_on():
         rows = folder_rows(d)
@@ -388,7 +450,7 @@ def v_plan(a: dict) -> str:
         return "project plan needs at least one piece with a title."
     goal = _clean(a.get("goal")) or goal0
     with _LOCK:
-        _write(d / "PLAN.md", _plan_text(d.name, goal, new))
+        _write(d / "PLAN.md", _plan_out(d, goal, new))
         _refresh_readme(d, new)
     tail = to_board(d.name, new) if _on_board(d.name) else ""
     return "The plan for \"%s\" is written (%d pieces); ask the User to review it.%s\n%s" % (d.name, len(new), tail, render_plan(new))
@@ -410,7 +472,7 @@ def v_step(a: dict) -> str:
             pieces[i]["status"] = st
         if "note" in a and _clean(a.get("note")):
             pieces[i]["note"] = _clean(a.get("note"), 160)
-        _write(d / "PLAN.md", _plan_text(d.name, goal, pieces))
+        _write(d / "PLAN.md", _plan_out(d, goal, pieces))
         _refresh_readme(d, pieces)
     p = pieces[i]
     tail = to_board(d.name, pieces) if _on_board(d.name) else ""
@@ -466,12 +528,46 @@ def run(name: str, args) -> str:
         if not _is_user():
             return "Projects work only for the person who is identified here; nothing was changed."
         verb = str(a.get("verb") or "").strip().lower()
-        if verb not in _VERB:
-            return "project: verb must be one of %s." % ", ".join(VERBS)
-        raw = _VERB[verb](a)
+        pc = _current()
+        more = pc._VERB if pc else {}        # b31 12-24: switch | current | leave
+        if pages_on():                       # b31 12-28: note | example
+            wp = _pages()
+            more = dict(more, note=lambda x: wp.v_note(sys.modules[__name__], x), example=lambda x: wp.v_example(sys.modules[__name__], x))
+        if verb not in _VERB and verb not in more:
+            return "project: verb must be one of %s." % ", ".join(VERBS + tuple(more))
+        raw = (_VERB.get(verb) or more[verb])(a)
     except Exception as exc:  # noqa: BLE001
         raw = "project stopped: %s" % type(exc).__name__
-    return cap_tool_output(raw, 2600)
+    out = cap_tool_output(raw, 2600)
+    if verb in ("open", "switch"):
+        if pages_on():
+            out += _pages().agent_tail(sys.modules[__name__], a)      # b31 12-28: the folder's memory, with the plan
+        out += _facts_tail(out, a)
+    return out
+
+
+def _facts_tail(answer: str, a: dict) -> str:
+    """b31 12-27 (CRISSA_PROJECT_FOLDER_FACTS, S100 A): the project tool's answer for the BRAIN also lists every file of the folder with its kind
+    (folder_facts). Report = nothing added, the row logs what would be; 0 = nothing. The kit's own spoken open line (turn()) never has it."""
+    try:
+        from . import folder_facts
+        fm = folder_facts.mode()
+        if fm == "0":
+            return ""
+        d, bad = _need(a.get("name"))
+        if bad or d is None:
+            return ""
+        pc = _current()
+        office = bool(pc and pc._office())
+        if fm != "1":                                  # report: built after the turn's path by the one worker, logged; nothing is added
+            folder_facts.report_async("open", d, office, answer, opened=True)
+            return ""
+        txt = folder_facts.open_text(d, office)        # the tool's own answer (asked for): it reads, and warms the turn's cache
+        if txt:
+            return "\n" + txt
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
 
 
 # ---------------------------------------------------------------- the folder view (b30 12-18, S2)
@@ -536,7 +632,7 @@ def _rows_from(found: list, project: str) -> list:
     rows = []
     for _m, rel, path, size in found:
         base = Path(rel)
-        note = base.name.lower() in NOTE_NAMES
+        note = base.name.lower() in (NOTE_NAMES + ("agent.md",) if pages_on() else NOTE_NAMES)
         tpl = (not note) and _is_template(path)
         rows.append({"file": rel, "name": _said(base.name, project, tpl), "kind": "Plan" if note else _KIND.get(path.suffix.lower(), "file"),
                      "size": _size_or_pages(path, size), "template": tpl, "note": note})
@@ -676,6 +772,9 @@ def _find_template(words: str) -> tuple:
         return None, None, None
     want = [w for w in re.split(r"[^a-z0-9]+", words.lower()) if w and w not in ("the", "my", "our", "a", "an", "template", "up")]
     last = OPENED.get("name") or ""
+    if not last:
+        pc = _current()                      # b31 12-24: after a restart nothing was opened yet; the current project is kept
+        last = pc.name() if pc else ""
     folders = [root() / last] if last and (root() / last).is_dir() else [root() / n for n in names()]
     hits = []
     for d in folders:

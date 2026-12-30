@@ -122,7 +122,10 @@ def _field_ns(mode, occupancy="", slot=None, monkeypatch=None):
     monkeypatch.setitem(sys.modules, "flashhead_live", fh)
     ns = {"W2L_MODE": mode, "_W2L_LIVE": None, "_W2L_TRIED": 0.0, "W2L_RETRY_S": 60.0, "W2L_FPS": 24.0, "POSE_SET": False,
           "POSE_DIR": Path("/nowhere"), "time": time, "_occupancy_mode": lambda: occupancy,
-          "os": __import__("os"), "STATE": {}}                     # (11-25) the loop clock: off unless its switch is on
+          "os": __import__("os"), "STATE": {},                     # (11-25) the loop clock: off unless its switch is on
+          # (12-14, cf0f0107a b29 knees) the loop clock asks the knees' landing clock first; this test is not about the pose, so the lifted
+          # namespace answers "no melt in flight" (None) instead of lifting the helper and its whole pose machinery
+          "_knees_landing_clock": lambda ph: None}
     return _lift({"_flashhead_field", "_w2l_device", "_w2l_live", "_flashhead_loop_clock"}, ns)
 
 

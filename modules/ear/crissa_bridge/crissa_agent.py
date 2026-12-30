@@ -130,6 +130,19 @@ KINDS = {
 # its address: a new host drops it unless the change names a choice. `brain: ""` clears it.
 BRAIN_CHOICES = {"reasoning-first": {"side_ask_prefix": "auto", "think_cap": "64"}}
 BRAIN_KEYS = ("brain", "side_ask_prefix", "think_cap")
+# (build 31, S83) A brain whose thinking cannot be switched off (Muse Glimmer 1.5): its small side asks open with the same prefix the
+# reasoning-first choice uses, and carry NO thinking cap (the cap needs the server's custom-logit flag its start line does not carry).
+# NOT PROVEN: never tried on Glimmer. Listed only with CRISSA_BRAIN_ROWS_EXTRA=1.
+EXTRA_BRAIN_CHOICES = {"side-prefix": {"side_ask_prefix": "auto"}}
+
+
+def _rows_extra_on(env: dict | None = None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_BRAIN_ROWS_EXTRA", "0")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _all_brain_choices(env: dict | None = None) -> dict:
+    return dict(BRAIN_CHOICES, **EXTRA_BRAIN_CHOICES) if _rows_extra_on(env) else dict(BRAIN_CHOICES)
 
 
 def brain_choices(env: dict | None = None) -> dict:
@@ -137,7 +150,24 @@ def brain_choices(env: dict | None = None) -> dict:
     e = os.environ if env is None else env
     if str(e.get("CRISSA_REASONING_FIRST_CHOICE", "")).strip().lower() not in ("1", "true", "yes", "on"):
         return {}
-    return {k: dict(v) for k, v in BRAIN_CHOICES.items()}
+    return {k: dict(v) for k, v in _all_brain_choices(e).items()}
+
+
+# THE ONE SMALL ASK (build 31, S83; CRISSA_BRAIN_TEST_AS_BRIDGE): the request keys and caps of the two small side asks, in one place.
+# The bridge's real turn reading (ear_bridge._consider_ask) takes its keys from small_ask_keys(); the Control Panel's brain test
+# asks its side_turn / side_lookup with the same function, caps and temperature, so the test asks as the bridge asks.
+SMALL_ASK_CAPS = {"side_turn": 80, "side_lookup": 40}
+SMALL_ASK_TEMPERATURE = 0.0
+
+
+def small_ask_keys(local: bool = True, row_thinking: dict | None = None) -> dict:
+    """The request keys that keep a small ask from reasoning first. A local engine: thinking off by chat_template_kwargs. A row that
+    says how its brain is kept from reasoning (its `thinking.off_by`, possibly {} for a brain that cannot) wins; a public API: none."""
+    if not local:
+        return {}
+    if isinstance(row_thinking, dict) and isinstance(row_thinking.get("off_by"), dict):
+        return json.loads(json.dumps(row_thinking["off_by"]))
+    return {"chat_template_kwargs": {"enable_thinking": False}}
 
 
 def claude_preset_on(env: dict | None = None) -> bool:
@@ -503,8 +533,8 @@ def validate(new: dict) -> str | None:
     if hdr and (not re.fullmatch(r"[A-Za-z0-9-]+", hdr) or hdr.lower() in ("authorization", "host", "cookie",
                                                                             "content-type", "content-length")):
         return "session_header must be a plain header name"
-    if "brain" in new and str(new.get("brain") or "") and str(new.get("brain")) not in BRAIN_CHOICES:
-        return "brain must be one of " + ", ".join(BRAIN_CHOICES) + " (or empty)"
+    if "brain" in new and str(new.get("brain") or "") and str(new.get("brain")) not in _all_brain_choices():
+        return "brain must be one of " + ", ".join(_all_brain_choices()) + " (or empty)"
     if len(str(new.get("system_prompt") or "")) > 8000:
         return "system_prompt is too long (8000 characters)"
     if "key_ref" in new:
@@ -512,6 +542,17 @@ def validate(new: dict) -> str | None:
         if why:
             return why
     return None
+
+
+def office_brain_refusal(url: str, home: Path | None = None) -> str:
+    """(build 31, CRISSA_OFFICE_BRAIN_HERE) '' = words may go to this address. Else the plain reason: Office is on and the address
+    is not this computer (lib/crissa_privacy_mode.brain_refusal). A pack whose privacy module is not there or will not load:
+    the state file itself is read (crissa_egress.brain_refusal_on_record); no file, or Home on record = ''."""
+    try:
+        import crissa_privacy_mode
+        return crissa_privacy_mode.brain_refusal(url, home)
+    except Exception:  # noqa: BLE001
+        return crissa_egress.brain_refusal_on_record(url, home)
 
 
 def save(update: dict, home: Path | None = None, *, adopting: bool = False) -> dict:
@@ -524,6 +565,10 @@ def save(update: dict, home: Path | None = None, *, adopting: bool = False) -> d
     why = validate(update)
     if why:
         raise ValueError(why)
+    if str(update.get("url") or "").strip():         # build 31: Office was chosen with a brain on this computer; it stays there
+        why = office_brain_refusal(str(update["url"]).strip(), home)
+        if why:
+            raise ValueError(why)
     if str(update.get("brain") or "") and str(update["brain"]) not in brain_choices():
         raise ValueError("that brain choice is off here (CRISSA_REASONING_FIRST_CHOICE)")
     p = path(home)
@@ -578,7 +623,7 @@ def save(update: dict, home: Path | None = None, *, adopting: bool = False) -> d
         name = str(update.get("brain") or "")
         if name:
             new["brain"] = name
-            new.update(BRAIN_CHOICES[name])
+            new.update(_all_brain_choices()[name])
     # A key this module does not own (the voice's `tts` block) is kept as stored; only the update's FIELDS are read.
     new = {k: v for k, v in new.items() if k not in FIELDS or v not in (None, "", False)}
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -1013,6 +1058,9 @@ def _send(url: str, body: dict, cfg: dict, session_id, timeout, on_piece, on_eve
     req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=_headers(cfg, session_id), method="POST")
     acc = ""
     try:
+        _no = office_brain_refusal(url)              # build 31: in Office nothing is sent to a brain that is not on this computer
+        if _no:
+            raise crissa_egress.Refused(_no)
         with crissa_egress.urlopen(req, timeout, "the agent") as r:
             ctype = (r.headers.get("Content-Type") or "").lower()
             if "event-stream" not in ctype:

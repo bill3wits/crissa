@@ -354,7 +354,34 @@ def resolve_unit(name: str) -> "tuple[str, str] | None":
 STEADY_S = float(os.environ.get("CRISSA_PANEL_STEADY_S", "120"))   # a run this old is steady, whatever came before
 
 
-def unit_status(name: str, scope_hint: str = "") -> dict:
+# ONE ASK PER UNIT PER FEW SECONDS (build 31, 2026-12-24): every page poll asked `systemctl show` for each unit (about 15
+# programs a second on the Wall at idle). A row is kept for UNIT_STATUS_TTL_S (2 s); an action of this panel clears them.
+# Kill: CRISSA_PANEL_UNIT_CACHE_S=0 asks every time, as before.
+_unit_status_cache: dict = {}
+
+
+def unit_status_ttl() -> float:
+    try:
+        return max(0.0, float(os.environ.get("CRISSA_PANEL_UNIT_CACHE_S", "2.0")))
+    except (TypeError, ValueError):
+        return 2.0
+
+
+def unit_status(name: str, scope_hint: str = "", now: float | None = None) -> dict:
+    ttl = unit_status_ttl()
+    if ttl <= 0:
+        return _unit_status_uncached(name, scope_hint)
+    now = time.time() if now is None else now
+    key = (name, scope_hint)
+    hit = _unit_status_cache.get(key)
+    if hit is not None and 0.0 <= now - hit[0] < ttl:
+        return dict(hit[1])
+    row = _unit_status_uncached(name, scope_hint)
+    _unit_status_cache[key] = (now, dict(row))
+    return row
+
+
+def _unit_status_uncached(name: str, scope_hint: str = "") -> dict:
     """State of one unit. amber = up but restarting lately (a unit can be active and still be thrashing)."""
     unit = conf.full(name)
     scopes = [scope_hint] if scope_hint in ("user", "system") else list(RULES.scopes)
@@ -1096,6 +1123,8 @@ def _presence_call(method: str, path: str, body: dict | None = None, timeout: fl
 
 
 def _visit_note(data: dict) -> str:
+    if data.get("locked") and data.get("error"):          # presence's brake on the password hold: its plain words, whole (S88)
+        return str(data.get("error"))
     if data.get("error") == "secure_not_offered":
         return str(data.get("why") or "Secure is not offered on this machine")    # round 17: the camera's reason
     if data.get("error") == "a password is required":
@@ -1803,6 +1832,9 @@ def _marker(n_shown: int, what: str) -> str:
 
 def journal(unit: str, lines, before: str = "", file: str = "") -> dict:
     n = _lines_arg(lines)
+    if unit.startswith("brain:") and _brain_log_on():         # b31 12-27: the brain's own log tile (lib/crissa_panel_brain_log), from the server's table only
+        import crissa_panel_brain_log as _bl
+        return _bl.read(unit[len("brain:"):], n or 300, _state_home())
     if unit.startswith("proc:"):
         name = unit[5:]
         c = (procs.load(CFG["_state"]).get("children") or {}).get(name) if procs.NAME.fullmatch(name) else None
@@ -2048,7 +2080,7 @@ def _job(rec: dict, fn) -> dict:
         with _lock:
             rec.update(res, state="done", ts=time.strftime("%H:%M:%S"))
             _jobs[job] = rec
-        _svc_cache["ts"] = 0.0
+        _svc_cache["ts"] = 0.0; _unit_status_cache.clear()
     threading.Thread(target=go, name="cp-" + job, daemon=True).start()
     return rec
 
@@ -2119,7 +2151,7 @@ def do_action(body: dict) -> "tuple[int, dict]":
         if locked():
             return 200, {"ok": False, "action": act, "unit": "launcher", "note": "The lock file is on - the panel is frozen"}
         got = crissa_service.control(act, home=_lane_home(), run=run)
-        _svc_cache["ts"] = 0.0
+        _svc_cache["ts"] = 0.0; _unit_status_cache.clear()
         log(f"launcher {act}: {got.get('note')}")
         return 200, dict(got, action=act, unit="launcher")
     if act in ("restart", "start", "stop") and str(body.get("unit") or "").startswith("lane:"):
@@ -2136,7 +2168,7 @@ def do_action(body: dict) -> "tuple[int, dict]":
             return 200, {"ok": False, "action": act, "unit": body.get("unit"),
                          "note": "the launcher is not running - start Crissa: python3 scripts/crissa.py"}
         crissa_watch.request_restart(name, _lane_home())
-        _svc_cache["ts"] = 0.0
+        _svc_cache["ts"] = 0.0; _unit_status_cache.clear()
         log(f"lane restart asked: {name}")
         return 200, {"ok": True, "action": act, "unit": body.get("unit"),
                      "note": f"asked the launcher to restart {name}; it does on its next pass (under a second)"}
@@ -2150,7 +2182,7 @@ def do_action(body: dict) -> "tuple[int, dict]":
                 _jobs[res["job"]] = {"state": "running", "job": res["job"], "proc": name, "unit": "proc:" + name}
                 for old in list(_jobs)[:-40]:
                     _jobs.pop(old, None)
-        _svc_cache["ts"] = 0.0
+        _svc_cache["ts"] = 0.0; _unit_status_cache.clear()
         code = 200 if res.get("ok") or procs.known(CFG["_state"], name) else 400
         return code, dict(res, action=act, unit="proc:" + name, note=res.get("note") or res.get("error") or "")
     if act in ("restart", "start", "stop"):
@@ -2166,7 +2198,7 @@ def do_action(body: dict) -> "tuple[int, dict]":
         if act == "restart":
             return 200, start_restart(unit, scope or "user")
         rc, out, err = run(zu.sc(scope or "user") + [act, unit], 60.0)
-        _svc_cache["ts"] = 0.0
+        _svc_cache["ts"] = 0.0; _unit_status_cache.clear()
         st = unit_status(unit, scope)
         why = "" if rc else (err or out).strip()[:300]
         if act == "start" and not rc and st.get("health") == "bad":
@@ -2194,7 +2226,7 @@ def do_action(body: dict) -> "tuple[int, dict]":
                 _spawn(cmd, "os-power.log")
         except Exception as e:  # noqa: BLE001
             return 200, {"ok": False, "action": act, "error": str(e)[:160]}
-        _svc_cache["ts"] = 0.0
+        _svc_cache["ts"] = 0.0; _unit_status_cache.clear()
         note = (f"{POWER.switch_name} - stopping every service except this panel. The list lands here."
                 if act == "os_off" else f"{POWER.on_name} - exactly what was on before.")
         return 200, {"ok": True, "action": act, "started": True, "note": note, "os_off": summ}
@@ -2223,7 +2255,7 @@ def do_action(body: dict) -> "tuple[int, dict]":
             _spawn(POWER.gpu_cmd(args), "gpu-mode.log")
         except Exception as e:  # noqa: BLE001
             return 200, {"ok": False, "action": act, "error": str(e)[:160]}
-        _svc_cache["ts"] = 0.0
+        _svc_cache["ts"] = 0.0; _unit_status_cache.clear()
         return 200, {"ok": True, "action": act, "mode": mode, "note": note}
     if act in ("run_now", "mark_off", "mark_on"):
         return _addon_key(act, body)
@@ -2255,7 +2287,7 @@ def _addon_key(act: str, body: dict) -> "tuple[int, dict]":
         if not unit:
             return 400, {"ok": False, "action": act, "error": "this tile has no run key"}
         rc, out, err = run(zu.sc(scope) + ["start", unit], 60.0)
-        _svc_cache["ts"] = 0.0
+        _svc_cache["ts"] = 0.0; _unit_status_cache.clear()
         why = "" if rc == 0 else (err or out).strip()[:300]
         return 200, {"ok": rc == 0, "action": act, "id": tile.get("id"), "unit": unit,
                      "note": why or f"started {conf.bare(unit)}"}
@@ -2273,14 +2305,14 @@ def _addon_key(act: str, body: dict) -> "tuple[int, dict]":
                 os.unlink(path)
         except OSError as exc:
             return 200, {"ok": False, "action": act, "id": tile.get("id"), "note": str(exc)[:200]}
-        _svc_cache["ts"] = 0.0
+        _svc_cache["ts"] = 0.0; _unit_status_cache.clear()
         return 200, {"ok": True, "action": act, "id": tile.get("id"), "off_now": act == "mark_off"}
     unit = addons.checked_unit(off.get("unit"))
     if not unit:
         return 400, {"ok": False, "action": act, "error": "this tile has no off key"}
     verb = ["disable", "--now", unit] if act == "mark_off" else ["enable", "--now", unit]
     rc, out, err = run(zu.sc(scope) + verb, 60.0)
-    _svc_cache["ts"] = 0.0
+    _svc_cache["ts"] = 0.0; _unit_status_cache.clear()
     why = "" if rc == 0 else (err or out).strip()[:300]
     return 200, {"ok": rc == 0, "action": act, "id": tile.get("id"), "unit": unit,
                  "off_now": act == "mark_off", "note": why or conf.bare(unit)}
@@ -2596,6 +2628,8 @@ def addon_off_gate_on(env: dict | None = None) -> bool:
 def panel_gate_name(path: str, body: dict) -> str:
     """The lock's name for a POST of this panel; '' = changes no setting (presence's Secure keys, the screen)."""
     b = body if isinstance(body, dict) else {}
+    if path == "/v1/no-camera-export":
+        return ""                                    # (12-27, S86) no face can be seen on this row's machine: its own login-password proof is the gate
     if path in ("/v1/screen", "/v1/doc-read"):
         return ""                                    # what the screen shows: no setting (a read-from-here ask is a typed turn: the player secures it)
     if path == "/v1/glass-prefs":
@@ -2637,7 +2671,7 @@ def panel_gate_name(path: str, body: dict) -> str:
 # a coach turn's words, a person or a picture. A face refusal is the gate's own row (lib/crissa_home.adjust_gate), so
 # it is not written twice; the Security toggle is set_security_mode's row (from -> to).
 AUDIT_SKIP = ("/v1/screen", "/v1/security")
-AUDIT_TARGET_KEYS = ("unit", "id", "act", "setting", "key", "agent", "do", "on", "mode", "week", "lane")
+AUDIT_TARGET_KEYS = ("unit", "id", "act", "setting", "key", "agent", "do", "on", "mode", "week", "lane", "choice")
 
 
 def audit_target(path: str, body: dict) -> str:
@@ -3077,6 +3111,11 @@ def page_bytes(env: dict | None = None) -> bytes:
             page = page.replace(b"</body>", b"<script id=\"toolsjs\">" + js + b"</script>\n</body>", 1)
         except OSError as e:
             log(f"panel tools: {e!r}")
+    try:                                           # the no-camera export row (12-27, S86): always drawn; the script hides it when the route does not answer
+        js = (ROOT / "display" / "crissa-panel-nocamera.js").read_bytes()
+        page = page.replace(b"</body>", b"<script id=\"nocamerajs\">" + js + b"</script>\n</body>", 1)
+    except OSError as e:
+        log(f"panel no-camera export: {e!r}")
     if _casual_on():                               # the Casual clips row (build 29 part V, CRISSA_CASUAL_SWITCH; row shown by default, the setting ships Off, 0 = page as before)
         try:
             js = (ROOT / "display" / "crissa-panel-casual.js").read_bytes()
@@ -3201,6 +3240,95 @@ def casual_clips_post(body: dict) -> "tuple[int, dict]":
     if not ok:
         out["error"] = why
     return (200 if ok else 409), out
+
+
+# THE NO-CAMERA EXPORT ROW (12-27, S86; lib/crissa_export_no_camera.py, CRISSA_EXPORT_NO_CAMERA = report | password | voice | 0): one row in the
+# Security lane, beside the laptop note. GET /v1/no-camera-export = the row (its two choices, the acting state, greyed with a reason while a
+# camera answers, the password box's label); POST {choice: password|voice} stores the pick (the one door: crissa_export_no_camera.set_choice,
+# a file in the state home read by the bridge, never a hand-written file) and POST {password} hands the login password to the bridge
+# (POST /v1/export_proof), which holds the session's proof in memory; the password is never logged, stored or echoed here. Kill:
+# CRISSA_EXPORT_NO_CAMERA=0 shows the row switched off and acts on nothing.
+def _camera_state_now() -> str:
+    """'none' | 'camera' | 'unknown' (crissa_export_no_camera.camera_state): the fact, read fresh; presence not answering is unknown."""
+    import crissa_export_no_camera
+    try:
+        import crissa_menu
+        return crissa_export_no_camera.camera_state(crissa_menu._presence() or {})
+    except Exception:  # noqa: BLE001
+        return crissa_export_no_camera.camera_state(None)
+
+
+def _bridge_export_proof(password: str, method: str = "POST") -> dict:
+    import crissa_ports
+    code, raw, _ct = forward(crissa_ports.url("bridge"), method, "/v1/export_proof",
+                             json.dumps({"password": password}).encode() if method == "POST" else None, timeout=12.0)
+    if not code:
+        return {"ok": False, "error": "Crissa's ear did not answer, so the password was not checked."}
+    return _json_of(raw) or {"ok": False, "error": "no answer"}
+
+
+def no_camera_export_get() -> "tuple[int, dict]":
+    import getpass
+    import crissa_export_no_camera as X
+    try:
+        acct = getpass.getuser()
+    except Exception:  # noqa: BLE001
+        acct = ""
+    out = X.view(_state_home(), camera=_camera_state_now(), account=acct)
+    try:
+        out["proven"] = bool(_bridge_export_proof("", method="GET").get("proven"))
+    except Exception:  # noqa: BLE001
+        out["proven"] = False
+    return 200, out
+
+
+def _verify_login_password(password: str) -> dict:
+    """{"ok", "error"}: the login password, checked by the kit's one check (crissa_export_no_camera.verify = crissa_menu.prove_with_password);
+    five wrong in a row shut this door for ten minutes. Used once, never kept, logged or echoed."""
+    import crissa_export_no_camera
+    return crissa_export_no_camera.verify(password)
+
+
+def no_camera_export_post(body: dict) -> "tuple[int, dict]":
+    """POST /v1/no-camera-export. {choice: password | voice | "" (clear), password}: setting, changing or clearing the pick is itself an act
+    that needs the login password IN THE SAME POST (nothing is stored without it, whatever Security says: no face can be seen here).
+    {password} alone hands the password to the bridge for this session's proof. Only while the machine is KNOWN to have no camera."""
+    import crissa_export_no_camera
+    b = body if isinstance(body, dict) else {}
+    state = _camera_state_now()
+    if state != "none":                                # a pick or a password only while the machine has no camera, as a fact
+        _c, out = no_camera_export_get()
+        return 409, dict(out, ok=False, error=out.get("reason") or crissa_export_no_camera.REASON_UNKNOWN)
+    if "choice" in b:
+        want = str(b.get("choice") or "")
+        if want not in ("", "password", "voice"):
+            _c, out = no_camera_export_get()
+            return 400, dict(out, ok=False, error="password or voice only")
+        pw = str(b.get("password") or "")
+        got = _verify_login_password(pw) if pw else {"ok": False, "error": "Changing this row needs the login password: type it in the box."}
+        pw = ""
+        log(f"POST /v1/no-camera-export: pick {want!r} {'allowed' if got.get('ok') else 'refused'}")   # the word, never the secret
+        if not got.get("ok"):
+            _c, out = no_camera_export_get()
+            return (429 if got.get("locked") else 403), dict(out, ok=False, note=got.get("error"), error=got.get("error"))
+        ok, why = (crissa_export_no_camera.set_choice(want, "panel", _state_home()) if want
+                   else crissa_export_no_camera.clear_choice("panel", _state_home()))
+        _c, out = no_camera_export_get()
+        out["ok"] = ok
+        out["note"] = "done" if ok else why
+        if not ok:
+            out["error"] = why
+        return (200 if ok else 400), out
+    pw = str(b.get("password") or "")
+    got = _bridge_export_proof(pw)
+    pw = ""
+    log(f"POST /v1/no-camera-export: password {'accepted' if got.get('ok') else 'not accepted'}")   # the word, never the secret
+    _c, out = no_camera_export_get()
+    out["ok"] = bool(got.get("ok"))
+    out["note"] = "done" if got.get("ok") else str(got.get("error") or "That password was not accepted.")
+    if not got.get("ok"):
+        out["error"] = out["note"]
+    return (200 if got.get("ok") else 403), out
 
 
 # THE OUTSIDE READS ROW (b30 12-23; lib/crissa_egress.py holds the store, lib/crissa_outside_reads.py the words): two keys in
@@ -3423,6 +3551,14 @@ def krew_models_post(body: dict) -> "tuple[int, dict]":
     return crissa_panel_krew_models.panel_post(body, CFG.get("_state") or None)
 
 
+def _brain_log_on() -> bool:
+    try:
+        import crissa_panel_brain_log as _bl
+        return _bl.on(os.environ)
+    except Exception:  # noqa: BLE001 - no module: the page as before
+        return False
+
+
 def log_source(unit: str) -> "dict | None":
     """Where a unit's log really lives, found by THIS server (never taken from a page): a file, a journal, or nothing to follow."""
     unit = str(unit or "")
@@ -3434,6 +3570,9 @@ def log_source(unit: str) -> "dict | None":
         return {"kind": "journal", "unit": conf.full(crissa_service.UNIT), "scope": "user"}
     if unit.startswith("lane:"):
         return {"kind": "poll"}
+    if unit.startswith("brain:") and _brain_log_on():       # polled through /v1/journal; no terminal (a terminal would skip the Office rule)
+        import crissa_panel_brain_log as _bl
+        return {"kind": "poll"} if any(unit == _bl.PREFIX + t["key"] for t in _bl.table(_state_home())) else None
     got = resolve_unit(unit)
     if not got:
         return None
@@ -3591,7 +3730,14 @@ def v2_view() -> dict:
         pack_decision = crissa_krew_button.pack_decision_view(plugins, _home_dir())
     except Exception:  # noqa: BLE001 - no decision line: the tab keeps its brain words
         pack_decision = None
-    out = panel_v2.view(cfg, snap.get("services") or [], unit_dirs=[ud] if ud else [], root=str(ROOT),
+    svc_rows = list(snap.get("services") or [])
+    if _brain_log_on():                  # b31 12-27: one tile per stored brain, live ones first (lib/crissa_panel_brain_log)
+        try:
+            import crissa_panel_brain_log as _bl
+            svc_rows += _bl.rows_for_view(_state_home())
+        except Exception as e:  # noqa: BLE001 - no tiles, the page as before
+            log(f"brain log tiles: {e!r}")
+    out = panel_v2.view(cfg, svc_rows, unit_dirs=[ud] if ud else [], root=str(ROOT),
                         settings=snap.get("settings") or {}, areas=snap.get("areas") or [], lookup=_v2_exec_lookup,
                         lamps=v2_lamps(), packs=packs, crew_model=crew_model, pack_info=pinfo, plugins=plugins,
                         brain_state=brain_state, pack_decision=pack_decision,
@@ -3766,6 +3912,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/v1/casual-clips":
                 code, out = casual_clips_get()
                 return self._json(code, out)
+            if path == "/v1/no-camera-export":
+                code, out = no_camera_export_get()
+                return self._json(code, out)
             if path == "/v1/outside-reads":
                 code, out = outside_reads_get()
                 return self._json(code, out)
@@ -3889,6 +4038,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(code, out)
             if path == "/v1/casual-clips":
                 code, out = casual_clips_post(body)
+                return self._json(code, out)
+            if path == "/v1/no-camera-export":
+                code, out = no_camera_export_post(body)
                 return self._json(code, out)
             if path == "/v1/outside-reads":
                 code, out = outside_reads_post(body)

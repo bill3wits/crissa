@@ -190,7 +190,10 @@ TOOL_GLOSS = {
     "skill": "skill (your written skills: save one he asks for, list them, read one to follow it, show one on the sheet only when he asks to see it, delete one)",
     "project": "project (the User's projects: a folder each with a README and a work-breakdown plan; start one, rough out the plan, mark a piece for review, park a note)",
     "blackboard": "blackboard (interactive dark canvas on the Black Wall: zones, draggable cards/nodes, arrows, and your chalk marker)",
+    "desk": "desk (the User's tray folder in the share: work the new items into briefs and drafts, show the desk page, set the nightly pass)",
 }
+from . import camera_call as _camera_call  # noqa: E402
+TOOL_GLOSS["look"] = _camera_call.GLOSS
 def _derive_gloss(base: dict) -> dict:
     """ONE SOURCE (12-18): a tool the hand list above does not describe is glossed from its own manifest
     (modules/tools/<id>/tool.json: its title), so a new tool can never be offered with no words. A hand line wins."""
@@ -248,12 +251,31 @@ def calc_at_ask_on(env=None) -> bool:
     return str(env.get("CRISSA_CALC_AT_ASK", "1")).strip().lower() not in ("0", "false", "no", "off", "")
 
 
+HABIT_ENV = "CRISSA_SPOKEN_ANSWER_HABIT"
+# (b31 12-27, S109 mend 10; ships 0) ONE general line about a spoken answer, upstream of any task skill. At 1 it REPLACES SPOKEN_LINE and is
+# said on every turn of the User (with tools or without), and the system text's "(a story, a poem, an answer)" says "(a story or a poem)" so
+# the two do not fight (ear_bridge._system_rules). At 0 every byte the brain reads is today's.
+HABIT_LINE = (" A spoken answer is heard, not read: it is said in a few sentences, and detail that is in a file stays in the file. "
+              "A story, a poem or a text the User asks to hear is said whole.")
+# (mend 3, 27 Dec: the first wording gave a word count the brain padded towards and told it where rows are; this one is a plain fact about the
+# listener and says nothing about a screen. That a skeleton is on the display is said by deliverable_shown.note() alone, only while the kit
+# has read the screen and found it there.)
+
+
+def habit_on(env=None) -> bool:
+    """CRISSA_SPOKEN_ANSWER_HABIT: 1 = the habit line stands in for SPOKEN_LINE on every turn of the User; ships 0."""
+    env = os.environ if env is None else env
+    return str(env.get(HABIT_ENV, "0")).strip().lower() in ("1", "on", "true", "yes")
+
+
 def spoken_turn_note(tool_names) -> str:
     """The lines for the end of the User's message when this turn offers the document tools (the length line) and the calculator
-    (its line), else ''."""
+    (its line), else ''. With CRISSA_SPOKEN_ANSWER_HABIT=1 the length line is the one habit line, on every turn."""
     names = tool_names or ()
     body = ""
-    if spoken_on() and spoken_slot() == "turn" and "read_document" in names:
+    if habit_on():
+        body += HABIT_LINE
+    elif spoken_on() and spoken_slot() == "turn" and "read_document" in names:
         body += SPOKEN_LINE
     if calc_at_ask_on() and "calculate" in names and "read_document" in names:
         body += CALC_LINE
@@ -431,6 +453,15 @@ def _json_doc(body: str) -> tuple[str, str] | None:
     return ref, ((ref + "\n\n") if ref else "") + "\n".join(lines)
 
 
+_TITLE_ONLY: list = []                        # b31 12-27 (F2): title-only fetches, taken and logged by the bridge (take_title_only)
+
+
+def take_title_only() -> list:
+    out = list(_TITLE_ONLY)
+    del _TITLE_ONLY[:]
+    return out
+
+
 def web_read_doc(url: str, find: str = "", title: str = "", keep_front: bool = False,
                  place: dict | None = None) -> tuple[str, dict | None]:
     """web_read show=true: fetch exactly as web_read does; ('', {"title", "text"}) for the sheet, or (today's failure
@@ -445,8 +476,14 @@ def web_read_doc(url: str, find: str = "", title: str = "", keep_front: bool = F
     _note_turn("read", url.strip()[:160])
     if not got.strip():
         return ("NOT DONE: the page had no text." + _miss_hint("", empty=True)), None
-    title = " ".join(str(title or "").split())[:80]
+    from . import display_truth
     j = _json_doc(got)
+    if j is None and display_truth.on() and display_truth.title_only(got, page_title):
+        # b31 12-27 (F2, CRISSA_DISPLAY_TRUTH): a page whose text is only its own title (or that title repeated as a heading) is a page
+        # with no text: nothing is shown, today's own line (the title goes to the log row, never to the brain)
+        _TITLE_ONLY.append({"url": (url or "")[:160], "chars": len(got.strip()), "title": str(page_title or "")[:120]})
+        return ("NOT DONE: the page had no text." + _miss_hint("", empty=True)), None
+    title = " ".join(str(title or "").split())[:80]
     if j is not None:
         ref, text = j
         return "", {"title": title or ref or "Reading", "text": text[:SHOW_DOC_CHARS]}
@@ -734,6 +771,38 @@ def knowledge_url(env=None) -> str:
         return ""
 
 
+# WHOSE TEXT A PASSAGE IS (build 31, CRISSA_OFFICE_LOCK_ON_READ): the knowledge lane names the source of every passage. The
+# kit's own pages (its files, the release's READMEs and docs, the camera's documentation, krew's docs, the manual's tools and
+# skills pages) are nobody's private text. Everything else is the User's own: the approved folders (files), what was kept
+# (memory: notes, documents, days), the manual's workspace page, another add-on's index, and any source this file does not know.
+PUBLIC_SOURCES = ("kit", "release", "camera", "krew", "manual")
+PUBLIC_KINDS = ("doc", "manual")                # this file's own keyword index (the lane down): the pack's docs and the manual
+
+
+def own_source(source, title: str = "", ref: str = "") -> bool:
+    s = str(source or "").strip().lower()
+    if not s:
+        return True
+    if ":" in s:
+        return s.split(":", 1)[0] != "krew"      # a friend index's label: krew's own docs, or an add-on nobody vouched for
+    if s not in PUBLIC_SOURCES:
+        return True
+    return s == "manual" and "workspace" in (str(title or "") + " " + str(ref or "")).lower()
+
+
+def own_kind(kind) -> bool:
+    return str(kind or "").strip().lower() not in PUBLIC_KINDS
+
+
+def _own_text(tool: str) -> None:
+    """This result carries the User's own text: in Office the lock starts HERE, at the leaf, whichever road asked. Never raises."""
+    try:
+        from . import privacy_calls
+        privacy_calls.note_reader(tool, own_text=True)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _lane_get(path: str, timeout: float = KNOWLEDGE_TIMEOUT_S, opener=None):
     """One GET to the knowledge lane, parsed; None when it is down, slow or not JSON."""
     url = knowledge_url()
@@ -762,13 +831,16 @@ def recall_lane(query: str, opener=None) -> str | None:
     hits = got.get("hits") or []
     if not hits:
         return "found nothing for: %s (in what I know; say so rather than guess)" % query.strip()[:120]
-    out, left = [], RECALL_CHARS
+    out, left, own = [], RECALL_CHARS, False
     for h in hits:
         piece = "[%s] %s" % (_cite(h), " ".join(str(h.get("text") or "").split()))
         out.append(piece[:left])
+        own = own or own_source(h.get("source"), h.get("title"), h.get("ref"))
         left -= len(out[-1])
         if left <= 0:
             break
+    if own:
+        _own_text("recall")
     return "found (name the file when you answer):\n" + "\n".join(out)
 
 
@@ -784,6 +856,8 @@ def read_source(ref: str, part=None, opener=None) -> str:
         return "NOT DONE: the knowledge index is not running"
     if not got.get("ok"):
         return "NOT DONE: %s" % str(got.get("error") or "no such passage")[:200]
+    if own_source(got.get("source"), "", ref):
+        _own_text("read_source")
     if "text" in got:
         return "%s (part %s of %s):\n%s" % (ref, got.get("part"), got.get("parts"), str(got["text"])[:READ_CHARS])
     rows = "; ".join("part %s: %s" % (o.get("part"), o.get("heading") or "(no heading)") for o in got.get("outline") or [])
@@ -843,6 +917,7 @@ def recall(query: str) -> str:
         if str(os.environ.get(MEM_FILE_ENV, "0")).strip().lower() in ("1", "true", "yes", "on"):
             got = [n for n in saved_notes(query) if n not in lane]
             if got:
+                _own_text("recall")
                 lane = "you saved these notes (name them as what you remembered):\n" + "\n".join("[memory: saved note] " + n for n in got) + "\n" + lane
         return lane
     refresh()
@@ -857,13 +932,16 @@ def recall(query: str) -> str:
             c.close()
     if not rows:
         return "found nothing for: %s" % query.strip()[:120]
-    out, left = [], RECALL_CHARS
+    out, left, own = [], RECALL_CHARS, False
     for kind, title, body in rows:
         piece = "[%s: %s] %s" % (kind, title, " ".join(body.split()))
         out.append(piece[:left])
+        own = own or own_kind(kind)
         left -= len(out[-1])
         if left <= 0:
             break
+    if own:
+        _own_text("recall")
     return "found:\n" + "\n".join(out)
 
 
@@ -1087,6 +1165,16 @@ def _permit(tool: str, effect: str = "calls_out") -> str | None:
             return "NOT DONE: the Office check could not be loaded, so %s is not run." % tool
         return None
 
+def _one_question(url: str, what: str) -> str:
+    """(build 31) The one outbound question (crissa_egress.refusal) for an address a tool would open: "" = go, else the plain
+    sentence. Opens nothing and looks no name up. A module that cannot be loaded = "" (the leaf check has its own read)."""
+    try:
+        import crissa_egress
+        return crissa_egress.refusal(url, what)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def _fetch(url: str) -> str:
     _no = _permit("web_read")
     if _no:
@@ -1114,6 +1202,9 @@ def _fetch(url: str) -> str:
     if gb:                                       # cut 10: a Gutenberg book's number always means its plain text (the book page itself has no text; .txt 404s)
         u = "https://www.gutenberg.org/cache/epub/%s/pg%s.txt" % (gb.group(1), gb.group(1))
         pr = urllib.parse.urlparse(u)
+    _no = _one_question(u, "web_read")           # build 31: the one outbound question, before the name is looked up (kill-search; offline mode was asked by the leaf check)
+    if _no:
+        return "NOT DONE: " + _no
     if not _public(pr.hostname):
         return "NOT DONE: that address is not on the public internet"
     op = urllib.request.build_opener(_NoRedirectToPrivate)
@@ -1425,6 +1516,9 @@ def web_search(query: str, n=None, opener=None) -> str:
     q = " ".join((query or "").split())[:200]
     if not base:
         return "NOT DONE: web search is not set up here"
+    _no = _one_question(base, "web_search")      # build 31: the one outbound question for the search service's own address
+    if _no:
+        return "NOT DONE: " + _no
     if not q:
         return "NOT DONE: say what to search for"
     try:
@@ -1510,6 +1604,9 @@ def web_read_deep(url: str, find: str = "", opener=None) -> str:
     pr = urllib.parse.urlparse(u)
     if not base:
         return "NOT DONE: the deep reader is not set up here"
+    _no = _one_question(base, "web_read_deep")      # build 31: the one outbound question for the reader service's own address
+    if _no:
+        return "NOT DONE: " + _no
     if pr.scheme not in ("http", "https") or not pr.hostname:
         return "NOT DONE: an address must start with http:// or https://"
     if not _public(pr.hostname):
@@ -1567,11 +1664,23 @@ def note_ran(ran: list[dict]) -> None:
         name, res = str(c.get("name") or ""), " ".join(str(c.get("result") or "").split())
         if name == "display":
             _note_turn("display:", res[:160])
+        elif c.get("shown_doc") and _truth_f3():
+            _note_turn("display:", _shown_record(c)[:160])      # b31 12-27 (F3): a web_read show is in the history like a display call
         elif name in ("recall", "add_document") or res.startswith("NOT DONE"):
             _note_turn(name + ":", res[:120])
         elif name == "web_search" and _on_env("EAR_BRIDGE_HISTORY_TOOL_MARK"):
             n = len(re.findall(r"(?m)^\s*\d+\.\s", str(c.get("result") or "")))
             _note_turn("web_search ->", "%d result%s" % (n, "" if n == 1 else "s"))
+
+
+def _truth_f3() -> bool:
+    from . import display_truth
+    return display_truth.f3_acts()
+
+
+def _shown_record(c: dict) -> str:
+    from . import display_truth
+    return display_truth.shown_record(c)
 
 
 def _on_env(name: str) -> bool:

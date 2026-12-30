@@ -7885,16 +7885,64 @@ class PresenceService:
         except Exception:
             pass
 
-    def visit_lamp_hold(self, password: str) -> dict:
+    def _hold_lockout(self):
+        """The password hold's count (lib/crissa_hold_lockout.py through the shim): None at 0 or when it cannot be built.
+        Never raises: a raise here is a log line and the check goes on as before the brake."""
+        try:
+            from . import hold_lockout as hl
+            if hl.mode() == "0":
+                return None
+            lk = getattr(self, "_hold_lockout_obj", None)
+            if lk is None:
+                lk = self._hold_lockout_obj = hl.Lockout(_paths.HOME)
+            return lk
+        except Exception as e:  # noqa: BLE001
+            self._hold_lockout_error("lockout", e)
+            return None
+
+    def _hold_lockout_error(self, what: str, e: BaseException) -> None:
+        """A raise inside the lockout code: ONE log line per place, never the password, never a failed check."""
+        seen = getattr(self, "_hold_lockout_seen", None)
+        if seen is None:
+            seen = self._hold_lockout_seen = set()
+        if what not in seen:
+            seen.add(what)
+            print("hold lockout error (%s): %s; the check goes on without it" % (what, type(e).__name__), flush=True)
+
+    def visit_lamp_hold(self, password: str, caller: str = "", origin: str = "") -> dict:
         """Double-click + the account password → Secure, held until a click.
 
         Only the password mints a hold (no look, no face). A wrong password
         is refused with no detail and a 2 s gap before the next try. The
-        password is used once and dropped.
-        """
+        password is used once and dropped. CRISSA_PASSWORD_HOLD_LOCKOUT: five wrong in a row shut it for
+        ten minutes before PAM is asked (hold_lockout.py; report = rows only, 0 = as before). Every call into the
+        lockout is guarded: at 1 a raise is a fail-open for that check (a log line), and a right password never fails."""
         from . import visit_lamp as vl
         import getpass
 
+        had_password = bool(str(password or ""))
+        try:
+            from . import hold_lockout as hl
+            mode_ = hl.mode()
+            t = hl.now()
+        except Exception as e:  # noqa: BLE001
+            self._hold_lockout_error("mode", e)
+            mode_, t = "0", time.time()
+        lk = self._hold_lockout() if mode_ != "0" else None
+        if lk is not None:
+            try:
+                if mode_ == "1":
+                    shut, left = lk.locked(t)
+                    if shut:
+                        lk.row("refused_locked", caller=caller, origin=origin, mode_=mode_, would_refuse=True,
+                               why="the ten minutes are not over (%d s left)" % left)
+                        return {"ok": False, "held": False, "locked": True, "wait_s": left, "error": hl.REASON}
+                else:
+                    wr, why = lk.would_refuse(t)
+                    if wr:
+                        lk.row("would_refuse", caller=caller, origin=origin, mode_=mode_, would_refuse=True, why=why)
+            except Exception as e:  # noqa: BLE001
+                self._hold_lockout_error("check", e)
         now = time.time()
         if now - float(getattr(self, "_visit_hold_last_try", 0.0) or 0.0) < 2.0:
             return {"ok": False, "held": False, "error": "try again in a moment"}
@@ -7907,7 +7955,17 @@ class PresenceService:
         del password
         if not ok:
             print("[visit-lamp] hold refused — password did not verify", flush=True)
+            if lk is not None and had_password:                  # an empty password is refused as before, and is not a wrong one
+                try:
+                    lk.wrong(t, caller=caller, origin=origin, mode_=mode_)
+                except Exception as e:  # noqa: BLE001
+                    self._hold_lockout_error("wrong", e)
             return {"ok": False, "held": False, "error": "password refused"}
+        if lk is not None:
+            try:
+                lk.right()
+            except Exception as e:  # noqa: BLE001
+                self._hold_lockout_error("right", e)
         self._begin_keyboard_hold(reason=vl.HOLD_REASON)
         pub = self.visit_lamp_pub()
         pub.update({"ok": True, "held": True, "via": "keyboard_hold"})

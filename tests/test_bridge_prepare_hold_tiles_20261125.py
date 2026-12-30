@@ -57,4 +57,7 @@ def test_the_bridge_asks_wanted_before_his_quiet_and_keeps_the_same_drops():
     assert run.index("if not typed_turn.TURN.text_only(token) and prepare_hold.wanted(") < run.index("prepare_hold.PREP.start(") < run.index(
         "if not _wait_speak_quiet(token):")
     assert "prepare_hold.drawn_head_on(" not in run                   # one gate, in prepare_hold.wanted
-    assert BRIDGE.count("prepare_hold.PREP.drop()") == 4
+    # 12-18 (d633ea693, b30 mouth_pause): a hold that PAUSES her voice drops the prepared line too, so there are five drops: abort_mouth,
+    # pause_mouth (new, deliberate), the two clause drops and the turn's end. The law pinned is that each exists, not a number alone.
+    assert BRIDGE.count("prepare_hold.PREP.drop()") == 5
+    assert "prepare_hold.PREP.drop()" in BRIDGE.split("def pause_mouth(", 1)[1].split("\ndef ", 1)[0]

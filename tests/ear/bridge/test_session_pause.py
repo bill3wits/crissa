@@ -26,12 +26,15 @@ def test_session_live_is_the_single_liveness_expression():
     assert "now <= session_until" not in gate
 
     # the follow-up branch must agree with the gate
-    assert "if session_live(now) and not gather_until:" in CODE
+    # (b31 12-29: or the line whose speech began inside a window that ran out; the gate reads the same flag)
+    assert "line_in_window" in gate
+    assert "if (session_live(now) or line_in_window) and not gather_until:" in CODE
     assert "if session_until and now <= session_until and not gather_until:" not in CODE
 
     # expiry is a pure function so hold can be tested without the poll loop
     assert "def session_idle_should_drop(" in CODE
-    idle = CODE.split("if session_idle_should_drop(")[1].split("drop_session(board=True)")[0]
+    idle = CODE.split("def end_timed_out_session(")[1].split("drop_session(board=True)")[0]   # the one closer by timeout
+    assert "session_idle_should_drop(" in idle
     assert "comms_hold=" not in idle          # a duration, not a freeze
     assert "session_live(now)" in idle
     live = CODE.split("def session_live(now: float) -> bool:")[1].split("def hold_session")[0]
@@ -93,7 +96,7 @@ def test_voice_pause_command_is_strict_and_in_session_only():
         assert not _VOICE_PAUSE.match(miss), miss
 
     # it is checked inside the in-session branch, after the voice_on check
-    branch = CODE.split("if session_live(now) and not gather_until:")[1]
+    branch = CODE.split("if (session_live(now) or line_in_window) and not gather_until:")[1]
     branch = branch.split("session_skip_short")[0]
     assert "_VOICE_PAUSE.match(text)" in branch
     assert branch.index("voice_on_cached()") < branch.index("_VOICE_PAUSE.match(text)")

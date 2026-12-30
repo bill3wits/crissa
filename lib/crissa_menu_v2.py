@@ -329,6 +329,18 @@ def _face_now_read():
     return val
 
 
+def _model_block(home=None) -> dict:
+    """(build 31) The Model row's read-out for both Walls: the brain that is REALLY serving, by the name of its model folder
+    (lib/crissa_brain_serving.menu_block: a brain on this computer is asked, GET only, at most once in 20 s; any other address
+    is named from Connect and never called). {} = the switch CRISSA_BRAIN_SERVING_NAME is 0 or the read cannot be made: the
+    row is then the placeholder it was."""
+    try:
+        import crissa_brain_serving
+        return crissa_brain_serving.menu_block(home)
+    except Exception:  # noqa: BLE001  a read-out never breaks the menu
+        return {}
+
+
 def view(home=None) -> dict:
     """The block the glass and the pages read; {} when the switch is off."""
     if not on():
@@ -358,6 +370,7 @@ def view(home=None) -> dict:
             **({"pause_share": _pause_pct(raw.get("pause_share_pct")),
                 "pause_share_range": {"min": PAUSE_MIN, "max": PAUSE_MAX, "step": PAUSE_STEP}}
                if str(raw.get("priority", "speech")).strip().lower() == "tasks" else {}),
+            **({"model": mb} if (mb := _model_block(home)) else {}),
             "security_last": security_last(home), "security_default": security_default_mode()}
 
 

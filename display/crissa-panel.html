@@ -128,6 +128,11 @@ body.gone .key{pointer-events:none;opacity:.45}
 #casualRow{display:grid; grid-template-columns:.55rem 6.6rem minmax(0,1fr); align-items:baseline; gap:.55rem; padding:.15rem 0}
 #casualRow .k{font-family:var(--silkface); font-weight:500; font-size:.74rem; letter-spacing:.17em; text-transform:uppercase; color:var(--silk-2)}
 #casualRow[hidden]{display:none}
+/* the no-camera export row (12-27, S86): the same grid as the Casual row; hidden must still hide it */
+#noCamRow,#noCamPw{display:grid; grid-template-columns:.55rem 6.6rem minmax(0,1fr); align-items:baseline; gap:.55rem; padding:.15rem 0}
+#noCamRow .k,#noCamPw .k{font-family:var(--silkface); font-weight:500; font-size:.74rem; letter-spacing:.17em; text-transform:uppercase; color:var(--silk-2)}
+#noCamRow[hidden],#noCamPw[hidden]{display:none}
+#noCamRow .key[disabled]{opacity:.45; cursor:not-allowed}
 #outsideRow{display:grid; grid-template-columns:.55rem 6.6rem minmax(0,1fr); align-items:baseline; gap:.55rem; padding:.15rem 0}
 #outsideRow .k{font-family:var(--silkface); font-weight:500; font-size:.74rem; letter-spacing:.17em; text-transform:uppercase; color:var(--silk-2)}
 #outsideRow[hidden]{display:none}
@@ -618,6 +623,18 @@ body.drill #bDrawerClose{display:inline-flex}
         <button type="button" class="key small" id="bCasualOn" aria-pressed="false" title="Relaxed clips (hair down, feet up, casual clothes). On: they play, only in Secure. Off: they never play.">On</button>
         <button type="button" class="key small" id="bCasualOff" aria-pressed="false" title="Relaxed clips (hair down, feet up, casual clothes). On: they play, only in Secure. Off: they never play.">Off</button>
         <span id="vCasual" class="tip-line"></span></span></div>
+      <!-- NO CAMERA, LETTING A FILE OUT (12-27, S86, CRISSA_EXPORT_NO_CAMERA; display/crissa-panel-nocamera.js fills it): two choices, the acting state, and
+           the login-password box with its label. Greyed with its reason while a camera answers. The words come from the server. -->
+      <div class="keys" id="noCamRow" hidden><i class="pip" id="dNoCam"></i><span class="k">no camera</span><span class="v wrap">
+        <span id="vNoCamTitle">No camera on this computer: letting a file out needs</span>
+        <button type="button" class="key small" id="bNoCamPassword" aria-pressed="false">The login password, once a session</button>
+        <button type="button" class="key small" id="bNoCamVoice" aria-pressed="false">A voice match only</button>
+        <span id="vNoCam" class="tip-line"></span></span></div>
+      <div class="keys" id="noCamPw" hidden><i></i><span class="k">password</span><span class="v wrap">
+        <span id="vNoCamPwLabel" class="tip-line"></span>
+        <input type="password" id="iNoCamPw" autocomplete="off" aria-labelledby="vNoCamPwLabel" />
+        <button type="button" class="key small" id="bNoCamPwGive">Give the password</button>
+        <button type="button" class="key small" id="bNoCamClear" title="Take the choice away: the shipped value stands. Needs the login password in the box.">Clear the choice</button></span></div>
       <div class="readout"><i class="pip" id="dInc"></i><span class="k">incidents</span><span class="v" id="vInc">—</span></div>
       <div class="acts">
         <button class="key small" data-log="security" aria-describedby="tipSecLog">Security log<span class="tip" id="tipSecLog" data-lead="Every key pressed on this panel, every face check and every refused page, dated, newest first; on a camera that turns, the camera's own face and auth lines too.">Dated records, newest first.</span></button>
@@ -1943,7 +1960,7 @@ function paintSecurity(h){
       k.classList.add("busy");
       var body={mode:m.mode};
       if(m.password){ var pw=window.prompt("Double Secure: this computer's login password (never stored)"); if(!pw) return; body.password=pw; pw=null; }
-      if(m.face && SEC.ask) toast(SEC.ask);
+      if(m.face && secAsk()) toast(secAsk());
       fetch("/v1/security",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})
         .then(function(r){ return r.json(); })
         .then(function(d){ toast(d.note||d.error||(d.ok?"done":"failed"), !d.ok); setTimeout(paint, 600); })
@@ -1954,6 +1971,10 @@ function paintSecurity(h){
   });
   $("vSecure").textContent = SEC.note ? String(SEC.note) : "";
 }
+/* the ask is what the view carries (crissa_home.ask_line): '' = the first read already authorises (Secure is the User, or his face), nothing is shown;
+   a view with no ask key at all that holds the lock keeps the old line */
+var ASK_LINE="Look at the camera for a moment.";
+function secAsk(){ if(!SEC) return ""; if("ask" in SEC) return String(SEC.ask||""); return SEC.lock?ASK_LINE:""; }
 /* the ask before a key that needs his face (the server runs the face-match sequence; a stop never asks) */
 function secOpenKey(url, body){
   var b={}; try{ b=JSON.parse(body||"{}")||{}; }catch(e){}
@@ -1968,8 +1989,12 @@ function secOpenKey(url, body){
 (function(){
   var f=window.fetch;
   window.fetch=function(u, o){
-    try{ if(SEC && SEC.lock && o && String(o.method||"").toUpperCase()==="POST" && !secOpenKey(String(u), o.body)) toast(SEC.ask||"Look at the camera for a moment."); }catch(e){}
-    return f.apply(this, arguments);
+    var late=null, shown="";
+    /* the late ask: ONLY when the view says its pass came from a live face (SEC.ask_late, SEC.ask_late_ms: both come from the server, this page holds no copy) */
+    try{ if(SEC && SEC.lock && o && String(o.method||"").toUpperCase()==="POST" && !secOpenKey(String(u), o.body)){ var a=secAsk(); if(a) toast(a); else if(SEC.ask_late && SEC.ask_late_ms) late=setTimeout(function(){ shown=String(SEC.ask_late); toast(shown); }, Number(SEC.ask_late_ms)); } }catch(e){}
+    var p=f.apply(this, arguments);
+    if(late!==null){ var stop=function(){ clearTimeout(late); if(shown){ var t=$("toast"); if(t && t.textContent===shown){ t.style.display="none"; } } }; try{ p.then(stop, stop); }catch(e){ stop(); } }
+    return p;
   };
 })();
 function paintSecure(h){

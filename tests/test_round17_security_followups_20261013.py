@@ -330,7 +330,9 @@ def test_2_secure_runs_through_presence_on_a_camera_that_turns(kit, monkeypatch)
     _menu(monkeypatch, dict(_face(), **lamp), posts)
     view = M.security_view(home, dict(_face(), **lamp))
     assert [m["mode"] for m in view["modes"]] == ["double_secure", "secure", "on", "id_only", "off"]
-    assert view["lock"] and view["ask"] == H.FACE_SEQ_ASK and view["camera"] == "turning"
+    assert view["lock"] and view["camera"] == "turning"
+    assert view["ask"] == ""                       # 12-27: his live face is there, the first read authorises: no ask is shown
+    assert M.security_view(home, dict(lamp))["ask"] == H.FACE_SEQ_ASK        # nobody at the camera: the ask, at once
     assert [m["face"] for m in view["modes"]] == [False, False, False, True, True]
 
     def post(path, body, timeout=8.0):
