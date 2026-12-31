@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The box · Crissa</title>
+<meta name="description" content="The reference computer for Crissa 2.0.1, so the same box can be built again. Hardware read on 2026-10-07.">
+<link rel="canonical" href="https://crissa.ai/box/">
+<meta property="og:title" content="The box · Crissa">
+<meta property="og:description" content="The reference computer for Crissa 2.0.1, so the same box can be built again. Hardware read on 2026-10-07.">
+<meta property="og:url" content="https://crissa.ai/box/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Crissa">
+<meta property="og:image" content="https://crissa.ai/friday-teaser.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="The box · Crissa">
+<meta name="twitter:description" content="The reference computer for Crissa 2.0.1, so the same box can be built again. Hardware read on 2026-10-07.">
+<meta name="twitter:image" content="https://crissa.ai/friday-teaser.jpg">
+<link rel="icon" href="/zos.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/site.css">
+</head>
+<body>
+<header>
+  <nav aria-label="Site">
+    <a data-nav="home" href="/">Home</a>
+    <span class="sep" aria-hidden="true">·</span>
+    <a data-nav="labs" href="/labs/">Labs</a>
+    <span class="sep" aria-hidden="true">·</span>
+    <a data-nav="community" href="/community/">Community</a>
+  </nav>
+</header>
+<main>
+<h1>The box</h1>
+<p class="lead">The reference computer Crissa runs on, so the same box can be built again. The public software account on this page is Crissa 2.0.1.</p>
+<p>Hardware was read from the machine on 2026-10-07. A case, a cooler, and a power supply are not visible to the software, so they are not listed. This page does not add a new hardware reading.</p>
+
+<h2>Hardware</h2>
+<table>
+  <tr><th>Board</th><td>ASUS ROG STRIX X870-I GAMING WIFI. BIOS 1686.</td></tr>
+  <tr><th>CPU</th><td>AMD Ryzen 9 9950X. 16 cores, 32 threads. 64 MiB L3. The kernel reports a ceiling of 5756 MHz.</td></tr>
+  <tr><th>Memory</th><td>96 GB, two G.Skill 48 GB DDR5 sticks, part F5-6000J2636H48G. Rated 6000, running at 5600 MT/s. The OS reports 89.7 GiB of that 96 GB.</td></tr>
+  <tr><th>GPU</th><td>NVIDIA RTX PRO 6000 Blackwell Workstation Edition. nvidia-smi reports 97887 MiB, driver 595.91.07, CUDA 13.2, link width x16. This is the reference card named in the README. The drawn head needs 12 GB of card memory free and Setup's timed test. A smaller card or a laptop gets the painted mouth.</td></tr>
+  <tr><th>Disks</th><td>Samsung SSD 9100 PRO 2TB, mounted at <span class="muted">/data</span>. Crucial T705 2TB (CT2000T705SSD3) holds the root filesystem.</td></tr>
+  <tr><th>OS</th><td>Ubuntu 26.04.1 LTS. Kernel 7.0.0-38-generic. The kit is built and tested on Linux x86-64. macOS code paths are not tested for this release.</td></tr>
+</table>
+
+<h2>Software</h2>
+<p>The hardware list was read on 2026-10-07. The voice pairing and the brain account below follow the public 2.0.1 release of 30 December 2026. Talk measurements in the README are the 2.0.0 record test of 24 December 2026. No separate 2.0.1 record test has been run.</p>
+<table>
+  <tr><th>Room audio</th><td>PipeWire 1.6.2. The microphone is a Seeed reSpeaker XVF3800. Speech recognition listens to that raw input. These version strings are from the 2026-10-07 reading.</td></tr>
+  <tr><th>Ear</th><td>rail-stt on Python 3.12.13. Silero VAD 6.2.3 is the live detector. WeSpeaker 0.0.1 stamps the voice. The recogniser is Cohere Transcribe 2.0 nano, ONNX, on CPU, in its own Python environment.</td></tr>
+  <tr><th>Voice, drawn head</th><td>Pocket TTS on the processor, beside the drawn face. Crissa pairs them so the card draws. A laptop, with no card, uses this same Pocket with the painted mouth.</td></tr>
+  <tr><th>Voice, painted mouth</th><td>Chatterbox Turbo, <span class="muted">chatterbox-tts</span> 0.1.7, Resemble AI, MIT, when the painted mouth runs on a card. Read 2026-10-07: model <span class="muted">ResembleAI/chatterbox-turbo</span> at 749d1c1a. Python 3.14.7, torch 2.14.1, transformers 5.2.0. Perth watermark 1.0.1 is on. Speech leaves at 24 kHz PCM.</td></tr>
+  <tr><th>Language</th><td>Crissa ships no brain of her own, and the kit ships no brain weights. The owner connects an agent. The README suggests Qwen3.8-27B in NVIDIA's NVFP4 build, on SGLang 0.5.23, and says that is a suggestion. The 2.0.1 notes name Qwen4 as the default in the kit's lists. Thinking Machines' Inkling-2-Mini is on trial. On a fresh install the Control Panel does not switch or fetch a brain. Dual is not part of this release. The October vLLM lanes are not this release.</td></tr>
+  <tr><th>Security</th><td>ID-only is the default on every computer. A person Crissa does not recognise gets polite talk and no tools.</td></tr>
+</table>
+<p class="muted">Hardware measured with <span class="muted">lscpu</span>, <span class="muted">dmidecode -t memory</span>, <span class="muted">nvidia-smi</span>, <span class="muted">lsblk</span>, <span class="muted">findmnt</span>, <span class="muted">/etc/os-release</span>, and the version of each running environment, on 2026-10-07.</p>
+<p>The technical notes are on <a href="/labs/">the Labs page</a>. The longer docs are at <a href="/docs/">/docs/</a>.</p>
+</main>
+<footer>
+<nav aria-label="More">
+  <a data-nav="box" aria-current="page" href="/box/">The box</a>
+  <span class="sep" aria-hidden="true">·</span>
+  <a data-nav="credits" href="/credits/">Credits</a>
+  <span class="sep" aria-hidden="true">·</span>
+  <a data-nav="privacy" href="/privacy/">Privacy</a>
+</nav>
+</footer>
+</body>
+</html>
