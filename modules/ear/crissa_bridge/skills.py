@@ -38,8 +38,9 @@ ROOT = HOME / "skills"
 SHIPPED = PACK_ROOT / "modules" / "ear" / "skills"    # the kit's own skills (light-board), read only; a same-named one
                                                       # in ROOT (hers) wins, and delete never touches these
 LOG = HOME / "logs" / "skills.jsonl"
-# (b31 12-28, CRISSA_WORKSPACE_PAGES, ships 0) four shipped pages of how an office keeps its workspace: listed only with that switch on
-WORKSPACE_SKILLS = ("workspace", "agent-notes", "finance-workspace", "legal-workspace")
+# (b31 12-28, CRISSA_WORKSPACE_PAGES, ships 0; b32 +medical-workspace) shipped pages of how an office keeps its workspace: listed only with that switch on
+WORKSPACE_SKILLS = ("workspace", "agent-notes", "finance-workspace", "legal-workspace", "medical-workspace")
+MODEL_PULL_SKILL = "model-pull"
 MAX_LISTED = 12
 MAX_SKILLS = 40
 DESC_MIN, DESC_MAX = 20, 300
@@ -83,6 +84,11 @@ STOP = frozenset(("use", "when", "the", "and", "for", "with", "you", "your", "hi
 def workspace_pages_on(env=None) -> bool:
     e = os.environ if env is None else env
     return str(e.get("CRISSA_WORKSPACE_PAGES", "0")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def models_registry_on(env=None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_MODELS_REGISTRY", "0")).strip().lower() in ("1", "true", "yes", "on")
 
 
 def on(env=None) -> bool:
@@ -136,7 +142,8 @@ def load() -> list:
     mine = _load_dir(ROOT)
     have = {s["name"] for s in mine}
     shipped = [dict(s, shipped=True) for s in _load_dir(SHIPPED) if s["name"] not in have
-               and (s["name"] not in WORKSPACE_SKILLS or workspace_pages_on())]
+               and (s["name"] not in WORKSPACE_SKILLS or workspace_pages_on())
+               and (s["name"] != MODEL_PULL_SKILL or models_registry_on())]
     return sorted(mine + shipped, key=lambda s: s["name"])[:MAX_SKILLS]
 
 

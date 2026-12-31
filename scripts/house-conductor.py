@@ -18925,7 +18925,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(403, {"ok": False, "error": "only this machine's pages may do that"})
             if not crissa_blackboard.on():
                 return self._json(404, {"ok": False, "on": False, "error": "blackboard is off here"})
-            return self._json(200, {"ok": True, "board": crissa_blackboard.load()})
+            return self._json(200, {"ok": True, "board": crissa_blackboard.with_speech_pointer(crissa_blackboard.load())})
         if head in ("/face", "/v1/face-point") and crissa_face.on():
             # FACE ONLY (the User 2026-10-15/16; lib/crissa_face): her face in a 9:16 window of its own, and where her
             # face is on the picture now (the playhead's frame, the head track's nose)
@@ -19984,7 +19984,18 @@ class Handler(BaseHTTPRequestHandler):
             if not crissa_blackboard.on():
                 return self._json(404, {"ok": False, "error": "blackboard is off here"})
             crissa_blackboard.clear()
+            if SCREEN.view().get("by") == "blackboard":
+                display_card({"clear": "all", "by": "blackboard"})
             return self._json(200, {"ok": True, "board": crissa_blackboard.load()})
+        if head == "/v1/blackboard/closed":
+            if not connect_origin_ok(self.headers):
+                return self._json(403, {"ok": False, "error": "only this machine's pages may do that"})
+            if not crissa_blackboard.on():
+                return self._json(404, {"ok": False, "error": "blackboard is off here"})
+            if SCREEN.view().get("by") == "blackboard":
+                display_card({"clear": "all", "by": "blackboard"})
+                SHEET_STATE["shape"] = None
+            return self._json(200, {"ok": True})
         if head == "/v1/blackboard/open":
             if not connect_origin_ok(self.headers):
                 return self._json(403, {"ok": False, "error": "only this machine's pages may do that"})
@@ -19992,12 +20003,21 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(404, {"ok": False, "error": "blackboard is off here"})
             import crissa_window
             u = "http://127.0.0.1:%d/blackboard" % PORT
-            _bb_mode = str((crissa_blackboard.load() or {}).get("mode") or "blackboard")
+            _bb_st = crissa_blackboard.load() or {}
+            _bb_mode = str(_bb_st.get("mode") or "blackboard")
+            _bb_title = str(_bb_st.get("title") or _bb_st.get("deck_title") or "Blackboard")
+            _bb_shape = "slide" if (crissa_display.page_shapes_on() and _bb_mode == "slide") else "blackboard"
             _bb_bounds = (crissa_window.slide_rect(crissa_window.screen_size())
-                          if (crissa_display.page_shapes_on() and _bb_mode == "slide")
+                          if _bb_shape == "slide"
                           else crissa_window.board_rect(crissa_window.screen_size()))
-            got = crissa_window.show_sheet("http://127.0.0.1:%d" % PORT, u, _bb_bounds, resize=True)
+            _bb_resize = SHEET_STATE.get("shape") != _bb_shape
+            got = crissa_window.show_sheet("http://127.0.0.1:%d" % PORT, u, _bb_bounds, resize=_bb_resize)
             if got.get("ok"):
+                cur_v = SCREEN.view()
+                if (not cur_v.get("up") or cur_v.get("by") != "blackboard"
+                        or cur_v.get("url") != u or cur_v.get("title") != _bb_title):
+                    display_card({"clear": "all", "url": u, "title": _bb_title, "by": "blackboard"})
+                SHEET_STATE.update(at=SCREEN.view().get("at"), ok=True, shape=_bb_shape)
                 face_beside_card(True)
             return self._json(200, {"ok": bool(got.get("ok")), "window": got})
         if head == "/v1/blackboard/slide":

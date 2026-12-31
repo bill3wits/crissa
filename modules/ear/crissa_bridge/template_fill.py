@@ -357,6 +357,11 @@ def xlsx_typed_on(env=None) -> bool:
 TALK_EDIT_TOOL_SAYS = (" A note or a changed value on a list a job made is one call here: fill_template with only that row's field and its new value, "
                        "said by the User in conversation (at most 3 rows in all on a list); the list is written as a new copy beside the old one, and the old one is kept."
                        " A new list made from the documents by a job carries none of these notes, and a list takes 3 of them at most.")
+TALK_EDIT_TOOL_SAYS_OPEN_LOOP = (
+    " A note or a changed value on a list a job made is one call here: fill_template with only that row's field and its new value, "
+    "ONLY when the User explicitly asks to edit or change specific rows (at most 3 rows in all on a list); the list is written as a new copy beside the old one, and the old one is kept. "
+    "NEVER call fill_template to answer a status or check question ('is it checked?', 'what is left open?'): answer those read-only with job_status or review_deliverable."
+    " A new list made from the documents by a job carries none of these notes, and a list takes 3 of them at most.")
 
 
 # THE SHORT CALL (b31 12-27, S100 part C; CRISSA_FILL_SHORT_CALL, 0 | report | 1, ships report): fill_template called with a template and NO values
@@ -394,7 +399,13 @@ def tools() -> list:
     try:
         from . import job_chain
         if job_chain.talk_refill_on():
-            fn = dict(fn, description=fn["description"] + TALK_EDIT_TOOL_SAYS)
+            _ol = False
+            try:
+                from . import open_loop
+                _ol = open_loop.on()
+            except Exception:  # noqa: BLE001
+                _ol = False
+            fn = dict(fn, description=fn["description"] + (TALK_EDIT_TOOL_SAYS_OPEN_LOOP if _ol else TALK_EDIT_TOOL_SAYS))
     except Exception:  # noqa: BLE001
         pass
     sm = short_call_mode()
@@ -592,8 +603,8 @@ def _next_free_name(out_root: Path, dst: Path) -> str:
     """Return the next unused numbered filename beside dst inside out_root (e.g. oak-brief-2.md)."""
     stem = dst.stem
     ext = dst.suffix
-    sm = re.match(r"^(.*?)(-(?:DRAFT|CHECKED|APPROVED))$", stem)        # the number goes BEFORE the stamp: deal-2-DRAFT
-    stem, stamp = (sm.group(1), sm.group(2)) if sm else (stem, "")
+    sm = re.match(r"(?i)^(.*?)[-_ ](DRAFT|CHECKED|APPROVED)$", stem)        # the number goes BEFORE the stamp: deal-2-DRAFT
+    stem, stamp = (sm.group(1), f"-{sm.group(2).upper()}") if sm else (stem, "")
     m = re.match(r"^(.*)-(\d+)$", stem)
     base, n = (m.group(1), int(m.group(2)) + 1) if m else (stem, 2)
     while (out_root / f"{base}-{n}{stamp}{ext}").exists():

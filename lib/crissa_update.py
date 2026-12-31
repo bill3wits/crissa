@@ -630,6 +630,7 @@ class Install:
                 self.home / "logs" / LOG), ok=False, done=True)
             return False
         self.record(rel, new)
+        _trigger_knowledge_refresh("kit,models,release", force=True)
         self.say("done", "%s is installed and proven; the previous build stays on disk (Go back)" % rel.get("version"),
                  done=True, version=rel.get("version"))
         return True
@@ -669,9 +670,53 @@ class Install:
         self.sys.run(["systemctl", "--user", "daemon-reload"], 60)
         self.sys.run(["systemctl", "--user", "restart", self.unit], 120)
         ok = self.player_up() and str(meta.get("old") or "") + "/" in self.execstart()
+        if ok and not now_ok:
+            _trigger_knowledge_refresh("kit,models,release", force=True)
         self.say("go back", "back on %s" % Path(str(meta.get("old") or "")).name if ok else
                  "the previous build did not come back", ok=ok, done=True)
         return ok
+
+
+def _trigger_knowledge_refresh(sources_str: str = "kit,models,release", force: bool = True, env=None,
+                               post=None, sync: bool = False) -> bool:
+    """Fire-and-forget POST /v1/refresh to the loopback knowledge lane; never blocks or fails the caller."""
+    import threading
+    import urllib.parse
+    import urllib.request
+    e = os.environ if env is None else env
+    if str(e.get("CRISSA_KNOWLEDGE_AUTO_REFRESH", "1")).strip().lower() in ("0", "off", "false", "no"):
+        return False
+    url = str(e.get("CRISSA_KNOWLEDGE_URL") or "").strip()
+    if not url:
+        try:
+            import crissa_ports  # noqa: PLC0415
+            url = str(crissa_ports.url("knowledge") or "").strip()
+        except Exception:  # noqa: BLE001
+            return False
+    parsed = urllib.parse.urlsplit(url)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme not in ("http", "https") or host not in ("127.0.0.1", "localhost", "::1"):
+        return False
+    target = url.rstrip("/") + "/v1/refresh"
+    payload = {"source": str(sources_str), "force": bool(force)}
+
+    def _send():
+        try:
+            if post is not None:
+                post(target, payload)
+                return
+            req = urllib.request.Request(target, data=json.dumps(payload).encode("utf-8"), method="POST",
+                                         headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=2.5):  # noqa: S310 - loopback only
+                pass
+        except Exception:  # noqa: BLE001
+            pass
+
+    if sync:
+        _send()
+    else:
+        threading.Thread(target=_send, name="knowledge-refresh-hook", daemon=True).start()
+    return True
 
 
 # ---- the panel's two keys: started in a unit of their own, so the launcher's restart never stops them ------------------

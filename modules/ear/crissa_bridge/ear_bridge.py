@@ -128,6 +128,9 @@ from . import update_item_call                # build 28: the governed update to
 from . import enquiry_drafts                  # build 29 part Y: enquiry drafts for the owner (CRISSA_ENQUIRY_DRAFTS=1, dark)
 from . import local_docs                      # build 29: local PDF/XLSX/DOCX reader (dark); User only
 from . import camera_call                     # build 31: room camera still frame (CRISSA_CAMERA_TOOL=1, dark); User only, nothing kept
+from . import brain_flags_call                # build 32 §2: allowlisted Easy-mode brain lane flags (CRISSA_PANEL_BRAIN_FLAGS=1, dark)
+from . import model_registry_call             # build 32 §3: dynamic model registry (CRISSA_MODELS_REGISTRY=1, dark)
+from . import config_change_call              # build 32 §5: switch config proposals (CRISSA_PROPOSE_CONFIG_TOOL=1, dark)
 from . import template_fill                   # build 29: bounded template filler (dark); User only
 from . import job_facts                       # b30 12-18: the open job's working facts, built by code, in every turn
 from . import spoken_trace                    # b30 12-18 (saycheck): a spoken answer's figures are traced before the voice has the rest
@@ -3151,6 +3154,13 @@ def _display_round(payload: dict, said: str, calls, gw: dict, session_id, meta: 
         job_hold.note_ran(ran, is_user=local_docs._is_user())   # part S: a document tool ran = a job in hand (dark)
         spoken_trace.note_ran(ran)                              # b30 12-18: what the tools returned is a place a spoken figure may trace to
         meta.setdefault("tools_ran", []).extend(str(c.get("name") or "") for c in ran)   # build 25 item 24 (c)
+        for _jc in ran:
+            if _jc.get("name") == "start_background_job":
+                _jres = str(_jc.get("result") or "").strip()
+                if _jres.startswith("Started "):
+                    meta["job_started_in_turn"] = True
+                else:
+                    meta["job_start_refused"] = _jres[:240] or "the job could not be started"
         if skills.on():                            # build 25: a skill she looked up is a procedure, never a reading
             if display_call.shown(ran):
                 meta["page_shown"] = True
@@ -3311,6 +3321,12 @@ def _display_round(payload: dict, said: str, calls, gw: dict, session_id, meta: 
             cap = None if _read else display_call.short_after(all_ran, asked_his)   # round 27: a page up is read, not heard
             if cap:
                 second["max_tokens"] = cap
+                if (
+                    display_call.shown_short_no_think_on()
+                    and isinstance(second.get("chat_template_kwargs"), dict)
+                    and "chat_template_kwargs" not in _ENDPOINT_DROPS.get((gw["url"], str(second.get("model") or "")), ())
+                ):
+                    second["chat_template_kwargs"] = dict(second["chat_template_kwargs"], enable_thinking=False)
         done_so_far = head
         # HER IN-BETWEEN WORDS GO WHOLE OR NOT AT ALL (EAR_BRIDGE_MIDTEXT_WHOLE=1, 2026-11-29, his Wall 08:14: "what tools
         # do you have?"). An ask that may call another tool streamed its words to the reader and the Wall's log as they
@@ -4895,6 +4911,9 @@ def crissa_reply(
     update_item_call.note_asker(level, user_voice)     # build 28: update_item runs only for the identified User
     local_docs.note_asker(level, user_voice)           # build 29: read_document runs only for the identified User
     camera_call.note_asker(level, user_voice)          # build 31: look runs only for the identified User
+    brain_flags_call.note_asker(level, user_voice)     # build 32 §2: adjust_brain_lane runs only for the identified live User
+    model_registry_call.note_asker(level, user_voice)  # build 32 §3: model_registry mutations run only for the identified live User
+    config_change_call.note_asker(level, user_voice)   # build 32 §5: propose_config_change confirmations run only for the identified live User
     template_fill.note_asker(level, user_voice)        # build 29: fill_template runs only for the identified User
     calculate_call.note_asker(level, user_voice)       # build 29: calculate runs only for the identified User
     practice_deal.note_asker(level, user_voice)        # build 30: the INVENTED practice deal, only for the identified User
@@ -5037,6 +5056,9 @@ def crissa_reply(
         if (rehearsal_fixes.save_claim_on() and rehearsal_fixes.has_save_claim(clause)
                 and not rehearsal_fixes.saved_in(rm.get("tools_ran"))):
             return        # build 25 item 24 (c): a "noted" clause waits; the finished reply decides (claim_checked)
+        if (rehearsal_fixes.job_start_claim_on() and rehearsal_fixes.has_job_start_claim(clause)
+                and not rm.get("job_started_in_turn")):
+            return        # build 32 polish: a job-start claim clause waits until start_background_job returns
         if spoken_trace.hold_first_clause(clause):
             return        # b30 12-18 (CRISSA_SPOKEN_TRACE=on): a first clause with a figure or a state word waits for the trace
         kicked["v"] = True
@@ -5469,6 +5491,13 @@ def crissa_reply(
         content = _job_hold_reply(content, _before_plan, payload, gw, session_id, rm, stop, _delta)   # part S items 4, 5
     content = _spoken_trace_reply(content, user_text, payload, gw, session_id, rm, stop, level)   # b30 12-18 (saycheck)
     if not content:
+        content, _jsc = rehearsal_fixes.check_job_start_claim(content, rm)
+        if _jsc:
+            _log({"event": "job_start_claim_unbacked", "profile": gw["profile"],
+                  "finish_reason": rm.get("finish_reason"), "changed": True,
+                  "reason_kind": rehearsal_fixes.job_start_refusal_kind(rm.get("job_start_refused")),
+                  "chars": len(content)})
+            return AfterTool(content) if after_tool else content
         if job_hold.on():
             _log({"event": "fallback_raw", "where": "empty", "raw": job_hold.raw_clip(_before_plan)})
         # b31 12-24 (empty_reply.py): by its cause. A stopped turn owes nothing; the words after the last tool are the answer and go
@@ -5484,11 +5513,24 @@ def crissa_reply(
     _pre_callout = content
     content = _spoken_tool_callout(content)
     if not content:
+        content, _jsc = rehearsal_fixes.check_job_start_claim(content, rm)
+        if _jsc:
+            _log({"event": "job_start_claim_unbacked", "profile": gw["profile"],
+                  "finish_reason": rm.get("finish_reason"), "changed": True,
+                  "reason_kind": rehearsal_fixes.job_start_refusal_kind(rm.get("job_start_refused")),
+                  "chars": len(content)})
+            return AfterTool(content) if after_tool else content
         if job_hold.on():
             _log({"event": "fallback_raw", "where": "callout", "raw": job_hold.raw_clip(_pre_callout)})
         _log_empty_reply("callout", _raw_reply, _pre_callout, rm, gw)
         return "I heard you, but I have nothing useful to say."
     content = claim_checked(content, session_id=session_id, profile=gw["profile"], after_tool=after_tool)
+    content, _jsc = rehearsal_fixes.check_job_start_claim(content, rm)
+    if _jsc:
+        _log({"event": "job_start_claim_unbacked", "profile": gw["profile"],
+              "finish_reason": rm.get("finish_reason"), "changed": True,
+              "reason_kind": rehearsal_fixes.job_start_refusal_kind(rm.get("job_start_refused")),
+              "chars": len(content)})
     content, _sc = rehearsal_fixes.check_save_claim(content, rm.get("tools_ran"))
     if _sc:
         _log({"event": "save_claim_unbacked", "profile": gw["profile"], "tools": list(rm.get("tools_ran") or []),
@@ -5508,6 +5550,47 @@ def crissa_reply(
 # EAR_BRIDGE_REVISE_NO_TOOLS=0 (the revise turn may use tools again).
 REVISE_NO_TOOLS = os.environ.get("EAR_BRIDGE_REVISE_NO_TOOLS", "1").strip().lower() not in ("0", "false", "no", "off")
 REVISE_NO_TOOLS_LINE = " Do not call any tool in this turn: answer from what you already know."
+REVISE_BRIEF_LINE = (
+    " Reply in 1-2 short spoken sentences only. No preamble such as 'Below is the complete final version', "
+    "no Markdown headings, no bullets, and no bold or italic formatting."
+)
+
+
+def revise_max_tokens() -> int:
+    """Token cap for remainder_revise (default 180; 0 restores reply_budget() or 4096)."""
+    raw = os.environ.get("EAR_BRIDGE_REVISE_MAX_TOKENS", "180").strip()
+    try:
+        n = int(float(raw)) if raw != "" else 180
+    except ValueError:
+        n = 180
+    if n <= 0:
+        return reply_budget() or 4096
+    return n
+
+
+def revise_brief_on() -> bool:
+    """Keep remainder_revise brief, plain speech with markdown stripped and length-cut tail dropped."""
+    return os.environ.get("EAR_BRIDGE_REVISE_BRIEF", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def _strip_revise_markdown(text: str) -> str:
+    """Strip stray Markdown headings, bullets, numbered-list prefixes, and bold/italic markers for speech."""
+    lines = []
+    for raw in (text or "").splitlines():
+        ln = raw.strip()
+        if not ln:
+            continue
+        ln = re.sub(r"^#{1,6}\s+", "", ln)
+        ln = re.sub(r"^[-*\u2022+]\s+", "", ln)
+        ln = re.sub(r"^\d+[.)]\s+", "", ln)
+        if ln:
+            lines.append(ln)
+    out = " ".join(lines)
+    out = re.sub(r"\*\*([^*]+)\*\*", r"\1", out)
+    out = re.sub(r"__([^_]+)__", r"\1", out)
+    out = re.sub(r"(?<!\w)\*(\S(?:[^*]*\S)?)\*(?!\w)", r"\1", out)
+    out = out.replace("`", "")
+    return re.sub(r"\s+", " ", out).strip()
 
 
 class _ReviseToolCall(Exception):
@@ -5525,13 +5608,20 @@ def crissa_revise_remainder(
 ) -> str:
     """Regenerate the unspoken rest after he continued mid-reply."""
     gw = _gateway(http_profile)
+    max_tok = revise_max_tokens()
+    brief = revise_brief_on()
+    sys_msg = (
+        REVISE_SYSTEM
+        + (REVISE_NO_TOOLS_LINE if REVISE_NO_TOOLS else "")
+        + (REVISE_BRIEF_LINE if brief else "")
+    )
     payload = {
         "model": gw["model"],
-        "max_tokens": reply_budget() or 4096,   # round 15: the talk dial (EAR_BRIDGE_MAX_TOKENS overrides)
+        "max_tokens": max_tok,
         "temperature": 0.35,
         "chat_template_kwargs": {"enable_thinking": False},
         "messages": [
-            {"role": "system", "content": REVISE_SYSTEM + (REVISE_NO_TOOLS_LINE if REVISE_NO_TOOLS else "")},
+            {"role": "system", "content": sys_msg},
             {
                 "role": "user",
                 "content": remainder_revise_user(spoken, extra, draft_rest),
@@ -5541,6 +5631,7 @@ def crissa_revise_remainder(
     t0 = time.time()
     kicked = {"v": False}
     heard = {"text": ""}
+    req_meta: dict = {}
 
     def _no_tools(_at: int) -> None:
         raise _ReviseToolCall()
@@ -5548,7 +5639,7 @@ def crissa_revise_remainder(
     def _kick(buf: str) -> None:
         if kicked["v"] or on_first_clause is None:
             return
-        clause = first_speakable_clause(buf)
+        clause = first_speakable_clause(_strip_revise_markdown(buf) if brief else buf)
         if not clause:
             return
         kicked["v"] = True
@@ -5569,6 +5660,8 @@ def crissa_revise_remainder(
         _kick(buf)
 
     reasoning_first.apply_cap(payload, _log)      # build 26 (EAR_BRIDGE_THINK_CAP, dark): no tools here, only reasoning to bound
+    if isinstance(payload.get("max_tokens"), (int, float)) and payload["max_tokens"] > max_tok:
+        payload["max_tokens"] = max_tok
 
     def _ask_rest() -> str:
         return _stream_chat_text(
@@ -5579,6 +5672,7 @@ def crissa_revise_remainder(
             session_id=session_id,
             on_delta=_delta,
             on_tool=_no_tools if REVISE_NO_TOOLS else None,
+            meta=req_meta,
         ).strip()
 
     try:
@@ -5606,7 +5700,11 @@ def crissa_revise_remainder(
         return (draft_rest or "").strip()
     content = re.sub(r"<think>[\s\S]*?</think>", " ", content, flags=re.I)
     content = re.sub(r"</?think>", " ", content, flags=re.I)
+    if brief:
+        content = _strip_revise_markdown(content)
     content = spoken_from_reply(content)
+    if brief and req_meta.get("finish_reason") == "length":
+        content = _drop_partial_tail(content)
     _log(
         {
             "event": "revise_ms",
@@ -5615,6 +5713,8 @@ def crissa_revise_remainder(
             "stream": True,
             "ttfs": kicked["v"],
             "chars": len(content),
+            "max_tokens": max_tok,
+            "finish_reason": req_meta.get("finish_reason"),
         }
     )
     return (content or "").strip()
@@ -8657,6 +8757,7 @@ def speak_blocking(
     chalk_title: str = "crissa",
     skip_quiet: bool = False,
     not_before: float | None = None,
+    bare_wake: bool = False,
 ) -> None:
     """Speak (Cosy) and/or type on face-shell when mouth is busy/down.
 
@@ -8764,7 +8865,7 @@ def speak_blocking(
                             proc, tmp = _pre
                             _log({"event": "prespeak_used", "chars": len(spoken)})
                         else:
-                            proc, tmp = _spawn_speak(spoken, pin, not_before)
+                            proc, tmp = _spawn_speak(spoken, pin, not_before, bare_wake=bare_wake)
                         _log({"event": "speak_stamps", "t_enter": round(t_enter, 3), "t_popen": round(t0, 3),
                               "t_spawned": round(time.time(), 3), "enter_to_popen_ms": int((t0 - t_enter) * 1000),
                               "popen_ms": int((time.time() - t0) * 1000), "prespeak": _pre is not None,
@@ -9041,7 +9142,7 @@ def fh_cancel_older(token: int, why: str = "", post=None) -> list:
 
 
 def _spawn_speak(spoken: str, pin: str, not_before: float | None = None, hold: bool = False,
-                 release_at: float | None = None):
+                 release_at: float | None = None, bare_wake: bool = False):
     """Start house-speak on `spoken` with this voice: (proc, its text file). `hold`: prepared and held until "go" on its
     stdin (prepare_hold.py); `release_at` (held lines, B3): when the bridge expects to release it."""
     cmd = [SPEAK_PYTHON, str(HOUSE_SPEAK), "--voice", pin]
@@ -9051,6 +9152,8 @@ def _spawn_speak(spoken: str, pin: str, not_before: float | None = None, hold: b
     tmp = Path(tmp_path)
     tmp.write_text(spoken, encoding="utf-8")
     cmd.extend(["--text-file", str(tmp)])
+    if bare_wake:
+        cmd.append("--bare-wake")
     if not_before and float(not_before) > 0:
         cmd.extend(["--not-before", f"{float(not_before):.3f}"])
     elif _want_yield_on_mic(_cancel_token):
@@ -9513,7 +9616,7 @@ def bare_wake_ack(meta: dict) -> None:
         # Do not use "I'm here." — Cosy has collapsed I'm to a near-silent
         # clip (measured 2026-07-31). Bare wake must be audible.
         by_state = short and wake_state.on()      # (jj): by the grant's state, not at random
-        text = ((wake_state.HANG_ON if meta.get("has_ask") else wake_state.HEY) if by_state
+        text = ((wake_state.HANG_ON if meta.get("has_ask") else wake_state.pick_hey()) if by_state
                 else wake_answer.pick() if short else pick_wake_ack(os.environ.get("EAR_BRIDGE_BARE_WAKE_TEXT", WAKE_ACK_BARE), "Yeah?"))
         # Once the face check has a best guess, she uses his name — she recognised
         # who called her, the way a person in the room would. No name, no
@@ -9603,6 +9706,7 @@ def bare_wake_ack(meta: dict) -> None:
             chalk_title=title,
             skip_quiet=True,
             not_before=not_before,
+            bare_wake=bool(short),
         )
     finally:
         if short:
@@ -12893,8 +12997,17 @@ def _finish_dispatch(*, reply: str = "") -> None:
     card_plan.note("turn_end")  # b30 S1 (report)
     typed_turn.TURN.finish(reply)   # B3: a typed turn's caller gets her reply (a no-op for a heard turn)
     if sheet_down.STATE["turn_user"]:   # build 26 (mm): his closing line after a stopped reading takes her sheet down
+        _wrap_user = str(sheet_down.STATE["turn_user"] or "")
+        _wrap_owner = bool(sheet_down.STATE["turn_owner"])
         sheet_down.turn_end(pinned=bool(_board_pin["on"]), screen=_sheet_down_screen, clear=_sheet_down_clear, log=_log,
                             reply=str(reply or ""))   # fault (E): her yes to his stop ask (dark)
+        if _wrap_owner and job_hold.deal_isolate_on() and sheet_down.wrap_up_line(_wrap_user) and not job_hold.turn_is_job():
+            try:
+                _bg_live = any(str(j.get("state")) in ("queued", "running") for j in job_queue._all())
+            except Exception:  # noqa: BLE001 - fail closed: never clear job state if queue cannot be inspected
+                _bg_live = True
+            if not _bg_live and job_hold.clear("closing_line"):
+                _log({"event": "job_hold_closed", "why": "closing_line"})
     with _dispatch_lock:
         _dispatch_busy = False
         nxt = _pending

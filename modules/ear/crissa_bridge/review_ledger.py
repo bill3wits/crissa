@@ -224,6 +224,46 @@ def snapshot_all(figs: bool = False) -> dict:
     return {"reads": [e for e in ev if e["kind"] == "read"], "calcs": [e for e in ev if e["kind"] == "calc"]}
 
 
+def _project_name_of_deal(deal: str) -> str:
+    """Case-folded project folder name immediately below 'Projects', or '' if not under Projects."""
+    parts = PurePath(str(deal or "").replace("\\", "/")).parts
+    for i, p in enumerate(parts):
+        if p == "Projects" and i + 1 < len(parts):
+            return parts[i + 1].strip().lower()
+    return ""
+
+
+def prune_to_deal(new_deal: str) -> int:
+    """Thread-safe: drop EVENTS and _DECLARED belonging to OTHER Projects/<old>/ deals (and any pre-switch calcs)."""
+    want = _project_name_of_deal(new_deal)
+    if not want:
+        return 0
+    with _LOCK:
+        before = len(EVENTS)
+        dropped_old = False
+        first_new_ts: float | None = None
+        kept = []
+        for e in EVENTS:
+            if e.get("kind") == "read":
+                pn = _project_name_of_deal(e.get("deal") or "") or _project_name_of_deal(e.get("path") or "")
+                if pn and pn != want:
+                    dropped_old = True
+                    continue
+                if pn == want:
+                    ts = float(e.get("ts") or 0.0)
+                    first_new_ts = ts if first_new_ts is None else min(first_new_ts, ts)
+            kept.append(e)
+        if dropped_old:
+            if first_new_ts is None:
+                EVENTS[:] = [e for e in kept if e.get("kind") != "calc"]
+            else:
+                EVENTS[:] = [e for e in kept if not (e.get("kind") == "calc" and float(e.get("ts") or 0.0) < first_new_ts)]
+        else:
+            EVENTS[:] = kept
+        _DECLARED[:] = [d for d in _DECLARED if not (_project_name_of_deal(d) and _project_name_of_deal(d) != want)]
+        return before - len(EVENTS)
+
+
 def clear() -> None:
     with _LOCK:
         EVENTS.clear()

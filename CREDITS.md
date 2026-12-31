@@ -212,6 +212,10 @@ some made her data, and some we used or tried along the way while we made her. T
   not yet fetched by any press: https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4 ·
   https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4 ·
   https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4-assistant
+- Gemma 4 26B A4B, by Google DeepMind, quantized to NVFP4 by NVIDIA ModelOpt (Apache-2.0,
+  https://ai.google.dev/gemma/apache_2): an optional local brain listed in the kit's files and not offered unless
+  switched on (nothing ships with Crissa core): https://huggingface.co/nvidia/Gemma-4-26B-A4B-NVFP4 ·
+  https://huggingface.co/google/gemma-4-26B-A4B-it
 - conda-forge, mamba and Hugging Face, which carry the models and packages to every machine:
   https://conda-forge.org · https://github.com/mamba-org/mamba · https://huggingface.co
 

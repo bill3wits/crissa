@@ -781,6 +781,28 @@ class H(BaseHTTPRequestHandler):
         self._json(404, {"ok": False})
 
 
+def _warm_startup_voices(active: str = "crissa", frames_fn=None) -> list[str]:
+    """Warm the active configured voice first, falling back cleanly to 'default' if a custom voice file is missing."""
+    fn = frames if frames_fn is None else frames_fn
+    warmed: list[str] = []
+    if active and active != "default":
+        try:
+            for _ in fn("Ready.", active):
+                pass
+            warmed.append(active)
+        except Exception as e:  # noqa: BLE001 - a missing custom voice must never prevent startup
+            _log(event="warm_fallback", voice=str(active)[:40], fallback="default", error=type(e).__name__)
+    try:
+        for _ in fn("Ready.", "default"):
+            pass
+        warmed.append("default")
+    except Exception as e:  # noqa: BLE001
+        if not warmed:
+            raise
+        _log(event="warm_fallback", voice="default", fallback=warmed[0], error=type(e).__name__)
+    return warmed
+
+
 def main(argv=None) -> int:
     global SP
     ap = argparse.ArgumentParser(description="Pocket TTS (stock voices) on loopback")
@@ -814,8 +836,7 @@ def main(argv=None) -> int:
         if RT["lang_why"]:
             print("crissa-pocket: " + RT["lang_why"], file=sys.stderr, flush=True)
         RT["model"] = TTSModel.load_model(config=str(S.local_config(code=RT["lang"])))
-        for _ in frames("Ready.", "default"):     # warm before the first line
-            pass
+        _warm_startup_voices("crissa")              # warm the active configured voice and default before the first line
     except Exception as e:  # noqa: BLE001
         print("crissa-pocket: could not load: %s" % (("%s: %s" % (type(e).__name__, e))[:300]), file=sys.stderr)
         return 1

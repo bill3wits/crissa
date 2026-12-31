@@ -17,7 +17,7 @@ ENV = "CRISSA_CAN_MAKE_LINE"
 HEAD = " What you can make: "
 ANSWER = (" Asked what you can make or do, answer from this line. Templates are files in your documents folder: list_documents shows them, "
           "and fill_template with inspect_only lists a template's fields.")
-CAP = 640            # (b30) 420 -> 640 with the practice deal and compare kinds, so the tool names still fit in full
+CAP = 1800           # (b32) 640 -> 1800 so every enabled tool fits in full without truncation
 _TOOLS_DIR = PACK_ROOT / "modules" / "tools"
 _OFF = ("0", "off", "false", "no", "")
 
@@ -42,6 +42,19 @@ KINDS = (
     ("a page on the sheet", "display", None),
     ("background jobs", "start_background_job", None),
     ("a compare-and-recommend memo of two deals (a DRAFT job)", "start_background_job", ("CRISSA_JOB_COMPARE", "1")),
+    ("an interactive whiteboard / planning canvas (plus 16:9 slides, HTML artifact, or .odp export)", "blackboard", None),
+    ("a shared numbered checklist board", "board", None),
+    ("a live LibreOffice Impress .odp deck on screen", "impress_drive", None),
+    ("a local image or short video on the Render page", "render", None),
+    ("a creative brief filed in the Render page inbox", "creative", None),
+    ("a project folder with README, PLAN, and AGENT notes", "project", None),
+    ("a new local folder", "make_folder", None),
+    ("an email draft in Drafts (nothing is sent by this tool)", "mail_draft", None),
+    ("briefs, drafts, and a morning page from the Desk tray", "desk", None),
+    ("a live room camera check or frame burst", "look", None),
+    ("an Ops or Crew brain lane flag adjustment", "adjust_brain_lane", None),
+    ("a local model registry update", "model_registry", None),
+    ("a proposed switch configuration change", "propose_config_change", None),
 )
 NONE_LINE = " No tool writes a new PDF or Word source document of a real deal."
 
@@ -54,14 +67,40 @@ def on(env=None) -> bool:
     return str(raw).strip().lower() not in _OFF
 
 
-def _manifest_switch(tool: str) -> tuple:
-    """(env name, default) from the tool's own manifest, or ('', 'on')."""
+_PROVIDES_SWITCH_CACHE: dict[str, tuple[str, str]] | None = None
+
+
+def _provides_switches() -> dict[str, tuple[str, str]]:
+    """Map every `provides` tool name across modules/tools/*/tool.json to its (env, default)."""
+    global _PROVIDES_SWITCH_CACHE
+    if _PROVIDES_SWITCH_CACHE is not None:
+        return _PROVIDES_SWITCH_CACHE
+    out: dict[str, tuple[str, str]] = {}
     try:
-        d = json.loads((_TOOLS_DIR / tool / "tool.json").read_text())
+        for p in sorted(_TOOLS_DIR.glob("*/tool.json")):
+            try:
+                d = json.loads(p.read_text(encoding="utf-8"))
+                s = d.get("switch") or {}
+                sw = (str(s.get("env") or ""), str(s.get("default") or "on"))
+                for name in d.get("provides") or ():
+                    if name:
+                        out[str(name)] = sw
+            except Exception:  # noqa: BLE001
+                continue
+    except Exception:  # noqa: BLE001
+        pass
+    _PROVIDES_SWITCH_CACHE = out
+    return out
+
+
+def _manifest_switch(tool: str) -> tuple:
+    """(env name, default) from the tool's own manifest (or a matching `provides` entry), or ('', 'on')."""
+    try:
+        d = json.loads((_TOOLS_DIR / tool / "tool.json").read_text(encoding="utf-8"))
         s = d.get("switch") or {}
         return str(s.get("env") or ""), str(s.get("default") or "on")
     except Exception:  # noqa: BLE001
-        return "", "on"
+        return _provides_switches().get(str(tool or ""), ("", "on"))
 
 
 def _flag(env, name: str, default: str) -> bool:

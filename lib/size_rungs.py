@@ -172,6 +172,7 @@ class Ladder:
         self.climb_quiet_s = _f(env, "HOUSE_FLASHHEAD_SIZE_CLIMB_QUIET_S", 20.0)
         # a piece that starts while the card is contested (its last chunk slower than the line at this size) opens one rung further DOWN, not only after it lost.
         self.contested_down = _on(env, "HOUSE_FLASHHEAD_SIZE_CONTESTED_DOWN")
+        self.idle_reset_s = max(0.0, _f(env, "HOUSE_FLASHHEAD_SIZE_IDLE_RESET_S", 90.0))
         self.busy_at = -1e9
 
     _lost_idx = 0               # (SIZE BY TURN report) the rung the lost-piece evidence alone would hold: its own small shadow ladder
@@ -190,7 +191,8 @@ class Ladder:
     def size(self) -> int:
         return self.sizes[self.idx]
 
-    def choose(self, now: float, *, lost: bool = False, brain_busy: bool = False, pose_long_first: bool = False, contested: bool = False) -> dict:
+    def choose(self, now: float, *, lost: bool = False, brain_busy: bool = False, pose_long_first: bool = False, contested: bool = False,
+               idle_s: float | None = None) -> dict:
         """-> {"size", "idx", "label", "changed": bool, "why", "opened_low": bool}. The size of the piece that starts now."""
         if len(self.sizes) < 2:
             return {"size": self.top, "idx": 0, "label": label(self.top), "changed": False, "why": "no rungs", "opened_low": False}
@@ -198,7 +200,7 @@ class Ladder:
             last_size, last_idx = getattr(self, "_last_size", self.top), getattr(self, "_last_idx", 0)
             if lost and last_idx > self.idx:
                 self.idx = last_idx            # the piece that lost was drawn on the turn's rung: the ladder steps on from THERE (448 behind -> 384)
-            d = self._choose(now, lost=lost, brain_busy=False, pose_long_first=pose_long_first, contested=contested, hold_up=brain_busy)
+            d = self._choose(now, lost=lost, brain_busy=False, pose_long_first=pose_long_first, contested=contested, hold_up=brain_busy, idle_s=idle_s)
             d.update(self.turn_pick(d, brain_busy))
             if d["turn_size"] != d["size"]:
                 idx = self.sizes.index(d["turn_size"])
@@ -208,7 +210,7 @@ class Ladder:
                 d["why"] = d["why"] or d["turn_why"]
             self._last_size, self._last_idx = d["size"], d["idx"]
             return d
-        d = self._choose(now, lost=lost, brain_busy=brain_busy, pose_long_first=pose_long_first, contested=contested, hold_up=brain_busy)
+        d = self._choose(now, lost=lost, brain_busy=brain_busy, pose_long_first=pose_long_first, contested=contested, hold_up=brain_busy, idle_s=idle_s)
         if self.turn == "report":
             # what the turn rule would pick: the ladder without her brain as evidence (its lost-piece rung), then one rung down while busy
             base = self.sizes[min(self._lost_idx, len(self.sizes) - 1)]
@@ -225,12 +227,16 @@ class Ladder:
         return {"turn_size": size, "turn_why": "the card is free" if size == self.top else "the card is free; the ladder holds %d (lost pieces)" % size}
 
     def _choose(self, now: float, *, lost: bool = False, brain_busy: bool = False, pose_long_first: bool = False,
-                contested: bool = False, hold_up: bool = False) -> dict:
+                contested: bool = False, hold_up: bool = False, idle_s: float | None = None) -> dict:
         self._lost_note(now, lost)
+        idle_reset = bool(self.idle_reset_s > 0 and idle_s is not None and float(idle_s) >= self.idle_reset_s)
         contested = bool(contested and self.contested_down)
         if self.no_climb and (hold_up or brain_busy or contested):
             self.busy_at = now
         bad = bool(lost or brain_busy or contested)
+        if (idle_reset and (not bad) and self._lost_idx > 0
+                and not (self.no_climb and (hold_up or now - self.busy_at < self.climb_quiet_s))):
+            self._lost_idx = 0
         self.pieces_since += 1
         if bad:
             self.bad_at = now
@@ -240,6 +246,10 @@ class Ladder:
         if bad and self.idx < len(self.sizes) - 1 and held_for >= self.min_hold_s and whole:
             self.idx += 1
             why = "the last piece lost on the light decoder" if lost else ("the card is contested" if (contested and not brain_busy) else "her brain is busy")
+        elif (idle_reset and (not bad) and self.idx > 0 and held_for >= self.min_hold_s
+              and not (self.no_climb and (hold_up or now - self.busy_at < self.climb_quiet_s))):
+            self.idx = 0
+            why = "idle for %d s: back to %d" % (int(idle_s), self.top)
         elif ((not bad) and self.idx > 0 and held_for >= self.min_hold_s and whole and now - self.bad_at >= self.keep_up_s
               and not (self.no_climb and (hold_up or now - self.busy_at < self.climb_quiet_s))):
             self.idx -= 1

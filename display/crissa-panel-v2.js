@@ -27,6 +27,11 @@ var css=document.createElement("style"); css.textContent=
 ".v2row{display:flex;align-items:center;gap:10px;padding:7px 12px;min-height:34px;border-bottom:1px solid #1b222a;cursor:pointer;border-radius:8px}.v2row:hover,.v2row.sel{background:#1b222a}"+
 ".v2lamp{width:9px;height:9px;border-radius:50%;background:#44505c;flex:none}.v2lamp.ok{background:#4fd18b}.v2lamp.warn{background:#e9a63f}.v2lamp.bad{background:#dc5a4c}.v2lamp.tool{background:transparent;border:1.5px solid #5b6b7a}"+
 ".v2nm{flex:1;color:#e8ecf0}.v2row.dark .v2nm{color:#7f90a0}.v2sh{color:#4fd18b;font-size:.8em}.v2more{color:#9fb0c0;padding:.4rem .8rem;cursor:pointer;display:flex;gap:.4rem;align-items:center}"+
+".v2knwrap{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:0 12px 6px 40px;font-size:.8em}"+
+".v2knbadge{background:#473517;color:#f5c56c;border:1px solid #7d5b20;border-radius:6px;padding:1px 6px;font-weight:600}"+
+".v2knbadge.busy{background:#1b364d;color:#8cc8ff;border-color:#2d5d85}"+
+".v2knbtn{background:#1b222a;color:#e8ecf0;border:1px solid #2c3640;border-radius:6px;padding:2px 8px;cursor:pointer;font:inherit}.v2knbtn:hover{background:#26303a}.v2knbtn[disabled]{opacity:.5;cursor:default}"+
+".v2knnote{color:#9fb0c0}"+
 ".v2ib{width:28px;height:28px;border-radius:8px;background:#1b222a;border:0;display:grid;place-items:center;cursor:pointer;padding:0}.v2ib:hover{background:#26303a}.v2ib.on{background:#33506b}"+
 "#v2tip{position:fixed;z-index:90;max-width:26rem;background:#12171c;border:1px solid #2c3640;border-radius:10px;padding:.5rem .7rem;color:#e8ecf0;font:.85em system-ui,sans-serif;pointer-events:none;display:none}#v2tip b{display:block;font-size:.92em}#v2tip code{color:#9fb0c0}"+
 "#v2box{font-size:calc(var(--v2px,14)*1px);position:fixed;z-index:80;right:2rem;top:5rem;width:38rem;max-width:94vw;background:#12171c;border:1px solid #2c3640;border-radius:14px;box-shadow:0 8px 30px #000;display:none;font:1em system-ui,sans-serif;color:#e8ecf0}#v2box.wide{width:min(66rem,94vw)}"+
@@ -213,6 +218,23 @@ function brainChip(service, hover, text){
   var s=el("span","v2dep", text||brainName(service));
   s.title=hover||brainRole(service)||text||"";
   s.setAttribute("data-brain-name",service);
+  if(service==="ops"||service==="crew"){
+    s.style.cursor="pointer";
+    s.onclick=function(){
+      if(typeof document==="undefined"||!document.querySelector) return;
+      var btn=document.querySelector('[data-lane-btn="'+service+'"]');
+      if(btn){ try{ btn.click(); }catch(e){} }
+      else if(service==="crew"){
+        var kt=document.querySelector('[data-tab="krew"]');
+        if(kt){ try{ kt.click(); }catch(e){} }
+        var kh=document.getElementById("krewModels");
+        if(kh&&kh.scrollIntoView){ try{ kh.scrollIntoView({behavior:"smooth",block:"nearest"}); }catch(e){} }
+        return;
+      }
+      var host=document.getElementById("brainLanes")||document.getElementById("brainCard");
+      if(host&&host.scrollIntoView){ try{ host.scrollIntoView({behavior:"smooth",block:"nearest"}); }catch(e){} }
+    };
+  }
   return s;
 }
 function krewPopup(text){
@@ -240,7 +262,7 @@ function brainFollow(root,T){
       if(i) a.appendChild(document.createTextNode(i===T.assign.length-1?" and ":", "));
       a.appendChild(brainChip(x.service, x.hover));
     });
-    a.appendChild(document.createTextNode(" get their model on this page. The port stays with the service."));
+    a.appendChild(document.createTextNode(T.assign.length===1?" gets its model on this page. The port stays with the service.":" get their model on this page. The port stays with the service."));
     root.appendChild(a);
   }
   var b=T.brain; if(!b) return;
@@ -326,7 +348,43 @@ function addRow(root,it){ var r=el("div","v2row"+(sel===(it.unit||("tool:"+it.st
   /* a plain left click opens the box in the page at once; a right-click does the same */
   r.onclick=function(){ sel=it.unit||("tool:"+it.station); if(it.kind==="service"){ openBox(it.unit,"logs"); } else if(it.kind==="tool"){ openTool(it); } render(); };
   r.oncontextmenu=function(e){ if(it.kind==="tool"){ e.preventDefault(); sel="tool:"+it.station; openTool(it); return; } if(it.kind!=="service") return; e.preventDefault(); sel=it.unit; openBox(it.unit,"logs"); };
-  root.appendChild(r); }
+  root.appendChild(r);
+  if(it.station==="knowledge"&&(it.knowledge_actions||it.knowledge_status)){ addKnowledgeControls(root,it.knowledge_status||{}); } }
+function addKnowledgeControls(root,ks){
+  var wrap=el("div","v2knwrap"); wrap.setAttribute("data-kn-controls","1");
+  var badgeText="";
+  if(ks.busy) badgeText="Refreshing\u2026";
+  else if(ks.newer_tag) badgeText="Newer docs: "+ks.newer_tag;
+  else if(ks.stale_release||ks.stale_release_skipped) badgeText="Release docs pending";
+  else if(ks.models_changed) badgeText="Models changed";
+  else if(ks.stale) badgeText="Docs stale";
+  if(badgeText){ var b=el("span","v2knbadge"+(ks.busy?" busy":""),badgeText); b.setAttribute("data-kn-badge","1"); wrap.appendChild(b); }
+  var note=el("span","v2knnote",""); note.setAttribute("data-kn-note","1");
+  function trigger(mode,btn){
+    btn.disabled=true; note.textContent=mode==="pull"?"Pulling docs\u2026":"Refreshing docs DB\u2026";
+    fetch("/v1/knowledge/refresh",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({mode:mode})})
+      .then(function(resp){ return resp.json().then(function(o){ return {status:resp.status,data:o}; }); })
+      .then(function(res){
+        var o=res.data||{};
+        if(res.status===409||o.busy) note.textContent="Refresh already running.";
+        else if(res.status>=400||o.ok===false) note.textContent=(o.error||("Failed ("+res.status+")"));
+        else note.textContent=mode==="pull"?"Docs pull started.":"Docs refresh started.";
+        btn.disabled=false;
+      }).catch(function(e){ note.textContent="Could not reach panel: "+(e&&e.message||e); btn.disabled=false; });
+  }
+  var rb=el("button","v2knbtn","Refresh docs DB"); rb.type="button"; rb.setAttribute("data-kn-action","refresh");
+  rb.title="Re-index local kit docs and active model READMEs now.";
+  rb.onclick=function(e){ e.stopPropagation(); trigger("refresh",rb); };
+  wrap.appendChild(rb);
+  if(ks.newer_tag||ks.stale_release||ks.stale_release_skipped||ks.stale){
+    var pb=el("button","v2knbtn","Pull & update docs"); pb.type="button"; pb.setAttribute("data-kn-action","pull");
+    pb.title="Check release docs and re-index kit and active model READMEs now.";
+    pb.onclick=function(e){ e.stopPropagation(); trigger("pull",pb); };
+    wrap.appendChild(pb);
+  }
+  wrap.appendChild(note);
+  root.appendChild(wrap);
+}
 /* THE BOX: in the page by default */
 var box=el("div"); box.id="v2box"; document.body.appendChild(box);
 (function(){var dx=0,dy=0,drag=false; box.addEventListener("mousedown",function(e){ if(host==="page"&&!box.classList.contains("docked")&&e.target.closest&&e.target.closest("header")&&!e.target.closest("button")){drag=true;var r=box.getBoundingClientRect();dx=e.clientX-r.left;dy=e.clientY-r.top;e.preventDefault();}});
@@ -369,7 +427,7 @@ function paintBox(){
   h.appendChild(ibtn(host==="page"?"popout":"back",host==="page"?"pop out to its own window":"back into the page",popOut)); h.appendChild(ibtn("close","close",closePress)); box.appendChild(h);
   if(boxMsg){ box.appendChild(el("div","v2line",boxMsg)); }
   if(prim&&prim.also&&prim.also.length){ var als=prim.also.filter(function(a){return a.unit.indexOf("build:")!==0;}).map(function(a){return a.unit;}); if(als.length){ var al=el("div","v2seg"); [prim.unit].concat(als).forEach(function(un){ var ab=el("button","v2v",un.replace(/^(crissa-|crissa-)/,"")); ab.type="button"; ab.setAttribute("data-also",un); ab.setAttribute("aria-selected",un===boxUnit?"true":"false"); ab.onclick=function(){boxUnit=un;paintBox();}; al.appendChild(ab);}); box.appendChild(al); } }
-  var vb=el("div","v2seg"); [["logs","Logs"],["script","Script"],["restart","Restart"],["diagram","Diagram"]].filter(function(p){ return !(it&&it.brain_log)||p[0]==="logs"; }).forEach(function(p){ var b=el("button","v2v",p[1]); b.type="button"; b.setAttribute("data-view",p[0]); b.setAttribute("aria-selected",boxView===p[0]?"true":"false"); b.onclick=function(){boxView=p[0];paintBox();}; vb.appendChild(b);}); box.appendChild(vb);
+  var vb=el("div","v2seg"); [["logs","Logs"],["script","Script"],["restart","Restart"],["diagram","Diagram"]].filter(function(p){ return !(it&&it.brain_log)||p[0]==="logs"||(it.brain_inspect&&(p[0]==="script"||p[0]==="diagram")); }).forEach(function(p){ var b=el("button","v2v",p[1]); b.type="button"; b.setAttribute("data-view",p[0]); b.setAttribute("aria-selected",boxView===p[0]?"true":"false"); b.onclick=function(){boxView=p[0];paintBox();}; vb.appendChild(b);}); box.appendChild(vb);
   var body=el("div","v2body"); box.appendChild(body); var u=boxUnit.indexOf("st:")===0?"":boxUnit;
   var res=el("div","v2line"); res.id="v2result";
   function rbtn(){ var b=el("button","v2btn","Restart"); b.type="button"; b.setAttribute("data-v2","restart"); b.onclick=function(){restart(u,res);}; return b; }
@@ -398,7 +456,7 @@ function paintBox(){
     if(!u) pre.textContent="Pick a service.";
     else j("/v1/journal?unit="+encodeURIComponent(u)+"&lines="+((boxTool&&boxTool.unit===u)?3000:300)).then(function(d){ if(my!==seq) return; if(d&&d.lines&&d.lines.length){ var kl=keep(d.lines), tf=boxTool&&boxTool.unit===u; pre.textContent=kl.length?kl.join("\n"):("No "+boxTool.name+" call in the last "+d.lines.length+" lines of this log. A new call appears here as it is made."); st.lines=kl.slice(); info.textContent=(d.file||(d.unit||"journal"))+" \u00b7 "+(tf?(kl.length+" "+boxTool.name+" lines of the last "+d.lines.length):("last "+d.lines.length+" lines"))+", following live, newest at the bottom"; pre.scrollTop=pre.scrollHeight; if(d.file&&typeof d.end==="number"){ st.kind="file"; st.end=d.end; } } else { pre.textContent=(d&&(d.error||d.note))||"Nothing recorded yet."; info.textContent=""; st.kind=(d&&typeof d.end==="number")?"file":"poll"; if(st.kind==="file") st.end=d.end; } st.t=setTimeout(tick,1000); }).catch(function(e){ err(pre,"/v1/journal",e); info.textContent=""; lampSet("err","offline"); });
   } else if(boxView==="script"){
-    var a2=el("div","v2acts"); if(u) a2.appendChild(rbtn()); body.appendChild(a2); body.appendChild(res);
+    var a2=el("div","v2acts"); if(u&&!(it&&it.brain_log)) a2.appendChild(rbtn()); body.appendChild(a2); body.appendChild(res);
     var fh=el("div","v2fh","…"); fh.id="v2file"; body.appendChild(fh); var pr=el("pre",null,"…"); pr.id="v2script"; body.appendChild(pr);
     if(!u) pr.textContent="Pick a service.";
     else j("/v1/script?unit="+encodeURIComponent(u)).then(function(d){ if(my!==seq) return; var CAP=40000, t=(d&&d.text)||"", file=(d&&d.script)||"";

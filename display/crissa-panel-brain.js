@@ -5,7 +5,7 @@
    carries them (the menu mock's vocabulary). Nothing here says her or she: the worn agent's name, or "the agent". */
 (function(){
 "use strict";
-var B=null, pt=null, poll=null;
+var B=null, pt=null, poll=null, laneSel="ops", brainDevOn=false, readmeState=null, devState=null, laneMsg="", easyDraft={}, devDraft={}, devKindSel={}, regMsg="", regDelConfirm=null;
 function $(i){return document.getElementById(i);}
 function el(t,c,x){var e=document.createElement(t); if(c) e.className=c; if(x!=null) e.textContent=x; return e;}
 var css=el("style"); css.textContent=
@@ -24,6 +24,22 @@ var css=el("style"); css.textContent=
 "#brainRoads{margin-top:.6rem;padding-top:.45rem;border-top:1px solid #262a33;color:#8b93a3;font-size:12px}"+
 "#brainRoads .cmd{font-family:ui-monospace,Menlo,Consolas,monospace;color:#b9c0cc;word-break:break-all;user-select:text}"+
 "#brainRoads ol{margin:.15rem 0 0 1.3rem;padding:0}#brainWould{margin-top:.35rem}"+
+"#brainLanes{margin-top:.6rem;padding-top:.55rem;border-top:1px solid #262a33;font-size:12px}"+
+"#brainLanes .lhead{display:flex;align-items:center;gap:.45rem;flex-wrap:wrap;margin-bottom:.45rem}"+
+"#brainLanes .lgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(13rem,1fr));gap:.4rem .6rem;margin:.45rem 0}"+
+"#brainLanes label.fld{display:flex;flex-direction:column;gap:.15rem;color:#8b93a3;font-size:11px}"+
+"#brainLanes input,#brainLanes select,#brainLanes textarea{background:#15171c;color:#e6e8ec;border:1px solid #262a33;border-radius:6px;padding:3px 6px;font:inherit}"+
+"#brainLanes textarea{width:100%;min-height:9rem;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;box-sizing:border-box}"+
+"#brainReadmeDrawer{margin-top:.5rem;padding:.55rem;border:1px solid #262a33;border-radius:8px;background:#111419;max-height:18rem;overflow:auto}"+
+"#brainReadmeDrawer pre{margin:.35rem 0 0;white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#d6dae2}"+
+"#brainDevBox{margin-top:.5rem;padding:.55rem;border:1px solid #262a33;border-radius:8px;background:#111419}"+
+"#brainDevBox .rofile{margin:.35rem 0;padding:.35rem;border:1px solid #1f2430;border-radius:6px;color:#8b93a3}"+
+"#brainDevBox .rofile pre{margin:.25rem 0 0;white-space:pre-wrap;word-break:break-word;max-height:8rem;overflow:auto;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#aeb6c4}"+
+"#brainRegistry{margin-top:.6rem;padding-top:.55rem;border-top:1px solid #262a33;font-size:12px}"+
+"#brainRegistry .rhead{display:flex;align-items:center;gap:.45rem;margin-bottom:.35rem}"+
+"#brainRegistry .rrow{display:flex;align-items:center;gap:.45rem;flex-wrap:wrap;padding:.35rem .45rem;margin:.25rem 0;border:1px solid #262a33;border-radius:8px;background:#111419}"+
+"#brainRegistry .rname{font-weight:600;color:#e6e8ec}"+
+"#brainRegistry .rask{flex-basis:100%;display:flex;align-items:center;gap:.45rem;flex-wrap:wrap;margin-top:.2rem}"+
 "#brainFree{margin-left:auto;color:#8b93a3;font-size:12px;align-self:center;cursor:help}";
 document.head.appendChild(css);
 function gb(n){ return Math.abs(n)>=10?n.toFixed(0):n.toFixed(1); }
@@ -101,6 +117,281 @@ function postPull(id,lic){
     if(j&&j.ok){ load().then(function(){ watch(); }); } else { draw(); msg((j&&(j.error||j.note||j.why))||"refused"); }
   }).catch(function(e){ msg(String(e)); }); }
 function running(){ var p=B&&B.switch&&B.switch.phase; return ["measuring","waiting","switching","testing","putting_back"].indexOf(p)>=0; }
+function parseStrictInt(raw,lbl,min,max){
+  var s=String(raw==null?"":raw).trim();
+  if(s==="") return {ok:true,value:null};
+  if(!/^-?\d+$/.test(s)) return {ok:false,error:lbl+" must be a whole number."};
+  var n=Number(s);
+  if(!Number.isFinite(n)||n<min||n>max) return {ok:false,error:lbl+" must be between "+min+" and "+max+"."};
+  return {ok:true,value:n};
+}
+function parseStrictFloat(raw,lbl,min,max){
+  var s=String(raw==null?"":raw).trim();
+  if(s==="") return {ok:true,value:null};
+  var n=Number(s);
+  if(!Number.isFinite(n)) return {ok:false,error:lbl+" must be a finite number."};
+  if(n<min||n>max) return {ok:false,error:lbl+" must be between "+min+" and "+max+"."};
+  return {ok:true,value:n};
+}
+function _draftFor(ln){ if(!easyDraft[ln]) easyDraft[ln]={}; return easyDraft[ln]; }
+function laneControls(card){
+  if(!(B&&B.brain_flags_on)) return;
+  var prevFocus=document.activeElement;
+  var focusKey=prevFocus&&prevFocus.getAttribute?(prevFocus.getAttribute("data-flag")||(prevFocus.getAttribute("data-dev-content")?"__dev_ta__":"")):"";
+  var focusStart=null, focusEnd=null;
+  if(focusKey&&prevFocus&&typeof prevFocus.selectionStart==="number"){ try{ focusStart=prevFocus.selectionStart; focusEnd=prevFocus.selectionEnd; }catch(e){} }
+  var splitOn=!!(B&&B.krew_vram_fit_on);
+  if(splitOn) laneSel="ops";
+  var laneList=splitOn?["ops"]:["ops","crew"];
+  var sec=el("div"); sec.id="brainLanes";
+  var head=el("div","lhead");
+  head.appendChild(el("span","sub",splitOn?"Lane:":"Lanes:"));
+  laneList.forEach(function(ln){
+    var info=ln==="ops"?(B.ops_lane||{}):(B.crew_lane||{});
+    var lb=(ln==="ops"?"Ops":"Crew")+(info.model?(" ("+String(info.model).split("/").pop()+")"):"");
+    var b=el("button","key"+(laneSel===ln?" lit":""),lb); b.type="button";
+    b.setAttribute("data-lane-btn",ln);
+    b.setAttribute("aria-pressed",laneSel===ln?"true":"false");
+    b.onclick=function(){ laneSel=ln; readmeState=null; devState=null; laneMsg=""; if(brainDevOn) loadDev(laneSel); draw(); };
+    head.appendChild(b);
+  });
+  var rmBtn=el("button","key","Model README"); rmBtn.type="button"; rmBtn.setAttribute("data-readme-btn",laneSel);
+  rmBtn.title="Open the active "+laneSel+" model README.md (read-only)";
+  rmBtn.onclick=function(){ openReadme(laneSel); };
+  head.appendChild(rmBtn);
+  var dvBtn=el("button","key"+(brainDevOn?" lit":""),brainDevOn?"Dev Mode: On":"Dev Mode");
+  dvBtn.type="button"; dvBtn.id="bBrainDevMode";
+  dvBtn.setAttribute("aria-pressed",brainDevOn?"true":"false");
+  dvBtn.title="Explicit opt-in Dev Mode for inspecting read-only files and editing user-owned overrides (face-gated)";
+  dvBtn.onclick=function(){ brainDevOn=!brainDevOn; if(brainDevOn) loadDev(laneSel); draw(); };
+  head.appendChild(dvBtn);
+  sec.appendChild(head);
+  var hint=el("div","sub",laneSel==="crew"
+    ?"Crew (:8005) is the second brain for Krew. Start it on the Krew tab — it checks live free GPU memory against the card table and shares Ops automatically when there is not room."
+    :(splitOn?"Ops (:8000) is the main local brain. Tuning memory fraction or context size here applies to Ops with automatic rollback on failure. Crew controls live on the Krew tab."
+      :"Ops (:8000) is the main local brain. Tuning memory fraction or context size here applies to Ops with automatic rollback on failure."));
+  hint.setAttribute("data-lane-hint",laneSel);
+  hint.style.marginTop="4px";
+  sec.appendChild(hint);
+  var curInfo=laneSel==="ops"?(B.ops_lane||{}):(B.crew_lane||{});
+  var flags=(curInfo&&curInfo.flags)||{};
+  var dr=_draftFor(laneSel);
+  function valOf(key,fb){ return Object.prototype.hasOwnProperty.call(dr,key)?dr[key]:fb; }
+  var grid=el("div","lgrid");
+  function mkSel(key,lbl,opts,curVal){
+    var lb=el("label","fld",lbl); var s=el("select"); s.setAttribute("data-flag",key);
+    var dv=valOf(key,curVal);
+    opts.forEach(function(o){ var op=el("option",null,o[1]); op.value=o[0]; if(String(dv)===(o[0])) op.selected=true; s.appendChild(op); });
+    s.onchange=function(){ _draftFor(laneSel)[key]=s.value; };
+    lb.appendChild(s); grid.appendChild(lb); return s;
+  }
+  function mkNum(key,lbl,curVal,min,max,step){
+    var lb=el("label","fld",lbl); var inp=el("input"); inp.type="number"; inp.min=String(min); inp.max=String(max);
+    inp.step=String(step); inp.setAttribute("data-flag",key); inp.placeholder="default";
+    var fb=(curVal!=null&&curVal!=="")?String(curVal):"";
+    inp.value=valOf(key,fb);
+    inp.oninput=function(){ _draftFor(laneSel)[key]=inp.value; };
+    lb.appendChild(inp); grid.appendChild(lb); return inp;
+  }
+  var fEffort=mkSel("reasoning_effort","Reasoning effort",[["","default"],["low","low"],["medium","medium"],["high","high"],["xhigh","xhigh"]],flags.reasoning_effort||"");
+  var fThink=mkSel("enable_thinking","Enable thinking",[["","default"],["true","on"],["false","off"]],flags.enable_thinking===true?"true":(flags.enable_thinking===false?"false":""));
+  var fBudget=mkNum("thinking_budget","Thinking budget (0..32768)",flags.thinking_budget,0,32768,1);
+  var fSeqs=mkNum("max_num_seqs","Max concurrent sequences (1..256)",flags.max_num_seqs,1,256,1);
+  var fCtx=mkNum("context_length","Context length (2048..1048576)",flags.context_length,2048,1048576,512);
+  var fGpu=mkNum("gpu_memory_utilization","GPU memory utilization (0.10..0.98)",flags.gpu_memory_utilization,0.10,0.98,0.01);
+  sec.appendChild(grid);
+  var actRow=el("div","lhead");
+  var applyBtn=el("button","key","Apply & test (auto-rollback)"); applyBtn.type="button"; applyBtn.setAttribute("data-apply-flags",laneSel);
+  applyBtn.title="Saves validated Easy-mode flags, runs swap/test, and automatically restores previous flags on failure.";
+  applyBtn.onclick=function(){
+    var pb=parseStrictInt(fBudget.value,"Thinking budget",0,32768);
+    if(!pb.ok){ laneMsg=pb.error; draw(); return; }
+    var ps=parseStrictInt(fSeqs.value,"Max concurrent sequences",1,256);
+    if(!ps.ok){ laneMsg=ps.error; draw(); return; }
+    var pc=parseStrictInt(fCtx.value,"Context length",2048,1048576);
+    if(!pc.ok){ laneMsg=pc.error; draw(); return; }
+    var pg=parseStrictFloat(fGpu.value,"GPU memory utilization",0.10,0.98);
+    if(!pg.ok){ laneMsg=pg.error; draw(); return; }
+    var patch={
+      reasoning_effort:fEffort.value,
+      enable_thinking:fThink.value===""?null:(fThink.value==="true"),
+      thinking_budget:pb.value,
+      max_num_seqs:ps.value,
+      context_length:pc.value,
+      gpu_memory_utilization:pg.value
+    };
+    applyBtn.disabled=true; laneMsg="Applying and testing…"; draw();
+    fetch("/v1/brain/flags",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({lane:laneSel,flags:patch})})
+      .then(function(r){ return r.json(); })
+      .then(function(j){
+        if(j&&j.ok){ delete easyDraft[laneSel]; laneMsg="Applied and passed for "+laneSel+"."; load(); }
+        else if(j&&j.rolled_back){ laneMsg="Failed test — rolled back automatically: "+(j.error||""); load(); }
+        else { laneMsg=(j&&(j.error||j.note))||"Refused"; draw(); }
+      }).catch(function(e){ laneMsg=String(e); draw(); });
+  };
+  actRow.appendChild(applyBtn);
+  if(laneMsg){ var ms=el("span","sub",laneMsg); ms.setAttribute("data-lane-msg","1"); actRow.appendChild(ms); }
+  sec.appendChild(actRow);
+  if(readmeState){
+    var rd=el("div"); rd.id="brainReadmeDrawer"; rd.setAttribute("role","region"); rd.setAttribute("aria-label","Model README");
+    var dh=el("div","lhead");
+    dh.appendChild(el("strong",null,(readmeState.model||laneSel)+" README (read-only)"));
+    var cl=el("button","key","Close"); cl.type="button"; cl.onclick=function(){ readmeState=null; draw(); };
+    dh.appendChild(cl); rd.appendChild(dh);
+    var rp=el("pre",null,readmeState.ok?(readmeState.text||""):(readmeState.error||"Unavailable"));
+    rd.appendChild(rp); sec.appendChild(rd);
+  }
+  if(brainDevOn){
+    var dv=el("div"); dv.id="brainDevBox";
+    dv.appendChild(el("div","sub",(devState&&devState.note)||"Loading Dev Mode files…"));
+    if(devState&&devState.ok){
+      (devState.read_only_files||[]).forEach(function(rf){
+        var rb=el("div","rofile");
+        rb.appendChild(el("div",null,(rf.label||rf.kind)+" — "+rf.path+" (read-only)"));
+        if(rf.exists&&rf.content) rb.appendChild(el("pre",null,rf.content));
+        dv.appendChild(rb);
+      });
+      var edFiles=devState.editable_files||[];
+      if(edFiles.length){
+        var esel=el("select"); esel.setAttribute("data-dev-kind","1");
+        var pickedKind=devKindSel[laneSel]||edFiles[0].kind;
+        var pickedIdx=0;
+        edFiles.forEach(function(ef,ix){ var op=el("option",null,ef.label||ef.kind); op.value=ef.kind; if(ef.kind===pickedKind){ op.selected=true; pickedIdx=ix; } esel.appendChild(op); });
+        pickedKind=edFiles[pickedIdx].kind;
+        var dkey=laneSel+":"+pickedKind;
+        var ta=el("textarea"); ta.setAttribute("data-dev-content","1");
+        ta.value=Object.prototype.hasOwnProperty.call(devDraft,dkey)?devDraft[dkey]:(edFiles[pickedIdx].content||"");
+        ta.oninput=function(){ devDraft[laneSel+":"+esel.value]=ta.value; };
+        esel.onchange=function(){
+          devKindSel[laneSel]=esel.value;
+          var f=edFiles[esel.selectedIndex];
+          var nk=laneSel+":"+esel.value;
+          ta.value=Object.prototype.hasOwnProperty.call(devDraft,nk)?devDraft[nk]:((f&&f.content)||"");
+        };
+        var dRow=el("div","lhead"); dRow.appendChild(esel);
+        var saveBtn=el("button","key","Save & test override"); saveBtn.type="button"; saveBtn.setAttribute("data-dev-save","1");
+        saveBtn.onclick=function(){
+          var activeKind=esel.value, activeKey=laneSel+":"+activeKind, activeText=ta.value;
+          laneMsg="Saving override and testing…"; draw();
+          fetch("/v1/brain/dev",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({lane:laneSel,kind:activeKind,content:activeText})})
+            .then(function(r){ return r.json(); })
+            .then(function(j){
+              if(j&&j.ok){ delete devDraft[activeKey]; laneMsg="Dev override saved and passed."; loadDev(laneSel); }
+              else if(j&&j.rolled_back){ laneMsg="Dev override failed test — rolled back: "+(j.error||""); loadDev(laneSel); }
+              else { laneMsg=(j&&(j.error||j.note))||"Refused"; draw(); }
+            }).catch(function(e){ laneMsg=String(e); draw(); });
+        };
+        dRow.appendChild(saveBtn); dv.appendChild(dRow); dv.appendChild(ta);
+      }
+    }
+    sec.appendChild(dv);
+  }
+  card.appendChild(sec);
+  if(focusKey){
+    var target=focusKey==="__dev_ta__"?sec.querySelector('[data-dev-content="1"]'):sec.querySelector('[data-flag="'+focusKey+'"]');
+    if(target){ try{ target.focus(); if(focusStart!=null&&typeof target.setSelectionRange==="function") target.setSelectionRange(focusStart,focusEnd); }catch(e){} }
+  }
+}
+function openReadme(ln){
+  readmeState={ok:false,model:ln,error:"Reading README…"}; draw();
+  fetch("/v1/brain/readme?lane="+encodeURIComponent(ln),{cache:"no-store"})
+    .then(function(r){ return r.json(); })
+    .then(function(j){ readmeState=j||{ok:false,error:"Unavailable"}; draw(); })
+    .catch(function(e){ readmeState={ok:false,error:String(e)}; draw(); });
+}
+function loadDev(ln){
+  devState=null;
+  fetch("/v1/brain/dev?lane="+encodeURIComponent(ln),{cache:"no-store"})
+    .then(function(r){ return r.json(); })
+    .then(function(j){ devState=j||{ok:false,note:"Unavailable"}; draw(); })
+    .catch(function(e){ devState={ok:false,note:String(e)}; draw(); });
+}
+function postRegistry(payload,onDone){
+  regMsg="Working…"; draw();
+  fetch("/v1/brain/registry",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)})
+    .then(function(r){ return r.json(); })
+    .then(function(j){
+      if(j&&j.ok){
+        regDelConfirm=null;
+        regMsg=onDone?onDone(j):"Done.";
+        load();
+      } else if(j&&j.rolled_back){
+        regMsg="Qualification failed — rolled back: "+(j.error||"");
+        load();
+      } else {
+        regMsg=(j&&(j.error||j.note))||"Refused";
+        draw();
+      }
+    }).catch(function(e){ regMsg=String(e); draw(); });
+}
+function registrySection(card){
+  if(!(B&&B.registry_on&&B.registry)) return;
+  var sec=el("div"); sec.id="brainRegistry"; sec.setAttribute("data-registry","1");
+  var hd=el("div","rhead");
+  hd.appendChild(el("strong",null,"Model Registry"));
+  if(regMsg){ var rm=el("span","sub",regMsg); rm.setAttribute("data-reg-msg","1"); hd.appendChild(rm); }
+  sec.appendChild(hd);
+  var rows=(B.registry.entries)||[];
+  var stCls={"tested-default":"g","verified":"g","candidate":"a","failed":"r","retired":""};
+  rows.forEach(function(r){
+    var row=el("div","rrow"); row.setAttribute("data-reg-id",r.id||"");
+    row.appendChild(el("span","rname",r.label||r.id||""));
+    var badge=el("span","pill "+(stCls[r.status]||""),r.status||"unknown");
+    badge.setAttribute("data-reg-status",r.status||""); row.appendChild(badge);
+    if(r.active){ var ac=el("span","pill g","active"); row.appendChild(ac); }
+    if(r.promoted){ var pr=el("span","pill g","Promoted"); pr.setAttribute("data-reg-promoted",r.id||""); row.appendChild(pr); }
+    var licTxt="Licence: "+(r.licence||"none")+(r.use_restriction_accepted?" ✓":(r.use_restriction?" (tick needed)":""));
+    row.appendChild(el("span","sub",licTxt));
+    var sz=(r.size_gb!=null)?(gb(Number(r.size_gb))+" GB"):"unknown";
+    row.appendChild(el("span","sub",sz));
+    if(!r.read_only){
+      if(r.status==="candidate"||r.status==="failed"){
+        var qb=el("button","key","Qualify"); qb.type="button"; qb.setAttribute("data-reg-qualify",r.id);
+        qb.onclick=function(){ postRegistry({action:"qualify",id:r.id},function(){ return "Verified "+r.id+"."; }); };
+        row.appendChild(qb);
+      }
+      if(r.status==="verified"&&!r.promoted){
+        var repCandidates=rows.filter(function(x){ return !x.read_only&&x.id!==r.id&&x.status!=="retired"; });
+        var repSel=null;
+        if(repCandidates.length){
+          repSel=el("select"); repSel.setAttribute("data-reg-replace",r.id);
+          repSel.title="Optionally retire another user entry when promoting";
+          var noneOp=el("option",null,"Keep others"); noneOp.value=""; repSel.appendChild(noneOp);
+          repCandidates.forEach(function(x){ var op=el("option",null,"Replace "+x.id); op.value=x.id; repSel.appendChild(op); });
+          row.appendChild(repSel);
+        }
+        var pb=el("button","key","Promote"); pb.type="button"; pb.setAttribute("data-reg-promote",r.id);
+        pb.onclick=function(){
+          var pl={action:"promote",id:r.id};
+          if(repSel&&repSel.value) pl.replace_id=repSel.value;
+          postRegistry(pl,function(j){ return "Promoted "+r.id+(j&&j.replaced?(" (retired "+j.replaced+")"):"")+"."; });
+        };
+        row.appendChild(pb);
+      }
+      if(r.status!=="retired"){
+        var rb=el("button","key","Retire"); rb.type="button"; rb.setAttribute("data-reg-retire",r.id);
+        rb.onclick=function(){ postRegistry({action:"retire",id:r.id},function(){ return "Retired "+r.id+" (weights kept)."; }); };
+        row.appendChild(rb);
+      }
+      if(!r.active){
+        var db=el("button","key","Delete"); db.type="button"; db.setAttribute("data-reg-delete",r.id);
+        db.onclick=function(){ regDelConfirm={id:r.id,gb:r.size_gb||0}; draw(); };
+        row.appendChild(db);
+      }
+      if(regDelConfirm&&regDelConfirm.id===r.id){
+        var askBox=el("div","rask"); askBox.setAttribute("data-reg-del-confirm",r.id);
+        askBox.appendChild(el("span","sub","Delete "+r.id+" weights and free "+gb(Number(regDelConfirm.gb||0))+" GB?"));
+        var yes=el("button","key","Confirm delete"); yes.type="button"; yes.setAttribute("data-reg-del-yes",r.id);
+        yes.onclick=function(){ postRegistry({action:"delete",id:r.id,confirm_delete:true,confirm_id:r.id},function(j){ return "Deleted "+r.id+" (freed "+gb(Number(j.freed_gb||0))+" GB)."; }); };
+        var no=el("button","key","Cancel"); no.type="button"; no.onclick=function(){ regDelConfirm=null; draw(); };
+        askBox.appendChild(yes); askBox.appendChild(no);
+        row.appendChild(askBox);
+      }
+    }
+    sec.appendChild(row);
+  });
+  card.appendChild(sec);
+}
 function draw(){
   var card=mount(); card.textContent="";
   var fr=$("brainFree"), f=(B&&B.free)||{}; fr.textContent=f.line||""; fr.title=f.hover||"Read when this page is drawn"; fr.hidden=!f.line;
@@ -119,6 +410,8 @@ function draw(){
   if(B.picker===false){ cu.disabled=true; cu.className+=" off"; } else cu.onclick=function(){ pt="custom"; draw(); }; seg.appendChild(cu); card.appendChild(seg);
   var st=el("div","status"); st.id="brainStatus"; card.appendChild(st);
   roadsRow(card,(pt==="custom")?(B.custom.length?"custom:"+B.custom[0].path:""):pt);
+  laneControls(card);
+  registrySection(card);
   if(B.picker===false){ var nl=el("span","sub",B.nopicker||""); nl.setAttribute("data-nopicker","1"); nl.title=B.hover||""; st.appendChild(nl);
     var sv=B.served||{}; var sl=el("span","sub",sv.line||""); sl.setAttribute("data-served","1"); sl.title=sv.hover||""; if(!(B.serving&&B.serving.line)){ st.appendChild(document.createElement("br")); st.appendChild(sl); } return; }
   if(running()||(B.switch&&PHASE[B.switch.phase]&&B.switch.target)){ var ph=PHASE[B.switch.phase]; var sp=el("span","pill "+ph[1],ph[0]); sp.setAttribute("data-phase",B.switch.phase);

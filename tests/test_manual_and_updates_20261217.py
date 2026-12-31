@@ -240,7 +240,7 @@ def test_docs_are_asked_to_read_again_on_a_press_through_the_lane(kit):
     asked = []
     out = U.check(home, pack, dict(ENV, CRISSA_KNOWLEDGE_URL="http://lane.test"), fetch, press=True,
                   post=lambda url, body: asked.append((url, body)) or True)
-    assert asked == [("http://lane.test/v1/refresh", {"source": "release,manual,kit"})]
+    assert asked == [("http://lane.test/v1/refresh", {"source": "release,manual,kit,models"})]
     assert out["docs"] == "The docs were asked to read again."
 
 

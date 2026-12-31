@@ -419,6 +419,7 @@ DEFAULTS = {
     #     and exact head slice; every ladder shape is warmed at start, and any unseen shape or runtime error falls back to
     #     the eager stock decoder for that chunk (0 = stock decoder byte for byte).
     "gpu_u8_bgr": True, "fast_vae": True,
+    "stored_no_step": True,
     "think_gate": False, "think_cap_s": 8.0, "think_file": "",        # "slower than it lasts" with a margin: normal first chunks reach 1.15 s, busy ones 1.38+
 }
 FIRST_PIECE_HOLD_FRESH_S = 3.0     # (e4 11-29, 77's review) the slow chunk that marks the card contested ended this recently
@@ -458,7 +459,8 @@ ENV_KEYS = {"full_first": "HOUSE_FLASHHEAD_FULL_FIRST", "valve_honest": "HOUSE_F
             "keep_done_pictures": "HOUSE_FLASHHEAD_KEEP_DONE_PICTURES",
             "valve_trigger": "HOUSE_RELIEF_VALVE_TRIGGER", "valve_trigger_open": "HOUSE_RELIEF_VALVE_TRIGGER_OPEN", "valve_breath_tail": "HOUSE_FLASHHEAD_VALVE_BREATH_TAIL", "breath_start_frame": "HOUSE_FLASHHEAD_BREATH_START_FRAME", "valve_no_tail": "HOUSE_FLASHHEAD_VALVE_NO_TAIL", "valve_promote_early": "HOUSE_FLASHHEAD_VALVE_PROMOTE_EARLY",
             "valve_skip_empty": "HOUSE_FLASHHEAD_VALVE_SKIP_EMPTY", "valve_skip_empty_s": "HOUSE_FLASHHEAD_VALVE_SKIP_EMPTY_S",
-            "gpu_u8_bgr": "HOUSE_FLASHHEAD_GPU_U8_BGR", "fast_vae": "HOUSE_FLASHHEAD_FAST_VAE"}
+            "gpu_u8_bgr": "HOUSE_FLASHHEAD_GPU_U8_BGR", "fast_vae": "HOUSE_FLASHHEAD_FAST_VAE",
+            "stored_no_step": "HOUSE_FLASHHEAD_STORED_NO_STEP"}
 INT_KEYS = ("port", "tiny_lead_in_full", "quiet_lead_chunks", "light_head_chunks", "busy_reqs", "breath_start_frame")
 BOOL_KEYS = ("valve_honest", "full_first", "full_first_light", "size_rungs", "rope_real", "prime_quiet_lead", "join_lines", "light_fallback", "loop_anchors", "think_gate", "loop_no_lead",
              "busy_until_heard", "join_first_only", "loop_key_match", "prepare_next", "loop_bias_by_kind",
@@ -466,7 +468,7 @@ BOOL_KEYS = ("valve_honest", "full_first", "full_first_light", "size_rungs", "ro
              "ahead_guard", "light_losing", "reply_light", "decoder_sync",
              "sized_hold_quiet", "hold_forecast_worst", "prime_idle_only", "reply_light_heard", "sized_hold_brain", "ttl_after_sound", "relief_valve", "valve_brain", "valve_catchup", "valve_held", "valve_own",
              "valve_no_tail", "valve_promote_early", "valve_skip_empty", "valve_trigger", "valve_trigger_open", "valve_breath_tail", "keep_done_pictures",
-             "gpu_u8_bgr", "fast_vae")
+             "gpu_u8_bgr", "fast_vae", "stored_no_step")
 REPLY_NAME = re.compile(r"^(r[a-z]*\d+(?:-\d+)?)-p\d+(?:-s\d+)?$")
 
 
@@ -1069,6 +1071,7 @@ class Hub:
         self._full_hist = []               # (b30 FULL FIRST) (clock, size, draw_s) of recent chunks drawn on the full decoder
         self._reply_light_size = None
         self.full_first = bool(cfg.get("full_first", True))
+        self.stored_no_step = bool(cfg.get("stored_no_step", True))
         self.ff_light = bool(cfg.get("full_first_light", False))      # FULL FIRST: the loss-driven light route as the LAST level (default 0 = off, tiles come first)
         self.hb_bank_s = float(cfg.get("hand_back_bank_s", DEFAULTS["hand_back_bank_s"]))
         self.hb_horizon = max(1, int(float(cfg.get("hand_back_horizon", DEFAULTS["hand_back_horizon"]))))
@@ -1250,6 +1253,8 @@ class Hub:
                 # dropped here, never taken as a new line (that would drop the queued piece)
                 return {"ok": True, "line": line, "rows_taken": 0, "dead": True}
             stored_new = bool(body.get("stored")) if isinstance(body, dict) else False
+            if stored_new and unscheduled:
+                raise BadRequest("stored lines cannot be unscheduled")
             if s0 is not None and getattr(s0, "stored", False) and s0.line != line:
                 # (stored lines, builder S 11-29) a line drawn ahead for later (scripts/flashhead-stored-lines.py) gives way
                 # AT ONCE to any other line: dropped whole, the real line starts as if the service were idle
@@ -1820,8 +1825,9 @@ class Hub:
         if s is None or getattr(s, "reported", False):
             return
         s.reported = True
-        self._ended_log, self._last_end_at = list(getattr(s, "chunk_log", [])), self.clock()      # (size rungs) the evidence for the next piece's size
-        self._ended_full_lost = bool(self.full_first and getattr(s, "full_lost", False))          # (b30 FULL FIRST) it lost on the full decoder above the floor
+        if not (self.stored_no_step and getattr(s, "stored", False)):
+            self._ended_log, self._last_end_at = list(getattr(s, "chunk_log", [])), self.clock()      # (size rungs) the evidence for the next piece's size
+            self._ended_full_lost = bool(self.full_first and getattr(s, "full_lost", False))          # (b30 FULL FIRST) it lost on the full decoder above the floor
         d = getattr(s, "draw_s", [])
         say("line_done", line=s.line, why=why, chunks=len(d),
             draw_s_median=(round(float(np.median(d)), 3) if d else None),
@@ -2170,6 +2176,7 @@ class Hub:
                                       if self._vb.get("loaded_at") is not None else None)} if self.valve_brain else {}),
                 "cap_bank_s": round(float(self.lead_cap_s or self.queue_ahead_s), 3),
                 "ahead_s": round(float(getattr(tgt, "valve_ahead_s", 0.0) or 0.0), 3) if tgt is not None else 0.0,
+                "own_chunks": len(getattr(tgt, "valve_own", None) or []) if tgt is not None else 0,
                 **(self._trigger_fields() if self.valve_trigger else {})}
 
     def _trigger_fields(self) -> dict:
@@ -2864,6 +2871,9 @@ class Hub:
         that ended before (its chunks on the light decoder) and her brain now; a long first piece in the pose opens one rung down."""
         if self.ladder is None or getattr(s, "size_set", False):
             return
+        if self.stored_no_step and getattr(s, "stored", False):
+            s.size, s.size_set = self.size_top, True
+            return
         _sr = _size_rungs_mod()
         now = self.clock()
         chunk_s = self.slice_len / self.fps
@@ -2882,7 +2892,8 @@ class Hub:
             contested = bool(self._card_contested()[0])    # (b30 SENTENCE START) the last chunk, fresh, slower than the line at this size
         except Exception:  # noqa: BLE001 - no evidence: not contested
             contested = False
-        d = self.ladder.choose(now, lost=lost, brain_busy=busy, pose_long_first=bool(pose and first and est >= self.ladder.long_s), contested=contested)
+        idle_s = (now - self._last_end_at) if self._last_end_at > -1e8 else None
+        d = self.ladder.choose(now, lost=lost, brain_busy=busy, pose_long_first=bool(pose and first and est >= self.ladder.long_s), contested=contested, idle_s=idle_s)
         s.size, s.size_set = int(d["size"]), True
         if d["changed"] and lost_full and not lost_light and d.get("why") == "the last piece lost on the light decoder":
             d["why"] = "the last piece lost ground on the full decoder: this one is drawn smaller on the full decoder, not light"
@@ -3527,7 +3538,8 @@ class Hub:
             line = self.sound.line
             if getattr(self.sound, "_due_ci", None) == ci:
                 self.sound._due_ci = None          # (b30 DUE HOLD) in hand: nothing of it is due
-            if self.decline_slow_s > 0 and ci >= self.lead_chunks and not getattr(self.sound, "judged", False):
+            is_stored = bool(self.stored_no_step and getattr(self.sound, "stored", False))
+            if not is_stored and self.decline_slow_s > 0 and ci >= self.lead_chunks and not getattr(self.sound, "judged", False):
                 self.sound.judged = True
                 if draw_s > self.decline_slow_s:
                     why = ("the drawing is running slow (%.2f s for a %.2f s chunk): her tiles paint this line from its start"
@@ -3545,12 +3557,13 @@ class Hub:
                 self.pictures.append({"k": k, "t": picture_time(self.sound.t0, k, self.fps),
                                       "jpg": base64.b64encode(jpg).decode("ascii")})
             self.pictures = self.pictures[-self.keep:]
-            self.draw_s = (self.draw_s + [round(draw_s, 3)])[-50:]; self.draw_at = self.clock(); self._trigger_tick()
-            self._note_dec(dec, self.sound, draw_s)
+            if not is_stored:
+                self.draw_s = (self.draw_s + [round(draw_s, 3)])[-50:]; self.draw_at = self.clock(); self._trigger_tick()
+                self._note_dec(dec, self.sound, draw_s)
             trust = False
             if self.full_first:
                 # (b30 FULL FIRST) the full decoder's own times, for the hand-back's reckoning; and after a hand-back the full decoder is trusted while pictures are in hand
-                if self.draw_dec == "full":
+                if self.draw_dec == "full" and not is_stored:
                     self._full_hist = (self._full_hist + [(self.clock(), int(getattr(self.sound, "size", self.size_top)), float(draw_s))])[-12:]
                 # HIS RULING 12-19 ('even tiles look better than freeze face'): the loss-driven light route is OFF under FULL FIRST (full_first_light 0, the default): the
                 # drawing stays on the full decoder, the size steps down at the next piece, the valve's silent pause clips buy time, and a picture that still comes late
@@ -3560,11 +3573,11 @@ class Hub:
                     not self.ff_light or ((getattr(self.sound, "hb_done", False) or self.relief_valve)
                                           and self.chunk_wall(self.sound, ci + 1) - self.clock() >= self.hb_floor_s)))
             losing = bool(self.fallback_on and not self.sound.unscheduled and draw_s > self.light_behind_x * self.slice_len / self.fps)
-            if losing and not trust:
+            if losing and not trust and not is_stored:
                 self.behind = True                 # (A6) the drawing runs slower than her sound: go light at the next chance
             self.sound.draw_s = getattr(self.sound, "draw_s", []) + [round(draw_s, 3)]
             self.sound.chunk_log = (getattr(self.sound, "chunk_log", []) + [(dec, round(draw_s, 3))])[-30:]
-            if (self.light_losing and self.fallback_on and not self.behind and not self.light_now
+            if (not is_stored and self.light_losing and self.fallback_on and not self.behind and not self.light_now
                     and not self.sound.unscheduled and not getattr(self.sound, "reported", False)):
                 # (b26 F2, sooner) the full decoder at 512 sits UNDER the trip-line above (1.18-1.235 s against 1.232) and
                 # still loses 0.1 s a chunk: a run of chunks that each took as long as they last, or longer, is "behind" too
@@ -3578,7 +3591,7 @@ class Hub:
                     say("light_losing", line=line, ci=ci, last_s=mine,
                         why="its last %d chunks were each drawn slower than they last (%.2f s of video): losing ground"
                             % (len(mine), live))
-            if (self.full_first and losing and not self.light_now and self.draw_dec == "full"
+            if (not is_stored and self.full_first and losing and not self.light_now and self.draw_dec == "full"
                     and self.ladder is not None and not getattr(self.sound, "full_lost", False)
                     and int(getattr(self.sound, "size", self.size_top)) > min(self.ladder.sizes)):
                 # (b30 FULL FIRST, A) lost ground on the FULL decoder at a size above the lowest rung. A size never changes inside a piece, so this piece goes light as

@@ -2086,12 +2086,13 @@ def letter_rect(screen: tuple | None) -> dict:
 
 
 def board_rect(screen: tuple | None) -> dict:
-    """Wide canvas for Crissa's interactive Blackboard over the open Black Wall (~72% x 86%, leaving room for her face)."""
+    """Wide canvas for Crissa's interactive Blackboard flush against the right edge of the open Wall."""
     sw, sh = (screen or (1920, 1080))
     sw, sh = int(sw), int(sh)
-    w = min(int(round(0.72 * sw)), max(900, sw - 260))
-    h = int(round(0.86 * sh))
-    x = max(int(round(0.03 * sw)), int(round((sw - w) * 0.35)))
+    w = min(int(round(0.72 * sw)), max(1320, min(1720, int(round(0.50 * sw)))))
+    w = min(w, max(640, sw))
+    h = int(round(0.88 * sh))
+    x = max(0, sw - w)
     y = max(int(round(0.06 * sh)), int(round((sh - h) / 2.0)))
     return {"x": int(x), "y": int(y), "w": int(w), "h": int(h)}
 

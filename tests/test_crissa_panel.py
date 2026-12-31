@@ -25,12 +25,12 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 FAKE = ROOT / "tests" / "crissa_panel_fake"
 SHIPPED = ("lib/crissa_panel_conf.py", "lib/crissa_units.py", "lib/crissa_os_power.py", "lib/crissa_home.py",
-           "lib/crissa_panel_addons.py", "lib/crissa_plugins.py", "lib/crissa_panel_attention.py", "lib/crissa_doc_follow.py", "lib/crissa_panel_studio.py", "lib/crissa_panel_v2.py", "lib/crissa_krew_door.py", "lib/crissa_panel_logterm.py", "lib/crissa_panel_brain_log.py", "lib/crissa_voice_panel.py", "lib/crissa_guard.py", "lib/crissa_audit.py",
+           "lib/crissa_panel_addons.py", "lib/crissa_plugins.py", "lib/crissa_panel_attention.py", "lib/crissa_doc_follow.py", "lib/crissa_panel_studio.py", "lib/crissa_panel_v2.py", "lib/crissa_krew_door.py", "lib/crissa_panel_logterm.py", "lib/crissa_panel_brain_log.py", "lib/crissa_brain_flags.py", "lib/crissa_models_registry.py", "lib/crissa_switch_config.py", "lib/crissa_voice_panel.py", "lib/crissa_guard.py", "lib/crissa_audit.py",
            "lib/glass_prefs.py", "lib/house_wall_prefs.py",
            "lib/crissa_watch.py", "config/crissa-watch.json", "lib/crissa_service.py",
            "lib/crissa_procs.py", "lib/crissa_addon_link.py", "lib/crissa_capability.py",
            "scripts/crissa-panel-server.py", "scripts/crissa-os-power", "scripts/crissa-doc-window.sh",
-           "display/crissa-panel.html", "display/crissa-panel-v2.js", "display/crissa-doc.html", "config/crissa-panel.json",
+           "display/crissa-panel.html", "display/crissa-panel-v2.js", "display/crissa-panel-config.js", "display/crissa-doc.html", "config/crissa-panel.json",
            "config/crissa-panel-v2.json")
 CODE = [f for f in SHIPPED if not f.startswith("config/")]
 

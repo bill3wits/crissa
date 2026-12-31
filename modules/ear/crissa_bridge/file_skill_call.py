@@ -373,7 +373,7 @@ def fence_check(name: str, args, mark_turn: bool = True) -> str | None:
     if not fence_on() or office():
         return None
     if n in ("read_document", "list_documents") or (n == "add_document" and str(a.get("path") or "").strip()):
-        raw = str(a.get("path") or "").strip()
+        raw = (str(a.get("path") or "").strip() or str(a.get("subfolder") or "").strip()) if n == "list_documents" else str(a.get("path") or "").strip()
         if not raw:
             return None
         real = _really_opened(n, raw)

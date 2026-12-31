@@ -249,7 +249,9 @@ def text_match(heard: str, spoken: str) -> float:
 BARGE_NAMES = ("crissa", "chrissa", "chrisa", "krisa", "prisa", "chrysa", "chrissar", "prissa", "kressa", "grissa",
                "crisa", "krissa", "christa", "clarissa", "chris", "kris", "crissa", "zoe", "zoie",
                # round 16 (.101 2026-10-13: "Stop there, Krista." dropped as her echo) and round 15's over-line spellings
-               "krista", "kreza", "tressa")
+               "krista", "kreza", "tressa",
+               # measured 2026-12-30: Cohere Transcribe 2.0 nano wrote "Acrissa." for "Hey, Crissa"
+               "acrissa")
 # a person stopping or holding her (the bridge's wake.stop_only words): never her echo unless she is saying them
 STOP_WORDS = ("stop", "wait", "hang on", "hold on", "hold up", "pause", "enough", "one second", "one sec", "a second",
               "one moment", "a moment", "quiet", "hush", "shush", "cancel", "never mind", "wansan", "wonsan")

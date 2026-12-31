@@ -16,4 +16,4 @@ logs roll and the Control Panel page (`/panel`). The launcher (`scripts/crissa.p
 and points the wall at it. Its rows are the launcher's own children and the add-on tiles under `~/.crissa/panel.d`;
 Init, the agent framework's rows and the Render Studio are the reference install's and answer a small mark here.
 
-Built from ref `5bebeacb165ee65840ab15454150cb5410484bb6` by `scripts/crissa-export.py`.
+Built from ref `1b55fb239d065b32df2a008851a9b9e3b7f19e3b` by `scripts/crissa-export.py`.

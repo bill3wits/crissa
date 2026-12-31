@@ -301,7 +301,7 @@ def test_board_rect_geometry():
     r1080 = crissa_window.board_rect((1920, 1080))
     assert r1080["w"] >= 1200 and r1080["h"] >= 900
     assert r1080["x"] > 0 and r1080["y"] > 0
-    assert r1080["x"] + r1080["w"] < 1920
+    assert r1080["x"] + r1080["w"] <= 1920  # Slice 13: flush right edge (x + w == sw)
 
 
 def test_blackboard_html_is_self_contained_and_draggable():

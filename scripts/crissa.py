@@ -707,10 +707,16 @@ def warm_wanted(tier: dict | None = None) -> bool:
     machine's own table). Kill CRISSA_WARM_PLANNED_TIER=0 (the written record only, as before)."""
     try:
         import crissa_voice_warm
+        home = None
+        try:
+            import crissa_home
+            home = crissa_home.HOME
+        except Exception:  # noqa: BLE001
+            home = None
         if tier and os.environ.get("CRISSA_WARM_PLANNED_TIER", "1").strip().lower() not in ("0", "off", "false", "no"):
-            if crissa_voice_warm.target(rec=tier)[0]:
+            if crissa_voice_warm.target(home, rec=tier)[0]:
                 return True
-        return bool(crissa_voice_warm.target()[0])
+        return bool(crissa_voice_warm.target(home)[0])
     except Exception:  # noqa: BLE001
         return False
 
@@ -2500,7 +2506,7 @@ def stored_lines_pass(g, home, state: dict, now: float | None = None, http=None,
                 return "check: missing, not idle"
             return _stored_lines_run(state, "make", home, now, popen)
         if step == "check":
-            log("stored lines: %s" % ("both valid" if rc == 0 else "the tool refused (exit %s: no drawn-head library)" % rc))
+            log("stored lines: %s" % ("all valid" if rc == 0 else "the tool refused (exit %s: no drawn-head library)" % rc))
         else:
             log("stored lines: %s" % {0: "made", 3: "the drawing service got busy: tried again in %d s"
                                        % STORED_LINES_EVERY_S}.get(rc, "make failed (exit %s), see stored-lines.log" % rc))
@@ -3526,8 +3532,12 @@ def main(argv=None) -> int:
     # Audio8 starts when installed and in the announcer's chain or Crissa's own (her voice on a robust CPU machine)
     a.with_audio8 = bool(a.voice) and not a.tts_url and module_installed(a.voice, "audio8") and (
         "audio8" in (a.tier.get("announcer_chain") or []) or "audio8" in (a.tier.get("chain") or []))
-    # the keep-warm runs beside an active GPU voice (lib/crissa_voice_warm.py; keep_warm.on in the tier table)
-    a.with_warm = bool(getattr(a, "with_turbo", False) or getattr(a, "with_multilingual", False)) and warm_wanted(a.tier)
+    # the keep-warm runs beside an active streamed voice (lib/crissa_voice_warm.py; keep_warm.on in the tier table)
+    a.with_warm = bool(
+        getattr(a, "with_turbo", False)
+        or getattr(a, "with_multilingual", False)
+        or getattr(a, "with_pocket", False)
+    ) and warm_wanted(a.tier)
     a.with_aligner = aligner_wanted()
     a.with_render = bool(getattr(a, "with_render", False))
     a.standby = voice_standby(a)            # planned but held: no role uses them (round 17, 2026-10-13)

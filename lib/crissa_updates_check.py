@@ -135,7 +135,7 @@ def _lane_refresh(home, env, post) -> str:
         except Exception:  # noqa: BLE001
             return ""
     try:
-        return "asked" if (post or _post)(url.rstrip("/") + "/v1/refresh", {"source": "release,manual,kit"}) else ""
+        return "asked" if (post or _post)(url.rstrip("/") + "/v1/refresh", {"source": "release,manual,kit,models"}) else ""
     except Exception:  # noqa: BLE001
         return ""
 

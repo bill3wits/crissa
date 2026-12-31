@@ -8,9 +8,12 @@ Every name here is invented: firms, fund, properties, brokers, clients, people, 
   1042-Otterbrook-Bakery (matters 1042-001-Lease-Renewal and 1042-002-Supplier-Claim, work under way),
   1071-Quillfeather-Mapworks (1071-001-Office-Lease-Review) and 1088-Harborview-Dental (1088-001-Services-Agreement-Review),
   whose sources/ hold invented demo papers (real PDF, Word and Excel files, for trying the assistant on).
+- Cedar-Ridge-Clinic/: an outpatient clinic laid out by the medical-workspace skill. Intake/, Library/, and Cases/ with case-log.csv,
+  a clinic-wide AGENT.md, and two cases named by code, initials, and short administrative type (no full patient names or diagnoses in folder
+  names): CR-1988-TK-PreVisit-Prep (work under way) and CR-2041-MR-Prior-Auth (whose sources/ hold invented demo papers: PDF, JPEG, Word and Excel).
 ## How to read it
-- Every project folder (a deal, a matter) holds sources/, drafts/, notes/, README.md, PLAN.md and AGENT.md, as the workspace skill says.
-- The demo folders (Pacific-Palms, 1071-001, 1088-001) show a folder as the new-project skill leaves it: README, PLAN and AGENT.md started,
+- Every project folder (a deal, a matter, a case) holds sources/, drafts/, notes/, README.md, PLAN.md and AGENT.md, as the workspace skill says.
+- The demo folders (Pacific-Palms, 1071-001, 1088-001, CR-2041-MR-Prior-Auth) show a folder as the new-project skill leaves it: README, PLAN and AGENT.md started,
   deliverables named in PLAN.md, nothing made yet. Their AGENT.md holds no facts about the deal or the papers, on purpose:
   the facts come from their own papers.
 - The other folders show work under way: an open gap waiting on something, a dated decision, a DRAFT deliverable with a starred,
@@ -21,6 +24,6 @@ Every name here is invented: firms, fund, properties, brokers, clients, people, 
 - Empty folders are on purpose: nothing is in that stage yet.
 ## How to copy it
 1. Copy the office folder that is closer to yours. Delete the invented projects you do not want; keep one as a pattern.
-2. Rename the stage or client folders to your own words, and change the matching lines in your copy of the finance-workspace or legal-workspace skill (see SETUP-GUIDE.md, section 4).
+2. Rename the stage, client or case folders to your own words, and change the matching lines in your copy of the finance-workspace, legal-workspace or medical-workspace skill (see SETUP-GUIDE.md, section 4).
 3. Set up a real project with the new-project skill, by hand or by asking the assistant. Compare the result with a demo folder.
 SETUP-GUIDE.md, beside this file, says the rest.

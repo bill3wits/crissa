@@ -55,21 +55,36 @@ def settings(home: Path | None = None) -> dict:
         return dict(DEFAULTS)
 
 
-def target(home: Path | None = None, rec: dict | None = None) -> tuple[str, str]:
-    """(engine, '') for the active GPU voice, or ('', why there is nothing to warm). `rec` is a tier record in hand (the
-    launcher's PLANNED tier at a first start, before Setup has written one); else the written record."""
+def follow_active(env: dict | None = None) -> bool:
+    """When enabled (default 1), keep-warm follows the active named engine (CRISSA_TTS / agent.json tts.engine)
+    rather than a stale voice-tier.json `main`. Kill CRISSA_VOICE_WARM_FOLLOW_ACTIVE=0."""
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_VOICE_WARM_FOLLOW_ACTIVE", "1")).strip().lower() not in ("0", "false", "off", "no")
+
+
+def target(home: Path | None = None, rec: dict | None = None, env: dict | None = None) -> tuple[str, str]:
+    """(engine, '') for the active streamed voice, or ('', why there is nothing to warm). `rec` is a tier record in hand
+    (the launcher's PLANNED tier at a first start, before Setup has written one); else the written record."""
     st = settings(home)
-    if not isinstance(rec, dict):
-        try:
-            import crissa_voice_tiers as VT
-            rec = VT.read(home) or {}
-        except Exception:  # noqa: BLE001
-            rec = {}
-    main = str(rec.get("main") or "")
     on = st.get("on")
     if on is False or str(on).lower() in ("off", "0", "false", "no"):
         return "", "switched off (keep_warm.on is off in the tier table)"
     warms = STREAMED_VOICES if str(on).lower() == "all" else GPU_VOICES
+    main = ""
+    if follow_active(env):
+        try:
+            import crissa_voice_demand as VD
+            main = VD.named_engine(env=env, home=_home(home))
+        except Exception:  # noqa: BLE001
+            main = ""
+    if not main:
+        if not isinstance(rec, dict):
+            try:
+                import crissa_voice_tiers as VT
+                rec = VT.read(home) or {}
+            except Exception:  # noqa: BLE001
+                rec = {}
+        main = str(rec.get("main") or "")
     if main not in warms:
         return "", "Crissa's voice here is %s, not one kept warm (keep_warm.on %s): nothing to warm" % (
             main or "not picked yet", on)

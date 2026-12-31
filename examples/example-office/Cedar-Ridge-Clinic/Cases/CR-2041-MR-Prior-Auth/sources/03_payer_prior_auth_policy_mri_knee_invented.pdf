@@ -1,0 +1,103 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [7 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+5 0 obj
+<< /Title (03 Payer Prior Auth Policy MP-ORTHO-114 \(Invented\)) /Author (Cedar Ridge Invented Demo) >>
+endobj
+6 0 obj
+<< /Length 6563 >>
+stream
+0.75 w
+0.100 0.250 0.450 rg
+0.0 728.0 612.0 64.0 re
+f
+BT /F2 14.0 Tf 1.000 1.000 1.000 rg 1 0 0 1 44.0 760.0 Tm (WESTMARK MUTUAL HEALTH - MEDICAL POLICY) Tj ET
+BT /F1 8.5 Tf 0.860 0.910 0.970 rg 1 0 0 1 44.0 743.0 Tm (Policy Number: MP-ORTHO-114  |  Effective Date: 2026-01-01  |  Prior-Auth Phone: 555-019-4400) Tj ET
+BT /F2 8.0 Tf 1.000 0.920 0.650 rg 1 0 0 1 435.0 762.0 Tm (INVENTED DEMO POLICY) Tj ET
+BT /F1 7.5 Tf 0.950 0.950 0.950 rg 1 0 0 1 435.0 749.0 Tm (NOT A REAL PAYER) Tj ET
+BT /F2 12.5 Tf 0.100 0.250 0.450 rg 1 0 0 1 44.0 702.0 Tm (Subject: Magnetic Resonance Imaging \(MRI\), Knee Without Contrast) Tj ET
+1.20 w 0.100 0.250 0.450 RG 44.0 696.0 m 568.0 696.0 l S
+0.75 w
+0.950 0.960 0.990 rg
+0.740 0.790 0.880 RG
+44.0 640.0 524.0 42.0 re
+B
+BT /F2 9.2 Tf 0.120 0.140 0.180 rg 1 0 0 1 56.0 668.0 Tm (Applicable CPT Code:) Tj ET
+BT /F1 9.2 Tf 0.120 0.140 0.180 rg 1 0 0 1 170.0 668.0 Tm (73721 \(MRI lower extremity joint other than hip, without contrast\)) Tj ET
+BT /F2 9.2 Tf 0.120 0.140 0.180 rg 1 0 0 1 56.0 650.0 Tm (Review Category:) Tj ET
+BT /F1 9.2 Tf 0.120 0.140 0.180 rg 1 0 0 1 170.0 650.0 Tm (Prior Authorization Required  |  Applies to PPO Select & Standard Commercial Plans) Tj ET
+BT /F2 10.2 Tf 0.100 0.250 0.450 rg 1 0 0 1 44.0 616.0 Tm (Section 1. Medical-Necessity & Prior-Authorization Criteria) Tj ET
+BT /F1 9.1 Tf 0.120 0.140 0.180 rg 1 0 0 1 44.0 600.0 Tm (Requests for outpatient Knee MRI without contrast \(CPT 73721\) are reviewed against ALL THREE criteria) Tj ET
+BT /F1 9.1 Tf 0.120 0.140 0.180 rg 1 0 0 1 44.0 587.6 Tm (below \(a, b, and c\). Missing documentation may result in an administrative pended status or denial.) Tj ET
+BT /F2 9.2 Tf 0.120 0.220 0.360 rg 1 0 0 1 52.0 567.2 Tm (Criterion \(a\) - Conservative Therapy OR Acute Red-Flag Exception:) Tj ET
+BT /F1 8.9 Tf 0.120 0.140 0.180 rg 1 0 0 1 62.0 553.7 Tm (At least 6 weeks \(42 calendar days\) of documented conservative therapy \(structured physical) Tj ET
+BT /F1 8.9 Tf 0.120 0.140 0.180 rg 1 0 0 1 62.0 541.5 Tm (therapy, prescription/OTC NSAID trial, or documented activity modification\) dated by treatment) Tj ET
+BT /F1 8.9 Tf 0.120 0.140 0.180 rg 1 0 0 1 62.0 529.3 Tm (log, OR documented acute mechanical locking, catching, or persistent joint effusion \(red-flag) Tj ET
+BT /F1 8.9 Tf 0.120 0.140 0.180 rg 1 0 0 1 62.0 517.1 Tm (exception\). A red-flag exception requires explicit ordering or attending clinician attestation) Tj ET
+BT /F1 8.9 Tf 0.120 0.140 0.180 rg 1 0 0 1 62.0 504.9 Tm (\(cosignature required on the clinic order if non-standard duration is requested\).) Tj ET
+BT /F2 9.2 Tf 0.120 0.220 0.360 rg 1 0 0 1 52.0 485.7 Tm (Criterion \(b\) - Recent Plain Radiograph \(X-Ray\):) Tj ET
+BT /F1 8.9 Tf 0.120 0.140 0.180 rg 1 0 0 1 62.0 472.2 Tm (Plain radiograph \(X-ray\) of the target knee completed within the prior 6 months \(180 calendar) Tj ET
+BT /F1 8.9 Tf 0.120 0.140 0.180 rg 1 0 0 1 62.0 460.0 Tm (days\) prior to the MRI order date, with dated radiologist report attached.) Tj ET
+BT /F2 9.2 Tf 0.120 0.220 0.360 rg 1 0 0 1 52.0 440.8 Tm (Criterion \(c\) - Complete Signed Order:) Tj ET
+BT /F1 8.9 Tf 0.120 0.140 0.180 rg 1 0 0 1 62.0 427.3 Tm (Signed referring or ordering clinician order stating the target laterality, requested CPT code,) Tj ET
+BT /F1 8.9 Tf 0.120 0.140 0.180 rg 1 0 0 1 62.0 415.1 Tm (valid ICD-10-CM diagnosis code, ordering provider NPI, and signature date.) Tj ET
+BT /F2 10.2 Tf 0.100 0.250 0.450 rg 1 0 0 1 44.0 387.9 Tm (Section 2. Determination Turnaround Windows) Tj ET
+0.75 w
+0.970 0.980 1.000 rg
+0.760 0.800 0.860 RG
+44.0 323.9 524.0 56.0 re
+B
+BT /F2 9.2 Tf 0.120 0.140 0.180 rg 1 0 0 1 56.0 364.9 Tm (Standard Request:) Tj ET
+BT /F1 9.2 Tf 0.120 0.140 0.180 rg 1 0 0 1 175.0 364.9 Tm (5 business days from receipt of a complete request packet.) Tj ET
+BT /F2 9.2 Tf 0.120 0.140 0.180 rg 1 0 0 1 56.0 348.9 Tm (Urgent Request:) Tj ET
+BT /F1 9.2 Tf 0.120 0.140 0.180 rg 1 0 0 1 175.0 348.9 Tm (2 business days from receipt \(requires clinician statement of urgency\).) Tj ET
+BT /F2 9.2 Tf 0.120 0.140 0.180 rg 1 0 0 1 56.0 332.9 Tm (Counting Rule:) Tj ET
+BT /F1 9.2 Tf 0.120 0.140 0.180 rg 1 0 0 1 175.0 332.9 Tm (Exclude submission day, weekends, and US federal holidays \(e.g., Jan 1\).) Tj ET
+BT /F2 10.2 Tf 0.100 0.250 0.450 rg 1 0 0 1 44.0 303.9 Tm (Section 3. Therapy Duration Counting Note) Tj ET
+BT /F1 8.9 Tf 0.120 0.140 0.180 rg 1 0 0 1 52.0 288.9 Tm (For Criterion \(a\), Westmark Mutual measures conservative-therapy duration from the first documented) Tj ET
+BT /F1 8.9 Tf 0.120 0.140 0.180 rg 1 0 0 1 52.0 276.6 Tm (dated visit/treatment date to the last documented dated visit date in the submitted log \(calendar) Tj ET
+BT /F1 8.9 Tf 0.120 0.140 0.180 rg 1 0 0 1 52.0 264.3 Tm (day span\). Informal summaries or patient estimates do not substitute for a dated attendance log.) Tj ET
+BT /F2 10.2 Tf 0.100 0.250 0.450 rg 1 0 0 1 44.0 242.0 Tm (Section 4. Contrast Conversion & Allergy Screening Notice) Tj ET
+BT /F1 8.9 Tf 0.120 0.140 0.180 rg 1 0 0 1 52.0 227.0 Tm (Policy MP-ORTHO-114 applies to non-contrast MRI \(CPT 73721\). If the ordering clinician later) Tj ET
+BT /F1 8.9 Tf 0.120 0.140 0.180 rg 1 0 0 1 52.0 214.7 Tm (converts this request to contrast-enhanced MRI \(CPT 73722\), documented patient allergy) Tj ET
+BT /F1 8.9 Tf 0.120 0.140 0.180 rg 1 0 0 1 52.0 202.4 Tm (reconciliation \(including medication, latex, and prior contrast/dye history\) is required prior to) Tj ET
+BT /F1 8.9 Tf 0.120 0.140 0.180 rg 1 0 0 1 52.0 190.1 Tm (authorization review and imaging.) Tj ET
+BT /F2 10.2 Tf 0.100 0.250 0.450 rg 1 0 0 1 44.0 167.8 Tm (Section 5. Administrative Completeness Checklist Reminders) Tj ET
+BT /F1 8.9 Tf 0.120 0.140 0.180 rg 1 0 0 1 52.0 152.8 Tm (Include: \(1\) copy of front of member ID card, \(2\) signed clinician order with NPI, \(3\) dated X-ray) Tj ET
+BT /F1 8.9 Tf 0.120 0.140 0.180 rg 1 0 0 1 52.0 140.5 Tm (report, \(4\) dated conservative-therapy attendance log, and \(5\) clinic intake acknowledgment status.) Tj ET
+BT /F1 8.9 Tf 0.120 0.140 0.180 rg 1 0 0 1 52.0 128.2 Tm (Westmark Mutual does not accept unsigned orders. Incomplete submissions pause the determination) Tj ET
+BT /F1 8.9 Tf 0.120 0.140 0.180 rg 1 0 0 1 52.0 115.9 Tm (clock until cured.) Tj ET
+0.75 w 0.800 0.820 0.850 RG 44.0 48.0 m 568.0 48.0 l S
+BT /F1 8.0 Tf 0.450 0.480 0.520 rg 1 0 0 1 44.0 34.0 Tm (Westmark Mutual Health  |  Policy MP-ORTHO-114 \(Invented Demo Packet\)  |  Page 1 of 1) Tj ET
+BT /F1 8.0 Tf 0.450 0.480 0.520 rg 1 0 0 1 420.0 34.0 Tm (Effective: 2026-01-01) Tj ET
+endstream
+endobj
+7 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 6 0 R >>
+endobj
+xref
+0 8
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000121 00000 n 
+0000000218 00000 n 
+0000000320 00000 n 
+0000000439 00000 n 
+0000007054 00000 n 
+trailer
+<< /Size 8 /Root 1 0 R /Info 5 0 R >>
+startxref
+7190
+%%EOF

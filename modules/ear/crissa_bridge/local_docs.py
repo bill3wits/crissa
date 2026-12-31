@@ -123,7 +123,10 @@ LIST_TOOL = {
                 },
                 "path": {
                     "type": "string",
-                    "description": "Optional: a folder to list instead (only when the file skill is on; the home folder and the data drive, no hidden folders)",
+                    "description": (
+                        "Optional: a relative subfolder inside the selected folder (for example 'Projects/Acme-Capital') "
+                        "or, when the file skill is on, an allowed folder path."
+                    ),
                 },
             },
             "required": [],
@@ -1154,10 +1157,37 @@ def _xlsx_sheet_entries(zf: zipfile.ZipFile) -> list[tuple[str, str]]:
 
 _BUILTIN_DATE_FMTS = {14, 15, 16, 17, 18, 19, 20, 21, 22, 45, 46, 47}
 _BUILTIN_PCT_FMTS = {9: 0, 10: 2}
+_BUILTIN_CURR_FMTS = {
+    5: ("$", 0), 6: ("$", 0), 7: ("$", 2), 8: ("$", 2),
+    41: ("", 0), 42: ("$", 0), 43: ("", 2), 44: ("$", 2),
+}
 
 
-def _xlsx_style_kinds(zf: zipfile.ZipFile) -> dict[int, tuple[str, int]]:
-    """cellXfs index -> ('date', 0) or ('pct', decimals)."""
+def _xlsx_pos_section(fmt: str) -> str:
+    """First (positive) section of an Excel numFmt code, splitting on ';' outside quotes and escapes."""
+    in_q = False
+    esc = False
+    for idx, ch in enumerate(fmt):
+        if esc:
+            esc = False
+            continue
+        if ch == "\\" and not in_q:
+            esc = True
+            continue
+        if ch == '"':
+            in_q = not in_q
+        elif ch == ";" and not in_q:
+            return fmt[:idx]
+    return fmt
+
+
+def _xlsx_decimals(code: str) -> int:
+    m = re.search(r"\.(0+)", code)
+    return len(m.group(1)) if m else 0
+
+
+def _xlsx_style_kinds(zf: zipfile.ZipFile) -> dict[int, tuple]:
+    """cellXfs index -> ('date', 0) | ('pct', decimals) | ('elapsed', 0) | ('curr', decimals, sym) | ('mult', decimals, sfx)."""
     if "xl/styles.xml" not in zf.namelist():
         return {}
     try:
@@ -1166,7 +1196,7 @@ def _xlsx_style_kinds(zf: zipfile.ZipFile) -> dict[int, tuple[str, int]]:
         return {}
 
 
-def xlsx_style_kinds_from_bytes(raw: bytes) -> dict[int, tuple[str, int]]:
+def xlsx_style_kinds_from_bytes(raw: bytes) -> dict[int, tuple]:
     root = ET.fromstring(raw)
     codes: dict[int, str] = {}
     nf = root.find(f"./{_S_NS}numFmts")
@@ -1176,7 +1206,7 @@ def xlsx_style_kinds_from_bytes(raw: bytes) -> dict[int, tuple[str, int]]:
                 codes[int(e.attrib.get("numFmtId", ""))] = e.attrib.get("formatCode", "")
             except ValueError:
                 pass
-    out: dict[int, tuple[str, int]] = {}
+    out: dict[int, tuple] = {}
     xfs = root.find(f"./{_S_NS}cellXfs")
     if xfs is None:
         return out
@@ -1185,17 +1215,36 @@ def xlsx_style_kinds_from_bytes(raw: bytes) -> dict[int, tuple[str, int]]:
             fid = int(xf.attrib.get("numFmtId", "0"))
         except ValueError:
             continue
-        raw_code = re.sub(r'"[^"]*"|\\.', "", codes.get(fid, ""))
+        pos_raw = _xlsx_pos_section(codes.get(fid, ""))
+        raw_code = re.sub(r'"[^"]*"|\\.', "", pos_raw)
         code = re.sub(r"\[[^\]]*\]", "", raw_code)
         if fid == 46 or (fid >= 164 and re.search(r"\[(h+|m+|s+)\]", raw_code, re.I)):
             out[i] = ("elapsed", 0)          # [h]:mm = a length of time, never a date
         elif fid in _BUILTIN_PCT_FMTS:
             out[i] = ("pct", _BUILTIN_PCT_FMTS[fid])
         elif "%" in code:
-            m = re.search(r"\.(0+)", code)
-            out[i] = ("pct", len(m.group(1)) if m else 0)
+            out[i] = ("pct", _xlsx_decimals(code))
         elif fid in _BUILTIN_DATE_FMTS or (fid >= 164 and re.search(r"[ymd]", code, re.I) and not re.search(r"[0#]", code)):
             out[i] = ("date", 0)
+        elif fid in _BUILTIN_CURR_FMTS:
+            sym, dec = _BUILTIN_CURR_FMTS[fid]
+            out[i] = ("curr", dec, sym)
+        elif pos_raw and re.search(r"[0#]", code):
+            pos_nobrk = re.sub(r"\[[^\]]*\]", "", pos_raw)
+            cm = re.search(r"\[\$([$€£])(?:-[0-9a-fA-F]+)?\]", pos_raw)
+            csym = cm.group(1) if cm else ""
+            if not csym:
+                cm2 = re.search(r"([$€£])", code)
+                csym = cm2.group(1) if cm2 else ""
+            if not csym:
+                cm3 = re.search(r'"\s*([$€£])\s*"|\\([$€£])', pos_nobrk)
+                csym = (cm3.group(1) or cm3.group(2)) if cm3 else ""
+            if csym:
+                out[i] = ("curr", _xlsx_decimals(code), csym)
+            else:
+                mm = re.search(r'[0#](?:\.(0+))?\s*(?:"([xX])"|\\([xX]))\s*$', pos_nobrk.strip())
+                if mm:
+                    out[i] = ("mult", len(mm.group(1)) if mm.group(1) else 0, mm.group(2) or mm.group(3))
     return out
 
 
@@ -1209,15 +1258,17 @@ def _xlsx_date1904(zf: zipfile.ZipFile) -> bool:
     return pr is not None and str(pr.attrib.get("date1904", "")).strip().lower() in ("1", "true")
 
 
-def _xlsx_format_number(raw: str, kind: tuple[str, int] | None, date1904: bool = False) -> str:
+def _xlsx_format_number(raw: str, kind: tuple | None, date1904: bool = False) -> str:
     if not kind:
         return raw
     try:
         num = float(raw)
     except (TypeError, ValueError):
         return raw
+    if num != num or abs(num) == float("inf"):
+        return raw
     if kind[0] == "elapsed":
-        if num < 0 or num != num or num > 1e7:
+        if num < 0 or num > 1e7:
             return raw
         mins = int(round(num * 24 * 60))
         return f"{mins // 60}:{mins % 60:02d} [{raw}]"
@@ -1230,6 +1281,15 @@ def _xlsx_format_number(raw: str, kind: tuple[str, int] | None, date1904: bool =
             except (OverflowError, ValueError):
                 return raw
         return raw
+    if kind[0] == "curr":
+        dec = kind[1]
+        sym = kind[2] if len(kind) > 2 else ""
+        sign = "-" if num < 0 else ""
+        return f"{sign}{sym}{abs(num):,.{dec}f} [{raw}]"
+    if kind[0] == "mult":
+        dec = kind[1]
+        sfx = kind[2] if len(kind) > 2 else "x"
+        return f"{num:.{dec}f}{sfx} [{raw}]"
     pct = f"{num * 100:.{kind[1]}f}%"
     return f"{pct} [{raw}]"
 
@@ -1870,22 +1930,231 @@ def _siblings_lines(root: Path, found: list, doc_roots=None) -> list[str]:
     return out
 
 
+def _check_symlink_segment(base: Path, parts: tuple[str, ...]) -> bool:
+    """True when any path segment below `base` exists as a symlink."""
+    cur = base
+    for seg in parts:
+        cur = cur / seg
+        try:
+            if cur.is_symlink():
+                return True
+        except OSError:
+            return True
+    return False
+
+
+def _has_hidden_segment(parts: tuple[str, ...]) -> bool:
+    """True when any path segment is a hidden dot-entry (excluding '.' and '..')."""
+    return any(seg.startswith(".") and seg not in (".", "..") for seg in parts)
+
+
+def _has_symlink_at_or_into_roots(p_abs: Path, bases: list[Path]) -> bool:
+    """True when `p_abs` crosses a symlink located inside/at a root, or pointing at/inside a root.
+    OS symlinks strictly above all roots (e.g. /var -> /private/var) are allowed."""
+    for anc in (p_abs, *p_abs.parents):
+        try:
+            is_link = anc.is_symlink()
+        except OSError:
+            return True
+        if not is_link:
+            continue
+        try:
+            par_res = anc.parent.resolve(strict=True)
+        except OSError:
+            par_res = None
+        if par_res is not None and any(par_res == b or b in par_res.parents for b in bases):
+            return True
+        try:
+            tgt_res = anc.resolve(strict=True)
+        except OSError:
+            tgt_res = None
+        if tgt_res is not None and any(tgt_res == b or b in tgt_res.parents for b in bases):
+            return True
+    return False
+
+
+def _resolve_list_subdir(
+    raw_sub: str,
+    folder: str,
+    folder_explicit: bool,
+    *,
+    roots: list[Path] | None,
+    out_dir: Path | None,
+    fs_mod,
+    from_subfolder: bool = False,
+) -> tuple[list[tuple[str, Path]], str]:
+    """Resolve an optional `path` / `subfolder` argument for list_documents safely."""
+    if "\x00" in raw_sub:
+        return [], "Refused: invalid folder path."
+    norm = raw_sub.replace("\\", "/")
+    if ".." in Path(norm).parts:
+        return [], "Refused: path traversal ('..') is not allowed."
+    exp = os.path.expanduser(raw_sub)
+    is_win_abs = bool(re.match(r"^[A-Za-z]:", raw_sub))
+    is_abs = os.path.isabs(exp) or norm.startswith("/") or is_win_abs
+    if from_subfolder and is_abs:
+        return [], "Refused: subfolder must be a relative path inside the selected folder."
+
+    candidates: list[tuple[str, Path]] = []
+    if roots is not None:
+        if folder in ("documents", "all"):
+            for r in roots:
+                candidates.append(("documents", r.resolve()))
+        if folder in ("outputs", "all") and out_dir is not None:
+            o = out_dir.resolve()
+            if all(p != o for _, p in candidates):
+                candidates.append(("outputs", o))
+    else:
+        if folder in ("documents", "all"):
+            for r in _allowed_roots():
+                candidates.append(("documents", r.resolve()))
+        if folder in ("outputs", "all"):
+            o = out_dir.resolve() if out_dir is not None else _outputs_dir()
+            if all(p != o for _, p in candidates):
+                candidates.append(("outputs", o))
+        if fs_mod.on() and (folder == "all" or not folder_explicit):
+            for s in fs_mod.share_roots():
+                sr = s.resolve()
+                if all(p != sr for _, p in candidates):
+                    candidates.append(("share", sr))
+
+    if is_abs:
+        if fs_mod.on() and roots is None:
+            target = norm if (norm.startswith("/") and not os.path.isabs(exp)) else raw_sub
+            p, why = fs_mod.list_reach(target)
+            if p is None:
+                return [], why
+            return [("folder", p)], ""
+        if is_win_abs:
+            return [], "Refused: folder is outside the allowlisted documents folder (<HOME>/documents or CRISSA_DOCS_ROOTS)."
+        p_abs = Path(norm if (norm.startswith("/") and not os.path.isabs(exp)) else exp)
+        all_bases = [b for _, b in candidates]
+        if _has_symlink_at_or_into_roots(p_abs, all_bases):
+            return [], "Refused: symlink folders are not listed."
+        matched_base = None
+        rel_parts: tuple[str, ...] = ()
+        for label, base in candidates:
+            try:
+                rel_parts = p_abs.relative_to(base).parts
+                matched_base = (label, base)
+                break
+            except ValueError:
+                continue
+        if matched_base is None:
+            try:
+                resolved_try = p_abs.resolve(strict=True)
+            except OSError:
+                return [], "Refused: folder is outside the allowlisted documents folder (<HOME>/documents or CRISSA_DOCS_ROOTS)."
+            for label, base in candidates:
+                try:
+                    resolved_try.relative_to(base)
+                    matched_base = (label, base)
+                    rel_parts = resolved_try.relative_to(base).parts
+                    break
+                except ValueError:
+                    continue
+            if matched_base is None:
+                return [], "Refused: folder is outside the allowlisted documents folder (<HOME>/documents or CRISSA_DOCS_ROOTS)."
+        label, base = matched_base
+        if _has_hidden_segment(rel_parts):
+            return [], "Refused: hidden folders are not listed."
+        if _check_symlink_segment(base, rel_parts):
+            return [], "Refused: symlink folders are not listed."
+        try:
+            resolved = p_abs.resolve(strict=True)
+            resolved.relative_to(base)
+        except (OSError, ValueError):
+            return [], f"Not a folder: {raw_sub}"
+        if not resolved.is_dir():
+            return [], f"Not a folder: {raw_sub}"
+        blocked = _is_blocked_path(resolved)
+        if blocked:
+            return [], blocked
+        if _skill_secret(resolved):
+            return [], "Refused: this folder is protected."
+        return [(label, resolved)], ""
+
+    hits: list[tuple[str, Path]] = []
+    for label, base in candidates:
+        tries = [norm]
+        if norm.lower().startswith(label + "/"):
+            rest = norm.split("/", 1)[1].strip()
+            if rest:
+                tries.append(rest)
+        for sub in tries:
+            parts = tuple(p for p in Path(sub).parts if p not in ("", "."))
+            if any(p in ("/", "\\") or os.path.isabs(p) for p in parts):
+                return [], "Refused: invalid folder path."
+            if _has_hidden_segment(parts):
+                return [], "Refused: hidden folders are not listed."
+            if _check_symlink_segment(base, parts):
+                return [], "Refused: symlink folders are not listed."
+            cand = base.joinpath(*parts) if parts else base
+            if not cand.exists():
+                continue
+            try:
+                resolved = cand.resolve(strict=True)
+                resolved.relative_to(base)
+            except ValueError:
+                return [], "Refused: folder is outside the allowlisted documents folder (<HOME>/documents or CRISSA_DOCS_ROOTS)."
+            except OSError:
+                continue
+            if not resolved.is_dir():
+                continue
+            blocked = _is_blocked_path(resolved)
+            if blocked:
+                return [], blocked
+            if _skill_secret(resolved):
+                return [], "Refused: this folder is protected."
+            if fs_mod.on() and roots is None:
+                fs_mod.ensure_vault()
+                if fs_mod.in_vault(resolved):
+                    return [], fs_mod.vault_refusal()
+                if fs_mod.office() and label != "documents" and not fs_mod.office_place_ok(resolved):
+                    return [], fs_mod.OFFICE_READ_WORDS.replace("reading", "listing")
+                row = fs_mod.match_row(resolved)
+                if row and not fs_mod.has_yes("secret"):
+                    return [], "Refused: this folder is %s; %s." % (row.get("why"), fs_mod.SECRET_YES_WORDS)
+            if all(p != resolved for _, p in hits):
+                hits.append((label, resolved))
+            break
+        if hits and folder != "all":
+            break
+    if not hits:
+        return [], f"Not a folder: {raw_sub}"
+    return hits, ""
+
+
 def _run_list_inner(args: dict, *, roots: list[Path] | None = None, out_dir: Path | None = None) -> str:
     if not _is_user():
         return "list_documents works only for the person who is identified here; nothing was listed."
     a = args if isinstance(args, dict) else {}
-    folder = str(a.get("folder") or "documents").strip().lower()
-    if folder not in ("documents", "outputs", "all") and not str(a.get("path") or "").strip():
+    raw_folder = str(a.get("folder") or "").strip().lower()
+    folder_explicit = bool(raw_folder)
+    folder = raw_folder or "documents"
+    raw_path = str(a.get("path") or "").strip()
+    raw_subfolder = str(a.get("subfolder") or "").strip()
+    raw_sub = raw_path or raw_subfolder
+    from_subfolder = not raw_path and bool(raw_subfolder)
+    if folder not in ("documents", "outputs", "all") and not raw_sub:
         return "list_documents: folder must be 'documents', 'outputs', or 'all'."
     query = str(a.get("query") or "").strip()
 
     areas: list[tuple[str, Path]] = []
     from . import file_skill_call as _fs
-    if _fs.on() and str(a.get("path") or "").strip() and roots is None:     # HER FILE SKILL: list a folder inside the reach
-        p, why = _fs.list_reach(str(a.get("path")))
-        if p is None:
-            return why
-        areas.append(("folder", p))
+    if raw_sub:
+        sub_areas, err = _resolve_list_subdir(
+            raw_sub,
+            folder if folder in ("documents", "outputs", "all") else "documents",
+            folder_explicit,
+            roots=roots,
+            out_dir=out_dir,
+            fs_mod=_fs,
+            from_subfolder=from_subfolder,
+        )
+        if err:
+            return err
+        areas.extend(sub_areas)
         folder = "none"
     if folder in ("documents", "all"):
         doc_roots = [r.resolve() for r in (roots if roots is not None else _allowed_roots())]

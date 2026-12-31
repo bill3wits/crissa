@@ -1,27 +1,30 @@
 # Setting up your office: a guide for the person, in plain words
-These habits apply when the workspace pages are turned on (the switch CRISSA_WORKSPACE_PAGES, set to 1; it ships off). They are new and not yet widely tried: treat them as a starting point to adjust, not a finished method.
+These habits apply when the workspace pages are turned on (the switch CRISSA_WORKSPACE_PAGES, which ships on as 1; set it to 0 to turn them off). They are new and not yet widely tried: treat them as a starting point to adjust, not a finished method.
 
 This is how an office makes the pages and folders its own, in about an afternoon. You need no code. The shipped pages are read-only inside the kit (an update would replace an edit made there); your own copy goes in your state home, as section 4 says.
 
 ## 1. What the pieces are
-- The workspace pages are skills, one folder each, in the kit under modules/ear/skills/: workspace/SKILL.md (where work lives, the folders of a project, file names, when work is done), agent-notes/SKILL.md (how the folder's memory is kept), finance-workspace/SKILL.md and legal-workspace/SKILL.md (the folders of a deal or a matter), and new-project/SKILL.md (starting a piece of work). Only workspace is on the assistant's list; the others are opened by name when the work needs them.
-- The document pages say how to read papers and write answers: general-documents.md, answer-form.md, finance.md, legal.md and office.md, in modules/ear/skills/documents/. They are read by the job that fills a template from papers, when that job's own switch (CRISSA_JOB_OPEN_LOOP) is on.
+- The workspace pages are skills, one folder each, in the kit under modules/ear/skills/: workspace/SKILL.md (where work lives, the folders of a project, file names, when work is done), agent-notes/SKILL.md (how the folder's memory is kept), finance-workspace/SKILL.md, legal-workspace/SKILL.md and medical-workspace/SKILL.md (the folders of a deal, a matter or a clinic case), and new-project/SKILL.md (starting a piece of work). Only workspace is on the assistant's list; the others are opened by name when the work needs them.
+- The document pages say how to read papers and write answers: general-documents.md, answer-form.md, finance.md, legal.md, medical.md and office.md, in modules/ear/skills/documents/. They are read by the job that fills a template from papers, when that job's own switch (CRISSA_JOB_OPEN_LOOP) is on.
 - AGENT.md: the memory of one project folder: facts, state, open gaps. Never rules.
 - README.md and PLAN.md in each project: what the folder is, and the pieces of work with their owner and state.
 - The program itself keeps the promises (for example, nothing is sent off the machine without your yes). The pages say how to do things well.
 
 ## 2. Copy the example office (20 minutes)
 - Open examples/example-office/ and read its README.md. Every name in it is invented.
-- Copy Marrowfield-Capital/ if you buy or invest, Sampleford-Law/ if you practise law, or both.
-- To make the copy by script: python3 scripts/example-office-install.py --to <your folder> --office finance, legal or both. Nothing already there is overwritten.
+- Copy Marrowfield-Capital/ if you buy or invest, Sampleford-Law/ if you practise law, Cedar-Ridge-Clinic/ if you run an outpatient clinic, both (finance and legal), or all three.
+- To make the copy by script: python3 scripts/example-office-install.py --to <your folder> --office finance, legal, medical, both or all. Nothing already there is overwritten.
 - Or ask the assistant for the example office (the project tool's example verb): it makes the same copy in Projects/Example-Office.
 - Rename the top folder to your office's name. Delete the invented projects you do not need, but keep one as a pattern.
+- Multiple companies: if you run more than one company, fund, clinic, or practice, keep one top-level folder per company under `Projects/<Company-Name>/` (for example, `Projects/Acme-Capital/` and `Projects/Acme-Holdings/`), each with its own `Intake/`, `Library/`, optional `AGENT.md`, and projects underneath. Pass `under="<Company-Name>/..."` when starting a new project.
 
 ## 3. Rename the folders to your own words (20 minutes)
 - Finance: if your office says "Sourcing" rather than "Screening", or "Portfolio" rather than "Owned", rename the folders,
   then make the same change in your copy of the finance-workspace page (section 4). Keep the numbers in front of the stage names so they sort in order.
 - Law: if you number clients and matters differently, rename one client and one matter to your pattern,
   then change the example names in your copy of the legal-workspace page.
+- Clinic: keep folder and file names privacy-first (code or MRN, initials, and short administrative type; never a full patient name or diagnosis),
+  and update your copy of the medical-workspace page if your clinic uses different folder or stage names.
 - Keep the same names inside every project (sources, drafts, notes) so anyone can find things in any folder.
 
 ## 4. Where your own pages go, and how they replace the shipped ones
@@ -37,6 +40,7 @@ Read each page once. Most lines are general good practice. These are the judgeme
 - finance.md: which basis you use for ratios and adjustments, and which is "the more careful one".
 - finance-workspace: your stage names, the fund's tests, the verdict words, what each stage must produce.
 - legal.md and legal-workspace: your review standard, your risk or status words, how you mark work product, who enters and who checks calendar dates.
+- medical.md and medical-workspace: your clinic's sign-off boundary, privacy-first naming pattern, PHI-minimization rule for AGENT.md, and minimum deliverables for intake, prior-auth, and pre-visit prep.
 - office.md: tone, sign-off, and who may approve anything that is sent.
 Cross out what does not fit you. Add a line where your office does something its own way. Keep lines short.
 

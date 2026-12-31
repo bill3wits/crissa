@@ -125,6 +125,27 @@ def note_ran(ran: list, now: float | None = None) -> None:
             del _READS[:-MAX_READS]
 
 
+def _project_folder_name(deal: str) -> str:
+    """Case-folded project folder name immediately below 'Projects', or '' if not under Projects."""
+    from pathlib import PurePath
+    parts = PurePath(str(deal or "").replace("\\", "/")).parts
+    for i, p in enumerate(parts):
+        if p == "Projects" and i + 1 < len(parts):
+            return parts[i + 1].strip().lower()
+    return ""
+
+
+def prune_to_deal(new_deal: str) -> int:
+    """Drop reads in _READS belonging to a different project folder under Projects/. Returns how many were removed."""
+    want = _project_folder_name(new_deal)
+    if not want:
+        return 0
+    with _LOCK:
+        before = len(_READS)
+        _READS[:] = [r for r in _READS if not (_project_folder_name(r.get("path") or "") and _project_folder_name(r.get("path") or "") != want)]
+        return before - len(_READS)
+
+
 def _reads(deals: set, now: float) -> list[dict]:
     from . import review_ledger
     with _LOCK:
@@ -370,7 +391,7 @@ def deliverables(deals: list, now: float | None = None) -> list[str]:
     running = _running_checks()
     for tpl, rec in by_tpl.items():
         name = str(rec["output"])
-        base = re.sub(r"-(DRAFT|CHECKED|APPROVED)(?=\.[^.]+$)", "", name)
+        base = re.sub(r"(?i)[-_ ](DRAFT|CHECKED|APPROVED)(?=\.[^.]+$)", "", name)
         have = {t: (out_dir / review_stamp.tag_name(base, t)).exists() for t in ("CHECKED", "APPROVED")} if out_dir else {}
         label = Path(tpl).stem.replace("_", " ").replace("-", " ")
         from . import open_loop_check                  # b31 12-29: a list the open loop wrote states its own check, not the row review's record
@@ -452,6 +473,23 @@ def block(now: float | None = None, env=None) -> str:
     snap = review_ledger.snapshot()
     deals = [d for d in snap.get("deals") or [] if d]
     reads = _reads(set(deals), now)
+    if reads:
+        read_deals: list[str] = []
+        read_pns: set[str] = set()
+        for r in reads:
+            dk = review_ledger.deal_key(review_ledger._resolved(str(r.get("path") or "")))
+            if dk and dk not in read_deals:
+                read_deals.append(dk)
+            pn = _project_folder_name(r.get("path") or "")
+            if pn:
+                read_pns.add(pn)
+        if not deals:
+            deals = read_deals
+        elif len(read_pns) == 1:
+            active_pn = next(iter(read_pns))
+            deal_pns = {_project_folder_name(d) for d in deals if _project_folder_name(d)}
+            if deal_pns and active_pn not in deal_pns:
+                deals = read_deals
     marks: list[dict] = []
     mode = talk_in_force_mode(env)
     LAST["unmarked"] = []
@@ -478,7 +516,8 @@ def block(now: float | None = None, env=None) -> str:
     try:
         from . import open_loop, review_stamp
         if dl and review_stamp.marks_on():
-            head += (" Say a deliverable's check state as its line states it (a draft, not checked, naming any open rows) until its line says CHECKED, then \"checked\"."
+            head += (" Say a deliverable's check state as its line states it (a draft, not checked, naming any open rows) until its line says CHECKED, then \"checked\". "
+                     "For a status or check question ('is it checked?', 'what is left open?'), answer read-only from this record, job_status, or review_deliverable; never call fill_template unless the User explicitly asks to edit specific rows."
                      if open_loop.on() else
                      " Say a deliverable is \"a draft, not yet checked\" until its line says CHECKED, then \"checked\".")
     except Exception:  # noqa: BLE001

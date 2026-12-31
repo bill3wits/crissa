@@ -52,6 +52,8 @@ CRISSA_HEARD: tuple[str, ...] = (
     # corissa stay NOT_HER); the fixture's his_voice rows hold the two sentences.
     "cressa",
     "krissa",
+    # Measured 2026-12-30 (4/4 on owner's "Hey, Crissa"): Cohere Transcribe 2.0 nano wrote "Acrissa."
+    "acrissa",
 )
 # Never her, wherever they stand: ordinary words and common names near her name. The ear also wrote "Chris" (6),
 # "Krista" (4) and "Person" (1) for her name; those stay out (someone in the room may be a Chris), so those 11 of 352

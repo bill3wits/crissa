@@ -5,7 +5,8 @@
   {"id": "qwen", "label": "Qwen3.8", "preset": "qwen38-27b", "agent_brain": "", "speed_floor_tok_s": 84, "proven_for": {"talk": "not tested", "documents": "not tested"}},
   {"id": "thinking-machines", "label": "Thinking Machines", "preset": "inkling", "agent_brain": "reasoning-first", "speed_floor_tok_s": 75, "proven_for": {"talk": "not tested", "documents": "not tested"}},
   {"id": "nemotron", "label": "Nemotron", "preset": "nemotron-lightning", "agent_brain": "", "extra": true, "offered": true, "proven": "Switched to and back on the maker's test computer, 12-27.", "speed_floor_tok_s": 190, "proven_for": {"talk": "yes", "documents": "no"}},
-  {"id": "glimmer", "label": "Muse Glimmer", "preset": "muse-glimmer", "agent_brain": "side-prefix", "extra": true, "offered": false, "proven_for": {"talk": "not tested", "documents": "not tested"}}
+  {"id": "glimmer", "label": "Muse Glimmer", "preset": "muse-glimmer", "agent_brain": "side-prefix", "extra": true, "offered": false, "proven_for": {"talk": "not tested", "documents": "not tested"}},
+  {"id": "gemma4", "label": "Gemma 4", "preset": "gemma4-26b", "agent_brain": "", "extra": true, "offered": true, "speed_floor_tok_s": 94, "proven_for": {"talk": "yes", "documents": "no"}}
  ],
  "server_flag": "OPS_INKLING_CUSTOM_LOGIT",
  "speed_share": 0.5,

@@ -5249,7 +5249,7 @@ def _cap_facts(rounds_used: int) -> str:
             "reading it against the documents, can decide about it." % rounds_used)
 
 
-_STAMP_END = re.compile(r"(?i)-(?:DRAFT|CHECKED|APPROVED)$")
+_STAMP_END = re.compile(r"(?i)[-_ ](?:DRAFT|CHECKED|APPROVED)$")
 
 
 def _list_base(name: str) -> str:

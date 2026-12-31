@@ -760,6 +760,113 @@
      "answer": "doc-to-deliverable"
     }
    ]
+  },
+  "models": {
+   "source": "models",
+   "filter": true,
+   "note": "README.md files from the active Ops and Crew model folders (reference tier)",
+   "rows": [
+    {
+     "q": "What is the license stated in the active Ops model README?",
+     "ref": "models:ops:.*/README\\.md",
+     "answer": "[Ll]icen[sc]e|Apache|MIT|OpenMDW|Llama"
+    },
+    {
+     "q": "What context length does the active Ops model support?",
+     "ref": "models:ops:.*/README\\.md",
+     "answer": "context|[0-9]+[KkM]|token"
+    },
+    {
+     "q": "Which inference engine does the active Ops model README recommend?",
+     "ref": "models:ops:.*/README\\.md",
+     "answer": "vllm|sglang|transformers|engine"
+    },
+    {
+     "q": "What quantization format is used by the active Ops model?",
+     "ref": "models:ops:.*/README\\.md",
+     "answer": "FP8|FP4|NVFP4|INT4|INT8|BF16|AWQ|GPTQ|quantiz"
+    },
+    {
+     "q": "Does the active Ops model support tool calling?",
+     "ref": "models:ops:.*/README\\.md",
+     "answer": "tool|function.?call"
+    },
+    {
+     "q": "What reasoning or thinking mode flags are described for the active Ops model?",
+     "ref": "models:ops:.*/README\\.md",
+     "answer": "think|reasoning|enable_thinking|effort"
+    },
+    {
+     "q": "What sampling temperature does the active Ops model README recommend?",
+     "ref": "models:ops:.*/README\\.md",
+     "answer": "temperature|top_p|top_k"
+    },
+    {
+     "q": "What parser flag is recommended for serving the active Ops model?",
+     "ref": "models:ops:.*/README\\.md",
+     "answer": "parser|tool-call-parser|reasoning-parser"
+    },
+    {
+     "q": "Does the active Ops model accept image or vision inputs?",
+     "ref": "models:ops:.*/README\\.md",
+     "answer": "vision|image|multimodal|text-only"
+    },
+    {
+     "q": "What parameter count is listed in the active Ops model README?",
+     "ref": "models:ops:.*/README\\.md",
+     "answer": "[0-9]+(\\.[0-9]+)?[BbMm]|billion|parameter"
+    },
+    {
+     "q": "What is the license stated in the active Crew model README?",
+     "ref": "models:crew:.*/README\\.md",
+     "answer": "[Ll]icen[sc]e|Apache|MIT|OpenMDW|Llama"
+    },
+    {
+     "q": "What context length does the active Crew model support?",
+     "ref": "models:crew:.*/README\\.md",
+     "answer": "context|[0-9]+[KkM]|token"
+    },
+    {
+     "q": "Which inference engine does the active Crew model README recommend?",
+     "ref": "models:crew:.*/README\\.md",
+     "answer": "vllm|sglang|transformers|engine"
+    },
+    {
+     "q": "What quantization format is used by the active Crew model?",
+     "ref": "models:crew:.*/README\\.md",
+     "answer": "FP8|FP4|NVFP4|INT4|INT8|BF16|AWQ|GPTQ|quantiz"
+    },
+    {
+     "q": "Does the active Crew model support tool calling?",
+     "ref": "models:crew:.*/README\\.md",
+     "answer": "tool|function.?call"
+    },
+    {
+     "q": "What reasoning or thinking mode flags are described for the active Crew model?",
+     "ref": "models:crew:.*/README\\.md",
+     "answer": "think|reasoning|enable_thinking|effort"
+    },
+    {
+     "q": "What sampling temperature does the active Crew model README recommend?",
+     "ref": "models:crew:.*/README\\.md",
+     "answer": "temperature|top_p|top_k"
+    },
+    {
+     "q": "What parser flag is recommended for serving the active Crew model?",
+     "ref": "models:crew:.*/README\\.md",
+     "answer": "parser|tool-call-parser|reasoning-parser"
+    },
+    {
+     "q": "What known limitations are documented in the active Crew model README?",
+     "ref": "models:crew:.*/README\\.md",
+     "answer": "limit|caveat|note|usage|require"
+    },
+    {
+     "q": "What chat template details are given in the active model READMEs?",
+     "ref": "models:(ops|crew):.*/README\\.md",
+     "answer": "template|chat|prompt|format"
+    }
+   ]
   }
  }
 }

@@ -124,6 +124,132 @@ def job_streaming() -> bool:
         return bool(on() and (_JOB["streamed"] or _JOB["turn_ran"]))
 
 
+DEAL_ISOLATE_ENV = "EAR_BRIDGE_JOB_DEAL_ISOLATE"
+_DOC_ERR_PREFIXES = ("Refused", "read_document works only", "Cannot", "Not found")
+
+
+def deal_isolate_on(env=None) -> bool:
+    """Kill switch EAR_BRIDGE_JOB_DEAL_ISOLATE (default 1): isolate stale job_hold / job_facts when switching Projects/ deals or on wrap-up close."""
+    e = os.environ if env is None else env
+    return str(e.get(DEAL_ISOLATE_ENV, "1")).strip().lower() not in ("0", "false", "no", "off", "")
+
+
+def _project_name_of_path(path: str) -> str:
+    """Case-folded project folder name immediately below 'Projects', or '' if not inside a project folder."""
+    from pathlib import PurePath
+    parts = PurePath(str(path or "").replace("\\", "/")).parts
+    for i, p in enumerate(parts):
+        if p == "Projects" and i + 1 < len(parts):
+            return parts[i + 1].strip().lower()
+    return ""
+
+
+def _parse_args_dict(raw) -> dict:
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str):
+        try:
+            import json
+            val = json.loads(raw or "{}")
+            return val if isinstance(val, dict) else {}
+        except ValueError:
+            return {}
+    return {}
+
+
+def _project_name_of_call(c: dict) -> str:
+    name = str((c or {}).get("name") or (c or {}).get("tool") or "")
+    if name not in ("read_document", "list_documents"):
+        return ""
+    a = _parse_args_dict((c or {}).get("args"))
+    for k in ("path", "folder", "dir", "root", "subdir"):
+        val = str(a.get(k) or "").strip()
+        if val:
+            pn = _project_name_of_path(val)
+            if pn:
+                return pn
+    return ""
+
+
+def _running_job_for_project(proj_name: str) -> bool:
+    """True when a queued/running background job targets `proj_name`."""
+    if not proj_name:
+        return False
+    try:
+        from . import job_chain, job_queue
+        for j in job_queue._all():
+            if str(j.get("state") or "") not in ("queued", "running"):
+                continue
+            args = j.get("args") if isinstance(j.get("args"), dict) else {}
+            keys = job_chain._deal_keys(args) if hasattr(job_chain, "_deal_keys") else []
+            if any(_project_name_of_path(k) == proj_name for k in keys):
+                return True
+            raw = str(args).lower()
+            if "projects/" + proj_name in raw or "projects\\" + proj_name in raw:
+                return True
+    except Exception:  # noqa: BLE001
+        return False
+    return False
+
+
+def switch_deal(new_deal: str) -> bool:
+    """Prune stale job_hold items/fill/review and job_facts reads from other Projects/ deals when switching to `new_deal`.
+    Does nothing if EAR_BRIDGE_JOB_DEAL_ISOLATE=0 or if a background job is currently queued/running for the old deal."""
+    if not on() or not deal_isolate_on():
+        return False
+    want = _project_name_of_path(new_deal)
+    if not want:
+        return False
+    old_names: set[str] = set()
+    with _LOCK:
+        for it in _REC["items"]:
+            pn = _project_name_of_call(it)
+            if pn and pn != want:
+                old_names.add(pn)
+    try:
+        from . import job_facts
+        with job_facts._LOCK:
+            for r in job_facts._READS:
+                pn = _project_name_of_path(r.get("path") or "")
+                if pn and pn != want:
+                    old_names.add(pn)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from . import review_ledger
+        with review_ledger._LOCK:
+            for ev in review_ledger.EVENTS:
+                if ev.get("kind") == "read":
+                    pn = _project_name_of_path(ev.get("deal") or "") or _project_name_of_path(ev.get("path") or "")
+                    if pn and pn != want:
+                        old_names.add(pn)
+            for d in review_ledger._DECLARED:
+                pn = _project_name_of_path(d)
+                if pn and pn != want:
+                    old_names.add(pn)
+    except Exception:  # noqa: BLE001
+        pass
+    if not old_names:
+        return False
+    if any(_running_job_for_project(o) for o in old_names):
+        return False
+    with _LOCK:
+        _REC["items"] = [it for it in _REC["items"] if not (_project_name_of_call(it) and _project_name_of_call(it) != want)]
+        _REC["fill"] = None
+        _REC["review"] = None
+    try:
+        from . import job_facts
+        job_facts.prune_to_deal(new_deal)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from . import review_ledger
+        review_ledger.prune_to_deal(new_deal)
+    except Exception:  # noqa: BLE001
+        pass
+    return True
+
+
 def note_ran(ran: list, *, is_user: bool, now: float | None = None) -> bool:
     """The round's finished tool calls. Opens the job when a document tool ran for the identified User and keeps each
     finished document tool's clipped result (item B). Returns True when this turn is a job."""
@@ -131,6 +257,17 @@ def note_ran(ran: list, *, is_user: bool, now: float | None = None) -> bool:
         return False
     now = time.time() if now is None else now
     hit = False
+    if deal_isolate_on():
+        seen_deals: dict[str, str] = {}
+        for c in ran or []:
+            res = str((c or {}).get("result") or "")
+            if not res.strip() or res.startswith(_DOC_ERR_PREFIXES):
+                continue
+            pn = _project_name_of_call(c)
+            if pn:
+                seen_deals.setdefault(pn, "Projects/" + pn)
+        if len(seen_deals) == 1:
+            switch_deal(next(iter(seen_deals.values())))
     try:
         from . import job_facts
         job_facts.note_ran(ran, now)                        # the documents' text, kept for the job's working-facts block

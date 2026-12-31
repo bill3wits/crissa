@@ -162,11 +162,14 @@ def tools(url: str = "") -> list:
     from . import practice_deal                         # build 30 (CRISSA_PRACTICE_DEAL, on; Home only): an INVENTED practice deal
     from . import mail_call                             # build 31 (CRISSA_MAIL_TOOL / the panel's Tools row, dark): her mail
     from . import camera_call                           # build 31 (CRISSA_CAMERA_TOOL=1, dark): room camera still frame
+    from . import brain_flags_call                      # build 32 §2 (CRISSA_PANEL_BRAIN_FLAGS=1, dark): allowlisted Easy-mode brain lane flags
+    from . import model_registry_call                   # build 32 §3 (CRISSA_MODELS_REGISTRY=1, dark): dynamic model registry & qualification
+    from . import config_change_call                    # build 32 §5 (CRISSA_PROPOSE_CONFIG_TOOL=1, dark): centralized switch config proposals
     from . import desk_round                            # build 29 the desk, merged in build 31 (CRISSA_DESK, default on): work the tray folder, show the page, set the nightly pass
     out = (out + own_tools.tools() + team.tools() + todo.tools() + skills.tools()
            + render_call.tools() + update_item_call.tools() + local_docs.tools() + template_fill.tools() + review_call.tools()
            + calculate_call.tools() + file_skill_call.tools() + board_call.tools() + blackboard_call.tools() + projects.tools()
-           + impress_call.tools() + helpers_call.tools() + job_queue.tools() + judge_call.tools() + practice_deal.tools() + mail_call.tools() + camera_call.tools() + desk_round.tools())
+           + impress_call.tools() + helpers_call.tools() + job_queue.tools() + judge_call.tools() + practice_deal.tools() + mail_call.tools() + camera_call.tools() + brain_flags_call.tools() + model_registry_call.tools() + config_change_call.tools() + desk_round.tools())
     if str(os.environ.get("CRISSA_TOOL_LOADER", "0")).strip().lower() in ("1", "true", "yes", "on"):
         # build 27 (DARK, CRISSA_TOOL_LOADER=1): a tool whose manifest says this computer cannot run it is not offered
         try:
@@ -599,6 +602,8 @@ def _work_display_result(args) -> str | None:
     p = zd.plan(args)
     if p.get("error") or p.get("what") != "document":
         return None
+    if doc_autotext_on() and str(args.get("shape") or "").strip().lower() == "reader":
+        return None                                 # explicit Reader mode opens on screen rather than being swallowed by /work
     return zd.shown_line(p)                         # the display tool's own sentence: one source
 
 
@@ -1016,6 +1021,161 @@ def precall(name: str, args, out: list, mark_turn: bool = True) -> str | None:
     return None
 
 
+DOC_AUTOTEXT_ENV = "CRISSA_DISPLAY_DOC_AUTOTEXT"
+DOC_AUTOTEXT_MAX_AGE_S = 180.0
+DOC_AUTOTEXT_FRESH_FALLBACK_S = 60.0
+_DOC_ERR_PREFIXES = ("Refused", "read_document works only", "read_document stopped", "No part ", "NOT DONE:",
+                     "Cannot", "Not found", "Intake (report only):")
+_TITLE_STOP = frozenset({"the", "and", "for", "with", "from", "that", "this", "letter", "document", "file", "page",
+                         "copy", "draft", "notes", "summary", "review", "reader", "new", "old"})
+
+
+def doc_autotext_on(env=None) -> bool:
+    """Kill switch CRISSA_DISPLAY_DOC_AUTOTEXT (default 1): fill empty display(what='document') text from path or recent read_document."""
+    e = os.environ if env is None else env
+    return str(e.get(DOC_AUTOTEXT_ENV, "1")).strip().lower() not in ("0", "off", "false", "no", "")
+
+
+def _strip_source_header(text: str) -> str:
+    s = str(text or "").replace("\r", "")
+    while s:
+        if s.startswith(("[Source:", "[intake_note]", "[mline]")):
+            nl = s.find("\n")
+            if nl < 0:
+                return ""
+            s = s[nl + 1:].lstrip("\n")
+            continue
+        break
+    return s
+
+
+def _match_tokens(s: str) -> set[str]:
+    return {t for t in re.findall(r"[a-z0-9]+", str(s or "").lower()) if len(t) >= 3 and t not in _TITLE_STOP}
+
+
+def _deal_of_path(path: str) -> str:
+    try:
+        from . import review_ledger
+        return review_ledger.deal_key(str(path or ""))
+    except Exception:  # noqa: BLE001
+        return os.path.dirname(str(path or ""))
+
+
+def _pick_recent_read(title: str, out: list, now: float | None = None) -> tuple[str, str, bool]:
+    """(path, text, from_facts) of the best matching successful read_document from this round (`out`) or job_facts._READS."""
+    now = time.time() if now is None else now
+    want = _match_tokens(title)
+    out_rows: list[tuple[str, str]] = []
+    for prev in reversed(out or []):
+        if str((prev or {}).get("name") or "") != "read_document":
+            continue
+        raw_a = prev.get("args")
+        try:
+            pa = json.loads(raw_a or "{}") if isinstance(raw_a, str) else (raw_a if isinstance(raw_a, dict) else {})
+        except ValueError:
+            pa = {}
+        if pa.get("list_only"):
+            continue
+        res = str(prev.get("result") or "")
+        if res.strip() and not res.startswith(_DOC_ERR_PREFIXES):
+            out_rows.append((str(pa.get("path") or ""), res))
+    if out_rows:
+        if len(out_rows) > 1 and want:
+            best_p, best_t = max(
+                out_rows,
+                key=lambda pt: len(want & _match_tokens(os.path.basename(pt[0]))),
+            )
+            if want & _match_tokens(os.path.basename(best_p)):
+                return best_p, best_t, False
+        return out_rows[0][0], out_rows[0][1], False
+    try:
+        from . import job_facts
+        with job_facts._LOCK:
+            rows = [dict(r) for r in job_facts._READS if now - float(r.get("ts") or 0.0) <= DOC_AUTOTEXT_MAX_AGE_S]
+    except Exception:  # noqa: BLE001
+        return "", "", False
+    rows = [r for r in rows if str(r.get("text") or "").strip() and not str(r.get("text") or "").startswith(_DOC_ERR_PREFIXES)]
+    if not rows:
+        return "", "", False
+    if len(rows) > 1:
+        if want:
+            best = max(rows, key=lambda r: (len(want & _match_tokens(os.path.basename(str(r.get("path") or "")))), float(r.get("ts") or 0.0)))
+            if want & _match_tokens(os.path.basename(str(best.get("path") or ""))):
+                return str(best.get("path") or ""), str(best.get("text") or ""), True
+        newest = max(rows, key=lambda r: float(r.get("ts") or 0.0))
+        same_deal = len({_deal_of_path(str(r.get("path") or "")) for r in rows}) == 1
+        if same_deal or (now - float(newest.get("ts") or 0.0) <= DOC_AUTOTEXT_FRESH_FALLBACK_S):
+            return str(newest.get("path") or ""), str(newest.get("text") or ""), True
+        return "", "", False
+    newest = rows[0]
+    return str(newest.get("path") or ""), str(newest.get("text") or ""), True
+
+
+def _title_from_path(rpath: str) -> str:
+    """Derive a clean human-readable display title from a document path."""
+    base = os.path.basename(str(rpath or "").strip())
+    if not base:
+        return ""
+    stem = os.path.splitext(base)[0]
+    t = " ".join(re.sub(r"[_-]+", " ", stem).split()).strip()
+    m = re.match(r"^\d{2}\s+(.+)$", t)
+    if m and len(re.findall(r"[A-Za-z]", m.group(1))) >= 3:
+        t = m.group(1).strip()
+    if t and t == t.lower():
+        t = t[0].upper() + t[1:]
+    return t[:100].rstrip()
+
+
+def _autotext_display_doc(args, out: list) -> tuple[bool, str | None]:
+    """Populate args['text'] for display(what='document') when empty (identified User only).
+    Returns (populated, refusal_message)."""
+    if not doc_autotext_on() or not isinstance(args, dict):
+        return False, None
+    if str(args.get("what") or "").strip().lower() != "document" or str(args.get("text") or "").strip():
+        return False, None
+    from . import job_facts, local_docs, office_clean, review_ledger, tool_gate_call
+    if not local_docs._is_user():
+        return False, None
+    path = str(args.get("path") or args.get("file") or "").strip()
+    if path:
+        _rpre = precall("read_document", {"path": path}, out, mark_turn=False)
+        if _rpre is not None:
+            return False, _rpre
+        privacy_calls.note_open("read_document", {"path": path})
+        office_clean.note_open()
+        res = str(local_docs.run("read_document", {"path": path}))
+        if not res.strip() or res.startswith(_DOC_ERR_PREFIXES):
+            return False, None
+        review_ledger.note_read({"path": path}, res)
+        job_facts.note_ran([{"name": "read_document", "args": json.dumps({"path": path}), "result": res}])
+        tool_gate_call.note_local_text([{"name": "read_document", "result": res}])
+        args["text"] = _strip_source_header(res).strip()
+        args["secure"] = True
+        if args["text"] and not str(args.get("title") or "").strip():
+            auto_t = _title_from_path(path)
+            if auto_t:
+                args["title"] = auto_t
+        return bool(args["text"]), None
+    rpath, rtext, from_facts = _pick_recent_read(str(args.get("title") or ""), out)
+    if not rtext.strip():
+        return False, None
+    if from_facts:
+        _rpre = precall("read_document", {"path": rpath} if rpath else {}, out, mark_turn=False)
+        if _rpre is not None:
+            return False, _rpre
+    if rpath:
+        privacy_calls.note_open("read_document", {"path": rpath})
+    office_clean.note_open()
+    tool_gate_call.note_local_text([{"name": "read_document", "result": rtext}])
+    args["text"] = _strip_source_header(rtext).strip()
+    args["secure"] = True
+    if args["text"] and not str(args.get("title") or "").strip() and rpath:
+        auto_t = _title_from_path(rpath)
+        if auto_t:
+            args["title"] = auto_t
+    return bool(args["text"]), None
+
+
 def _run(calls: Calls, conductor_url: str, *, timeout: float = 20.0, post=None) -> list[dict]:
     """Run each call at the conductor; [{id, name, args, result}]. A failure is a NOT DONE result, never raised."""
     from . import own_tools, skills, team, todo
@@ -1036,6 +1196,22 @@ def _run(calls: Calls, conductor_url: str, *, timeout: float = 20.0, post=None) 
         if _pre is not None:
             out.append(dict(c, result=_pre, paused=True))
             continue
+        if c["name"] == "display":
+            _filled, _refusal = _autotext_display_doc(args, out)
+            if _refusal is not None:
+                out.append(dict(c, result=_refusal, paused=True))
+                continue
+            if _filled:
+                _pre2 = precall(c["name"], args, out)  # re-run gates on populated text
+                if _pre2 is not None:
+                    out.append(dict(c, result=_pre2, paused=True))
+                    continue
+                from . import tool_gate_call as _tgc
+                _room = _tgc.secure_room_check("display", str(args.get("text") or ""), _tgc.ROOM_TOOL_LINE)
+                if _room is not None:                  # covers short local docs (< 24 chars) skipped by _chunks()
+                    out.append(dict(c, result=_room, paused=True))
+                    continue
+                args["secure"] = True                  # local document text stays marked even when short (< 24 chars)
         if own_tools.wants_show(c["name"], args):      # 2026-11-29 (EAR_BRIDGE_WEB_READ_SHOW): the kit shows what it read
             out.append(_web_read_show(c, args, conductor_url, timeout=timeout, post=post))
             continue
@@ -1229,6 +1405,18 @@ def _run(calls: Calls, conductor_url: str, *, timeout: float = 20.0, post=None) 
             _cr = camera_call.run_with_meta(c["name"], args if isinstance(args, dict) else {})
             out.append(dict(c, result=str(_cr["result"]), camera_shape=dict(_cr.get("shape") or {})))
             continue
+        from . import brain_flags_call
+        if brain_flags_call.handles(c["name"]):        # build 32 §2 (CRISSA_PANEL_BRAIN_FLAGS): allowlisted Easy-mode brain flags
+            out.append(dict(c, result=str(brain_flags_call.run(c["name"], args if isinstance(args, dict) else {}))))
+            continue
+        from . import model_registry_call
+        if model_registry_call.handles(c["name"]):     # build 32 §3 (CRISSA_MODELS_REGISTRY): dynamic model registry
+            out.append(dict(c, result=str(model_registry_call.run(c["name"], args if isinstance(args, dict) else {}))))
+            continue
+        from . import config_change_call
+        if config_change_call.handles(c["name"]):      # build 32 §5 (CRISSA_PROPOSE_CONFIG_TOOL): switch config proposals
+            out.append(dict(c, result=str(config_change_call.run(c["name"], args if isinstance(args, dict) else {}))))
+            continue
         from . import desk_round
         if desk_round.handles(c["name"]):              # build 29 the desk: identified User only (the tool checks); the pass is its own process
             out.append(dict(c, result=str(desk_round.run(c["name"], args if isinstance(args, dict) else {}, player=_work_base(conductor_url) or None))))
@@ -1368,12 +1556,18 @@ def follow_up(messages: list, said: str, ran: list[dict], *, shown_note: str | N
 # EAR_BRIDGE_SHOWN_SHORT=0.
 SHOWN_NOTE = (" - The User can read it on the screen now: say one short sentence about it (what it is), and do not read "
               "it aloud.")
-SHOWN_MAX_TOKENS = 70
+SHOWN_MAX_TOKENS = 110
 READ_ASK = re.compile(r"\b(?:read|say|tell)\b[^.?!]{0,30}\b(?:it|that|this|out|aloud|to me|the)\b|\bread\b", re.I)
 
 
 def shown_short_on() -> bool:
     return str(os.environ.get("EAR_BRIDGE_SHOWN_SHORT", "1")).strip().lower() not in ("0", "off", "false", "no")
+
+
+def shown_short_no_think_on(env=None) -> bool:
+    """Kill switch EAR_BRIDGE_SHOWN_SHORT_NO_THINK (default 1): disable thinking on capped post-display replies."""
+    e = os.environ if env is None else env
+    return str(e.get("EAR_BRIDGE_SHOWN_SHORT_NO_THINK", "1")).strip().lower() not in ("0", "off", "false", "no")
 
 
 def short_after(ran: list[dict], user_text: str) -> int | None:

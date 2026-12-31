@@ -777,8 +777,9 @@ def tools() -> list:
                "args": {"type": "object", "description": "what the kind needs. helpers: {jobs: [{document, brief, calculate}...]}; when the User asks for a FILLED TEMPLATE (a summary, an analysis sheet) add template (the template file's name in the documents folders) and output_name: the job then reads, works out the sums, fills the template as a draft and has it checked, all by itself. 'Fill the <template>' for the documents of a project or folder is this job: the template and every document of its folder (each with brief 'every fact the template asks for'); do not fill it in the turn. To COMPARE two deals and recommend one, give the documents of both deals (each deal in its own folder) and compare: true, no template: the job reads both, works out the sums for each and writes a compare-and-recommend memo as a draft that is checked. Without a template or compare it only reads the documents."},
                "steps": {"type": "array", "items": {"type": "string"}, "description": "optional: the checklist lines"}},
               ["kind"]),
-        _tool("job_status", "Where a background job stands, once start_background_job has returned its id or the User asks how one is going "
-              "(with no job: the recent ones). Identified User only.",
+        _tool("job_status", "Where a background job stands, once start_background_job has returned its id or the User asks how one is going, "
+              "whether it is checked, or what is left open (with no job: the recent ones). Read-only: answer status and check questions here or with "
+              "review_deliverable, never by calling fill_template. Identified User only.",
               {"job": {"type": "string", "description": "the job id exactly as start_background_job returned it"}}, []),
         _tool("cancel_job", "Stop a background job before its next step. Identified User only.",
               {"job": {"type": "string", "description": "the job id"}}, ["job"]),
@@ -838,7 +839,15 @@ def _describe(job: dict) -> str:
 
 DUP_WINDOW_S = 600.0
 _INSTRUCTION = re.compile(r"\b(?:fill|refill|redo|re-?do|re-?run|run|again|another|start|make|build|draft|write|create|generate|produce|"
-                          r"do\s+it|try|update|revise|change|fix|new\s+one|second|start\s+over)\b", re.I)
+                          r"do\s+it|do\s+that|try|update|revise|rewrite|change|fix|new\s+one|second\s+(?:draft|copy|pass|fill|run|time|version)|start\s+over)\b", re.I)
+_PASSIVE_ACK = re.compile(
+    r"^\s*(?:good|okay|ok|thanks|thank\s+you|got\s+it|great|sounds\s+good|looks\s+good|nice|cool|alright|all\s+right|"
+    r"perfect|awesome|fine|lovely|understood|noted|cheers|yep,?\s+thanks|yes,?\s+thanks|good,?\s+thanks|"
+    r"good,?\s+how\s+is\s+it\s+going|how\s+is\s+it\s+going|how's\s+it\s+going|status|is\s+it\s+done)"
+    r"[\s.!?,]*$", re.I)
+_SHORT_GO = re.compile(
+    r"^\s*(?:yes|yeah|yep|yup|sure|go\s+ahead|please\s+do|do\s+that|do\s+it|ok(?:ay)?\s+start|rewrite(?:\s+it)?|"
+    r"(?:the\s+)?(?:latter|former|first|second|third|last|other)(?:\s+one)?)\s*[.!]*\s*$", re.I)
 
 
 _SYSTEM_START = threading.local()      # b31 talk-refill round 3: the code's own start of a job for a stated reason (a held row with fix rounds left)
@@ -911,14 +920,20 @@ def _dup_of(kind: str, args) -> dict | None:
         words = " ".join(str(display_call._ASKED.get("t") or "").split())
         if not words or _INSTRUCTION.search(words):
             return None                                  # no turn words (no evidence) or a real instruction: today's road
-        tpl = str(job_chain.template_of(args) or "").strip().lower()
-        if not tpl:
+        tpl_key = _template_key(args) or str(job_chain.template_of(args) or "").strip().lower()
+        if not tpl_key:
             return None
         now = NOW()
         for j in reversed(_all()):
-            if j.get("kind") != "helpers" or str((j.get("args") or {}).get("template") or "").strip().lower() != tpl:
+            jargs = j.get("args") or {}
+            j_key = _template_key(jargs) or str(job_chain.template_of(jargs) or jargs.get("template") or "").strip().lower()
+            if j.get("kind") != "helpers" or j_key != tpl_key:
                 continue
-            if j.get("state") in ("queued", "running") or (j.get("state") == "done" and now - float(j.get("finished") or 0) < DUP_WINDOW_S):
+            if j.get("state") in ("queued", "running"):
+                return j
+            if j.get("state") == "done" and now - float(j.get("finished") or 0) < DUP_WINDOW_S:
+                if "?" not in words and _SHORT_GO.match(words) and not _PASSIVE_ACK.match(words):
+                    continue
                 return j
     except Exception:  # noqa: BLE001 - the guard is never worth a failed start
         return None

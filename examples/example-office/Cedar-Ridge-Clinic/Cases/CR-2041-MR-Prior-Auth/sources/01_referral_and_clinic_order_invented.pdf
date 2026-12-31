@@ -1,0 +1,109 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [7 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+5 0 obj
+<< /Title (01 Referral and Clinic Order \(Invented\)) /Author (Cedar Ridge Invented Demo) >>
+endobj
+6 0 obj
+<< /Length 6495 >>
+stream
+0.75 w
+0.090 0.300 0.380 rg
+0.0 728.0 612.0 64.0 re
+f
+BT /F2 14.0 Tf 1.000 1.000 1.000 rg 1 0 0 1 44.0 760.0 Tm (CEDAR RIDGE ORTHOPEDIC & SPORTS CLINIC) Tj ET
+BT /F1 8.5 Tf 0.860 0.930 0.950 rg 1 0 0 1 44.0 743.0 Tm (410 Alder Creek Way, Suite 200, Brookfield, OR 97000  |  Tel: 555-014-2200  |  Fax: 555-014-2201) Tj ET
+BT /F2 8.0 Tf 1.000 0.920 0.650 rg 1 0 0 1 435.0 762.0 Tm (INVENTED DEMO RECORD) Tj ET
+BT /F1 7.5 Tf 0.950 0.950 0.950 rg 1 0 0 1 435.0 749.0 Tm (NOT REAL PHI) Tj ET
+BT /F2 12.5 Tf 0.090 0.300 0.380 rg 1 0 0 1 44.0 702.0 Tm (ORTHOPEDIC CONSULTATION & DIAGNOSTIC IMAGING ORDER) Tj ET
+1.20 w 0.090 0.300 0.380 RG 44.0 696.0 m 568.0 696.0 l S
+0.75 w
+0.950 0.970 0.980 rg
+0.760 0.820 0.860 RG
+44.0 600.0 524.0 82.0 re
+B
+BT /F2 9.2 Tf 0.120 0.140 0.180 rg 1 0 0 1 56.0 668.0 Tm (Patient Name:) Tj ET
+BT /F1 9.2 Tf 0.120 0.140 0.180 rg 1 0 0 1 136.0 668.0 Tm (Maren Reid) Tj ET
+BT /F2 9.2 Tf 0.120 0.140 0.180 rg 1 0 0 1 320.0 668.0 Tm (MRN / Case Code:) Tj ET
+BT /F1 9.2 Tf 0.120 0.140 0.180 rg 1 0 0 1 418.0 668.0 Tm (MRN-004821 / CR-2041) Tj ET
+BT /F2 9.2 Tf 0.120 0.140 0.180 rg 1 0 0 1 56.0 650.0 Tm (Date of Birth:) Tj ET
+BT /F1 9.2 Tf 0.120 0.140 0.180 rg 1 0 0 1 136.0 650.0 Tm (1984-07-14) Tj ET
+BT /F2 9.2 Tf 0.120 0.140 0.180 rg 1 0 0 1 320.0 650.0 Tm (Order / Referral Date:) Tj ET
+BT /F1 9.2 Tf 0.120 0.140 0.180 rg 1 0 0 1 418.0 650.0 Tm (2026-12-18) Tj ET
+BT /F2 9.2 Tf 0.120 0.140 0.180 rg 1 0 0 1 56.0 632.0 Tm (Patient Phone:) Tj ET
+BT /F1 9.2 Tf 0.120 0.140 0.180 rg 1 0 0 1 136.0 632.0 Tm (555-012-8844) Tj ET
+BT /F2 9.2 Tf 0.120 0.140 0.180 rg 1 0 0 1 320.0 632.0 Tm (Insurance Plan:) Tj ET
+BT /F1 9.2 Tf 0.120 0.140 0.180 rg 1 0 0 1 418.0 632.0 Tm (Westmark Mutual Health) Tj ET
+BT /F2 9.2 Tf 0.120 0.140 0.180 rg 1 0 0 1 56.0 614.0 Tm (Ordering Provider:) Tj ET
+BT /F1 9.2 Tf 0.120 0.140 0.180 rg 1 0 0 1 146.0 614.0 Tm (Dr. Elena Vance, MD) Tj ET
+BT /F2 9.2 Tf 0.120 0.140 0.180 rg 1 0 0 1 320.0 614.0 Tm (Ordering NPI:) Tj ET
+BT /F1 9.2 Tf 0.120 0.140 0.180 rg 1 0 0 1 418.0 614.0 Tm (1992004411) Tj ET
+BT /F2 10.2 Tf 0.090 0.300 0.380 rg 1 0 0 1 44.0 570.0 Tm (1. REQUESTED PROCEDURE & CODING) Tj ET
+BT /F2 9.5 Tf 0.120 0.140 0.180 rg 1 0 0 1 54.0 552.0 Tm (Procedure Ordered:  MRI Right Knee WITHOUT contrast) Tj ET
+BT /F1 9.5 Tf 0.120 0.140 0.180 rg 1 0 0 1 54.0 537.0 Tm (CPT Code:           73721  \(MRI, lower extremity joint other than hip; without contrast\)) Tj ET
+BT /F1 9.5 Tf 0.120 0.140 0.180 rg 1 0 0 1 54.0 522.0 Tm (ICD-10-CM Code:     M23.211  \(Derangement of anterior horn of medial meniscus, old tear, right knee\)) Tj ET
+BT /F1 9.5 Tf 0.120 0.140 0.180 rg 1 0 0 1 54.0 507.0 Tm (Request Priority:   Routine / Standard \(non-urgent\)  |  Contrast Requested: No) Tj ET
+BT /F2 10.2 Tf 0.090 0.300 0.380 rg 1 0 0 1 44.0 479.0 Tm (2. CLINICAL HISTORY & CONSERVATIVE CARE SUMMARY) Tj ET
+BT /F1 9.3 Tf 0.120 0.140 0.180 rg 1 0 0 1 54.0 462.0 Tm (42-year-old patient presenting with persistent right medial joint-line pain following a) Tj ET
+BT /F1 9.3 Tf 0.120 0.140 0.180 rg 1 0 0 1 54.0 448.5 Tm (twisting injury in early October 2026. Physical examination demonstrates medial joint-line) Tj ET
+BT /F1 9.3 Tf 0.120 0.140 0.180 rg 1 0 0 1 54.0 435.0 Tm (tenderness, mild pain with McMurray maneuver, and intermittent mechanical catching on deep) Tj ET
+BT /F1 9.3 Tf 0.120 0.140 0.180 rg 1 0 0 1 54.0 421.5 Tm (flexion. Conservative care was initiated on 2026-11-09 at Alderwood Physical Therapy) Tj ET
+BT /F1 9.3 Tf 0.120 0.140 0.180 rg 1 0 0 1 54.0 408.0 Tm (Associates alongside oral NSAID therapy \(Naproxen 500 mg BID\).) Tj ET
+BT /F1 9.3 Tf 0.120 0.140 0.180 rg 1 0 0 1 54.0 388.5 Tm (Per patient report during today's visit \(2026-12-18\), patient has completed over six weeks) Tj ET
+BT /F1 9.3 Tf 0.120 0.140 0.180 rg 1 0 0 1 54.0 375.0 Tm (of physical therapy and requests MRI evaluation of the medial meniscus. Formal attendance) Tj ET
+BT /F1 9.3 Tf 0.120 0.140 0.180 rg 1 0 0 1 54.0 361.5 Tm (log attached separately in clinic packet \(04_pt_attendance_and_med_list_invented.xlsx\).) Tj ET
+BT /F1 9.3 Tf 0.120 0.140 0.180 rg 1 0 0 1 54.0 342.0 Tm (Prior Imaging: Right Knee 3-view plain radiograph \(X-ray\) completed 2026-11-04 at) Tj ET
+BT /F1 9.3 Tf 0.120 0.140 0.180 rg 1 0 0 1 54.0 328.5 Tm (Brookfield Diagnostic Imaging. Report reviewed \(no fracture; mild medial joint space) Tj ET
+BT /F1 9.3 Tf 0.120 0.140 0.180 rg 1 0 0 1 54.0 315.0 Tm (narrowing\). Copy attached separately.) Tj ET
+BT /F1 9.3 Tf 0.120 0.140 0.180 rg 1 0 0 1 54.0 295.5 Tm (Allergies / Medications: See scanned intake card and clinic medication/allergy workbook for full reconciliation.) Tj ET
+BT /F2 10.2 Tf 0.090 0.300 0.380 rg 1 0 0 1 44.0 267.5 Tm (3. PRIOR-AUTHORIZATION NOTES) Tj ET
+BT /F1 9.3 Tf 0.120 0.140 0.180 rg 1 0 0 1 54.0 250.5 Tm (Submit completed prior-authorization packet to Westmark Mutual Health under Policy) Tj ET
+BT /F1 9.3 Tf 0.120 0.140 0.180 rg 1 0 0 1 54.0 237.0 Tm (MP-ORTHO-114 only after administrative verification of PT duration, imaging lookback) Tj ET
+BT /F1 9.3 Tf 0.120 0.140 0.180 rg 1 0 0 1 54.0 223.5 Tm (window, allergy reconciliation, and supervising clinician review. If submitting under a) Tj ET
+BT /F1 9.3 Tf 0.120 0.140 0.180 rg 1 0 0 1 54.0 210.0 Tm (clinical exception, attending cosignature line below must be completed prior to portal) Tj ET
+BT /F1 9.3 Tf 0.120 0.140 0.180 rg 1 0 0 1 54.0 196.5 Tm (upload.) Tj ET
+0.75 w
+0.680 0.720 0.760 RG
+44.0 77.0 524.0 92.0 re
+S
+BT /F2 8.8 Tf 0.090 0.300 0.380 rg 1 0 0 1 56.0 153.0 Tm (ORDERING CLINICIAN SIGNATURE \(REQUIRED\)) Tj ET
+BT /F2 9.5 Tf 0.120 0.140 0.180 rg 1 0 0 1 56.0 131.0 Tm (Signed electronically by:  /s/ Elena Vance, MD   \(NPI: 1992004411\)) Tj ET
+BT /F1 9.5 Tf 0.120 0.140 0.180 rg 1 0 0 1 410.0 131.0 Tm (Date:  2026-12-18) Tj ET
+0.75 w 0.820 0.850 0.880 RG 56.0 119.0 m 554.0 119.0 l S
+BT /F2 8.5 Tf 0.450 0.250 0.080 rg 1 0 0 1 56.0 104.0 Tm (ATTENDING / EXCEPTION COSIGNATURE \(IF REQUIRED FOR PLAN EXCEPTION\)) Tj ET
+BT /F1 9.2 Tf 0.350 0.350 0.350 rg 1 0 0 1 56.0 87.0 Tm (Cosignature:  _______________________________________) Tj ET
+BT /F1 9.2 Tf 0.550 0.150 0.150 rg 1 0 0 1 410.0 87.0 Tm (Date:  ____________  [BLANK]) Tj ET
+0.75 w 0.800 0.820 0.850 RG 44.0 48.0 m 568.0 48.0 l S
+BT /F1 8.0 Tf 0.450 0.480 0.520 rg 1 0 0 1 44.0 34.0 Tm (Cedar Ridge Orthopedic & Sports Clinic  |  Document 01 \(Invented Demo Packet\)  |  Page 1 of 1) Tj ET
+BT /F1 8.0 Tf 0.450 0.480 0.520 rg 1 0 0 1 415.0 34.0 Tm (Ref: CR-2041 / MRN-004821) Tj ET
+endstream
+endobj
+7 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 6 0 R >>
+endobj
+xref
+0 8
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000121 00000 n 
+0000000218 00000 n 
+0000000320 00000 n 
+0000000428 00000 n 
+0000006975 00000 n 
+trailer
+<< /Size 8 /Root 1 0 R /Info 5 0 R >>
+startxref
+7111
+%%EOF

@@ -450,12 +450,27 @@ class Papers:
             total += len(rows)
         return total
 
+    _FORMATTED_BRACKET_NUM = re.compile(
+        r"^\s*[-+]?(?:[$€£]?\s*\d[\d,]*(?:\.\d+)?(?:\s*%|\s*[xX])?|\d+:\d{2})\s*"
+        r"\[([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)\]\s*$"
+    )
+
     @staticmethod
     def _num(v):
         if v is None:
             return None
+        s = str(v).strip()
+        m = Papers._FORMATTED_BRACKET_NUM.match(s)
+        if m:
+            try:
+                return float(m.group(1))
+            except ValueError:
+                return None
+        cleaned = s.replace(",", "").replace("$", "").replace("€", "").replace("£", "").replace("%", "").strip()
+        if len(cleaned) > 1 and cleaned[-1] in ("x", "X"):
+            cleaned = cleaned[:-1].strip()
         try:
-            return float(str(v).replace(",", "").replace("$", "").replace("%", "").strip())
+            return float(cleaned)
         except ValueError:
             return None
 

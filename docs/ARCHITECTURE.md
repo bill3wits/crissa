@@ -4,22 +4,136 @@ One source for this page, the site's architecture page and the README's "How Cri
 the README markers). Every number is read from Crissa's own logs by the gate report, with its date.
 
 <!-- README:begin -->
-You speak; the **ear** hears you; the **bridge** decides when you have finished and sends your words to **your
-agent**; the agent's reply comes back as text; **The voice** speaks it; **The face** moves with that voice; and Crissa
-**window** shows it all.
+You speak; the **ear** hears you; the **bridge** runs your turn, privacy gates, and tools; **your local brain** (or any
+OpenAI-compatible server) thinks; **the voice** speaks each piece; **the face** moves in time with the voice; and the
+**Wall** shows it all alongside interactive planning canvases, documents, and controls.
 
 | part | what it does | where it runs |
 |---|---|---|
-| the ear | listens, finds speech, writes it down, knows your voice | the processor |
-| the bridge | waits for the end of your turn, sends it to your agent, runs Crissa's tools, cuts the reply into pieces to speak | the processor |
-| your agent | the thinking: any agent that speaks the OpenAI chat API | wherever you put it (on the card, on another computer, or in the cloud) |
-| The voice | turns each piece into the voice | the processor (Pocket) or the card (Chatterbox-Turbo) |
-| The face, painted | paints the mouth on the filmed loops from Crissa's own pictures, in time with the voice | the processor |
-| The face, drawn | draws the whole face from the voice, 1.12 s of picture at a time | the card (SoulX-FlashHead) |
-| The window | the Wall: the loop, the face, the page Crissa shows | the processor |
+| ear & STT | listens (TEN VAD + voice ID), transcribes speech (Cohere ASR) | CPU (`:8190`, `:8096`) |
+| presence & camera | identifies who is in the room, ring-buffer vision, Single/Double Secure lock | CPU (`:8219`, `:8192`) |
+| bridge | turn-taking, over-line judge, sentence yield, Office privacy gate, tool execution | CPU (`:8194`) |
+| brain (Ops + optional Crew) | OpenAI-compatible chat API (default Qwen4 35B-A3B NVFP4; optional second Crew brain) | GPU (`:8000`, `:8005`) or cloud |
+| voice & lip aligner | the processor (Pocket) RAM-locked with Keep-Warm, or the card (Chatterbox-Turbo) + aligner | CPU (`:8188`, `:8195`) or GPU (`:8186`) |
+| face | SoulX-FlashHead drawn head (warm starts + wake acknowledgements) or painted mouth | GPU (`:8392`) or CPU |
+| player & Wall | Qt glass window, Blackboard canvas, Letter/Reader/Slide sheets, Impress control | CPU (`:8100`) |
+| Control Panel & Knowledge DB | brain/VRAM fit manager, switch rollback, hybrid FTS + vector local index | CPU (`:8097`, `:8227`) |
 <!-- README:end -->
 
-## One turn, measured (2026-11-28, a reading from Genesis, the drawn head, the voice on Pocket)
+## Current Architecture (2.0.x / Build 32, updated 2026-12-30)
+
+All core services run locally on loopback (`127.0.0.1`). A single port offset (`CRISSA_PORT_OFFSET`) shifts the full
+stack so another install can run beside it without conflicts.
+
+### End-to-end talking round trip
+
+    microphone -> ear (8190: TEN VAD + voice print)
+               -> speech-to-text (8096: Cohere ASR)
+               -> presence & face ID (8219) + camera grabber (8192: zero-copy RAM ring buffer, Secure lamp)
+               -> ear bridge (8194: turn-taking, over-line judge, sentence yield, Office privacy gate, tools)
+               -> local brain Ops (8000: default Qwen4 35B-A3B NVFP4 on SGLang, 1M context)
+                  [optional Krew Crew brain on 8005: Qwen 3.8 27B / Inkling-2-Mini / Nemotron 30B]
+               -> voice (Pocket CPU 8188, MemorySwapMax=0 RAM-locked + Keep-Warm, 64 ms warm first-audio;
+                         or Chatterbox-Turbo GPU 8186 with painted mouth)
+               -> lip aligner (8195)
+               -> drawn face (8392: SoulX-FlashHead 1.3B, warm starts + pre-baked wake acknowledgements)
+               -> conductor player (8100) -> Qt Wall glass (crissa-wall)
+
+- **Thinking policy:** thinking is enabled for local document jobs and disabled for fast spoken turns.
+- **Warm wake acknowledgements (2026-12-30):** pre-baked stored wake acknowledgements on the desk pose clock **385 ms**
+  live wake-to-first-audio across 5 equal-chance phrases on the reference desktop.
+- **Voice warm latency (2026-12-30):** Pocket TTS on CPU is RAM-locked (`MemorySwapMax=0`) with active Keep-Warm and
+  measured **64 ms** warm first-audio latency.
+
+### Interactive visual and workspace tools (separate from LibreOffice)
+
+- **Blackboard (`:8100/blackboard`):** native dark spatial planning and ideating canvas with zones, draggable cards and
+  nodes, solid/dashed arrows, Crissa's animated virtual pointer (`wiggle`, `circle`, and `tap` gestures, never touches
+  the OS cursor), persistent chalk markers (`circle`, `underline`, `strike`, `highlight`, `callout`), two-way drag and
+  click feedback into the next turn, 16:9 slide deck mode, HTML artifact graduation, and pure-Python `.odp` export.
+- **Working Board:** lightweight numbered text checklist carried in every turn until cleared.
+- **Display Sheet:** Letter (portrait), Reader (landscape two-column with margin comments), and Slide (16:9) layouts.
+- **LibreOffice Impress Live Control (`impress_drive`):** separate local loopback UNO driver restricted to
+  `outputs/*.odp`, yielding immediately on "Stop", "Hands off", or any mouse or keyboard touch.
+
+### Local document and deliverable engine
+
+Finance, Legal, and Medical office skills run locally with `list_documents`, `read_document`, and `fill_template`
+(`.xlsx`, `.docx`, `.md`, `.txt`, `.csv`, `.html`), exact local `calculate`, deterministic `review_deliverable`
+verification enforcing DRAFT vs CHECKED gates, background jobs, and the Desk tray (briefs, drafts, morning page).
+
+### Privacy, security, and controlled outcalls
+
+- **Home vs Office mode (fail-closed):** opening a local document in Office mode pauses outside tools, writes
+  shape-only logs (no raw document prose), and clears clipboard and temporary holders on close.
+- **Single Secure vs Double Secure lock:** Crissa does not toggle, activate, or accept passwords for Double Secure.
+- **Room Vision v2 (`look`):** reads frame bursts from the RAM ring buffer with local OCR and gated gimbal movement
+  that obeys Secure mode.
+- **Zero third-party telemetry:** `ORT_DISABLE_TELEMETRY=1` and offline Hugging Face caches keep runtime libraries quiet.
+
+### Control Panel (`:8097`) and Knowledge DB (`:8227`)
+
+- **Control Panel (`:8097`):** self-contained **Core** (`Ops :8000`) and **Krew** (`Crew :8005`) tabs with live
+  per-row VRAM fit math (`nvidia-smi` + `card-memory` table), Ops KV shrink and restore, Dual-Mode planning
+  (`2x Qwen 3.8 27B`, `2x Inkling-2-Mini`), Easy/Dev brain and switch editors with deterministic rollback, and the
+  dynamic model registry.
+- **Knowledge DB (`:8227`):** hybrid SQLite FTS plus local vector embeddings (`intfloat/multilingual-e5-small`) indexing
+  kit docs, manuals, memory, Krew docs, and active Ops/Crew model READMEs, with semver no-downgrade release checks and
+  automatic loopback refresh hooks.
+
+### Current service ports (loopback `127.0.0.1` only)
+
+| service | port | role |
+|---|---|---|
+| Ops local brain | 8000 | default SGLang brain (`Qwen4 35B-A3B NVFP4`) |
+| forwarder | 8001 | optional add-on pack hop |
+| Crew local brain | 8005 | optional Krew second brain |
+| Speech-to-text (ASR) | 8096 | Cohere ASR on CPU |
+| Control Panel | 8097 | Core/Krew tabs, VRAM fit, switch editors, rollback |
+| home feed | 8099 | Wall home feed |
+| conductor player | 8100 | Wall window, `/blackboard`, media/player API |
+| browser debug | 8183 | Crissa-managed browser loopback port |
+| ComfyUI (Render) | 8184 | optional local image/video runner |
+| Multilingual voice | 8185 | optional non-English GPU voice |
+| Chatterbox-Turbo | 8186 | GPU voice (paired with painted mouth) |
+| Audio8 | 8187 | CPU announcer (non-kit) |
+| Pocket TTS | 8188 | CPU voice (RAM-locked + Keep-Warm) |
+| Kokoro TTS | 8189 | resident fallback CPU voice |
+| Ear (STT turns) | 8190 | TEN VAD + voice print turns |
+| camera grabber | 8192 | zero-copy RAM ring buffer, snapshots, PTZ |
+| background door | 8193 | gated background brain door |
+| ear bridge | 8194 | turn-taking, over-line judge, tools, privacy gate |
+| lip aligner | 8195 | word timing alignment |
+| enroll | 8196 | registration coach |
+| oracle | 8197 | face check and door feed |
+| Presence | 8219 | room presence, face ID, Single/Double Secure lamp |
+| phone bridge | 8226 | optional companion link |
+| Knowledge DB | 8227 | hybrid SQLite FTS + local vector index |
+| drawn head | 8392 | SoulX-FlashHead 1.3B live face service |
+
+One offset (`CRISSA_PORT_OFFSET`) shifts the kit-managed ports together. See [CONFIGURATION.md](CONFIGURATION.md#ports)
+for the generated table.
+
+### Current GPU card budget (RTX PRO 6000 Blackwell Workstation Edition, 96 GB)
+
+Figures come from `card-memory.json` (measured holds add a 2.0 GiB margin for `free_gb_needed`) and `2026-12-30`
+measurements. Entries without a measured run are labeled explicitly.
+
+| component | held VRAM | free needed | measured / notes |
+|---|---|---|---|
+| Drawn head (`SoulX-FlashHead 1.3B`, full 448 px) | 11.8 GiB (cap 11.0 GiB; earlier run 10.9 GB) | 12 GB gate | 2026-12-30 stack measurement (earlier 2026-11-24 single run: 10.9 GB) |
+| Drawn head (light decoder) | 14.0 GiB cap | 15 GB gate | not measured |
+| Ops default: `Qwen4 35B-A3B NVFP4` (SGLang, 1M ctx) | 38.1 GiB (39,027 MiB) | 40.1 GiB | measured 2026-12-23 alone (6 at once, 335,680-token pool) |
+| `Qwen 3.8 27B` dense (SGLang, 131k ctx) | 41.3 GiB (42,329 MiB) | 43.3 GiB | measured 2026-12-23 alone (8 at once, 312,093-token pool) |
+| `Inkling-2-Mini` (SGLang, 131k ctx, on trial) | 40.3 GiB (41,252 MiB) | 42.3 GiB | measured 2026-12-23 alone (4 at once, 262,144-token capped pool) |
+| `Nemotron 3.5 Lightning 30B` (131k ctx) | 37.2 GiB (38,066 MiB) | 39.2 GiB | one sample 2026-12-26 beside drawn head stack |
+| `Muse Glimmer 1.5 30B` (1M ctx, not offered) | 53.8 GiB (55,141 MiB) | 55.8 GiB | one sample 2026-12-26 beside drawn head stack |
+| Chatterbox-Turbo (GPU voice, painted mouth) | 4.5 GB cap (3.7 GiB peak) | 6 GB gate | measured 2026-10-06 |
+| Pocket TTS (CPU voice, RAM-locked) | 0 GB VRAM | 0 GB | CPU + ~4 GB RAM; 64 ms warm first-audio (2026-12-30) |
+| Render: SDXL / Qwen-Image / Wan 2.2 still | 7.5 / 29.2 / 21.3 GB added | 14 / 34 / 44 GB gate | measured 2026-12-05 and 2026-12-10; gates keep 4 GB headroom |
+| Two brains together (e.g. Ops + Crew) | sum of holds + 2 GiB margin | live solver | Dual-Mode planned in CP; exact combined peaks unmeasured |
+
+## Historical turn trace, measured (2026-11-28, Build 23, reading from Genesis, drawn head, Pocket)
 Times are from the moment the bridge sent the turn to the agent (t = 0). The full turn was 3.8 minutes of speech in
 eleven pieces, 100 % of it drawn.
 
@@ -178,7 +292,7 @@ computer without a card, the painted mouth with Pocket). In this release the pai
 line's pictures are not ready, that line falls to the painted mouth and keeps Pocket; changing both together at a
 line's start is planned.
 
-## Crissa's services, one port each
+## Crissa's services, one port each (Build 23 baseline, superseded by table above)
 Every part runs on this computer and talks over loopback; one offset moves them all (`CRISSA_PORT_OFFSET`).
 The player and the window 8100; the microphone's turns 8190; speech to text 8096; the bridge 8194; the voice:
 Pocket 8188 (processor) or Chatterbox-Turbo 8186 (graphics card); the drawn head 8392; Crissa's knowledge 8227;
@@ -199,7 +313,7 @@ One turn, end to end, by service:
 Beside that chain: Crissa's knowledge (8227) answers Crissa's recall tool, the face check and presence know who is in the room,
 and the Control Panel (8097) shows every part with a restart key.
 
-## The card budget
+## The card budget (Build 23 baseline, 2026-11-24 to 2026-11-28)
 What each part holds on an NVIDIA card, measured on the reference desktop (one NVIDIA RTX PRO 6000 Blackwell
 Workstation Edition, 96 GB):
 

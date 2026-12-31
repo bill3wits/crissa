@@ -121,6 +121,11 @@ def _is_user() -> bool:
 
 
 def prompt_line() -> str:
+    if pages_on():
+        return ("When the User talks through a piece of work, offer a project: project new (pass under for a company, fund, clinic, or client "
+                "folder when there are several), then rough out the work breakdown with project plan (numbered pieces, an owner each) and ask "
+                "the User to review the first cut. Keep AGENT.md current with project note, and mark a piece 'for review' with a one-line note "
+                "when it is ready; read the project's PLAN before you revise it. Skills: 'workspace' and 'new-project'.")
     return ("When the User talks through a piece of work, offer a project: project new, then rough out the work breakdown with "
             "project plan (numbered pieces, an owner each) and ask the User to review the first cut. Mark a piece 'for review' with a "
             "one-line note when it is ready for them; read the project's PLAN before you revise it. 'new-project' is the skill.")
@@ -393,9 +398,25 @@ def v_new(a: dict) -> str:
 
 
 def v_list(a: dict) -> str:
-    ns = [(n, root() / n) for n in names()]
-    if pages_on():                           # b31 12-28: the projects below a fund / client folder, with their path below Projects
-        ns += [(_pages().rel_of(sys.modules[__name__], d), d) for d in _pages().nested_projects(sys.modules[__name__])]
+    if pages_on():                           # b31 12-28: nested projects below a company / fund / client folder, omitting container-only top folders
+        wp = _pages()
+        nested = wp.nested_projects(sys.modules[__name__])
+        containers = set()
+        try:
+            rr = root().resolve()
+            for d in nested:
+                try:
+                    parts = d.resolve().relative_to(rr).parts
+                    if len(parts) >= 2:
+                        containers.add(parts[0])
+                except (OSError, ValueError):
+                    continue
+        except OSError:
+            pass
+        ns = [(n, root() / n) for n in names() if wp.is_project_dir(root() / n) or n not in containers]
+        ns += [(wp.rel_of(sys.modules[__name__], d), d) for d in nested]
+    else:
+        ns = [(n, root() / n) for n in names()]
     if not ns:
         return "There are no projects yet."
     out = []

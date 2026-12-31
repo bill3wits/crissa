@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import html as _html
 import json
+import math
 import os
 import re
 import threading
@@ -51,6 +52,24 @@ VALID_STATUSES = ("open", "done", "risk", "cut", "active")
 VALID_MARK_KINDS = ("circle", "underline", "strike", "highlight", "callout")
 VALID_COLORS = ("ember", "chalk", "mint", "coral", "sky")
 VALID_ARROW_STYLES = ("solid", "dashed")
+VALID_POINTER_GESTURES = ("wiggle", "circle", "tap")
+POINTER_TTL_S = 6.0
+
+FOLLOW_SPEECH_ENV = "CRISSA_BLACKBOARD_FOLLOW_SPEECH"
+SPEECH_STALE_S = 180.0
+SPEECH_GRACE_S = 1.5
+SPEECH_CHARS_PER_S = 15.5
+SPEECH_LEAD_CHARS = 28
+SPEECH_FIRST_LEAD_CHARS = 55
+_SPEECH_STOPWORDS = frozenset({
+    "you", "the", "and", "for", "one", "two", "all", "new", "end", "run",
+    "set", "box", "row", "top", "out", "now", "how", "way", "use", "get",
+    "see", "can", "are", "not", "but", "our", "its", "has",
+})
+_SPEECH_ARTICLES = ("the ", "your ", "a ", "an ")
+_SPEECH_CIRCLE_RE = re.compile(
+    r"\b(?:as you can see|right here|look at|notice|over here|here on|focus on|circle|key step)\b"
+)
 
 _DEFAULT_DIMS = {
     "card": (240, 96),
@@ -69,6 +88,222 @@ def on(env=None) -> bool:
     """Kill switch CRISSA_BLACKBOARD (default 0 = dark until promoted)."""
     e = os.environ if env is None else env
     return str(e.get(ENV, "0")).strip().lower() in ("1", "true", "on", "yes")
+
+
+def follow_speech_on(env=None) -> bool:
+    """Kill switch CRISSA_BLACKBOARD_FOLLOW_SPEECH (default 1 = live speech-synced pointer on)."""
+    e = os.environ if env is None else env
+    return str(e.get(FOLLOW_SPEECH_ENV, "1")).strip().lower() not in ("0", "off", "false", "no")
+
+
+def _as_float(val) -> float | None:
+    if isinstance(val, bool) or not isinstance(val, (int, float, str)):
+        return None
+    try:
+        f = float(val)
+    except (TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
+
+
+def _tts_gate_path(home: Path | None = None, env=None) -> Path:
+    e = os.environ if env is None else env
+    override = e.get("HOUSE_TTS_GATE")
+    if override:
+        return Path(override)
+    base = Path(home) if home is not None else Path(crissa_home.HOME)
+    cands = [base / "tts-gate.json", base / "house-tts-gate.json"]
+    have = [c for c in cands if c.exists()]
+    if not have:
+        return cands[1]
+    return max(have, key=lambda c: c.stat().st_mtime)
+
+
+def _tts_gate_read(home: Path | None = None, path: Path | None = None, env=None) -> dict | None:
+    """Pure stdlib read of the live TTS gate JSON; returns None on any error."""
+    try:
+        target = Path(path) if path is not None else _tts_gate_path(home=home, env=env)
+        raw = json.loads(target.read_text(encoding="utf-8"))
+        return raw if isinstance(raw, dict) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+_STEP_PREFIX_RE = re.compile(r"^(?:(?:step\s+|#)\d{1,2}(?:[.):\-]\s*|\s+)|\d{1,2}(?:[.):\-]|\s+-)\s+)", re.I)
+
+
+def _strip_step_prefix(label: str) -> str:
+    return _STEP_PREFIX_RE.sub("", str(label or "").strip()).strip()
+
+
+def _speech_aliases(label: str) -> list[str]:
+    raw = str(label or "").strip()
+    if not raw:
+        return []
+    variants = [raw]
+    unnum = _strip_step_prefix(raw)
+    if unnum and unnum != raw:
+        variants.append(unnum)
+    for base in list(variants):
+        no_paren = re.sub(r"\([^)]*\)", " ", base).strip()
+        if no_paren and no_paren != base:
+            variants.append(no_paren)
+    out: list[str] = []
+    seen: set[str] = set()
+    for v in variants:
+        norm = re.sub(r"[^a-z0-9]+", " ", v.lower()).strip()
+        cands = [norm]
+        for art in _SPEECH_ARTICLES:
+            if norm.startswith(art):
+                cands.append(norm[len(art):].strip())
+        for c in cands:
+            if len(c) < 3 or c in _SPEECH_STOPWORDS or c in seen:
+                continue
+            seen.add(c)
+            out.append(c)
+    return out
+
+
+def _alias_pattern(alias: str) -> re.Pattern[str]:
+    tokens = [re.escape(tok) for tok in alias.split()]
+    return re.compile(r"(?<![a-z0-9])" + r"[\s\-_/+]+".join(tokens) + r"(?![a-z0-9])")
+
+
+def _speech_candidates(board: dict) -> list[tuple[int, dict, list[tuple[str, re.Pattern[str]]]]]:
+    items: list[tuple[int, dict, list[tuple[str, re.Pattern[str]]]]] = []
+    for is_zone, key, field in ((0, "objects", "title"), (1, "zones", "label")):
+        raw_list = board.get(key)
+        if not isinstance(raw_list, list):
+            continue
+        for item in raw_list:
+            if not isinstance(item, dict) or not item.get("id"):
+                continue
+            if any(_as_float(item.get(c)) is None for c in ("x", "y", "w", "h")):
+                continue
+            text_label = str(item.get(field) or item.get("label" if field == "title" else "title") or "")
+            aliases = _speech_aliases(text_label)
+            if not aliases:
+                continue
+            items.append((is_zone, item, [(a, _alias_pattern(a)) for a in aliases]))
+    return items
+
+
+def speech_pointer(
+    board: dict,
+    *,
+    now: float | None = None,
+    gate: dict | None = None,
+    home: Path | None = None,
+    env=None,
+) -> dict | None:
+    """Compute a transient speech-synced pointer matching the active board against live TTS speech."""
+    if not follow_speech_on(env) or not isinstance(board, dict):
+        return None
+    g = gate if gate is not None else _tts_gate_read(home=home, env=env)
+    if not isinstance(g, dict) or "@" in str(g.get("who") or "") or not bool(g.get("speaking")):
+        return None
+    text = str(g.get("last_reply") or "").strip()
+    if len(text) < 6:
+        return None
+    cur_now = float(time.time() if now is None else now)
+    upd = _as_float(g.get("updated_ts"))
+    if upd is not None and cur_now - upd > SPEECH_STALE_S:
+        return None
+    raw_end = _as_float(g.get("air_until"))
+    if raw_end is not None and raw_end > 0.0 and cur_now > raw_end + SPEECH_GRACE_S:
+        return None
+    t_start_cand = _as_float(g.get("air_at"))
+    if t_start_cand is None or t_start_cand <= 0.0:
+        t_start_cand = upd
+    if t_start_cand is None or t_start_cand <= 0.0:
+        return None
+    t_start = float(t_start_cand)
+    est_dur = max(1.5, len(text) / SPEECH_CHARS_PER_S)
+    t_end = raw_end if (raw_end is not None and raw_end > t_start + 0.3) else (t_start + est_dur)
+    if cur_now < t_start - 0.5:
+        return None
+    frac = max(0.0, min(1.0, (cur_now - t_start) / max(0.5, t_end - t_start)))
+    cur_char = int(frac * len(text))
+
+    candidates = _speech_candidates(board)
+    if not candidates:
+        return None
+    text_low = text.lower()
+    raw_matches: list[tuple[int, int, int, int, dict]] = []
+    for is_zone, item, pats in candidates:
+        for alias, pat in pats:
+            for m in pat.finditer(text_low):
+                raw_matches.append((m.start(), m.end(), -len(alias), is_zone, item))
+    if not raw_matches:
+        return None
+
+    # Deduplicate overlapping spans (prefer earlier start, longer alias, objects before zones)
+    raw_matches.sort(key=lambda t: (t[0], t[2], t[3]))
+    accepted: list[tuple[int, int, dict]] = []
+    last_end = -1
+    for start, end, _neg_len, _is_zone, item in raw_matches:
+        if start < last_end:
+            continue
+        accepted.append((start, end, item))
+        last_end = end
+
+    # Deduplicate consecutive identical target mentions within 20 chars
+    mentions: list[tuple[int, int, dict]] = []
+    for start, end, item in accepted:
+        if mentions and str(mentions[-1][2]["id"]) == str(item["id"]) and (start - mentions[-1][0]) <= 20:
+            continue
+        mentions.append((start, end, item))
+    if not mentions:
+        return None
+
+    eligible = [idx for idx, m in enumerate(mentions) if m[0] <= cur_char + SPEECH_LEAD_CHARS]
+    if eligible:
+        mention_idx = eligible[-1]
+    elif cur_now >= t_start and mentions[0][0] <= cur_char + SPEECH_FIRST_LEAD_CHARS:
+        mention_idx = 0
+    else:
+        return None
+
+    char_pos, _end_pos, chosen = mentions[mention_idx]
+    explicit = board.get("pointer")
+    if isinstance(explicit, dict) and explicit.get("source") != "speech":
+        exp_ts = _as_float(explicit.get("ts"))
+        if exp_ts is not None:
+            if exp_ts > t_start + 0.05:
+                return None
+            if (t_start - 4.0) <= exp_ts <= t_start + 0.05 and str(explicit.get("target") or "") == str(chosen["id"]):
+                return None
+
+    win = text_low[max(0, char_pos - 55):min(len(text_low), char_pos + 55)]
+    gesture = "circle" if _SPEECH_CIRCLE_RE.search(win) else "wiggle"
+    bx, by, bw, bh = chosen["x"], chosen["y"], chosen["w"], chosen["h"]
+    return {
+        "seq": f"sp-{int(round(t_start * 10))}-{mention_idx}-{chosen['id']}",
+        "target": chosen["id"],
+        "x": int(round(float(bx) + float(bw) / 2.0)),
+        "y": int(round(float(by) + float(bh) / 2.0)),
+        "box": {"x": bx, "y": by, "w": bw, "h": bh},
+        "gesture": gesture,
+        "label": "",
+        "color": chosen.get("color") or "ember",
+        "ts": round(cur_now, 3),
+        "source": "speech",
+    }
+
+
+def with_speech_pointer(
+    board: dict,
+    *,
+    now: float | None = None,
+    gate: dict | None = None,
+    home: Path | None = None,
+    env=None,
+) -> dict:
+    """Return a shallow copy of board with a transient speech pointer when active; never writes disk."""
+    sp = speech_pointer(board, now=now, gate=gate, home=home, env=env)
+    if sp is None:
+        return board
+    return dict(board, pointer=sp)
 
 
 def state_path(home: Path | None = None) -> Path:
@@ -94,6 +329,7 @@ def _empty(mode: str = "blackboard") -> dict:
         "marks": [],
         "notes": "",
         "user_events": [],
+        "pointer": None,
     }
 
 
@@ -142,6 +378,7 @@ def _load_slide_into_top(st: dict, idx: int) -> None:
     st["marks"] = list(sl.get("marks") or [])
     st["notes"] = str(sl.get("notes") or "")
     st["selected_id"] = ""
+    st["pointer"] = None
 
 
 def load(home: Path | None = None) -> dict:
@@ -208,6 +445,42 @@ def _find_obj(st: dict, oid: str) -> dict | None:
     return None
 
 
+def _resolve_ref(st: dict, ref: str) -> str:
+    """Resolve an arrow/mark reference to a canonical object or zone ID when unambiguous."""
+    q = _clean(ref, 120)
+    if not q:
+        return ""
+    ql = q.lower()
+    objs = st.get("objects") or []
+    zones = st.get("zones") or []
+    for col in (objs, zones):
+        for item in col:
+            iid = str(item.get("id") or "")
+            if iid and iid.lower() == ql:
+                return iid
+    m_idx = re.fullmatch(r"(?:step\s+|#|[ocn])?([1-9]\d*)", ql)
+    if m_idx:
+        idx = int(m_idx.group(1))
+        if 1 <= idx <= len(objs):
+            return str(objs[idx - 1]["id"])
+    named: list[tuple[str, str]] = []
+    for o in objs:
+        named.append((str(o.get("id") or ""), str(o.get("title") or "").strip()))
+    for z in zones:
+        named.append((str(z.get("id") or ""), str(z.get("label") or "").strip()))
+    exact = [iid for iid, lbl in named if iid and lbl.lower() == ql]
+    if len(exact) == 1:
+        return exact[0]
+    qu = _strip_step_prefix(q).lower()
+    unnum_matches = [
+        iid for iid, lbl in named
+        if iid and _strip_step_prefix(lbl) and _strip_step_prefix(lbl).lower() in (ql, qu)
+    ]
+    if len(unnum_matches) == 1:
+        return unnum_matches[0]
+    return _clean(q, 24)
+
+
 def _zone_containing(st: dict, x: float, y: float, w: float, h: float) -> str:
     cx, cy = x + w * 0.5, y + h * 0.5
     for z in st["zones"]:
@@ -247,7 +520,10 @@ def _auto_obj_xy(st: dict, zone_id: str, kind: str) -> tuple[int, int]:
 
 
 def _clamp(val: float, lo: float, hi: float) -> int:
-    return int(round(max(lo, min(hi, float(val)))))
+    f = float(val)
+    if not math.isfinite(f):
+        raise ValueError(f"coordinate must be a finite number, got {val!r}")
+    return int(round(max(lo, min(hi, f))))
 
 
 def _add_zone(st: dict, item: dict, used: set[str]) -> dict:
@@ -328,8 +604,8 @@ def _add_obj(st: dict, item: dict, used: set[str]) -> dict:
 def _add_arrow(st: dict, item: dict, used: set[str]) -> dict:
     if len(st["arrows"]) >= MAX_ARROWS:
         raise ValueError(f"blackboard arrow limit reached ({MAX_ARROWS})")
-    src = _clean(item.get("from") or item.get("src"), 24)
-    dst = _clean(item.get("to") or item.get("dst"), 24)
+    src = _resolve_ref(st, _clean(item.get("from") or item.get("src") or item.get("source"), 120))
+    dst = _resolve_ref(st, _clean(item.get("to") or item.get("dst") or item.get("target"), 120))
     if not src or not dst:
         raise ValueError("arrow requires 'from' and 'to' object IDs")
     aid = _clean(item.get("id"), 24) or _next_id(used, "a")
@@ -350,7 +626,7 @@ def _add_mark(st: dict, item: dict, used: set[str]) -> dict:
     kind = str(item.get("kind") or "circle").strip().lower()
     if kind not in VALID_MARK_KINDS:
         raise ValueError("mark kind must be one of: " + ", ".join(VALID_MARK_KINDS))
-    target = _clean(item.get("target") or item.get("id_target") or "", 24)
+    target = _resolve_ref(st, _clean(item.get("target") or item.get("id_target") or "", 120))
     if not target and (item.get("x") is None or item.get("y") is None):
         raise ValueError("mark requires a target object ID or x/y coordinates")
     mid = _clean(item.get("id"), 24) or _next_id(used, "m")
@@ -412,6 +688,79 @@ def _resolve_slide_index(slides: list[dict], ref) -> int | None:
         if str(sl.get("id") or "").lower() == s or str(sl.get("title") or "").lower() == s:
             return i
     return None
+
+
+def _set_pointer(
+    st: dict,
+    *,
+    target: str = "",
+    x: float | None = None,
+    y: float | None = None,
+    gesture: str = "wiggle",
+    label: str = "",
+    color: str = "ember",
+) -> str:
+    """Update the virtual on-canvas pointer overlay state (never touches the OS mouse cursor)."""
+    g = str(gesture or "wiggle").strip().lower()
+    if g not in VALID_POINTER_GESTURES:
+        raise ValueError("pointer gesture must be one of: " + ", ".join(VALID_POINTER_GESTURES))
+    col = str(color or "ember").strip().lower()
+    if col not in VALID_COLORS:
+        col = "ember"
+    lbl = _clean(label or "", 80)
+    tgt = _clean(target or "", 24)
+    cw = _canvas_w(st)
+    box: dict | None = None
+    if tgt:
+        item = _find_obj(st, tgt) or _find_zone(st, tgt)
+        if item is not None:
+            tgt = item["id"]
+            box = {"x": item["x"], "y": item["y"], "w": item["w"], "h": item["h"]}
+            cx = int(round(item["x"] + item["w"] * 0.5))
+            cy = int(round(item["y"] + item["h"] * 0.5))
+        elif x is not None and y is not None:
+            tgt = ""
+            cx = _clamp(x, 12, cw - 12)
+            cy = _clamp(y, 12, CANVAS_H - 12)
+        else:
+            raise ValueError(f"no object or zone with id {tgt!r}")
+    else:
+        if x is None or y is None:
+            raise ValueError("point requires a target object/zone ID or x/y coordinates")
+        cx = _clamp(x, 12, cw - 12)
+        cy = _clamp(y, 12, CANVAS_H - 12)
+    prev = st.get("pointer")
+    prev_seq = int(prev.get("seq") or 0) if isinstance(prev, dict) else 0
+    st["pointer"] = {
+        "seq": prev_seq + 1,
+        "target": tgt,
+        "x": cx,
+        "y": cy,
+        "box": box,
+        "gesture": g,
+        "label": lbl,
+        "color": col,
+        "ts": round(time.time(), 3),
+    }
+    where = tgt if tgt else f"({cx}, {cy})"
+    return f"shown: pointing at {where} ({g})" + (f": {lbl}" if lbl else "")
+
+
+def point_at(
+    target: str = "",
+    *,
+    x: float | None = None,
+    y: float | None = None,
+    gesture: str = "wiggle",
+    label: str = "",
+    color: str = "ember",
+    home: Path | None = None,
+) -> dict:
+    """Aim the virtual on-canvas pointer at a target object/zone ID or (x, y) coordinates."""
+    with _LOCK:
+        st = load(home)
+        _set_pointer(st, target=target, x=x, y=y, gesture=gesture, label=label, color=color)
+        return _save_unlocked(st, home)
 
 
 def apply_op(args: dict, *, home: Path | None = None) -> tuple[dict, str]:
@@ -605,6 +954,19 @@ def apply_op(args: dict, *, home: Path | None = None) -> tuple[dict, str]:
                 return st, f"shown: moved zone {z['id']} to ({z['x']}, {z['y']})"
             raise ValueError(f"no object or zone with id {oid!r}")
 
+        if verb == "point":
+            msg = _set_pointer(
+                st,
+                target=str(a.get("target") or a.get("id") or ""),
+                x=a.get("x"),
+                y=a.get("y"),
+                gesture=str(a.get("gesture") or "wiggle"),
+                label=str(a.get("label") or a.get("text") or ""),
+                color=str(a.get("color") or "ember"),
+            )
+            _save_unlocked(st, home)
+            return st, msg
+
         if verb == "mark":
             mk = _add_mark(st, a, used)
             _save_unlocked(st, home)
@@ -631,6 +993,8 @@ def apply_op(args: dict, *, home: Path | None = None) -> tuple[dict, str]:
             st["zones"] = [z for z in st["zones"] if z["id"].lower() != rid]
             st["arrows"] = [ar for ar in st["arrows"] if ar["id"].lower() != rid and ar["from"].lower() != rid and ar["to"].lower() != rid]
             st["marks"] = [m for m in st["marks"] if m["id"].lower() != rid and m.get("target", "").lower() != rid]
+            if isinstance(st.get("pointer"), dict) and str(st["pointer"].get("target") or "").lower() == rid:
+                st["pointer"] = None
             for o in st["objects"]:
                 if o.get("zone", "").lower() == rid:
                     o["zone"] = ""
@@ -643,7 +1007,7 @@ def apply_op(args: dict, *, home: Path | None = None) -> tuple[dict, str]:
                 return st, f"shown: slide {int(st.get('active_slide') or 0) + 1} of {n_sl} ('{st['title'] or 'Slide'}', {len(st['objects'])} shape(s))"
             return st, f"shown: blackboard '{st['title'] or 'Blackboard'}' ({len(st['objects'])} object(s))"
 
-        raise ValueError("blackboard action must be one of: set, add, update, move, mark, unmark, connect, remove, show, graduate, new_slide, switch_slide, delete_slide, export_deck, clear")
+        raise ValueError("blackboard action must be one of: set, add, update, move, point, mark, unmark, connect, remove, show, graduate, new_slide, switch_slide, delete_slide, export_deck, clear")
 
 
 def user_switch_slide(index: int, *, home: Path | None = None) -> dict:

@@ -3915,6 +3915,147 @@ def stored_notice_on() -> bool:
     return os.environ.get("HOUSE_SPEAK_STORED_NOTICE", "0").strip().lower() in ("1", "true", "yes", "on")
 
 
+def stored_wake_ack_on() -> bool:
+    """Use the pre-drawn stored 'Hey.' line for --bare-wake when valid on desk pose. Default 0 in code (armed to 1 in
+    config/crissa-wall-defaults.json, matching HOUSE_SPEAK_STORED_NOTICE). Kill HOUSE_SPEAK_STORED_WAKE_ACK=0."""
+    return os.environ.get("HOUSE_SPEAK_STORED_WAKE_ACK", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def fast_wake_ack_on() -> bool:
+    """Skip relief-valve defer/hold for uncached live --bare-wake acks. Kill HOUSE_SPEAK_FAST_WAKE_ACK=0."""
+    return os.environ.get("HOUSE_SPEAK_FAST_WAKE_ACK", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+_STORED_WAKE: dict = {"proc": None, "line": "", "air_at": None, "air_until": None, "text": ""}
+
+
+def _wake_voice_matches_default(voice_arg: str, home: Path | None = None) -> bool:
+    """True when --voice is unset or matches the normal agent voice (not a pinned alternate speaker)."""
+    v = (voice_arg or "").strip().lower()
+    if not v:
+        return True
+    alias = VOICE_ALIASES.get(v, v)
+    if alias in ("crissa", "crissa"):
+        return True
+    try:
+        cfg = json.loads((Path(home or _crissa_home()) / "agent.json").read_text(encoding="utf-8"))
+        tts = cfg.get("tts") if isinstance(cfg, dict) else {}
+        default_v = str((tts or {}).get("voice") or (cfg.get("voice") if isinstance(cfg, dict) else "") or "").strip().lower()
+        return bool(default_v and v == default_v)
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def _play_stored_wake(rec: dict, text: str, not_before: float = 0.0, clock=time.time, sleep=time.sleep,
+                      sink: str = "", popen=subprocess.Popen) -> dict:
+    """Play a valid stored wake ack with clean cancellation & telemetry."""
+    lat = MOUTH_LATENCY_MS / 1000.0
+    now = clock()
+    air = now + STORED_PAD_S + lat
+    if not_before and float(not_before) > air:
+        air = min(float(not_before), now + 8.0)
+    t0 = air - sheet_lead_s()
+    snd = float(rec.get("sound_s") or 0.0)
+    name = rec["name"]
+    _STORED_WAKE.update(proc=None, line=name, air_at=air, air_until=air + snd, text=text)
+    ok = _announce(name, "scheduled", t0, end=t0 + snd)
+    if not ok:
+        _LINE.setdefault("stored_announce_failed", []).append(name)
+    try:
+        items = json.loads(Path(rec["sheet"]).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        items = []
+    out = []
+    for i in items if isinstance(items, list) else []:
+        j = {k: v for k, v in i.items() if k != "pts0_rel"}
+        j["pts0"] = round(t0 + float(i.get("pts0_rel") or 0.0), 4)
+        out.append(j)
+    _stored_sheet_post(out)
+    _stored_gate(text, air, air + snd, True)
+    proc = None
+    try:
+        wait_until = air - lat
+        while clock() < wait_until:
+            sleep(0.01)
+        use_sink = sink or _PIECE_TEXT.get("sink") or os.environ.get("VOICE_SINK") or ""
+        argv = ["paplay"] + (["--device=%s" % use_sink] if use_sink else []) + [str(rec["wav"])]
+        env = dict(os.environ, **({"PULSE_SINK": use_sink} if use_sink else {}))
+        first_audio_at = clock()
+        proc = popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
+        _STORED_WAKE["proc"] = proc
+        proc.wait(timeout=60)
+        end = clock()
+    finally:
+        _STORED_WAKE["proc"] = None
+        if proc is not None and proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        end = clock()
+        _stored_gate(text, air, max(end, air + snd), False)
+        _STORED_WAKE.update(line="", air_at=None, air_until=None, text="")
+    return {"name": name, "air_at": round(air, 3), "first_audio_at": round(first_audio_at, 3),
+            "end_at": round(max(end, air + snd), 3)}
+
+
+def _try_stored_wake_ack(args, text: str, raw_buffer_env: str) -> int | None:
+    """Fast path for --bare-wake using a valid stored 'Hey.' clip. Returns exit code (0) if played, else None."""
+    if not getattr(args, "bare_wake", False) or not stored_wake_ack_on():
+        return None
+    if args.out or args.wav or args.prepare_hold:
+        return None
+    if RENDER_ONLY or os.environ.get("HOUSE_SPEAK_RENDER_ONLY", "0").strip() == "1":
+        return None
+    if str(raw_buffer_env or "0").strip().lower() in ("1", "true", "yes", "on"):
+        return None
+    if not announced_on():
+        return None
+    home = _crissa_home()
+    if not _wake_voice_matches_default(args.voice, home):
+        return None
+    plate = _plate_clock()
+    if plate is None or _in_knees_pose(plate):
+        return None
+    try:
+        tool = _stored_tool()
+        library = tool.library_of(home)
+        if library is None:
+            return None
+        ok, _why, rec = tool.check_line(home, library, text.strip(), deep=False)
+    except Exception:  # noqa: BLE001
+        return None
+    if not ok or not rec:
+        return None
+    try:
+        sink = resolve_sink(args.sink)
+    except Exception as e:  # noqa: BLE001
+        if type(e).__name__ != "SinkNotFound":
+            raise
+        return None
+    t_start = float(_LINE.get("t_process") or time.time())
+    _LINE.update(stored_wake_ack=True, stored_wake_line=rec["name"], chars=len(text),
+                 engine="stored-wake", path="stored-wake", _t0=t_start)
+    try:
+        signal.signal(signal.SIGTERM, _air_sigterm)
+        signal.signal(signal.SIGINT, _air_sigterm)
+    except (ValueError, OSError):
+        pass
+    if not args.force:
+        blocked = _tool_hold_blocks(VOICE_ALIASES.get(args.voice.strip().lower(), args.voice.strip().lower()))
+        if blocked:
+            print(f"skipped tool_hold voice={args.voice} ({blocked})", flush=True)
+            return 0
+    res = _play_stored_wake(rec, text, not_before=float(args.not_before or 0.0), sink=sink)
+    ttft_ms = int(round((res["first_audio_at"] - t_start) * 1000))
+    _LINE.update(air_at=res["air_at"], first_audio_at=res["first_audio_at"], ttft_ms=ttft_ms)
+    _LINE.setdefault("stored_said", []).append({"line": rec["name"], "air_at": res["air_at"]})
+    _line_end(0, "stored_wake_ack")
+    print(f"ok stored-wake {rec['name']} ttft_ms={ttft_ms}", flush=True)
+    return 0
+
+
 def notice_min_s() -> float:
     """(6.0 since round 2 of candidate B: a spoken notice is for a real wait, not for the usual 3-4.5 s hold before the
     second piece of every long answer)"""
@@ -4702,6 +4843,30 @@ def first_piece_fight_on() -> bool:
     return os.environ.get("HOUSE_RELIEF_VALVE_FIRST_PIECE", "1").strip().lower() not in ("0", "false", "no", "off")
 
 
+def quiet_probe_on() -> bool:
+    """(b32, HOUSE_RELIEF_VALVE_QUIET_PROBE, default 1; 0 = today) when brain_reqs == 0 and not writing, wait for 1 real chunk of this piece before declining to tiles on stale recent_rho."""
+    return os.environ.get("HOUSE_RELIEF_VALVE_QUIET_PROBE", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def quiet_probe_max_s() -> float:
+    """(b32, HOUSE_RELIEF_VALVE_QUIET_PROBE_S, default 2.5) max seconds to wait for 1 real chunk during a quiet-card probe."""
+    try:
+        return max(0.0, float(os.environ.get("HOUSE_RELIEF_VALVE_QUIET_PROBE_S", "2.5")))
+    except (TypeError, ValueError):
+        return 2.5
+
+
+def _valve_own_chunks(prep, vs) -> int:
+    if isinstance(vs, dict) and "own_chunks" in vs and isinstance(vs.get("own_chunks"), int) and not isinstance(vs.get("own_chunks"), bool):
+        return max(0, int(vs["own_chunks"]))
+    return int(float(getattr(prep, "drawn_total", 0.0) or 0.0) / CHUNK_S + 1e-6)
+
+
+def _valve_brain_idle(vs) -> bool:
+    return (isinstance(vs, dict) and isinstance(vs.get("brain_reqs"), int) and not isinstance(vs.get("brain_reqs"), bool)
+            and vs.get("brain_reqs") == 0 and not vs.get("writing"))
+
+
 def relief_valve_on() -> bool:
     return os.environ.get("HOUSE_RELIEF_VALVE", "0").strip().lower() in ("1", "true", "yes", "on")
 
@@ -4860,11 +5025,17 @@ def _valve_plan(prep, got: float, clock=time.time, text=None, known_rec=None) ->
     d = getattr(prep, "_valve", None)
     if d is not None:
         return d
+    if _LINE.get("bare_wake") and fast_wake_ack_on():
+        d = {"act": "none", "why": "bare wake ack skips relief valve hold"}
+        _LINE["relief_valve"] = d
+        prep._valve = d
+        return d
     d = {"act": "none"}
+    quiet_probe_rho = None
+    now = clock()
+    vs = getattr(prep, "valve_state", None)
     try:
         rv = _rv()
-        now = clock()
-        vs = getattr(prep, "valve_state", None)
         later, why_first = inreply_why()
         piece = str(_PIECE_TEXT.get("text") or "") if text is None else str(text)
         if getattr(prep, "_valve_first", None) is None:
@@ -4876,6 +5047,13 @@ def _valve_plan(prep, got: float, clock=time.time, text=None, known_rec=None) ->
             # (b26 TRUE OPEN) under load the hold is sized with the bank in hand at the open: the line is not promoted yet
             # (shown 0.0 here is not the bank), so no decision and nothing cached; asked again at the next poll
             return {"act": "none", "defer": True, "why": "the line is not in hand yet (the bank is counted at the true open)"}
+        if getattr(prep, "_valve_quiet_probe", False) and isinstance(vs, dict):
+            n_own = _valve_own_chunks(prep, vs)
+            rec = [float(x) for x in (vs.get("recent_rho") or []) if x]
+            if n_own >= 1 and rec:
+                own = rec[-min(n_own, len(rec)):]
+                vs = dict(vs, recent_rho=own)
+                quiet_probe_rho = round(sorted(own)[len(own) // 2], 3)
         sip_est = 0.0
         if (not later and rv.sip_on() and isinstance(vs, dict) and stall_land_on() and piece.strip()
                 and not _in_knees_pose(_plate_clock())):
@@ -4891,7 +5069,7 @@ def _valve_plan(prep, got: float, clock=time.time, text=None, known_rec=None) ->
                 # (12-14, his 15:53 line: the load BEGINS with this piece) the evidence is the piece's OWN chunks, read against the quiet time of the
                 # decoder that drew each (the service's recent_rho, newest last: the chunk just drawn is this piece's). The same 10 % line. The decision
                 # waits for the first chunk (nothing is cached before it exists).
-                n_own = int(float(getattr(prep, "drawn_total", 0.0) or 0.0) / CHUNK_S + 1e-6)
+                n_own = _valve_own_chunks(prep, vs)
                 rec = [float(x) for x in (vs.get("recent_rho") or []) if x]
                 if n_own < 1 or not rec:
                     d["why"] = "the reply's first piece keeps its own guards (" + why_first[:80] + ")"
@@ -4964,11 +5142,21 @@ def _valve_plan(prep, got: float, clock=time.time, text=None, known_rec=None) ->
                 d = dict(d, act="none", why="the pause would buy nothing (%s)" % d.get("why"))
     except Exception as e:  # noqa: BLE001 - the valve never costs her a line
         d = {"act": "none", "why": "%s: %s" % (type(e).__name__, str(e)[:100])}
+    if quiet_probe_rho is not None:
+        d["quiet_probe_rho"] = quiet_probe_rho
+    if quiet_probe_on() and d.get("act") == "tiles" and isinstance(vs, dict) and _valve_brain_idle(vs):
+        n_own = _valve_own_chunks(prep, vs)
+        waited = now - float(getattr(prep, "_valve_first", now))
+        if n_own < 1 and waited < quiet_probe_max_s():
+            prep._valve_quiet_probe = True
+            msg = "brain idle; waiting for 1 chunk before declining to tiles on stale rho"
+            _LINE["relief_valve"] = {"act": "none", "defer": True, "why": msg}
+            return {"act": "none", "defer": True, "why": msg}
     d = _ladder_limit(d, getattr(prep, "valve_state", None))
     prep._valve = d
     _LINE["relief_valve"] = {k: d.get(k) for k in ("act", "at", "how", "why", "bank_s", "bank_basis", "decided_at", "in_hand", "shown_s", "gap_credit_s", "rho", "rho_why", "decoder",
                                                     "margin_s", "need_s", "hold_s", "target_bank_s", "short_s", "skip",
-                                                    "known", "located", "first_piece", "sip", "own_first_rho", "carry_s", "piece_s", "buys_s", "buys_ratio",
+                                                    "known", "located", "first_piece", "sip", "own_first_rho", "quiet_probe_rho", "carry_s", "piece_s", "buys_s", "buys_ratio",
                                                     "buys_min_ratio", "rule", "was", "bound", "pauses_in_row", "ladder_mode", "ladder_busy", "trigger_flag", "slow", "armings", "breaths", "cooling", "open_threshold_s", "need_s_open") if d.get(k) is not None}
     return d
 
@@ -5508,7 +5696,7 @@ def _wait_drawn(prep, cap_s: float | None = None, chunk_s: float = 1.12, poll_s:
                 break                                    # (his 3-minute rule) no stall at all: the tiles paint it whole
         if sentence_start_clip_on() and stall_post_on() and got + 1e-6 < need:
             _sentence_start_tick(prep, t0, got, need, clock, sleep)     # (b30 SENTENCE START CLIP) a stare on her listening film gets a silent clip
-        if _vown:
+        if _vown or (getattr(prep, "_valve_quiet_probe", False) and getattr(prep, "_valve", None) is None):
             pass
         elif (inreply_fill_on() and stall_post_on() and ((getattr(prep, "_fill", None) is not None and not prep._fill.get("ss")) or (
                 getattr(prep, "hold_wait_s", None) is not None and not getattr(prep, "_stall_asked", False)
@@ -6007,6 +6195,32 @@ def _air_sigterm(signum, frame):
     the gate keeps saying she is on the air after her voice is gone. The wall
     would leave her mouth moving over silence until the next turn."""
     _spoken_cut("cut")                               # (HOUSE_SPEAK_STALL_SOUND) a spoken stall film's sound stops now
+    if _STORED_WAKE.get("line"):
+        sw_proc = _STORED_WAKE.get("proc")
+        if sw_proc is not None and sw_proc.poll() is None:
+            try:
+                sw_proc.terminate()
+            except OSError:
+                pass
+        _announce(_STORED_WAKE["line"], "cancelled")
+        sw_air = _STORED_WAKE.get("air_at") or time.time()
+        sw_now = time.time()
+        _stored_gate(_STORED_WAKE.get("text") or "", sw_air, sw_now, False)
+        try:
+            if (cut_sheet_on() or _FLASHHEAD.get("ready")) and MOUTH_URL:
+                cut_item = {"air_at": sw_air, "air_until": round(sw_now, 4), "cut": True, "speaker": _AIR_WHO}
+                req = urllib.request.Request(MOUTH_URL, data=json.dumps(cut_item).encode(),
+                                             headers={"Content-Type": "application/json"}, method="POST")
+                urllib.request.urlopen(req, timeout=0.3).close()
+                _LINE["sheet_cut"] = cut_item["air_until"]
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            _mouth_cut()
+        except Exception:  # noqa: BLE001
+            pass
+        _line_end(143, "signal %d" % signum)
+        os._exit(143)
     if _hold_waiting():                              # a prepared line cancelled before it was released: no trace
         prep = _HOLD.get("prep")
         if prep is not None:
@@ -8655,7 +8869,14 @@ def main() -> int:
         default=0.0,
         help="unix time: synth now, paplay no earlier (vocative sit-up)",
     )
+    ap.add_argument(
+        "--bare-wake",
+        action="store_true",
+        help="fixed scripted bare wake ack (eligible for stored 'Hey.' fast path and relief-valve bypass)",
+    )
     args = ap.parse_args()
+    _LINE["bare_wake"] = bool(getattr(args, "bare_wake", False))
+    raw_buffer_env = os.environ.get("HOUSE_SPEAK_BUFFER", "0")
     _venv = resolve_voice_env(VOICE_ALIASES.get(args.voice.strip().lower(), args.voice.strip().lower()))
     if _venv:
         os.environ.update(_venv)
@@ -8671,12 +8892,6 @@ def main() -> int:
     prime_sheet_lead()   # resolve the lead before any sound: never a wait inside the hop stream
     prime_tune()         # and the rest of the tune, off the same answer (2026-09-27)
     prime_flashhead_lead()   # her sound later for the drawn head, only when the player says it is on and answering
-    if args.not_before and args.not_before > 0:
-        global _NOT_BEFORE
-        _NOT_BEFORE = float(args.not_before)
-        # Drain the voice during the sit-up so the prefix is not added after land.
-        os.environ["HOUSE_SPEAK_STREAM"] = "0"
-        os.environ["HOUSE_SPEAK_BUFFER"] = "1"
     if args.pa_yield:
         print(f"pa_yield={int(bool(pa_yield()))}", flush=True)
         return 0
@@ -8689,6 +8904,15 @@ def main() -> int:
     if not text:
         print("missing text", file=sys.stderr)
         return 2
+    _sw_rc = _try_stored_wake_ack(args, text, raw_buffer_env)
+    if _sw_rc is not None:
+        return _sw_rc
+    if args.not_before and args.not_before > 0:
+        global _NOT_BEFORE
+        _NOT_BEFORE = float(args.not_before)
+        # Drain the voice during the sit-up so the prefix is not added after land.
+        os.environ["HOUSE_SPEAK_STREAM"] = "0"
+        os.environ["HOUSE_SPEAK_BUFFER"] = "1"
     global _SHEET_SMILE, _SHEET_LOUD_MASK
     _st = _sheet_tags()
     if _st is not None:

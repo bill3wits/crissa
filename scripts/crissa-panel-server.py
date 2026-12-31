@@ -757,6 +757,16 @@ def services_snapshot() -> dict:
             r["note"] = "removed - this unit is no longer on the machine"
     rows = [r for r in rows if conf.bare(r.get("unit")) != conf.bare(crissa_service.UNIT)]
     rows += launcher_rows() + lane_rows() + build_rows()
+    if knowledge_actions_on():
+        # Attach knowledge_status / knowledge_actions on ANY knowledge row (systemd *-knowledge, lane:knowledge, proc:knowledge).
+        for r in rows:
+            ub = conf.bare(r.get("unit"))
+            if ub == "lane:knowledge" or ub == "proc:knowledge" or ub.endswith("-knowledge"):
+                r["knowledge_actions"] = True
+                if not r.get("knowledge_status") and str(r.get("active") or "") in ("active", "up", "running"):
+                    ks = knowledge_status_cache()
+                    if ks:
+                        r["knowledge_status"] = ks
     retire_stale_off()                        # a stale All OS Off never lights the way back (round 15)
     os_off = POWER.summary()
     if os_off.get("in_force"):
@@ -1536,7 +1546,36 @@ LANE_LABELS = {"asr": "Ear · speech recognizer (asr)", "stt": "Ear · speech to
                "knowledge": "Knowledge - what Crissa knows (the kit's docs, the camera's, your files)"}
 
 
-_KN: dict = {"at": 0.0, "line": ""}
+_KN: dict = {"at": 0.0, "line": "", "status": {}}
+
+
+def knowledge_actions_on(env: dict | None = None) -> bool:
+    e = os.environ if env is None else env
+    return str(e.get("CRISSA_PANEL_KNOWLEDGE_ACTIONS", "1")).strip().lower() not in ("0", "off", "false", "no")
+
+
+def _extract_knowledge_status(d: dict) -> dict:
+    if not isinstance(d, dict):
+        return {}
+    newer = str(d.get("newer_tag") or "")
+    stale_rel = bool(d.get("stale_release"))
+    stale_skip = bool(d.get("stale_release_skipped"))
+    mod_changed = bool(d.get("models_changed"))
+    level = str(d.get("level") or "")
+    busy = bool(d.get("busy"))
+    stale = bool(stale_rel or stale_skip or newer or mod_changed or level == "warn")
+    return {
+        "headline": str(d.get("headline") or ""),
+        "level": level,
+        "installed_version": str(d.get("installed_version") or d.get("version") or ""),
+        "stale": stale,
+        "stale_release": stale_rel,
+        "stale_release_skipped": stale_skip,
+        "newer_tag": newer,
+        "models_changed": mod_changed,
+        "models_count": int(d.get("models_count") or 0),
+        "busy": busy,
+    }
 
 
 def knowledge_line(timeout: float = 0.6, now: float | None = None) -> str:
@@ -1554,9 +1593,74 @@ def knowledge_line(timeout: float = 0.6, now: float | None = None) -> str:
         with crissa_egress.urlopen(url, timeout, "the Control Panel: the knowledge lane") as r:
             d = json.loads(r.read().decode("utf-8", "replace"))
         _KN["line"] = str(d.get("headline") or "")
+        _KN["status"] = _extract_knowledge_status(d)
     except Exception:  # noqa: BLE001
         _KN["line"] = ""
+        _KN["status"] = {}
     return _KN["line"]
+
+
+def knowledge_status_cache(timeout: float = 0.6, now: float | None = None) -> dict:
+    """Return cached structured knowledge status (calls knowledge_line() when stale)."""
+    knowledge_line(timeout=timeout, now=now)
+    st = _KN.get("status")
+    return dict(st) if isinstance(st, dict) else {}
+
+
+def knowledge_status_get(timeout: float = 2.0) -> tuple[int, dict]:
+    """GET /v1/knowledge/status: proxy the knowledge lane's /v1/status."""
+    if not knowledge_actions_on():
+        return 404, {"ok": False, "error": "knowledge actions are off (CRISSA_PANEL_KNOWLEDGE_ACTIONS=0)"}
+    try:
+        import crissa_egress  # noqa: PLC0415
+        import crissa_ports
+        url = crissa_ports.url("knowledge") + "/v1/status"
+        with crissa_egress.urlopen(url, timeout, "the Control Panel: knowledge status") as r:
+            d = json.loads(r.read().decode("utf-8", "replace"))
+        _KN["line"] = str(d.get("headline") or "")
+        _KN["status"] = _extract_knowledge_status(d)
+        import time as _t
+        _KN["at"] = _t.time()
+        return 200, dict(d, ok=True) if isinstance(d, dict) else {"ok": False, "error": "bad status reply"}
+    except Exception as e:  # noqa: BLE001
+        return 502, {"ok": False, "error": "knowledge lane unreachable: %s" % str(e)[:120]}
+
+
+def knowledge_refresh_post(body: dict, timeout: float = 3.0) -> tuple[int, dict]:
+    """POST /v1/knowledge/refresh {mode: 'refresh'|'pull'}: trigger knowledge lane refresh."""
+    if not knowledge_actions_on():
+        return 404, {"ok": False, "error": "knowledge actions are off (CRISSA_PANEL_KNOWLEDGE_ACTIONS=0)"}
+    b = body if isinstance(body, dict) else {}
+    mode = str(b.get("mode") or "refresh").strip().lower()
+    if mode == "refresh":
+        payload = {"source": "kit,models", "force": True}
+    elif mode == "pull":
+        payload = {"source": "release,kit,models", "force": True}
+    else:
+        return 400, {"ok": False, "error": "mode must be 'refresh' or 'pull'"}
+    try:
+        import urllib.error
+        import urllib.request
+        import crissa_egress  # noqa: PLC0415
+        import crissa_ports
+        url = crissa_ports.url("knowledge").rstrip("/") + "/v1/refresh"
+        req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), method="POST",
+                                     headers={"Content-Type": "application/json"})
+        try:
+            with crissa_egress.urlopen(req, timeout, "the Control Panel: refresh knowledge DB") as r:
+                raw = r.read().decode("utf-8", "replace")
+                code = int(getattr(r, "status", 200) or 200)
+        except urllib.error.HTTPError as he:
+            raw = he.read().decode("utf-8", "replace")
+            code = int(he.code or 502)
+        try:
+            data = json.loads(raw) if raw else {}
+        except ValueError:
+            data = {"ok": False, "error": raw[:200]}
+        _KN["at"] = 0.0
+        return code, data if isinstance(data, dict) else {"ok": False, "error": "bad refresh reply"}
+    except Exception as e:  # noqa: BLE001
+        return 502, {"ok": False, "error": "knowledge lane unreachable: %s" % str(e)[:120]}
 
 
 def _lane_home() -> Path:
@@ -1623,15 +1727,21 @@ def lane_rows() -> list:
             health, note = "ok", str(l.get("last_why") or "installed, not running")
         else:
             health, note = "bad", "%s - %s" % (state or "down", l.get("last_why") or "")
+        kn_status = {}
         if name == "knowledge" and state == "up":      # what she knows, in one line (2026-11-01): the lane's own status
             kn = knowledge_line()
             if kn:
                 note = (note + " · " if note else "") + kn
-        rows.append({"unit": "lane:" + name, "scope": "launcher", "active": state or "unknown", "sub": "",
-                     "restarts": n, "health": health, "note": note, "label": LANE_LABELS.get(name, name),
-                     "parked": state in ("closed", "standby"),
-                     "port": l.get("port"), "href": None, "section": "Crissa lanes", "lane": name,
-                     "why": "run and restarted by the launcher (scripts/crissa.py, lib/crissa_watch)"})
+            if knowledge_actions_on():
+                kn_status = knowledge_status_cache()
+        row = {"unit": "lane:" + name, "scope": "launcher", "active": state or "unknown", "sub": "",
+               "restarts": n, "health": health, "note": note, "label": LANE_LABELS.get(name, name),
+               "parked": state in ("closed", "standby"),
+               "port": l.get("port"), "href": None, "section": "Crissa lanes", "lane": name,
+               "why": "run and restarted by the launcher (scripts/crissa.py, lib/crissa_watch)"}
+        if kn_status:
+            row["knowledge_status"] = kn_status
+        rows.append(row)
     return rows
 
 
@@ -2671,7 +2781,7 @@ def panel_gate_name(path: str, body: dict) -> str:
 # a coach turn's words, a person or a picture. A face refusal is the gate's own row (lib/crissa_home.adjust_gate), so
 # it is not written twice; the Security toggle is set_security_mode's row (from -> to).
 AUDIT_SKIP = ("/v1/screen", "/v1/security")
-AUDIT_TARGET_KEYS = ("unit", "id", "act", "setting", "key", "agent", "do", "on", "mode", "week", "lane", "choice")
+AUDIT_TARGET_KEYS = ("unit", "id", "action", "act", "setting", "key", "proposal_id", "agent", "do", "on", "mode", "week", "lane", "choice", "pair_id")
 
 
 def audit_target(path: str, body: dict) -> str:
@@ -3111,6 +3221,12 @@ def page_bytes(env: dict | None = None) -> bytes:
             page = page.replace(b"</body>", b"<script id=\"toolsjs\">" + js + b"</script>\n</body>", 1)
         except OSError as e:
             log(f"panel tools: {e!r}")
+    if _config_panel_on():                         # centralized switch config editor (build 32 §5, CRISSA_CONFIG_PANEL=1): off = the page, byte for byte
+        try:
+            js = (ROOT / "display" / "crissa-panel-config.js").read_bytes()
+            page = page.replace(b"</body>", b"<script id=\"configjs\">" + js + b"</script>\n</body>", 1)
+        except OSError as e:
+            log(f"panel config: {e!r}")
     try:                                           # the no-camera export row (12-27, S86): always drawn; the script hides it when the route does not answer
         js = (ROOT / "display" / "crissa-panel-nocamera.js").read_bytes()
         page = page.replace(b"</body>", b"<script id=\"nocamerajs\">" + js + b"</script>\n</body>", 1)
@@ -3165,7 +3281,7 @@ def face_forced(name: str) -> dict | None:
                                     presence=presence, look=crissa_menu._face_look)
     if got.get("ok"):
         return None
-    log(f"POST /v1/privacy: refused, his face was not seen ({got.get('why')})")
+    log(f"{name}: refused, his face was not seen ({got.get('why')})")
     return {"ok": False, "face": "refused", "why": got.get("why"), "error": got.get("line"), "action": name,
             "ask": crissa_home.FACE_SEQ_ASK}
 
@@ -3410,7 +3526,15 @@ def brain_get() -> "tuple[int, dict]":
     if not _brain_on():
         return 404, {"ok": False, "error": "the brain card is off (CRISSA_PANEL_BRAIN)"}
     import crissa_panel_brain  # noqa: PLC0415
-    return crissa_panel_brain.panel_get(CFG.get("_state") or None)
+    code, out = crissa_panel_brain.panel_get(CFG.get("_state") or None)
+    if code == 200 and isinstance(out, dict):
+        try:
+            import crissa_krew_vram_fit  # noqa: PLC0415
+            if crissa_krew_vram_fit.on():
+                out["krew_vram_fit_on"] = True
+        except Exception:  # noqa: BLE001
+            pass
+    return code, out
 
 
 def brain_post(body: dict) -> "tuple[int, dict]":
@@ -3420,6 +3544,307 @@ def brain_post(body: dict) -> "tuple[int, dict]":
         return 200, {"ok": False, "error": "The lock file is on - the panel is frozen"}
     import crissa_panel_brain  # noqa: PLC0415
     return crissa_panel_brain.panel_post(body, CFG.get("_state") or None)
+
+
+# BUILD 32 §2: OPS/CREW EASY VS DEV MODE, MODEL README DRAWER & ALLOWLISTED ADJUSTMENT.
+# Kill: CRISSA_PANEL_BRAIN_FLAGS (default "0"): all routes return 404 and brain:* rows stay legacy.
+def _brain_flags_on() -> bool:
+    return str(os.environ.get("CRISSA_PANEL_BRAIN_FLAGS", "0")).strip().lower() in ("1", "on", "true", "yes")
+
+
+def brain_readme_get(lane: str) -> "tuple[int, dict]":
+    if not _brain_flags_on():
+        return 404, {"ok": False, "error": "brain flags are off (CRISSA_PANEL_BRAIN_FLAGS)"}
+    import crissa_brain_flags as bf  # noqa: PLC0415
+    try:
+        out = bf.read_lane_readme(lane, CFG.get("_state") or None)
+    except ValueError as exc:
+        return 400, {"ok": False, "error": str(exc)}
+    return (200 if out.get("ok") else 404), out
+
+
+def brain_flags_get(lane: str) -> "tuple[int, dict]":
+    if not _brain_flags_on():
+        return 404, {"ok": False, "error": "brain flags are off (CRISSA_PANEL_BRAIN_FLAGS)"}
+    import crissa_brain_flags as bf  # noqa: PLC0415
+    try:
+        return 200, bf.flags_view(lane, CFG.get("_state") or None)
+    except ValueError as exc:
+        return 400, {"ok": False, "error": str(exc)}
+
+
+def brain_flags_post(body: dict) -> "tuple[int, dict]":
+    if not _brain_flags_on():
+        return 404, {"ok": False, "error": "brain flags are off (CRISSA_PANEL_BRAIN_FLAGS)"}
+    if locked():
+        return 200, {"ok": False, "error": "The lock file is on - the panel is frozen"}
+    b = body if isinstance(body, dict) else {}
+    lane = str(b.get("lane") or "ops")
+    patch = b.get("flags")
+    if not isinstance(patch, dict):
+        return 400, {"ok": False, "error": "flags must be a JSON object"}
+    import crissa_panel_brain  # noqa: PLC0415
+    try:
+        out = crissa_panel_brain.apply_lane_flags(lane, patch, home=CFG.get("_state") or None)
+    except ValueError as exc:
+        return 400, {"ok": False, "error": str(exc)}
+    if out.get("ok"):
+        return 200, out
+    return (409 if out.get("rolled_back") else 400), out
+
+
+def brain_dev_get(lane: str) -> "tuple[int, dict]":
+    if not _brain_flags_on():
+        return 404, {"ok": False, "error": "brain flags are off (CRISSA_PANEL_BRAIN_FLAGS)"}
+    import crissa_brain_flags as bf  # noqa: PLC0415
+    try:
+        return 200, bf.inspect_lane_dev(lane, CFG.get("_state") or None)
+    except ValueError as exc:
+        return 400, {"ok": False, "error": str(exc)}
+
+
+def brain_dev_post(body: dict) -> "tuple[int, dict]":
+    if not _brain_flags_on():
+        return 404, {"ok": False, "error": "brain flags are off (CRISSA_PANEL_BRAIN_FLAGS)"}
+    if locked():
+        return 200, {"ok": False, "error": "The lock file is on - the panel is frozen"}
+    try:
+        import crissa_home  # noqa: PLC0415
+        if not crissa_home.adjust_needs_face("panel_v1_brain_dev"):
+            refused = face_forced("panel_v1_brain_dev")
+            if refused is not None:
+                return 200, dict(refused, note=refused.get("error"))
+    except ImportError:
+        pass
+    b = body if isinstance(body, dict) else {}
+    lane = str(b.get("lane") or "ops")
+    kind = str(b.get("kind") or "")
+    content = b.get("content")
+    if not isinstance(content, str):
+        return 400, {"ok": False, "error": "content must be a string"}
+    if "target_path" in b or "path" in b:
+        return 400, {"ok": False, "error": "Refused: explicit target paths are not permitted; specify kind only."}
+    import crissa_panel_brain  # noqa: PLC0415
+    try:
+        out = crissa_panel_brain.apply_dev_override(lane, kind, content, home=CFG.get("_state") or None)
+    except ValueError as exc:
+        return 400, {"ok": False, "error": str(exc)}
+    if out.get("ok"):
+        return 200, out
+    return (409 if out.get("rolled_back") else 400), out
+
+
+def _models_registry_on() -> bool:
+    return str(os.environ.get("CRISSA_MODELS_REGISTRY", "0")).strip().lower() in ("1", "on", "true", "yes")
+
+
+def _registry_active_info() -> tuple[str | None, list[str]]:
+    home = CFG.get("_state") or None
+    paths: list[str] = []
+    # 1. Live serving identity when available.
+    try:
+        import crissa_panel_brain  # noqa: PLC0415
+        sv = crissa_panel_brain.serving_now(home)
+        if sv and sv.get("answering") and isinstance(sv.get("identity"), dict):
+            p = str(sv["identity"].get("path") or "").strip()
+            if p:
+                paths.append(p)
+    except Exception:  # noqa: BLE001
+        pass
+    # 2. Always fall back to configured/boot Ops & Crew model dirs (handles live_probe=0, restart, conflict).
+    try:
+        import crissa_brain_flags as bf  # noqa: PLC0415
+        for ln in ("ops", "crew"):
+            md = bf.discover_lane_model_dir(ln, home)
+            if md is not None:
+                s = str(md).strip()
+                if s and s not in paths:
+                    paths.append(s)
+    except Exception:  # noqa: BLE001
+        pass
+    if home:
+        try:
+            roads_p = Path(home) / "brain-roads.json"
+            if roads_p.is_file():
+                rd = json.loads(roads_p.read_text(encoding="utf-8"))
+                boot_key = str((rd or {}).get("boot") or "").strip()
+                row = ((rd or {}).get("brains") or {}).get(boot_key) if boot_key else None
+                if isinstance(row, dict):
+                    start_cmd = row.get("start")
+                    if isinstance(start_cmd, list):
+                        for i, tok in enumerate(start_cmd):
+                            t = str(tok)
+                            if t in ("--model", "--model-path") and i + 1 < len(start_cmd):
+                                cand = str(start_cmd[i + 1]).strip()
+                                if cand and cand not in paths:
+                                    paths.append(cand)
+                            for pfx in ("--model=", "--model-path="):
+                                if t.startswith(pfx):
+                                    cand = t[len(pfx):].strip()
+                                    if cand and cand not in paths:
+                                        paths.append(cand)
+        except Exception:  # noqa: BLE001
+            pass
+    return None, paths
+
+
+def brain_registry_get() -> "tuple[int, dict]":
+    if not _models_registry_on():
+        return 404, {"ok": False, "error": "model registry is off (CRISSA_MODELS_REGISTRY)"}
+    import crissa_models_registry as mr  # noqa: PLC0415
+    _aid, apaths = _registry_active_info()
+    return 200, mr.merged_view(CFG.get("_state") or None, active_paths=apaths)
+
+
+def brain_registry_post(body: dict) -> "tuple[int, dict]":
+    if not _models_registry_on():
+        return 404, {"ok": False, "error": "model registry is off (CRISSA_MODELS_REGISTRY)"}
+    if locked():
+        return 200, {"ok": False, "error": "The lock file is on - the panel is frozen"}
+    b = body if isinstance(body, dict) else {}
+    action = str(b.get("action") or "").strip().lower()
+    if action not in ("add", "qualify", "promote", "retire", "delete"):
+        return 400, {"ok": False, "error": "action must be add, qualify, promote, retire, or delete"}
+    if action in ("qualify", "promote", "delete"):
+        try:
+            import crissa_home  # noqa: PLC0415
+            if not crissa_home.adjust_needs_face("panel_v1_brain_registry"):
+                refused = face_forced("panel_v1_brain_registry")
+                if refused is not None:
+                    return 200, dict(refused, note=refused.get("error"))
+        except ImportError:
+            pass
+    import crissa_models_registry as mr  # noqa: PLC0415
+    home = CFG.get("_state") or None
+    try:
+        if action == "add":
+            raw_ur = b.get("use_restriction", False)
+            raw_ura = b.get("use_restriction_accepted", False)
+            if not isinstance(raw_ur, bool):
+                return 400, {"ok": False, "error": "use_restriction must be a boolean"}
+            if not isinstance(raw_ura, bool):
+                return 400, {"ok": False, "error": "use_restriction_accepted must be a boolean"}
+            out = mr.add_entry(
+                str(b.get("id") or ""),
+                str(b.get("repo") or ""),
+                str(b.get("revision") or ""),
+                str(b.get("local_path") or ""),
+                str(b.get("engine") or ""),
+                str(b.get("engine_image_digest") or ""),
+                flags=b.get("flags") if isinstance(b.get("flags"), dict) else {},
+                licence=str(b.get("licence") or ""),
+                use_restriction=raw_ur,
+                use_restriction_accepted=raw_ura,
+                size_bytes=b.get("size_bytes") if b.get("size_bytes") is not None else None,
+                allow_update=b.get("allow_update") is True,
+                home=home,
+            )
+            return 200, out
+        if action == "qualify":
+            out = mr.qualify_entry(str(b.get("id") or ""), home=home)
+            if out.get("ok"):
+                return 200, out
+            if out.get("rolled_back"):
+                return 409, out
+            if "not configured" in str(out.get("error") or "").lower():
+                return 501, out
+            return 400, out
+        if action == "promote":
+            rep = str(b.get("replace_id") or "").strip() or None
+            out = mr.promote_entry(str(b.get("id") or ""), replace_id=rep, home=home)
+            return 200, out
+        if action == "retire":
+            out = mr.retire_entry(str(b.get("id") or ""), home=home)
+            return 200, out
+        # delete
+        _aid, apaths = _registry_active_info()
+        out = mr.delete_entry(
+            str(b.get("id") or ""),
+            confirm_delete=b.get("confirm_delete") is True,
+            confirm_id=str(b.get("confirm_id") or ""),
+            home=home,
+            active_paths=apaths,
+        )
+        return 200, out
+    except ValueError as exc:
+        return 400, {"ok": False, "error": str(exc)}
+
+
+def _config_panel_on() -> bool:
+    return str(os.environ.get("CRISSA_CONFIG_PANEL", "0")).strip().lower() in ("1", "on", "true", "yes")
+
+
+def tuning_get() -> "tuple[int, dict]":
+    if not _config_panel_on():
+        return 404, {"ok": False, "error": "config panel is off (CRISSA_CONFIG_PANEL)"}
+    import crissa_switch_config as sc  # noqa: PLC0415
+    return 200, sc.catalog(CFG.get("_state") or None)
+
+
+def tuning_post(body: dict) -> "tuple[int, dict]":
+    if not _config_panel_on():
+        return 404, {"ok": False, "error": "config panel is off (CRISSA_CONFIG_PANEL)"}
+    if locked():
+        return 200, {"ok": False, "error": "The lock file is on - the panel is frozen"}
+    b = body if isinstance(body, dict) else {}
+    action = str(b.get("action") or "").strip().lower()
+    if action not in ("set", "reset", "undo", "approve", "reject"):
+        return 400, {"ok": False, "error": "action must be set, reset, undo, approve, or reject"}
+    if action in ("set", "reset", "undo", "approve"):
+        try:
+            import crissa_home  # noqa: PLC0415
+            if not crissa_home.adjust_needs_face("panel_v1_tuning"):
+                refused = face_forced("panel_v1_tuning")
+                if refused is not None:
+                    return 200, dict(refused, note=refused.get("error"))
+        except ImportError:
+            pass
+    import crissa_switch_config as sc  # noqa: PLC0415
+    home = CFG.get("_state") or None
+    try:
+        if action == "set":
+            if "value" not in b:
+                return 400, {"ok": False, "error": "value is required"}
+            out = sc.apply_change(str(b.get("key") or ""), b.get("value"), home=home, reason=str(b.get("reason") or ""))
+        elif action == "reset":
+            out = sc.reset_key(str(b.get("key") or ""), home=home)
+        elif action == "undo":
+            out = sc.undo_last(home=home)
+        elif action == "approve":
+            out = sc.apply_proposal(str(b.get("proposal_id") or ""), approved_by="panel", home=home)
+        else:
+            out = sc.reject_proposal(str(b.get("proposal_id") or ""), home=home)
+    except ValueError as exc:
+        return 400, {"ok": False, "error": str(exc)}
+    if out.get("ok"):
+        return 200, out
+    return (409 if out.get("reverted") else 400), out
+
+
+def brain_script_view(unit: str) -> "tuple[int, dict]":
+    """Read-only /v1/script view for brain:* rows when CRISSA_PANEL_BRAIN_FLAGS is enabled."""
+    key = unit[len("brain:"):]
+    import crissa_brain_roads as rm  # noqa: PLC0415
+    store = rm.load(_state_home())
+    hit_key, row = rm.row_of(store, [key])
+    if row is None:
+        return 404, {"ok": False, "error": "not a stored brain"}
+    lines = [
+        "# Read-only brain inspection (Control Panel Easy/Dev Mode)",
+        "# key: %s" % hit_key,
+        "boot: %s" % (hit_key == store.get("boot")),
+        "start: %s" % (rm.show(row.get("start")) if row.get("start") else "(none)"),
+        "stop: %s" % (rm.show(row.get("stop")) if row.get("stop") else "(none)"),
+    ]
+    return 200, {
+        "ok": True,
+        "unit": unit,
+        "read_only": True,
+        "unit_file": "",
+        "exec": list(row.get("start") or []),
+        "script": str(rm.store_path(_state_home())),
+        "text": "\n".join(lines),
+    }
 
 
 # THE FASTER EAR'S KEY (build 28, plan A12; lib/crissa_ear_pull.py): an install made before 1.0.28 still hears with the older
@@ -3539,7 +3964,27 @@ def krew_models_get() -> "tuple[int, dict]":
     if not _krew_models_on():
         return 404, {"ok": False, "error": "the krew model box is off"}
     import crissa_panel_krew_models  # noqa: PLC0415
-    return crissa_panel_krew_models.panel_get(CFG.get("_state") or None)
+    code, out = crissa_panel_krew_models.panel_get(CFG.get("_state") or None)
+    if code == 200 and isinstance(out, dict) and out.get("ok"):
+        try:
+            import crissa_krew_vram_fit  # noqa: PLC0415
+            if crissa_krew_vram_fit.on():
+                out["vram_fit"] = crissa_krew_vram_fit.snapshot(out, home=CFG.get("_state") or None)
+        except Exception:  # noqa: BLE001 - optional enrichment never breaks the model box
+            pass
+    return code, out
+
+
+def krew_vram_action_post(body: dict) -> "tuple[int, dict]":
+    import crissa_krew_vram_fit  # noqa: PLC0415
+    if not crissa_krew_vram_fit.on():
+        return 404, {"ok": False, "error": "krew VRAM fit actions are off (CRISSA_KREW_VRAM_FIT)"}
+    if locked():
+        return 200, {"ok": False, "error": "The lock file is on - the panel is frozen"}
+    refused = face_forced("panel_v1_krew_vram_action")
+    if refused is not None:
+        return 200, dict(refused, note=refused.get("error"))
+    return crissa_krew_vram_fit.apply_vram_action(body if isinstance(body, dict) else {}, home=CFG.get("_state") or None)
 
 
 def krew_models_post(body: dict) -> "tuple[int, dict]":
@@ -3739,7 +4184,7 @@ def v2_view() -> dict:
             log(f"brain log tiles: {e!r}")
     out = panel_v2.view(cfg, svc_rows, unit_dirs=[ud] if ud else [], root=str(ROOT),
                         settings=snap.get("settings") or {}, areas=snap.get("areas") or [], lookup=_v2_exec_lookup,
-                        lamps=v2_lamps(), packs=packs, crew_model=crew_model, pack_info=pinfo, plugins=plugins,
+                        lamps=v2_lamps(), env=os.environ, packs=packs, crew_model=crew_model, pack_info=pinfo, plugins=plugins,
                         brain_state=brain_state, pack_decision=pack_decision,
                         has_card=card_known(), home=_home_dir())
     player = player_root()
@@ -3810,6 +4255,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, services_snapshot())
             if path == "/v1/brain":
                 return self._json(*brain_get())
+            if path == "/v1/brain/readme":
+                return self._json(*brain_readme_get((q.get("lane") or ["ops"])[0]))
+            if path == "/v1/brain/flags":
+                return self._json(*brain_flags_get((q.get("lane") or ["ops"])[0]))
+            if path == "/v1/brain/dev":
+                return self._json(*brain_dev_get((q.get("lane") or ["ops"])[0]))
+            if path == "/v1/brain/registry":
+                return self._json(*brain_registry_get())
             if path == "/v1/clean":
                 return self._json(*clean_get())
             if path == "/v1/ear":
@@ -3903,11 +4356,17 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/v1/update":
                 code, out = update_view()
                 return self._json(code, out)
+            if path == "/v1/knowledge/status":
+                code, out = knowledge_status_get()
+                return self._json(code, out)
             if path == "/v1/privacy":
                 code, out = privacy_get()
                 return self._json(code, out)
             if path == "/v1/tools":
                 code, out = tools_get()
+                return self._json(code, out)
+            if path == "/v1/tuning":
+                code, out = tuning_get()
                 return self._json(code, out)
             if path == "/v1/casual-clips":
                 code, out = casual_clips_get()
@@ -3921,6 +4380,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/v1/avatar/picture":
                 code, body, ctype = avatar_picture((q.get("key") or [""])[0])
                 return self._send(code, body, ctype)
+            if path == "/v1/script" and (q.get("unit") or [""])[0].startswith("brain:") and _brain_flags_on():
+                code, out = brain_script_view((q.get("unit") or [""])[0])
+                return self._json(code, mask_lines(out) if code == 200 else out)
             if path == "/v1/script" and (q.get("unit") or [""])[0].startswith("proc:"):
                 return self._json(200, mask_lines(proc_script((q.get("unit") or [""])[0][5:])))
             if path == "/v1/script" and ((q.get("unit") or [""])[0] == "launcher"
@@ -4009,6 +4471,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(400, {"ok": False, "error": f"bad body: {e}"[:160]})
         self._audit_ctx = (path, body)
         try:
+            if path == "/v1/krew-vram-action":
+                import crissa_krew_vram_fit  # noqa: PLC0415
+                if not crissa_krew_vram_fit.on():
+                    return self._json(404, {"ok": False, "error": "krew VRAM fit actions are off (CRISSA_KREW_VRAM_FIT)"})
             refused = face_refused(path, body)       # while Security is On: his face first (above)
             if refused is not None:
                 return self._json(200, refused)
@@ -4016,6 +4482,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, security_set(body))
             if path == "/v1/brain":
                 return self._json(*brain_post(body))
+            if path == "/v1/brain/flags":
+                return self._json(*brain_flags_post(body))
+            if path == "/v1/brain/dev":
+                return self._json(*brain_dev_post(body))
+            if path == "/v1/brain/registry":
+                return self._json(*brain_registry_post(body))
             if path == "/v1/clean":
                 return self._json(*clean_post(body))
             if path == "/v1/ear":
@@ -4024,17 +4496,25 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(*voice_line_post(body))
             if path == "/v1/krew-models":
                 return self._json(*krew_models_post(body))
+            if path == "/v1/krew-vram-action":
+                return self._json(*krew_vram_action_post(body))
             if path == "/v1/avatar":
                 out = avatar_set(body)
                 return self._json(int(out.pop("code", 200)), out)
             if path == "/v1/update":
                 code, out = update_post(body)
                 return self._json(code, out)
+            if path == "/v1/knowledge/refresh":
+                code, out = knowledge_refresh_post(body)
+                return self._json(code, out)
             if path == "/v1/privacy":
                 code, out = privacy_post(body)
                 return self._json(code, out)
             if path == "/v1/tools":
                 code, out = tools_post(body, self.client_address[0])
+                return self._json(code, out)
+            if path == "/v1/tuning":
+                code, out = tuning_post(body)
                 return self._json(code, out)
             if path == "/v1/casual-clips":
                 code, out = casual_clips_post(body)

@@ -48,7 +48,7 @@ BUILTIN = ("# AGENT.md: {name}\n\n## What this is\n{goal}\n\n## Who it is for\n{
 TOOL_MORE = (" With the workspace pages on: new also takes under (a relative folder path below Projects, such as a fund and stage or a client; "
              "made if missing) and writes AGENT.md, the folder's memory; note (name, section: one of the eight headings of AGENT.md, text, "
              "how: append a dated line or replace the section) keeps what was learned or decided in AGENT.md and touches nothing else; "
-             "open also gives you AGENT.md; example (office: finance, legal or both) copies the example office into Projects.")
+             "open also gives you AGENT.md; example (office: finance, legal, medical, both or all) copies the example office into Projects.")
 
 
 def on(env=None) -> bool:
@@ -66,7 +66,7 @@ def tool(base: dict) -> dict:
     p["section"] = {"type": "string", "description": "note: the AGENT.md section: " + ", ".join(HEADINGS)}
     p["text"] = {"type": "string", "description": "note: the text to keep"}
     p["how"] = {"type": "string", "enum": ["append", "replace"], "description": "note: append a dated line (the default) or replace the section"}
-    p["office"] = {"type": "string", "enum": ["finance", "legal", "both"], "description": "example: which example office to copy"}
+    p["office"] = {"type": "string", "enum": ["finance", "legal", "medical", "both", "all"], "description": "example: which example office to copy"}
     return t
 
 

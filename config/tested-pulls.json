@@ -364,6 +364,42 @@
     {"path": "model.safetensors", "size": 1870223840, "sha256": "afc273ea55477d3a64e32082ad3b06f4b55004146d4f7e96e4f990eef0a07cfe"},
     {"path": "model.safetensors.index.json", "size": 9831}
    ]
+  },
+  {
+   "id": "gemma4-26b",
+   "kind": "brain",
+   "extra": true,
+   "label": "Gemma 4 26B (Google / NVIDIA NVFP4)",
+   "hub": "https://huggingface.co",
+   "repo": "nvidia/Gemma-4-26B-A4B-NVFP4",
+   "revision": "a19cfe00be84568a6867111c9a68c9c44fdcffe6",
+   "_repo": "Looked up 2026-12-31 in the local copy's own download record (the revision is the commit every file's record names; every file of the repository, the download's cache folder left out; each size is the size on disk; a sha256 is listed only for the 64-hex LFS records). The hub was not read again and nothing was fetched: a person checks the licence against the hub's card before the row is relied on. Licence: Apache-2.0 (https://ai.google.dev/gemma/apache_2).",
+   "license": "Apache-2.0",
+   "license_text": "https://ai.google.dev/gemma/apache_2",
+   "license_card": "https://huggingface.co/nvidia/Gemma-4-26B-A4B-NVFP4",
+   "use_restriction": false,
+   "need_gb": 19,
+   "proven_for": {
+    "talk": "yes",
+    "documents": "no",
+    "measured": "2026-12-28",
+    "summary": "Talker + vision candidate: 0.023 s first word, 187 tok/s, 3/3 as-sent side asks, 6/7 tools, 26.3-27.8 GiB held at 65k context on vLLM v0.36.0; finance 21/25 (0 wrong), legal had 4 wrong cells and 1 DNF."
+   },
+   "notes": "Google DeepMind Gemma 4 26B A4B quantized to NVFP4 by NVIDIA ModelOpt (18.8 GB on disk), served on vLLM v0.36.0 (65k context). Apache-2.0 (https://ai.google.dev/gemma/apache_2). Tested 2026-12-28 as a fast low-VRAM talker with vision; not proven for multi-step legal document jobs.",
+   "files": [
+    {"path": ".gitattributes", "size": 1570},
+    {"path": "README.md", "size": 9527},
+    {"path": "chat_template.jinja", "size": 16934},
+    {"path": "config.json", "size": 10289},
+    {"path": "generation_config.json", "size": 208},
+    {"path": "hf_quant_config.json", "size": 5188},
+    {"path": "model-00001-of-00002.safetensors", "size": 10001865236, "sha256": "b5df31122600666617b05f9be2015552cd2edff401e86b1d99b9127efdc6d819"},
+    {"path": "model-00002-of-00002.safetensors", "size": 8786620352, "sha256": "ff11061ebf57327af4f1993ff758b0859d7746b0c03ca1b17ded7dec30410962"},
+    {"path": "model.safetensors.index.json", "size": 4977046},
+    {"path": "processor_config.json", "size": 1689},
+    {"path": "tokenizer.json", "size": 32169626, "sha256": "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f"},
+    {"path": "tokenizer_config.json", "size": 2095}
+   ]
   }
  ],
  "_about_tool_pulls": "BUILD 31 (K9): rows for the downloads that are not engine or brain files: kind pip (a PyPI package at one version), archive (a program's archive, {platform} and {version} filled into its address), hf-files (a model's files at one revision). Read by lib/crissa_pinned_pulls.py. sha256 null = the version is pinned and the fingerprint could not be computed offline; the road says so and the foreman fills it from a real pull. A fingerprint that does not match refuses the file. A pip row may carry by_python (build 31 L8): one entry per Python 3.10 to 3.13 (python span, version, sha256 list of that Python's wheels, or null with a why); the entry for the Python the app's environment runs is used; no entry or a null one = the earlier install and one plain line, never a stop.",

@@ -314,7 +314,9 @@ def text_match(heard: str, spoken: str) -> float:
 BARGE_NAMES = ("crissa", "chrissa", "chrisa", "krisa", "prisa", "chrysa", "chrissar", "prissa", "kressa", "grissa",
                "crisa", "krissa", "christa", "clarissa", "chris", "kris", "crissa", "zoe", "zoie",
                # build 28 (the new ear writes "Hey, Krista." for her name; the ear's own copy of this list has had it since round 16)
-               "krista", "kreza", "tressa")
+               "krista", "kreza", "tressa",
+               # measured 2026-12-30: Cohere Transcribe 2.0 nano wrote "Acrissa." for "Hey, Crissa"
+               "acrissa")
 _WAKEISH = frozenset(BARGE_NAMES) | {"hey", "hi", "ok", "okay", "yo"}
 
 

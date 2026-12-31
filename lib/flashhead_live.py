@@ -387,7 +387,8 @@ STORED_PREFIX = "stored:"
 
 
 def stored_on() -> bool:
-    return os.environ.get("HOUSE_SPEAK_STORED_NOTICE", "0") == "1"
+    return (os.environ.get("HOUSE_SPEAK_STORED_NOTICE", "0") == "1"
+            or os.environ.get("HOUSE_SPEAK_STORED_WAKE_ACK", "0") == "1")
 
 
 def is_stored(name) -> bool:

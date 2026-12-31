@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import difflib
 import os
+import random
 import re
 import threading
 import time
@@ -51,8 +52,10 @@ ON_ENV = "EAR_BRIDGE_WAKE_ACK_BY_STATE"
 GRACE_ENV = "EAR_BRIDGE_WAKE_GRANT_GRACE_S"
 HANG_ON_WAIT_ENV = "EAR_BRIDGE_WAKE_HANG_ON_WAIT_S"
 SPOKEN_ENV = "EAR_BRIDGE_WAKE_HANG_ON_SPOKEN"   # b31 12-25 (S26): 1 = the late name + request 'Hang on.' is SPOKEN, as before; default 0 = silent
+WAKE_ACK_LINES_ENV = "EAR_BRIDGE_WAKE_SHORT_LINES"
 
 HEY = "Hey."
+WAKE_ACK_DEFAULT_LINES = ("Hey.", "Hi.", "What's up?", "Yes?", "Hey, what can I do for you?")
 HANG_ON = "Hang on."
 GRACE_S = 0.5
 HANG_ON_WAIT_S = 2.0          # 2.5 until 12-07 (cb's ruling after record test 2: name + request worst 4.08 s over its 4.0 line). 95 12-05 from share RESULT-20261205-wake-to-first-clause.md: name + request median 0.36 s,
@@ -87,6 +90,24 @@ def grace_s(env=None) -> float:
 
 def hang_on_wait_s(env=None) -> float:
     return _dial(HANG_ON_WAIT_ENV, HANG_ON_WAIT_S, env)
+
+
+def hey_lines(env=None) -> tuple[str, ...]:
+    """Pool of bare-wake acknowledgements (EAR_BRIDGE_WAKE_SHORT_LINES, '|'-separated). Empty/unset = legacy ('Hey.',)."""
+    e = os.environ if env is None else env
+    raw = str(e.get(WAKE_ACK_LINES_ENV, "") or "").strip()
+    if not raw:
+        return (HEY,)
+    if raw.lower() == "default":
+        return WAKE_ACK_DEFAULT_LINES
+    opts = tuple(x.strip() for x in raw.split("|") if x.strip())
+    return opts or (HEY,)
+
+
+def pick_hey(env=None, rng=None) -> str:
+    """Pick one bare-wake acknowledgement with equal chance across hey_lines(env)."""
+    opts = hey_lines(env)
+    return opts[0] if len(opts) == 1 else (rng or random).choice(opts)
 
 
 # ---- her first clause (name + request) -----------------------------------------------------------------------------------

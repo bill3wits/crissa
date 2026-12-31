@@ -107,10 +107,27 @@ def _norm(title: str) -> str:
     return " ".join(str(title or "").split())[:80].lower()
 
 
+WRAP_UP = re.compile(
+    r"\b(?:(?:if\s+)?that'?s\s+all(?:\s+for\s+(?:now|today))?"
+    r"|that(?:\s+will|'?ll)\s+do(?:\s+for\s+(?:now|today))?"
+    r"|all\s+done|(?:we|i)'?(?:re|m)\s+(?:done|all\s+set))\b",
+    re.I)
+
+
 def closing_line(text: str) -> bool:
     """A short closing line (thanks / that's good / that's all) that asks nothing new."""
     t = " ".join(str(text or "").split())
     return bool(t) and len(t.split()) <= MAX_WORDS and bool(CLOSING.search(t)) and not NEW_ASK.search(t)
+
+
+_WRAP_CONT = re.compile(r"\b(?:wait|hold\s+on|check|compare|actually|switch|show|read|open)\b", re.I)
+
+
+def wrap_up_line(text: str) -> bool:
+    """An explicit wrap-up closing line ("that's all", "if that's all", "all done", "we're done") with no new ask or continuation."""
+    t = " ".join(str(text or "").split())
+    return (bool(t) and len(t.split()) <= MAX_WORDS and bool(WRAP_UP.search(t))
+            and not NEW_ASK.search(t) and not _WRAP_CONT.search(t))
 
 
 def opened_for_reading(title: str, now: float | None = None) -> None:

@@ -120,6 +120,17 @@ def run(names=None, *, force: bool = False, home: Path | None = None, pack: Path
                 _before = (_prev.get("stats") or {}).get("seen")
                 st["sources"][name] = {"at": now, "ok": ok, "why": why, "stats": stats, "note": note,
                                        "seconds": round(time.time() - t0, 1), "label": sources.LABELS.get(name, name)}
+                if name == "release" and ctx.get("release_meta"):
+                    rm = ctx["release_meta"]
+                    st["sources"][name]["stale_skipped"] = any(v.get("stale_skipped") for v in rm.values())
+                    st["sources"][name]["newer_tag"] = next((str(v.get("newer_tag") or "") for v in rm.values()
+                                                             if v.get("newer_tag")), "")
+                    st["sources"][name]["latest_tag"] = next((str(v.get("latest_tag") or "") for v in rm.values()
+                                                              if v.get("latest_tag")), "")
+                    st["sources"][name]["installed_version"] = version
+                if name == "models":
+                    changed = bool(stats.get("new") or stats.get("updated") or stats.get("pruned"))
+                    st["sources"][name]["models_changed"] = changed
                 if _before is not None:
                     st["sources"][name]["docs_before"] = _before             # build 25: the freshness row's 'held, now none'
                 if (ctx.get("empty") or {}).get(name):
@@ -153,10 +164,21 @@ def status_view(st: dict, idx_status: dict | None = None, home: Path | None = No
     if bad:
         head = "%s not refreshed · " % ", ".join(bad) + head
     krew = sources.krew_indexes(home)
+    rel = srcs.get("release") or {}
+    mod = srcs.get("models") or {}
+    idx_by_src = (idx_status or {}).get("by_source") or {}
+    stale_skipped = bool(rel.get("stale_skipped"))
+    newer_tag = str(rel.get("newer_tag") or "")
+    installed_ver = str(st.get("version") or rel.get("installed_version") or "")
+    models_count = int(idx_by_src.get("models") if "models" in idx_by_src else ((mod.get("stats") or {}).get("seen") or 0))
+    models_changed = bool(mod.get("models_changed"))
     return {"level": "warn" if (bad or hollow) else "ok", "headline": head, "at": st.get("updated"),
             "sources": {n: {"ok": bool(r.get("ok")) and not r.get("empty"), "note": r.get("empty") or r.get("note"),
                             "why": r.get("why"), "at": r.get("at"), "label": r.get("label")} for n, r in srcs.items()},
             "index": idx_status or {}, "krew_indexes": [l for l, _p, _v in krew], "version": st.get("version"),
+            "installed_version": installed_ver, "stale_release": bool(stale_skipped or newer_tag),
+            "stale_release_skipped": stale_skipped, "newer_tag": newer_tag,
+            "models_changed": models_changed, "models_count": models_count, "busy": False,
             "model": emb, "freshness": freshness(st, home)}
 
 
@@ -183,7 +205,7 @@ def freshness(st: dict, home: Path | None = None, now: float | None = None) -> l
             why.append("its last read failed: %s" % (r.get("why") or "no reason given"))
         if r.get("empty"):
             why.append(str(r["empty"]))
-        if r.get("docs_before") and not docs:
+        if r.get("docs_before") and not docs and not (n == "release" and r.get("stale_skipped")):
             why.append("it held %d documents and now holds none" % int(r["docs_before"]))
         by_press = n in REPEATING_READS and not _read_permitted(REPEATING_READS[n], home)
         if every and r.get("at") and now - float(r["at"]) > 2 * every and not by_press:
@@ -193,10 +215,15 @@ def freshness(st: dict, home: Path | None = None, now: float | None = None) -> l
                 for f in (m.get("folders") or {}).values():
                     if not Path(os.path.expanduser(str(f))).is_dir():
                         why.append("%s names a folder that does not exist (%s)" % (m.get("id"), f))
+        note = ""
+        if n == "release" and r.get("stale_skipped"):
+            note = str(r.get("note") or "no matching release tag yet; older release docs skipped")
+        elif by_press:
+            note = "read when you press Check for updates"
         rows.append({"source": n, "label": r.get("label") or n, "last_read": r.get("at"), "age": _age(r.get("at"), now),
                      "documents": docs, "changed": int(stt.get("new") or 0) + int(stt.get("updated") or 0)
                      + int(stt.get("pruned") or 0), "every_s": every, "verdict": "warn" if why else "ok", "why": why,
-                     **({"note": "read when you press Check for updates"} if by_press else {})})
+                     **({"note": note} if note else {})})
     for m in sources.friends(home):
         if not m.get("pack"):
             continue

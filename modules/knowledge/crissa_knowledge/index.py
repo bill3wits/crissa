@@ -32,6 +32,8 @@ TOP = 60
 # of its own, so a big one cannot push her own answers out. CRISSA_KNOWLEDGE_REFERENCE_TIER=0 = the old single ranking.
 REFERENCE_ENV = "CRISSA_KNOWLEDGE_REFERENCE_TIER"
 REFERENCE_SOURCE = "reference"   # &source=reference asks the reference tier alone
+MODELS_SOURCE = "models"         # external model READMEs: always untrusted reference tier
+MODELS_SCORE_FACTOR = 0.65       # down-weight in non-tiered keyword/hybrid fallback so kit always leads
 REF_POOL = 300        # candidates read from the keyword ranking before the tiers are split
 REF_HANDICAP = 0.0225  # a reference page must be this much closer (cosine) to the question than one of her own to rank above it
 REF_ADDRESSED = 0.03  # ...and this much more when the question speaks to her (you, your, her name): it is about her
@@ -258,13 +260,24 @@ class Index:
 
     # ---- the reference tier (build 29 part K) ------------------------------------------------------------------------
     @staticmethod
-    def _ref_ids(con: sqlite3.Connection, prefixes: list) -> set:
+    def _ref_ids(con: sqlite3.Connection, prefixes: list, include_models: bool = True) -> set:
         ids: set = set()
         for pre in prefixes:
             like = str(pre).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
             ids.update(r[0] for r in con.execute("SELECT c.id FROM chunks c JOIN docs d ON d.id = c.doc_id "
                                                  "WHERE d.title LIKE ? ESCAPE '\\'", (like,)))
+        if include_models:
+            ids.update(r[0] for r in con.execute("SELECT c.id FROM chunks c JOIN docs d ON d.id = c.doc_id "
+                                                 "WHERE d.source = ?", (MODELS_SOURCE,)))
         return ids
+
+    @staticmethod
+    def _has_models(con: sqlite3.Connection) -> bool:
+        try:
+            row = con.execute("SELECT 1 FROM docs WHERE source = ? LIMIT 1", (MODELS_SOURCE,)).fetchone()
+            return row is not None
+        except sqlite3.Error:
+            return False
 
     @staticmethod
     def _pools(con: sqlite3.Connection, q: str, qv: bytes | None, vectors_ok: bool):
@@ -351,7 +364,7 @@ class Index:
         try:
             for label, con, vok in dbs:
                 try:
-                    ids = None if label else (self._ref_ids(con, prefixes) if prefixes else set())
+                    ids = None if label else self._ref_ids(con, prefixes, include_models=True)
                     bm, vec = self._pools(con, q, qv, vok)
                     for tier_is_ref in (False, True):
                         if label:
@@ -393,8 +406,10 @@ class Index:
         same schema (krew's) ranked the same way, their hits labelled "<label>:<source>"; vectors are compared only
         where the other index says it used our model (vectors_ok)."""
         qv = self.embedder.embed_query(q) if self.embedder is not None else None
-        if reference and (reference.get("prefixes") or reference.get("labels")) and reference_on():
-            return self._query_tiered(q, n, source, extra or [], reference, qv)
+        ref_on = reference_on()
+        has_ref_marks = bool(reference and (reference.get("prefixes") or reference.get("labels")))
+        if ref_on and (has_ref_marks or (source != MODELS_SOURCE and self._has_models(self.con))):
+            return self._query_tiered(q, n, source, extra or [], reference or {}, qv)
         ranks, why = self._rank(self.con, q, qv, True)
         out = self._rows(self.con, ranks, why, "", source, n * 3)
         for label, path, vectors_ok in extra or []:
@@ -409,6 +424,10 @@ class Index:
                 pass
             finally:
                 con.close()
+        if source != MODELS_SOURCE:
+            for h in out:
+                if h["source"] == MODELS_SOURCE or h["source"].endswith(":" + MODELS_SOURCE):
+                    h["score"] = round(h["score"] * MODELS_SCORE_FACTOR, 5)
         if _VERSION_Q.search(q or "") and os.environ.get("CRISSA_KNOWLEDGE_KIT_FIRST", "1") != "0":
             # 12-04: 'what is new in this version' means THIS install's kit, not another repo's changelog
             for h in out:

@@ -356,6 +356,38 @@
    }
   },
   {
+   "id": "brain-gemma4-26b",
+   "group": "brain",
+   "extra": true,
+   "label": "Local brain: Gemma 4 26B (Google / NVIDIA NVFP4)",
+   "free_gb_needed": 29.8,
+   "held_gb": 27.8,
+   "weights_gb": 18.8,
+   "measured": "28,443 MiB (27.8 GB) held on the card before stop (one sample, 12-28): the RTX PRO 6000 (96 GB) of the mini-ITX reference computer with the base stack beside it (11,644 MiB used before the start), started at a share of 0.30 of what was free, no network, a pool of 121,505 tokens, 2 requests at once, 65,536 tokens of context on vLLM v0.36.0. The card held 26,325 MiB when it was ready and 28,443 MiB before stop (40,087 MiB minus 11,644 MiB). Standard as-sent side asks passed 3/3, tools 6/7, finance 21/25 (0 wrong), legal had 4 wrong cells and 1 DNF. Beside a second brain: not measured. The need adds 2 GB kept free.",
+   "measured_short": "One sample, 12-28: measured on vLLM v0.36.0 with 65,536 tokens of context beside the base stack on the 96 GB reference card; beside a second brain: not measured.",
+   "too_small": "A brain started in less room than this gets a smaller pool than measured or does not start, and says so in its own log; the kit does not refuse the start.",
+   "source": {
+    "weights_gb": "config/tested-pulls.json:pulls[gemma4-26b].files (sum, GB)",
+    "free_gb_needed": "held_gb + brain_start.margin_gb (the same rule as the rows measured 2026-12-23)",
+    "held_gb": "TOOLS/BRAIN-TEST-20261228 serve.log (card used before stop 40,087 MiB less 11,644 MiB base stack), one sample",
+    "start": "TOOLS/BRAIN-TEST-20261228/serve.sh (config/crissa-brain-presets.json:presets[gemma4-26b].engine) and the engine's own start log"
+   },
+   "status": "measured",
+   "preset": "gemma4-26b",
+   "start": {
+    "share": 0.3,
+    "card_free_mib": 86243,
+    "held_mib": 28443,
+    "held_after_start_mib": 26325,
+    "pool_tokens": 121505,
+    "pool_cap_tokens": 0,
+    "at_once": 2,
+    "context": 65536,
+    "lane": "vllm/vllm-openai:v0.36.0 (TOOLS/BRAIN-TEST-20261228/serve.sh, 2026-12-28)",
+    "measured_on": "2026-12-28"
+   }
+  },
+  {
    "id": "brain-smallest-document-job",
    "group": "brain",
    "label": "The smallest local brain that completes the document job",

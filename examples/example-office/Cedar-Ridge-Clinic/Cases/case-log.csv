@@ -1,0 +1,3 @@
+date_received,case_code,mrn,initials,case_type,payer,stage,next_action,owner,outcome
+2026-12-10,CR-1988,MRN-004619,TK,PreVisit-Prep,see the papers,Pre-Visit Prep,Chase outside lab PDF before appointment,J. Morales,
+2026-12-18,CR-2041,MRN-004821,MR,Prior-Auth,see the papers,Intake,Read the papers and complete the papers list,J. Morales,

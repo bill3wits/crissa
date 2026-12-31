@@ -186,7 +186,14 @@ def _item(cfg, row, unit_dirs, root, lookup=None):
                       "file": fil, "unit_file": unit_file}}
     if row.get("brain_log"):
         item.update(brain_log=True, brain_live=bool(row.get("brain_live")))
+        if row.get("brain_inspect"):
+            item["brain_inspect"] = True
         item["hover"]["name"] = shown
+    kn_on = os.environ.get("CRISSA_PANEL_KNOWLEDGE_ACTIONS", "1").strip().lower() not in ("0", "off", "false", "no")
+    if kn_on and (s["id"] == "knowledge" or row.get("knowledge_actions") or row.get("knowledge_status")):
+        item["knowledge_actions"] = True
+        if row.get("knowledge_status"):
+            item["knowledge_status"] = dict(row["knowledge_status"])
     return item
 
 
@@ -224,6 +231,10 @@ def fold(items: list) -> list:
             head["also"].append({"unit": it["unit"], "short": it["short"], "health": it["health"]})
             if _RANK.get(it["health"], 0) > _RANK.get(head["health"], 0):
                 head["health"] = it["health"]
+            if it.get("knowledge_status") and not head.get("knowledge_status"):
+                head["knowledge_status"] = dict(it["knowledge_status"])
+            if it.get("knowledge_actions") and not head.get("knowledge_actions"):
+                head["knowledge_actions"] = True
     for it in out:
         if it.get("also"):
             it["hover"]["also"] = [a["short"] for a in it["also"]]
@@ -333,13 +344,17 @@ def brain_service_of(unit: str) -> str:
     return ""
 
 
-def brain_assign(tab: dict, roles: dict | None = None) -> list:
+def brain_assign(tab: dict, roles: dict | None = None, env=None) -> list:
     """The home page names the services whose models are assigned there. A port stays with the service."""
     roles = roles or {}
+    e = os.environ if env is None else env
+    split_on = str(e.get("CRISSA_KREW_VRAM_FIT", "0")).strip().lower() in ("1", "true", "yes", "on")
     out, seen = [], set()
     for item in tab.get("assign") or []:
         name = item if isinstance(item, str) else (item.get("service") if isinstance(item, dict) else "")
         name = str(name or "")
+        if split_on and tab.get("id") == "core" and name == "crew":
+            continue
         if name in _BRAIN_SERVICES and name not in seen:
             seen.add(name)
             out.append({"service": name, "hover": roles.get(name, "")})
@@ -522,7 +537,7 @@ def view(cfg: dict, rows: list, *, unit_dirs=(), root: str = "", settings=None, 
             follow["decision"] = {k: str(pack_decision.get(k) or "") for k in ("id", "name", "take", "why")}   # C6: what the card allows
         if follow:
             row["brain"] = follow
-        assign = brain_assign(t, roles)
+        assign = brain_assign(t, roles, env=env)
         if assign:
             row["assign"] = assign
         tabs.append(row)

@@ -8,7 +8,7 @@ Write a date the way the template's own examples write dates. If it shows none, 
 
 Write money with its currency sign and separators, and say the period if the label does not: per month, per year.
 
-Write a percentage or a ratio to the precision the template shows. If it shows none, use two decimals.
+Write a percentage or a ratio to the precision the template shows. If it shows none, use two decimals. If rounding a percentage or ratio would sit on or cross a stated threshold or limit, keep an extra decimal or state the unrounded figure.
 
 However close the call, the cell gets a precise answer. Use only the answers the form itself offers. If it offers a middle answer and that is the honest one, use it. If it offers only Yes or No, give the closer one. Either way, mark a close call with an asterisk and say in a footnote what it turns on.
 

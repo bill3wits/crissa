@@ -186,6 +186,11 @@ def set_current(n: str) -> str:
         prev = str(old.get("name") or "")
         if prev != n:
             _save({"name": n, "since": time.time(), "before": prev})
+            try:
+                from . import job_hold
+                job_hold.switch_deal("Projects/" + n)
+            except Exception:  # noqa: BLE001
+                pass
         forget()
     return prev
 

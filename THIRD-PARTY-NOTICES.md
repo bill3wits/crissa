@@ -481,7 +481,7 @@ fetched by Crissa.
 
 ## Brains offered for a pull at your press (switched off in the kit unless CRISSA_BRAIN_ROWS_EXTRA is set)
 
-Two further local brains are listed in the kit's files, not shown on the Control Panel's brain card unless that switch is set, and
+Three further local brains are listed in the kit's files, not shown on the Control Panel's brain card unless that switch is set, and
 shipped with nothing: no weight, no engine. If they are shown and you press Pull after a licence tick, the files come from
 https://huggingface.co at one pinned revision each, each file checked by its size (and its sha256 where the list carries one).
 
@@ -494,7 +494,10 @@ https://huggingface.co at one pinned revision each, each file checked by its siz
   LICENSE file, copied unchanged to `config/crissa-licences/brains/Apache-2.0-Meta-Muse-Glimmer-1.5.txt`. The repository also
   carries Meta's Muse Glimmer Usage Policy, copied unchanged to `config/crissa-licences/brains/Meta-Muse-Glimmer-USAGE_POLICY.md`;
   the row asks for the licence tick before a pull.
-- The engines that run them (SGLang, Apache-2.0) are your system's own container images, never shipped or fetched by Crissa.
+- Gemma 4 26B (Google DeepMind / NVIDIA NVFP4): https://huggingface.co/nvidia/Gemma-4-26B-A4B-NVFP4 (base model
+  https://huggingface.co/google/gemma-4-26B-A4B-it, quantized with NVIDIA ModelOpt). Licence: Apache License 2.0
+  (https://ai.google.dev/gemma/apache_2). Optional user pull; nothing ships with Crissa core.
+- The engines that run them (SGLang and vLLM, Apache-2.0) are your system's own container images, never shipped or fetched by Crissa.
 
 ## Video models you bring (never shipped, never installed)
 

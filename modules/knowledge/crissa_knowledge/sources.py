@@ -6,6 +6,7 @@
   files    the User's approved folders                             on the schedule they chose (scan.json every_days)
   memory   what she keeps: memories, documents, day summaries      every ten minutes
   krew     an add-on's manifest (krew's): its folders, its services list; its own index is read live (krew_indexes)
+  models   the active Ops and Crew model folders' README.md files   every hour, and at once on model swap
 
 Settings: modules/knowledge/config/knowledge-sources.json, then <state home>/knowledge/sources.json over it (the same
 keys). A source's failure is a note in the state, never an exception out of here.
@@ -21,12 +22,15 @@ from pathlib import Path
 
 from . import fetch, paths, scan
 
-NAMES = ("kit", "release", "camera", "files", "memory", "krew", "manual")
+NAMES = ("kit", "release", "camera", "files", "memory", "krew", "manual", "models")
 LABELS = {"kit": "this install's own files", "release": "our READMEs and docs at the release tag",
           "camera": "the camera's documentation and firmware notes", "files": "your files (the folders you approved)",
           "memory": "what she keeps (memories, documents, days)", "krew": "krew (its docs and services)",
-          "manual": "the manual (tools, skills and workspace)"}
-EVERY_S = {"kit": 3600.0, "release": 86400.0, "camera": 30 * 86400.0, "files": None, "memory": 600.0, "krew": 600.0, "manual": 600.0}
+          "manual": "the manual (tools, skills and workspace)",
+          "models": "active model READMEs (Ops and Crew)"}
+EVERY_S = {"kit": 3600.0, "release": 86400.0, "camera": 30 * 86400.0, "files": None, "memory": 600.0, "krew": 600.0,
+           "manual": 600.0, "models": 3600.0}
+MODEL_README_MAX = 128 * 1024
 KIT_TEXT = (".md", ".txt")
 KIT_CONFIG_MAX = 200 * 1024
 FOLDER_TEXT = (".md", ".mdx", ".txt", ".rst", ".yaml", ".yml", ".json")
@@ -107,29 +111,96 @@ def collect_kit(ctx: dict, stats: dict):
 
 
 # ---- release ----------------------------------------------------------------------------------------------------------
+def _no_downgrade() -> bool:
+    v = str(os.environ.get("CRISSA_KNOWLEDGE_RELEASE_NO_DOWNGRADE", "1")).strip().lower()
+    return v not in ("0", "off", "false", "no")
+
+
+def parse_semver(tag: str) -> tuple[int, int, int, int] | None:
+    """Parse (major, minor, patch, is_final) from a tag like 'v2.0.1' or '2.0.1-rc1'.
+    is_final is 1 for final releases and 0 for pre-releases so pre-release < final; None for non-semver tags."""
+    m = re.match(r"^[vV]?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$", str(tag or "").strip())
+    if not m:
+        return None
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3)), 0 if m.group(4) else 1)
+
+
+def _highest_semver_tag(tags: list[str]) -> str:
+    best_t, best_v = "", None
+    for t in tags:
+        v = parse_semver(t)
+        if v is not None and (best_v is None or v > best_v):
+            best_t, best_v = t, v
+    return best_t
+
+
+def _clear_release_cache(dest: Path) -> None:
+    import shutil
+    froot = dest / "files"
+    marker = dest / ".tag"
+    if froot.is_dir():
+        shutil.rmtree(froot, ignore_errors=True)
+    try:
+        if marker.exists():
+            marker.unlink()
+    except OSError:
+        pass
+
+
 def pick_tag(tags: list[str], version: str) -> str:
-    """The installed version's tag when it exists, else the newest (the API's first)."""
-    if version:
-        for t in tags:
-            if t.lstrip("vV") == version.lstrip("vV"):
-                return t
-    return tags[0] if tags else ""
+    """The installed version's tag when it exists, else the newest tag >= installed version.
+    With CRISSA_KNOWLEDGE_RELEASE_NO_DOWNGRADE=0, falls back to tags[0] even when older."""
+    if not tags:
+        return ""
+    if not _no_downgrade():
+        if version:
+            for t in tags:
+                if t.lstrip("vV") == version.lstrip("vV"):
+                    return t
+        return tags[0]
+    ver = parse_semver(version)
+    if ver is None:
+        return tags[0]
+    exact = ""
+    candidates: list[tuple[tuple[int, int, int, int], str]] = []
+    for t in tags:
+        tv = parse_semver(t)
+        if tv is None:
+            continue
+        if ver[3] == 1 and tv[3] == 0:
+            # Final installed version never selects a pre-release tag.
+            continue
+        if tv == ver and not exact:
+            exact = t
+        if tv >= ver:
+            candidates.append((tv, t))
+    if exact:
+        return exact
+    if candidates:
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        return candidates[0][1]
+    return ""
 
 
 def collect_release(ctx: dict, stats: dict):
     cfg = (ctx.get("cfg") or {}).get("release") or {}
     repos = cfg.get("repos") or {}
     version = installed_version(ctx.get("pack"))
+    ver_t = parse_semver(version)
+    no_down = _no_downgrade()
     cache = Path(ctx.get("cache") or paths.cache_dir()) / "release"
     notes = ctx.setdefault("notes", {})
+    rel_meta = ctx.setdefault("release_meta", {})
     if not repos:
         # 12-03: an empty list read nothing and reported ok, so the panel never showed that the release's docs are not
         # followed. It is a warning now (the build writes the list; CRISSA_KNOWLEDGE_REPOS names them by hand).
         empty(ctx, "release", "no repositories are named, so the release's documentation is not read "
                               "(config/knowledge-release.json, or CRISSA_KNOWLEDGE_REPOS)")
     for name, url in repos.items():
+        tags_ok = False
         try:
             tags = fetch.github_tags(str(url), "the release tags of %s" % name)
+            tags_ok = True
         except Exception as e:  # noqa: BLE001  one repo's failure is its note
             notes[name] = "tags: %s" % e
             tags = []
@@ -137,6 +208,30 @@ def collect_release(ctx: dict, stats: dict):
         dest = cache / str(name)
         marker = dest / ".tag"
         have = marker.read_text(encoding="utf-8").strip() if marker.is_file() else ""
+        latest_tag = _highest_semver_tag(tags) or (tags[0] if tags else "")
+        newer_tag = ""
+        stale_skipped = False
+        if no_down and ver_t is not None:
+            if tags_ok and not tag:
+                # No tag >= installed_version (including empty tag list): clear stale cache and skip.
+                if have or (dest / "files").is_dir():
+                    _clear_release_cache(dest)
+                have = ""
+                stale_skipped = True
+                notes[name] = "no release tag >= %s yet (latest is %s); older release docs skipped" % (
+                    version, latest_tag or "none")
+                rel_meta[name] = {"installed_version": version, "latest_tag": latest_tag,
+                                  "newer_tag": "", "stale_skipped": True, "picked_tag": ""}
+                continue
+            if not tags_ok and have:
+                hv = parse_semver(have)
+                if hv is not None and hv < ver_t:
+                    old_have = have
+                    _clear_release_cache(dest)
+                    have = ""
+                    stale_skipped = True
+                    notes[name] = (notes.get(name, "") + "; cached tag %s is older than %s and was skipped" % (
+                        old_have, version)).lstrip("; ")
         if tag and tag != have:
             try:
                 what = "the files of %s at %s" % (name, tag)
@@ -152,6 +247,7 @@ def collect_release(ctx: dict, stats: dict):
                 if not done:
                     raw = fetch.github_tarball(str(url), tag, what)
                     fetch.extract_text(raw, dest / "files")
+                dest.mkdir(parents=True, exist_ok=True)
                 marker.write_text(tag + "\n", encoding="utf-8")
                 have = tag
                 notes[name] = "tag %s fetched" % tag
@@ -159,8 +255,20 @@ def collect_release(ctx: dict, stats: dict):
                 notes[name] = "files at %s: %s" % (tag, e)
         elif tag:
             notes[name] = "tag %s (kept)" % tag
-        if tags and tag and tags[0] != tag:
-            notes[name] += "; newer tag %s exists" % tags[0]
+        # Check for a strictly newer tag than the picked/indexed tag or installed version.
+        # Do not advertise a pre-release tag as newer over a final installed/indexed version.
+        if tags and latest_tag:
+            ref_t = parse_semver(tag or have or version)
+            lat_t = parse_semver(latest_tag)
+            if lat_t is not None and ref_t is not None and lat_t > ref_t:
+                if not (ref_t[3] == 1 and lat_t[3] == 0):
+                    newer_tag = latest_tag
+            elif not no_down and tag and tags[0] != tag:
+                newer_tag = tags[0]
+        if newer_tag and tag:
+            notes[name] = (notes.get(name) or "") + "; newer tag %s exists" % newer_tag
+        rel_meta[name] = {"installed_version": version, "latest_tag": latest_tag,
+                          "newer_tag": newer_tag, "stale_skipped": stale_skipped, "picked_tag": tag}
         froot = dest / "files"
         if have and froot.is_dir():
             for p in sorted(froot.rglob("*")):
@@ -503,8 +611,277 @@ def collect_manual(ctx: dict, stats: dict):
             yield d
 
 
+# ---- models (active Ops & Crew model READMEs only; untrusted reference tier) ----------------------------------------
+def _models_on() -> bool:
+    v = str(os.environ.get("CRISSA_KNOWLEDGE_MODELS", "1")).strip().lower()
+    return v not in ("0", "off", "false", "no")
+
+
+def _model_path_from_argv(argv) -> str:
+    if not isinstance(argv, (list, tuple)):
+        return ""
+    flags = ("--model-path", "--model_path", "--model")
+    toks = [str(x) for x in argv]
+    for i, t in enumerate(toks):
+        for f in flags:
+            if t == f and i + 1 < len(toks):
+                return toks[i + 1]
+            if t.startswith(f + "="):
+                return t[len(f) + 1:]
+    return ""
+
+
+def _parse_model_dir_env(raw: str) -> list[tuple[str, Path]]:
+    out: list[tuple[str, Path]] = []
+    raw = str(raw or "").strip()
+    if not raw:
+        return out
+    if raw.startswith("{"):
+        try:
+            d = json.loads(raw)
+        except ValueError:
+            return out
+        if isinstance(d, dict):
+            for role, p in d.items():
+                r = str(role or "").strip().lower()
+                s = str(p or "").strip()
+                if r and s and "://" not in s:
+                    out.append((r, Path(os.path.expanduser(s))))
+        return out
+    for part in re.split(r"[,;]", raw):
+        part = part.strip()
+        if not part:
+            continue
+        if "=" in part:
+            role, p = part.split("=", 1)
+            r, s = role.strip().lower(), p.strip()
+        else:
+            r, s = "ops", part
+        if r and s and "://" not in s:
+            out.append((r, Path(os.path.expanduser(s))))
+    return out
+
+
+def _crew_dir_from_dropin(home: Path) -> str:
+    """Read crew model path from krew-model.json or systemd user drop-in files without starting anything."""
+    km = home / "krew-model.json"
+    if km.is_file():
+        try:
+            d = json.loads(km.read_text(encoding="utf-8"))
+            if isinstance(d, dict):
+                for k in ("path", "local_path", "model"):
+                    v = str(d.get(k) or "").strip()
+                    if v and "://" not in v:
+                        return v
+        except (OSError, ValueError):
+            pass
+    udir = os.environ.get("CRISSA_SYSTEMD_USER_DIR")
+    if not udir:
+        return ""
+    ud = Path(udir)
+    cands: list[tuple[str, str, str]] = []
+    try:
+        from . import _shared  # noqa: PLC0415
+        kd = _shared.shared("crissa_krew_door")
+        cands.append((kd.DROPIN_DIR, kd.DROPIN_NAME, kd.MODEL_ENV + "="))
+    except Exception:  # noqa: BLE001
+        pass
+    cands.append(("crew.service.d", "60-brain.conf", "CREW_UNSLOTH_MODEL="))
+    for folder, fname, prefix in cands:
+        p = ud / folder / fname
+        if not p.is_file():
+            continue
+        try:
+            text = p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for ln in text.splitlines():
+            s = ln.strip()
+            if s.startswith("Environment="):
+                val = s[len("Environment="):].strip().strip('"').strip("'")
+                if val.startswith(prefix):
+                    cand = val[len(prefix):].strip().strip('"').strip("'")
+                    if cand and "://" not in cand:
+                        return cand
+    return ""
+
+
+def active_model_dirs(ctx: dict) -> list[tuple[str, Path]]:
+    """Return active [(role, model_dir)] for Ops and Crew. Never hits live ports when
+    CRISSA_PANEL_BRAIN_LIVE_PROBE=0."""
+    if ctx.get("model_dirs") is not None:
+        md = ctx["model_dirs"]
+        if isinstance(md, dict):
+            return [(str(r).strip().lower(), Path(os.path.expanduser(str(p))))
+                    for r, p in md.items() if str(p or "").strip() and "://" not in str(p)]
+        if isinstance(md, (list, tuple)):
+            return [(str(r).strip().lower(), Path(os.path.expanduser(str(p))))
+                    for r, p in md if str(p or "").strip() and "://" not in str(p)]
+        return []
+    env_raw = os.environ.get("CRISSA_KNOWLEDGE_MODEL_DIRS")
+    if env_raw is not None:
+        return _parse_model_dir_env(env_raw)
+    home = Path(ctx.get("home") or paths.home())
+    live_probe = str(os.environ.get("CRISSA_PANEL_BRAIN_LIVE_PROBE", "1")).strip().lower() not in (
+        "0", "off", "false", "no")
+    found: list[tuple[str, Path]] = []
+    ops_raw = ""
+    if live_probe:
+        try:
+            from . import _shared  # noqa: PLC0415
+            srv = _shared.shared("crissa_brain_serving")
+            blk = srv.menu_block(home) if hasattr(srv, "menu_block") else {}
+            p = str((blk or {}).get("path") or "").strip()
+            if not p and hasattr(srv, "serving_now"):
+                try:
+                    sv = srv.serving_now(home)
+                    p = str(((sv or {}).get("identity") or {}).get("path") or "").strip()
+                except Exception:  # noqa: BLE001
+                    pass
+            if not p:
+                try:
+                    pb = _shared.shared("crissa_panel_brain")
+                    sv = pb.serving_now(home) if hasattr(pb, "serving_now") else {}
+                    p = str(((sv or {}).get("identity") or {}).get("path") or "").strip()
+                except Exception:  # noqa: BLE001
+                    pass
+            if p and "://" not in p:
+                ops_raw = p
+        except Exception:  # noqa: BLE001
+            pass
+    if not ops_raw:
+        # Read stored brain-roads.json boot entry without executing anything.
+        roads_file = home / "brain-roads.json"
+        if roads_file.is_file():
+            try:
+                rd = json.loads(roads_file.read_text(encoding="utf-8"))
+                boot = str(rd.get("boot") or "").strip()
+                brains = rd.get("brains") if isinstance(rd, dict) else {}
+                row = (brains or {}).get(boot) if boot and isinstance(brains, dict) else None
+                if isinstance(row, dict):
+                    cand = _model_path_from_argv(row.get("start"))
+                    if cand and "://" not in cand:
+                        ops_raw = cand
+            except (OSError, ValueError):
+                pass
+    if not ops_raw and live_probe:
+        try:
+            from . import _shared  # noqa: PLC0415
+            bp = _shared.shared("crissa_brain_picker")
+            cur = bp.current("ops")
+            cand = str((cur or {}).get("model") or "").strip()
+            if cand and "://" not in cand:
+                ops_raw = bp.resolve_model(cand) or cand
+        except Exception:  # noqa: BLE001
+            pass
+    if ops_raw:
+        found.append(("ops", Path(os.path.expanduser(ops_raw))))
+    crew_raw = _crew_dir_from_dropin(home)
+    if crew_raw:
+        found.append(("crew", Path(os.path.expanduser(crew_raw))))
+    return found
+
+
+def _read_model_readme(model_dir: Path, role: str, notes: dict) -> dict | None:
+    """Safely read ONLY <model_dir>/README.md (regular file inside model_dir, UTF-8 safe, capped at 128 KB)."""
+    import stat as _stat
+    try:
+        if not model_dir.exists() or not model_dir.is_dir():
+            return None
+        base = model_dir.resolve()
+    except OSError:
+        return None
+    readme = model_dir / "README.md"
+    try:
+        lst = readme.lstat()
+    except OSError:
+        return None
+    try:
+        target = readme.resolve(strict=True)
+    except OSError:
+        notes.setdefault("models_skipped", []).append("%s/%s: broken README.md link" % (role, model_dir.name))
+        return None
+    if not target.is_relative_to(base):
+        notes.setdefault("models_skipped", []).append("%s/%s: skipped symlink escaping model folder" % (role, model_dir.name))
+        return None
+    if _stat.S_ISLNK(lst.st_mode):
+        # Symlink inside base: verify its target is a regular file.
+        try:
+            tst = target.lstat()
+        except OSError:
+            return None
+        if not _stat.S_ISREG(tst.st_mode):
+            return None
+        mtime = tst.st_mtime
+    else:
+        if not _stat.S_ISREG(lst.st_mode):
+            return None
+        mtime = lst.st_mtime
+    try:
+        with open(target, "rb") as fh:
+            raw = fh.read(MODEL_README_MAX + 1)
+    except OSError:
+        return None
+    truncated = len(raw) > MODEL_README_MAX
+    if truncated:
+        raw = raw[:MODEL_README_MAX]
+    text = raw.decode("utf-8", errors="replace")
+    if truncated:
+        text += "\n\n[Note: README truncated at 128 KB]\n"
+    if not text.strip():
+        return None
+    ref_key, title_name = _model_label(model_dir, base)
+    return {"ref": "models:%s:%s/README.md" % (role, ref_key),
+            "title": "Model README (%s): %s" % (role, title_name),
+            "mtime": mtime,
+            "text": text}
+
+
+def _model_label(model_dir: Path, base: Path) -> tuple[str, str]:
+    """Return (ref_key, human_title) for a model directory, handling HF Hub snapshot paths."""
+    for p in (model_dir, base):
+        try:
+            if p.parent.name == "snapshots" and p.parent.parent.name.startswith("models--"):
+                repo = p.parent.parent.name[len("models--"):]
+                rev = p.name[:12]
+                return ("%s@%s" % (repo, rev), repo.replace("--", "/"))
+        except Exception:  # noqa: BLE001
+            continue
+    name = model_dir.name or base.name
+    return (name, name)
+
+
+def collect_models(ctx: dict, stats: dict):
+    """Index only README.md from active Ops and Crew model folders (reference tier, never overrides kit docs)."""
+    notes = ctx.setdefault("notes", {})
+    if not _models_on():
+        notes["models"] = "off (CRISSA_KNOWLEDGE_MODELS=0)"
+        return
+    dirs = active_model_dirs(ctx)
+    seen_roles: list[str] = []
+    count = 0
+    seen_refs: set[str] = set()
+    for role, model_dir in dirs:
+        if role not in ("ops", "crew"):
+            role = re.sub(r"[^a-z0-9_-]+", "", role) or "model"
+        d = _read_model_readme(model_dir, role, notes)
+        if not d or d["ref"] in seen_refs:
+            continue
+        seen_refs.add(d["ref"])
+        seen_roles.append("%s:%s" % (role, model_dir.name))
+        count += 1
+        yield d
+    skipped = notes.pop("models_skipped", None)
+    msg = "%d model README(s) indexed" % count
+    if seen_roles:
+        msg += " (%s)" % ", ".join(seen_roles)
+    if skipped:
+        msg += "; " + "; ".join(skipped[:3])
+    notes["models"] = msg
+
+
 COLLECT = {"kit": collect_kit, "release": collect_release, "camera": collect_camera, "files": collect_files,
-           "memory": collect_memory, "krew": collect_krew, "manual": collect_manual}
+           "memory": collect_memory, "krew": collect_krew, "manual": collect_manual, "models": collect_models}
 
 
 def every_s(name: str, home: Path | None = None) -> float | None:

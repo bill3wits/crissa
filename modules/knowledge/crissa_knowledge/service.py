@@ -96,8 +96,8 @@ class Service:
                 return g2
         return got
 
-    def refresh(self, names=None, force: bool = False) -> dict:
-        if not self.work.acquire(timeout=0.0):
+    def refresh(self, names=None, force: bool = False, _lock_held: bool = False) -> dict:
+        if not _lock_held and not self.work.acquire(blocking=False):
             return {"ok": False, "busy": True, "error": "a refresh is running"}
         try:
             st = refresh.run(names, force=force, home=self.home, pack=self.pack, log=self.log, embedder=self.embedder())
@@ -111,7 +111,7 @@ class Service:
         if packs.on():                             # build 25 (CRISSA_KNOWLEDGE_PACKS=1, dark): this computer's sheet at start
             packs.build_due(self.home, at_start=True, log=self.log)
         try:
-            self.refresh(["kit", "memory", "krew"])
+            self.refresh(["kit", "memory", "krew", "models"])
         except Exception as e:  # noqa: BLE001
             self.log("knowledge: first refresh: %s: %s" % (type(e).__name__, e))
         while not self.stop.wait(1.0):
@@ -177,7 +177,9 @@ def make_handler(svc: Service, guard_default: str = "1"):
                     built = (svc.home / "knowledge" / "index.db").is_file()
                     return self._send(200, {"ok": True, "lane": "knowledge", "built": built})
                 if u.path == "/v1/status":
-                    return self._send(200, refresh.status(svc.home))
+                    st_v = refresh.status(svc.home)
+                    st_v["busy"] = svc.work.locked()
+                    return self._send(200, st_v)
                 if u.path == "/v1/sources":
                     return self._send(200, svc.sources_view())
                 if u.path == "/v1/scan":
@@ -219,10 +221,16 @@ def make_handler(svc: Service, guard_default: str = "1"):
                 names = None if src == "all" else [s for s in src.split(",") if s in sources.NAMES]
                 if names == []:
                     return self._send(400, {"ok": False, "error": "no such source; one of %s" % ", ".join(sources.NAMES)})
+                if not svc.work.acquire(blocking=False):
+                    return self._send(409, {"ok": False, "busy": True, "error": "a refresh is running"})
 
                 def go():
-                    svc.refresh(names, force=bool(body.get("force")))
-                threading.Thread(target=go, name="knowledge-refresh", daemon=True).start()
+                    svc.refresh(names, force=bool(body.get("force")), _lock_held=True)
+                try:
+                    threading.Thread(target=go, name="knowledge-refresh", daemon=True).start()
+                except Exception:
+                    svc.work.release()
+                    raise
                 return self._send(202, {"ok": True, "started": src})
             if u.path == "/v1/scan":
                 rec = scan.approve(body.get("folders") or [], body.get("every_days"),

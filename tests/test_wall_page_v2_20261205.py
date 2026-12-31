@@ -197,7 +197,8 @@ def test_the_kit_glass_wears_a_look_the_page_set(monkeypatch):
 
 def test_the_wall_page_says_hello_and_pops_only_with_the_switch():
     assert 'if (W.pageV2) $("glass").addEventListener("load", () => { if (window.v2Glass) v2Glass({op: "hello"}); });' in ZW
-    assert 'if (W.pageV2 && W.glass && window.v2Glass) v2Glass({op: "pop", up: !!(c.up && c.by === "display")});' in ZW
+    assert 'const isSheetOwner = c.by === "display" || c.by === "blackboard";' in ZW
+    assert 'if (W.pageV2 && W.glass && window.v2Glass) v2Glass({op: "pop", up: !!(c.up && isSheetOwner)});' in ZW
 
 
 def test_the_pages_were_clicked_as_they_stand():

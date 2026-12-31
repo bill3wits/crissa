@@ -68,10 +68,10 @@ def approved_unchecked_text(date: str, clock: str, person: str) -> str:
 def tag_name(name: str, tag: str) -> str:
     """'uw.xlsx' -> 'uw-DRAFT.xlsx'; a name that already carries a tag has it swapped ('uw-DRAFT.xlsx' -> 'uw-CHECKED.xlsx')."""
     p = Path(name)
-    stem = re.sub(r"-(?:DRAFT|CHECKED|APPROVED)$", "", p.stem)
-    m = re.match(r"^(.*)-(?:DRAFT|CHECKED|APPROVED)-(\d+)$", stem)       # 'deal-DRAFT-2' (a suggested number) = number 2 before ONE stamp
+    stem = re.sub(r"(?i)(?:[-_ ](?:DRAFT|CHECKED|APPROVED))+$", "", p.stem)
+    m = re.match(r"(?i)^(.*)(?:[-_ ](?:DRAFT|CHECKED|APPROVED))+([-_ ]\d+)$", stem)       # 'deal-DRAFT-2' (a suggested number) = number 2 before ONE stamp
     if m:
-        stem = "%s-%s" % (m.group(1), m.group(2))
+        stem = "%s%s" % (m.group(1), m.group(2))
     return "%s-%s%s" % (stem, tag, p.suffix)
 
 
@@ -100,8 +100,8 @@ def strip_mark(name: str, writer: str = "") -> str:
 
 
 def tag_of(name: str) -> str:
-    m = re.search(r"-(DRAFT|CHECKED|APPROVED)$", Path(name).stem)
-    return m.group(1) if m else ""
+    m = re.search(r"(?i)[-_ ](DRAFT|CHECKED|APPROVED)$", Path(name).stem)
+    return m.group(1).upper() if m else ""
 
 
 def _esc(s: str) -> str:

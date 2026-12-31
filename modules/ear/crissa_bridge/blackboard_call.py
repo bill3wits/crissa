@@ -24,7 +24,18 @@ TOOL = {
         "description": (
             "Use the interactive Blackboard canvas on the Black Wall for iterative planning, process flows, "
             "brainstorming, and aligning/correcting thoughts together. YOU write structured zones, cards, process "
-            "nodes, and arrows, and YOU hold the marker (circle, underline, strike, highlight, callout). "
+            "nodes, and arrows, YOU have an animated on-canvas pointer (action=point with gesture='wiggle', 'circle', "
+            "or 'tap') whose cursor glides across the board, wiggles, or orbits around the target box leaving a "
+            "visible fading motion trail, and YOU hold the chalk marker (action=mark for persistent circles, "
+            "underlines, strikes, highlights, callouts). "
+            "While the Blackboard is open, your pointer tracks your speech automatically from box to box whenever "
+            "you name the cards or zones on the board — quietly with no verbal mention most of the time — so you do "
+            "not need to call action='point' repeatedly before speaking (calling it once per box before speaking delays "
+            "your reply). Use action='point' at most once in a turn when you want an intentional spotlight/orbit "
+            "(gesture='circle', 'wiggle', or 'tap') on a specific key box, pairing natural cues like "
+            "'as you can see here...' or 'right here...'. "
+            "Cursor movement and wiggles/orbits with the fading trail are usually enough for live narration; "
+            "use action=mark (kind='circle', 'underline', etc.) only when you want a mark to stay persistently on the board. "
             "Both you and the User can drag any card/node/zone; any object the User drags or clicks appears in your "
             "prompt on the next turn. Use action=graduate to snapshot a settled blackboard into a clean HTML Artifact. "
             "Works only for the identified User."
@@ -34,8 +45,13 @@ TOOL = {
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["set", "add", "update", "move", "mark", "unmark", "connect", "remove", "show", "graduate", "clear"],
+                    "enum": ["set", "add", "update", "move", "point", "mark", "unmark", "connect", "remove", "show", "graduate", "clear"],
                     "description": "What to do on the blackboard",
+                },
+                "gesture": {
+                    "type": "string",
+                    "enum": ["wiggle", "circle", "tap"],
+                    "description": "For action=point: pointer gesture with a fading motion trail (wiggle cursor around target, orbit cursor around box perimeter to draw a transient attention circle, or glide and tap with ripple rings)",
                 },
                 "title": {"type": "string", "description": "Heading for the blackboard (set) or card/node title (add/update)"},
                 "id": {"type": "string", "description": "Object, zone, arrow, or mark ID (for update/move/unmark/remove)"},
@@ -46,7 +62,7 @@ TOOL = {
                 "label": {"type": "string", "description": "Label for a zone, node, or arrow"},
                 "body": {"type": "string", "description": "Short detail text inside a card or node"},
                 "text": {"type": "string", "description": "Handwritten-style margin note for mark: a few words"},
-                "target": {"type": "string", "description": "Target object ID for mark/unmark"},
+                "target": {"type": "string", "description": "Target object or zone ID for point/mark/unmark"},
                 "zone": {"type": "string", "description": "Zone ID or label to place/move an object into"},
                 "from": {"type": "string", "description": "Source object ID for connect"},
                 "to": {"type": "string", "description": "Destination object ID for connect"},
@@ -64,7 +80,7 @@ TOOL = {
         },
     },
 }
-GLOSS = "blackboard (spatial dark canvas on the Black Wall: zones, draggable cards/nodes, arrows, and your chalk marker)"
+GLOSS = "blackboard (spatial dark canvas on the Black Wall: zones, draggable cards/nodes, arrows, animated pointer, and your chalk marker)"
 
 _ASKER = {"level": None, "voice": False}
 PENDING_UI: dict = {"action": None, "payload": None}
@@ -96,7 +112,7 @@ def _tool_spec(env=None) -> dict:
     props["action"] = {
         "type": "string",
         "enum": [
-            "set", "add", "update", "move", "mark", "unmark", "connect", "remove", "show",
+            "set", "add", "update", "move", "point", "mark", "unmark", "connect", "remove", "show",
             "graduate", "new_slide", "switch_slide", "delete_slide", "export_deck", "clear",
         ],
         "description": "What to do on the blackboard or 16:9 slide deck",
@@ -181,12 +197,23 @@ def prompt_line(env=None) -> str:
         "that exports to .odp for LibreOffice)."
         if sh else ""
     )
+    bb_pointer = (
+        " Present naturally with the pointer: while the Blackboard is open, your pointer tracks your speech "
+        "automatically from box to box whenever you name the cards or zones on the board — quietly with no verbal "
+        "mention most of the time — so do not call blackboard action='point' repeatedly before speaking (calling it "
+        "once per box delays your reply). Use action='point' at most once in a turn for an intentional spotlight or "
+        "orbit (gesture='circle', 'wiggle', or 'tap') on a specific key box, pairing natural cues like "
+        "\"as you can see here...\" or \"right here...\". Cursor movement and wiggles/orbits with the fading trail "
+        "are usually enough for live narration; use action='mark' (kind='circle', 'underline', etc.) only when "
+        "you want a mark to stay persistently on the board."
+    )
     if art and bb:
         return (
             "Visual discretion: prefer showing over reciting long typed lists. Use display(what='artifact', html=...) "
             "for structured lists, outlines, comparison tables, and clean summaries. When you and the User start "
             "brainstorming, mapping a process, or iteratively editing/aligning thoughts, move onto the blackboard "
-            "tool (you write objects and hold the marker; both of you can drag objects)." + shape_hint
+            "tool (you write objects, hold the chalk marker, and have an animated on-canvas pointer via action='point' "
+            "with gesture='wiggle' or 'circle'; both of you can drag objects)." + bb_pointer + shape_hint
         )
     if art:
         return (
@@ -196,7 +223,8 @@ def prompt_line(env=None) -> str:
     if bb:
         return (
             "Visual discretion: when brainstorming, mapping a process, or iteratively reworking ideas with the User, "
-            "use the blackboard tool (you write objects and hold the marker; both of you can drag objects)." + shape_hint
+            "use the blackboard tool (you write objects, hold the chalk marker, and have an animated on-canvas pointer "
+            "via action='point' with gesture='wiggle' or 'circle'; both of you can drag objects)." + bb_pointer + shape_hint
         )
     return shape_hint.strip()
 

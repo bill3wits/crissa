@@ -582,7 +582,7 @@ def _owe_default(unit: str, why: str, by: str):
 
 
 def write_choice(path: str, home=None, *, roots=None, port_n: int | None = None, run=None, unit_dir=None,
-                 owe=None) -> dict:
+                 owe=None, env=None) -> dict:
     """Remember the model for the pack's crew engine's next start. Refuses when the pack is not installed, for a path
     outside the hub, or one that does not fit. Writes ONE drop-in; never starts, stops or restarts a unit: the restart is
     recorded as owed (in the choice record, and in the restart window's book when this install has one)."""
@@ -590,19 +590,19 @@ def write_choice(path: str, home=None, *, roots=None, port_n: int | None = None,
     if not crissa_panel_addons.is_installed(_home(home), "krew"):
         return {"ok": False, "error": "Krew is not installed on this computer, so there is no Krew model to choose."}
     folder = Path(path)
-    roots = hub_roots() if roots is None else roots
+    roots = hub_roots(env) if roots is None else roots
     if not _under_hub(folder, roots):
         return {"ok": False, "error": "that folder is not in this computer's Hugging Face hub"}
     row = next((r for r in models_in_hub(roots) if r["path"] == str(folder) or Path(r["path"]) == folder), None)
     if row is None:
         return {"ok": False, "error": "that folder is not a model this box can see"}
     mem = card_memory(run)
-    port_n = port() if port_n is None else port_n
+    port_n = port(env) if port_n is None else port_n
     hold, _cmd = hold_on_port(port_n, run) if mem["read"] else (None, "")
     ok, why = _fits(row, mem["free"], hold, port_n)
     if not ok:
         return {"ok": False, "error": why, "swap": swap_of(row["weight"], hold)}
-    dest = unit_dropin_dir(unit_dir=unit_dir) / DROPIN_NAME
+    dest = unit_dropin_dir(env=env, unit_dir=unit_dir) / DROPIN_NAME
     text = ("# Chosen from the Control Panel. The Krew crew engine reads it the next time it starts.\n"
             "# Undo: delete this file. Nothing was restarted.\n"
             "[Service]\nEnvironment=%s=%s\n" % (KREW_MODEL_ENV, row["path"]))

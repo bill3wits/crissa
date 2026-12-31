@@ -184,6 +184,68 @@
     "small_asks_note": "NOT PROVEN: never tried on Glimmer. Its chat template has no enable_thinking (only reasoning_effort, and low still thinks), so a small ask is kept from coming back empty by the reasoning-first side-ask prefix (the agent file's side_ask_prefix auto, choice side-prefix), with no thinking cap. Not offered until a card window proves it. Gaps: the brain test sends this row's empty off_by, while the bridge's turn reading still sends enable_thinking false; the bridge's over-line and held-over 'to me?' asks have no prefix road."
    },
    "notes": "Muse Glimmer 1.5 30B (Meta), NVFP4, 17.4 GB on disk plus its drafter (1.9 GB, a second folder mounted read-only at /draft), through SGLang as ops on :8000. The start line is the one that loaded it in a card window on 2026-12-26 with no network; the launcher adds the model folder, the served name, the loopback address, the port and the memory share. Its thinking cannot be switched off (reasoning_effort low still thinks). NOT OFFERED: shown on the card only with CRISSA_BRAIN_ROWS_EXTRA=1. One start measured, one sample. NOT PROVEN: never tried on Glimmer: its small side asks rely on the side-ask prefix road (see thinking.small_asks_note)."
+  },
+  "gemma4-26b": {
+   "label": "Gemma 4 26B (Google / NVIDIA NVFP4)",
+   "short": "Gemma 4",
+   "extra": true,
+   "vision": true,
+   "architectures": [
+    "Gemma4ForConditionalGeneration"
+   ],
+   "vision_note": "Gemma-4-26B-A4B-NVFP4 (image-text-to-text, vision_config; served by vLLM v0.36.0 with multimodal enabled; look_at tested on photographed pages 2026-12-28).",
+   "env": {
+    "OPS_MODEL": "Gemma-4-26B-A4B-NVFP4"
+   },
+   "engine": {
+    "image": "vllm/vllm-openai:v0.36.0",
+    "digest": "sha256:690e6f539ad5745f0637f6eb0aff180733778e80c3a15fbed66952b131456aa2",
+    "digest_note": "the digest the LOCAL image answers to (docker image inspect, read 2026-12-31; nothing fetched). A start by digest must find this image on the computer and never pull.",
+    "container": {
+     "network": "none",
+     "weights": "read-only",
+     "gpus": "all",
+     "ipc": "host",
+     "restart": "no",
+     "env": [
+      "HF_HUB_OFFLINE=1",
+      "TRANSFORMERS_OFFLINE=1",
+      "VLLM_NO_USAGE_STATS=1",
+      "DO_NOT_TRACK=1",
+      "HF_HUB_DISABLE_TELEMETRY=1"
+     ]
+    },
+    "serve": [
+     "--tensor-parallel-size",
+     "1",
+     "--tool-call-parser",
+     "gemma4",
+     "--reasoning-parser",
+     "gemma4",
+     "--enable-auto-tool-choice",
+     "--max-model-len",
+     "65536"
+    ],
+    "set_by_the_launcher": [
+     "--model",
+     "--served-model-name",
+     "--host",
+     "--port",
+     "--gpu-memory-utilization"
+    ],
+    "tested_share": 0.3,
+    "companion": null
+   },
+   "thinking": {
+    "can_turn_off": true,
+    "off_by": {
+     "chat_template_kwargs": {
+      "enable_thinking": false
+     }
+    },
+    "note": "Thinking can be switched off. Standard as-sent side asks pass 3/3 on vLLM v0.36.0 (vLLM rejects continue_final_message prefix retries)."
+   },
+   "notes": "Gemma 4 26B A4B (Google DeepMind; quantized to NVFP4 by NVIDIA ModelOpt, 18.8 GB on disk), served on vLLM v0.36.0 (65k context) as ops on :8000. Licence: Apache-2.0 (https://ai.google.dev/gemma/apache_2); its model card says: \"This model is ready for commercial/non-commercial use.\" Tested 2026-12-28 as a fast low-VRAM talker with vision (not proven for multi-step legal document jobs). Figures: its row in config/crissa-card-memory.json."
   }
  }
 }

@@ -17,8 +17,8 @@ service draws it as a scheduled line named stored:<library>/<id>, from the ancho
 frame 0, marked "stored" so ANY real line takes the card from it at once (the tool then leaves it for later). Only while
 the service is idle: nothing of hers in hand or queued and no chunk drawn for IDLE_S. Never during a conversation.
 
-usage: flashhead-stored-lines.py make [--group notice|back] | list | check     (--home DIR, default CRISSA_HOME)
-Lines: config <home>/flashhead/stored-lines.json {"notice": [...], "back": [...]} else DEFAULT_LINES.
+usage: flashhead-stored-lines.py make [--group notice|back|wake] | list | check     (--home DIR, default CRISSA_HOME)
+Lines: config <home>/flashhead/stored-lines.json {"notice": [...], "back": [...], "wake": [...]} else DEFAULT_LINES.
 """
 from __future__ import annotations
 
@@ -42,8 +42,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-DEFAULT_LINES = {"notice": ["Hang on for me."], "back": ["Okay, thanks."]}
-GROUPS = ("notice", "back")
+DEFAULT_LINES = {
+    "notice": ["Hang on for me."],
+    "back": ["Okay, thanks."],
+    "wake": ["Hey.", "Hi.", "What's up?", "Yes?", "Hey, what can I do for you?"],
+}
+GROUPS = ("notice", "back", "wake")
 PREFIX = "stored:"
 START_ANCHOR = "ro000"
 IDLE_S = 5.0                 # no chunk drawn for this long, nothing in hand: the service is idle
@@ -132,12 +136,23 @@ def own_service(health: dict, library) -> tuple[bool, str]:
     return True, "my kit's service"
 
 
-def lines_config(home: Path) -> dict:
+def lines_config(home: Path, env=None) -> dict:
     d = _read_json(Path(home) / "flashhead" / "stored-lines.json")
+    e = os.environ if env is None else env
     out = {}
     for g in GROUPS:
         v = d.get(g)
-        out[g] = [str(x).strip() for x in v if str(x).strip()] if isinstance(v, list) and v else list(DEFAULT_LINES[g])
+        if isinstance(v, list) and v:
+            items = [str(x).strip() for x in v if str(x).strip()]
+        elif g == "wake":
+            raw = str(e.get("EAR_BRIDGE_WAKE_SHORT_LINES", "") or "").strip()
+            if raw and raw.lower() != "default":
+                items = list(dict.fromkeys(x.strip() for x in raw.split("|") if x.strip()))
+            else:
+                items = list(DEFAULT_LINES[g])
+        else:
+            items = list(DEFAULT_LINES[g])
+        out[g] = items or list(DEFAULT_LINES[g])
     return out
 
 
@@ -332,7 +347,7 @@ def make_voice(text: str, wav: Path) -> tuple[bytes, int, list]:
     base = "http://127.0.0.1:%d" % srv.server_address[1]
     env = dict(os.environ, HOUSE_SPEAK_RENDER_ONLY="1", HOUSE_SPEAK_BUFFER="1", VO_MOUTH_URL=base + "/v1/mouth",
                HOUSE_CONDUCTOR=base, HOUSE_FLASHHEAD_URL="", HOUSE_SPEAK_ANNOUNCED="0", HOUSE_VOICE_CACHE_URL="",
-               HOUSE_HEAR_HEALTH_URL="", HOUSE_SPEAK_STORED_NOTICE="0")
+               HOUSE_HEAR_HEALTH_URL="", HOUSE_SPEAK_STORED_NOTICE="0", HOUSE_SPEAK_STORED_WAKE_ACK="0")
     try:
         r = subprocess.run([sys.executable, str(HERE / "house-speak.py"), "--text", text, "--out", str(wav)],
                            env=env, capture_output=True, text=True, timeout=120)

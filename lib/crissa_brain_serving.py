@@ -36,6 +36,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -365,7 +366,11 @@ def matches(s: dict, model: str) -> bool | None:
         except OSError:
             pass
     names = {folder_label(m).lower(), Path(m.rstrip("/")).name.lower()}
-    return ident["name"].lower() in names
+    iname = ident["name"].lower()
+    if iname in names:
+        return True
+    base = re.sub(r"-20\d{6}$", "", iname)
+    return bool(base and base != iname and base in names)
 
 
 def name_of(s: dict) -> str:

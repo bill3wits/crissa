@@ -231,10 +231,18 @@ def _labels(store: dict, home) -> dict:
 
 def rows_for_view(home=None, runner=None, env=None) -> list[dict]:
     """The rows panel_v2.view takes for these tiles (unit brain:<key>): live = green, anything else quiet (grey)."""
+    inspect_on = False
+    try:
+        import crissa_brain_flags as bf  # noqa: PLC0415
+        inspect_on = bf.on(env)
+    except Exception:  # noqa: BLE001
+        inspect_on = False
     out = []
     for t in table(home, runner, env):
         row = {"unit": PREFIX + t["key"], "label": t["label"], "brain_log": True, "brain_live": t["live"],
                "active": "active" if t["live"] else "inactive"}
+        if inspect_on:
+            row["brain_inspect"] = True
         if t["live"]:
             row.update(health="ok")
         else:

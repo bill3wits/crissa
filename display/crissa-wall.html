@@ -582,7 +582,8 @@ async function refreshCard() {
   let c = {};
   try { c = (await getJSON("/v1/screen")).screen || {}; } catch (e) { return; }
   const card = $("card"), body = $("card-b"), frame = $("card-f");
-  if (W.pageV2 && W.glass && window.v2Glass) v2Glass({op: "pop", up: !!(c.up && c.by === "display")});   // her window pops (build 26)
+  const isSheetOwner = c.by === "display" || c.by === "blackboard";
+  if (W.pageV2 && W.glass && window.v2Glass) v2Glass({op: "pop", up: !!(c.up && isSheetOwner)});   // her window pops (build 26)
   card.hidden = !c.up;
   placeRender();                      // her render follows the card: onto the Oracle live tile, or home
   if (!c.up) { frame.removeAttribute("src"); frame.removeAttribute("srcdoc"); return; }
@@ -591,18 +592,21 @@ async function refreshCard() {
   // ONE COPY OF HER PAGE (build 26, CRISSA_WALL_PAGE_V2; parity row C16): her display call also opens her page in its
   // own window; while the player has not said that window failed (sheet_open false), the card leaves the page out
   const oneDoc = W.pageV2 === true && c.by === "display" && c.sheet_open !== false;
-  if (oneDoc && !W.docRecheck) W.docRecheck = setTimeout(() => { W.docRecheck = null; refreshCard(); }, 4000);
+  // Blackboard runs in its own sheet window (same origin); never mount a duplicate sandboxed iframe (Origin: null -> 403).
+  const bbSheet = c.by === "blackboard" && c.sheet_open !== false;
+  if ((oneDoc || bbSheet) && !W.docRecheck) W.docRecheck = setTimeout(() => { W.docRecheck = null; refreshCard(); }, 4000);
   for (const k of ["doc", "notes"]) {
     if (k === "doc" && oneDoc) continue;
     if (c[k]) { const d = document.createElement("div"); d.textContent = c[k]; body.appendChild(d); }
   }
   if (c.art) { const pre = document.createElement("pre"); pre.textContent = c.art; body.appendChild(pre); }
   body.hidden = !((c.doc && !oneDoc) || c.notes || c.art);
-  if (oneDoc && !(c.notes || c.art || c.url || c.html)) card.hidden = true;   // nothing left beside her: no empty card
-  frame.hidden = !(c.url || c.html);
+  const showUrl = c.url && !bbSheet;
+  if ((oneDoc || bbSheet) && !(c.notes || c.art || showUrl || c.html)) card.hidden = true;   // nothing left beside her: no empty card
+  frame.hidden = !(showUrl || c.html);
   if (c.html) {                       // a whole page: no scripts, no access to the player
     frame.setAttribute("sandbox", ""); frame.removeAttribute("src"); frame.srcdoc = c.html;
-  } else if (c.url) {                 // a web address: its own scripts, never this page's origin
+  } else if (showUrl) {               // a web address: its own scripts, never this page's origin
     frame.setAttribute("sandbox", "allow-scripts allow-forms allow-popups"); frame.removeAttribute("srcdoc"); frame.src = c.url;
   } else { frame.removeAttribute("src"); frame.removeAttribute("srcdoc"); }
 }

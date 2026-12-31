@@ -17,6 +17,7 @@ import re
 
 LEAD_IN_ENV = "EAR_BRIDGE_LEAD_IN_REST"
 SAVE_ENV = "EAR_BRIDGE_SAVE_CLAIM"
+JOB_START_CLAIM_ENV = "CRISSA_JOB_START_CLAIM_CHECK"
 SERVING_ENV = "EAR_BRIDGE_SERVING_NAME"
 CLARITY_ENV = "EAR_BRIDGE_SERVING_CLARITY"
 OWN_CLAUSE_ENV = "EAR_BRIDGE_OWN_CLAUSE_ANSWER"
@@ -32,6 +33,10 @@ def lead_in_on() -> bool:
 
 def save_claim_on() -> bool:
     return _on(SAVE_ENV)
+
+
+def job_start_claim_on() -> bool:
+    return os.environ.get(JOB_START_CLAIM_ENV, "1").strip().lower() not in ("0", "false", "no", "off", "")
 
 
 def own_clause_on() -> bool:
@@ -101,6 +106,85 @@ def check_save_claim(text: str, tools_ran) -> tuple[str, bool]:
     if not hit:
         return text, False
     return " ".join(keep + [SAVE_NOTE]).strip(), True
+
+
+# ---- (c2) build 32 polish: refused start_background_job with false "Starting that now" claim ----------------------------
+
+_JOB_START_CLAIM = re.compile(
+    r"(?:\bstarting\s+(?:that|it|this|the\s+(?:job|fill|work|draft|review|check|template|list|memo|analysis))\b"
+    r"|\bi(?:'ve| have)\s+(?:just\s+)?(?:started|kicked\s+off|queued|launched)\b"
+    r"|\bi(?:'m| am)\s+(?:starting|kicking\s+off|launching|queuing)\b"
+    r"|\bstarted\s+(?:the\s+(?:job|fill|work|draft|review|check|template|list|memo|analysis)|that|it)\b"
+    r"|\bkicking\s+(?:that|it|this)\s+off\b"
+    r"|\b(?:job|fill|run)\s+(?:is|has)\s+(?:now\s+)?(?:started|queued)\b"
+    r"|\bi(?:'ll| will)\s+(?:start|kick\s+off)\s+(?:that|it|this|the\s+(?:job|fill|work|draft|review|check|template|list))\b)",
+    re.I)
+_NEG_GUARD = re.compile(r"\b(?:not|n't|never|haven't|didn't|unable|couldn't|won't|can't|cannot|no\s+second\s+job|did\s+not)\b", re.I)
+
+_REFUSAL_MAP = (
+    ("active", re.compile(r"still\s+(?:running|queued)|already\s+runs|already\s+running", re.I),
+     "I did not start that job because a job for this template is already queued or running."),
+    ("duplicate", re.compile(r"ask\s+nothing\s+new|already\s+has\s+finished|no\s+second\s+job", re.I),
+     "I did not start a second job because the previous one already finished and no new change was requested."),
+    ("turn_limit", re.compile(r"most\s+one\s+turn\s+starts|were\s+already\s+started\s+in\s+this\s+turn", re.I),
+     "I did not start that job because the limit for new jobs in this turn was reached."),
+    ("not_identified", re.compile(r"person\s+who\s+is\s+identified|works\s+only\s+for", re.I),
+     "I did not start that job because only the identified User can start background jobs."),
+    ("unknown_kind", re.compile(r"unknown\s+job\s+kind", re.I),
+     "I did not start that job because that job type is not available."),
+    ("cleared", re.compile(r"already\s+cleared|checked\s+copy", re.I),
+     "I did not start that job because the checked list is already complete."),
+)
+
+
+def has_job_start_claim(text: str) -> bool:
+    return bool(_JOB_START_CLAIM.search(text or ""))
+
+
+def job_start_refusal_kind(refusal: str) -> str:
+    raw = str(refusal or "")
+    for kind, pat, _msg in _REFUSAL_MAP:
+        if pat.search(raw):
+            return kind
+    return "other"
+
+
+def _plain_refusal_reason(refusal: str) -> str:
+    """Map start_background_job refusals to fixed plain messages without echoing paths or doc names."""
+    raw = str(refusal or "")
+    for _kind, pat, msg in _REFUSAL_MAP:
+        if pat.search(raw):
+            return msg
+    return "I did not start that job because the request was refused."
+
+
+def check_job_start_claim(text: str, rm: dict | None) -> tuple[str, bool]:
+    """(text, changed). Kill switch CRISSA_JOB_START_CLAIM_CHECK (default 1).
+    When start_background_job was refused in this turn (and no job actually started):
+    replace any non-negated start claim (or an empty/cut finish_reason=='length' reply) with one plain refusal line."""
+    if not job_start_claim_on() or not isinstance(rm, dict):
+        return text, False
+    refusal = rm.get("job_start_refused")
+    if not refusal or rm.get("job_started_in_turn"):
+        return text, False
+    note = _plain_refusal_reason(str(refusal))
+    stripped = (text or "").strip()
+    if not stripped:
+        if rm.get("finish_reason") == "length":
+            return note, True
+        return text, False
+    parts = _SPLIT.split(stripped)
+    keep, hit = [], False
+    for p in parts:
+        if _JOB_START_CLAIM.search(p) and not _NEG_GUARD.search(p):
+            hit = True
+            continue
+        keep.append(p)
+    if not hit:
+        if rm.get("finish_reason") == "length":
+            return " ".join(keep + [note]).strip(), True
+        return text, False
+    return " ".join(keep + [note]).strip(), True
 
 
 # ---- (d) -------------------------------------------------------------------------------------------------------------

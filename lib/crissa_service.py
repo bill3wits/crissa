@@ -1093,6 +1093,16 @@ def desk_unit_text(name: str, argv: list, env: dict | None = None, home: Path | 
         # The glass pings systemd's watchdog every 15 s (WATCHDOG_PING_S) and exits 4 when it could not open a window:
         # a frozen glass is restarted, a start with no window is not a failed unit. Kill CRISSA_WALL_WATCHDOG=0.
         prio += "WatchdogSec=30\nNotifyAccess=main\nSuccessExitStatus=%d\n" % WALL_NO_WINDOW_EXIT
+    if name == "pocket" and str((env or {}).get("CRISSA_POCKET_NO_SWAP", os.environ.get("CRISSA_POCKET_NO_SWAP", "1"))
+                                ).strip().lower() not in ("0", "off", "false", "no"):
+        # Keep Pocket TTS resident in RAM (never swap its weights out during idle). Never set MemoryHigh/MemoryMax.
+        # Kill CRISSA_POCKET_NO_SWAP=0.
+        prio += "MemorySwapMax=0\n"
+    if name == "flashhead" and str((env or {}).get("CRISSA_FLASHHEAD_NO_SWAP", os.environ.get("CRISSA_FLASHHEAD_NO_SWAP", "1"))
+                                   ).strip().lower() not in ("0", "off", "false", "no"):
+        # Keep the drawn-head process resident in RAM (never swap its weights out during idle). Never set MemoryHigh/MemoryMax.
+        # Kill CRISSA_FLASHHEAD_NO_SWAP=0.
+        prio += "MemorySwapMax=0\n"
     return ("[Unit]\n"
             "Description=Crissa %s\n"
             "PartOf=%s\n"

@@ -1,8 +1,8 @@
 {
   "schema": "crissa-tool/v1",
   "id": "look",
-  "title": "Look through the room camera (one still frame, nothing kept)",
-  "version": "1.0.31",
+  "title": "Look through the room camera (still frame; optional RAM ring-buffer burst and motor gimbal aim under switches, nothing kept)",
+  "version": "2.0.2",
   "provides": [
     "look"
   ],

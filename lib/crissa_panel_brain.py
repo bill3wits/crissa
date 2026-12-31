@@ -662,10 +662,13 @@ def _live_served_choice(home, cfg: dict, bp, fetch=None) -> tuple[str | None, st
         return None, ""
     if not isinstance(info, dict) or not info:
         return None, ""
+    served_name = str(info.get("served_model_name") or "")
+    served_l = served_name.strip().lower()
     sig = " ".join([
         str(info.get("model_type") or ""),
         str(info.get("reasoning_parser") or ""),
         str(info.get("model_path") or ""),
+        served_name,
         " ".join(str(a) for a in (info.get("architectures") or [])),
     ]).lower()
     if not sig.strip():
@@ -674,12 +677,14 @@ def _live_served_choice(home, cfg: dict, bp, fetch=None) -> tuple[str | None, st
         cid = str(ch.get("id") or "").lower()
         pre = str(ch.get("preset") or "").lower()
         if (cid == "qwen4" or "qwen4" in pre) and "qwen4" in sig:
-            return ch["id"], _model_of(ch, bp) or str(info.get("served_model_name") or "ops")
+            return ch["id"], _model_of(ch, bp) or served_name or "ops"
         if ("inkling" in pre or cid == "thinking-machines") and "inkling" in sig:
-            return ch["id"], _model_of(ch, bp) or str(info.get("served_model_name") or "ops")
+            return ch["id"], _model_of(ch, bp) or served_name or "ops"
+        if ("gemma4" in pre or cid == "gemma4") and ("gemma4" in sig or "gemma-4" in sig or served_l == "gemma"):
+            return ch["id"], _model_of(ch, bp) or served_name or "ops"
         if ("27b" in pre or cid == "qwen") and ("qwen3" in sig or "qwen2" in sig or "27b" in sig) and "qwen4" not in sig:
-            return ch["id"], _model_of(ch, bp) or str(info.get("served_model_name") or "ops")
-    return None, str(info.get("served_model_name") or "")
+            return ch["id"], _model_of(ch, bp) or served_name or "ops"
+    return None, served_name
 
 
 NOPICKER_LINE = "This kit uses the model server you run. Switching here comes later."
@@ -974,6 +979,32 @@ def view(home=None, http=None) -> dict:
         out["roads"] = rv
         if "road" in out and rv.get("mode") == "act" and rv.get("rows"):
             out["road"] = _card_road_by_pairs(choices, custom)
+    try:                                      # (build 32 §2) Easy/Dev mode & Crew lane metadata (only when CRISSA_PANEL_BRAIN_FLAGS != 0)
+        import crissa_brain_flags as bf  # noqa: PLC0415
+        if bf.on():
+            out["brain_flags_on"] = True
+            out["ops_lane"] = {
+                "lane": "ops",
+                "unit": bp.lane_of("ops")["unit"] if bp is not None else "ops.service",
+                "model": cur.get("model") or "",
+                "flags": bf.get_lane_flags("ops", home),
+            }
+            out["crew_lane"] = bf.crew_lane_summary(home)
+    except Exception:  # noqa: BLE001 - optional metadata never breaks the brain card
+        pass
+    try:                                      # (build 32 §3) Dynamic Model Registry (only when CRISSA_MODELS_REGISTRY != 0)
+        import crissa_models_registry as mr  # noqa: PLC0415
+        if mr.on():
+            out["registry_on"] = True
+            out["registry"] = mr.merged_view(home, active_id=in_use, active_path=cur.get("model") or "")
+    except Exception:  # noqa: BLE001 - optional metadata never breaks the brain card
+        pass
+    try:                                      # (build 32 Slice 9) Self-contained Core/Krew split & live VRAM fit
+        import crissa_krew_vram_fit as kvf  # noqa: PLC0415
+        if kvf.on():
+            out["krew_vram_fit_on"] = True
+    except Exception:  # noqa: BLE001 - optional metadata never breaks the brain card
+        pass
     return out
 
 
@@ -2088,6 +2119,7 @@ def _run_swap_body(t, world, plan, before, cfg, am, rm, home, port, poll, ready_
                 boot = ""
         world.pause_fill("end", phase="passed", target=t["label"])
         world.say(_said("passed", got, True))
+        _trigger_knowledge_refresh("models", force=True)
         return _put(home, phase="passed", checks=res["checks"], tok_s=res.get("tok_s"), why="", serving=_serving_name(got),
                     boot=boot)
     # ---- the way back: the agent half, then the target off the card, then the old brain by its own start
@@ -2215,6 +2247,7 @@ def _run_switch_body(t, world, cfg, bp, am, home, unit, honest, before, old_spee
         keep_hold(t["model"], home, card_bytes=card_hold_bytes(_port_of_agent(home)), tok_s=res.get("tok_s"))
         world.pause_fill("end", phase="passed", target=t["label"])
         world.say(_said("passed", got if honest else None, honest))
+        _trigger_knowledge_refresh("models", force=True)
         return _put(home, phase="passed", checks=res["checks"], tok_s=res.get("tok_s"), why="",
                     **({"serving": _serving_name(got)} if honest else {}))
     if not not_new and not (note if not ok else ""):     # (build 31, S83 mend) a failed test says which checks failed, as on the swap road
@@ -2277,6 +2310,465 @@ def pull_start(body: dict, home=None) -> dict:
         return {"ok": False, "error": "%s is already on this computer." % ch["label"]}
     import crissa_brain_pull as bpull  # noqa: PLC0415
     return bpull.start(ch, home, licence=(body or {}).get("licence") is True)
+
+
+def _trigger_knowledge_refresh(sources_str: str = "models", force: bool = True, env=None,
+                               post=None, sync: bool = False) -> bool:
+    """Fire-and-forget POST /v1/refresh to the loopback knowledge lane; never blocks or fails the caller."""
+    import threading
+    import urllib.parse
+    import urllib.request
+    e = os.environ if env is None else env
+    if str(e.get("CRISSA_KNOWLEDGE_AUTO_REFRESH", "1")).strip().lower() in ("0", "off", "false", "no"):
+        return False
+    url = str(e.get("CRISSA_KNOWLEDGE_URL") or "").strip()
+    if not url:
+        try:
+            import crissa_ports  # noqa: PLC0415
+            url = str(crissa_ports.url("knowledge") or "").strip()
+        except Exception:  # noqa: BLE001
+            return False
+    parsed = urllib.parse.urlsplit(url)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme not in ("http", "https") or host not in ("127.0.0.1", "localhost", "::1"):
+        return False
+    target = url.rstrip("/") + "/v1/refresh"
+    payload = {"source": str(sources_str), "force": bool(force)}
+
+    def _send():
+        try:
+            if post is not None:
+                post(target, payload)
+                return
+            req = urllib.request.Request(target, data=json.dumps(payload).encode("utf-8"), method="POST",
+                                         headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=2.5):  # noqa: S310 - loopback only
+                pass
+        except Exception:  # noqa: BLE001
+            pass
+
+    if sync:
+        _send()
+    else:
+        threading.Thread(target=_send, name="knowledge-refresh-hook", daemon=True).start()
+    return True
+
+
+def _stored_pair_for_lane(lane: str, home: Path, rm) -> tuple[str | None, dict | None]:
+    """Return (key, row) for a whole stored brain-roads.json pair for `lane`, else (None, None)."""
+    if lane != "ops" or rm is None:
+        return None, None
+    try:
+        store = rm.load(home)
+    except Exception:  # noqa: BLE001
+        return None, None
+    brains = (store or {}).get("brains") if isinstance(store, dict) else None
+    if not isinstance(brains, dict) or not brains:
+        return None, None
+    boot = str(store.get("boot") or "").strip()
+    if boot:
+        key, row = rm.row_of(store, [boot])
+        if row is not None and row.get("whole"):
+            return key, row
+    whole_items = [(k, r) for k, r in brains.items() if isinstance(r, dict) and r.get("whole")]
+    if len(whole_items) == 1:
+        return whole_items[0]
+    return None, None
+
+
+def _crew_unit_and_endpoint() -> tuple[str, str]:
+    import crissa_krew_door as kd  # noqa: PLC0415
+    return str(kd.UNIT), str(kd.endpoint()).rstrip("/")
+
+
+def _wait_endpoint(world: World, base_url: str, limit_s: float, poll_s: float, key: str = "") -> bool:
+    """Poll <base_url>/models until HTTP 200 or timeout."""
+    url = base_url.rstrip("/") + "/models"
+    t0 = world.now()
+    while world.now() - t0 <= limit_s:
+        world.touch_switch()
+        code, _ = world.http(url, None, key)
+        if code == 200:
+            return True
+        world.sleep(poll_s)
+    return False
+
+
+def _easy_dropin_content(lane: str, flags: dict) -> str:
+    """Render safe [Service] Environment= lines for user-owned 99-user-override.conf."""
+    prefix = "OPS" if lane == "ops" else "CREW"
+    lines = [
+        "# Managed user override synced from brain-lane-overrides.json (%s lane)." % lane,
+        "[Service]",
+    ]
+    eff = str(flags.get("reasoning_effort") or "").strip()
+    if eff:
+        lines.append("Environment=%s_REASONING_EFFORT=%s" % (prefix, eff))
+    if flags.get("enable_thinking") is not None:
+        lines.append("Environment=%s_ENABLE_THINKING=%s" % (prefix, "1" if flags["enable_thinking"] else "0"))
+    if flags.get("thinking_budget") is not None:
+        lines.append("Environment=%s_THINKING_BUDGET=%d" % (prefix, int(flags["thinking_budget"])))
+    if flags.get("max_num_seqs") is not None:
+        lines.append("Environment=%s_MAX_NUM_SEQS=%d" % (prefix, int(flags["max_num_seqs"])))
+    if flags.get("context_length") is not None:
+        lines.append("Environment=%s_CONTEXT_LENGTH=%d" % (prefix, int(flags["context_length"])))
+    if flags.get("gpu_memory_utilization") is not None:
+        val = ("%.4f" % float(flags["gpu_memory_utilization"])).rstrip("0").rstrip(".")
+        lines.append("Environment=%s_GPU_MEMORY_UTILIZATION=%s" % (prefix, val))
+    return "\n".join(lines) + "\n"
+
+
+def _sync_easy_dropin(lane: str, home: Path, env, flags: dict) -> dict | None:
+    """Atomically sync user-owned 99-user-override.conf when systemd drop-in dir exists or is configured.
+
+    Returns snapshot of the drop-in prior to editing so rollback restores both files deterministically.
+    """
+    import crissa_brain_flags as bf  # noqa: PLC0415
+    e = os.environ if env is None else env
+    explicit_dir = bool(str(e.get("HOUSE_SYSTEMD_USER_DIR") or e.get("CRISSA_SYSTEMD_USER_DIR") or "").strip())
+    tp, allowed_root = bf._resolve_dev_target(lane, "dropin", home, e)
+    if not explicit_dir and not tp.parent.is_dir():
+        return None
+    bf._ensure_no_symlink_target(tp, allowed_root)
+    snap = bf.snapshot(home, tp)
+    content = _easy_dropin_content(lane, flags)
+    data = bf._validate_dropin(content)
+    bf._atomic_write_bytes(tp, data, mode=0o600)
+    return snap
+
+
+def _default_override_apply(
+    lane: str,
+    home: Path,
+    env,
+    world: World | None,
+    *,
+    roads=None,
+    test_fn=None,
+    probe_fn=None,
+) -> dict:
+    """Real default restart/probe path for Easy-mode or Dev-mode overrides (unit-testable with stand-ins).
+
+    - Ops with a stored brain-roads.json pair: stop -> wait_card -> start -> wait ready/serving -> brain_test.
+    - Ops on systemd (ops.service): restart unit -> wait_ready -> brain_test.
+    - Crew on systemd (crissa_krew_door.UNIT): restart unit -> /models health probe.
+    """
+    cfg = config()
+    poll = float(cfg["poll_s"])
+    ready_s = float(cfg["ready_timeout_s"])
+    stop_s = float(cfg["stop_wait_s"])
+    cmd_timeout = float(cfg["road_cmd_timeout_s"])
+    w = world or World(home)
+    rm = roads if roads is not None else roads_mod()
+    acfg = _agent_cfg(home)
+    port = _port_of_agent(home)
+
+    if lane == "ops":
+        rkey, rrow = _stored_pair_for_lane("ops", home, rm)
+        if rrow is not None and rrow.get("whole"):
+            rc_stop, out_stop = w.run(list(rrow["stop"]), cmd_timeout)
+            if rc_stop != 0:
+                return {"ok": False, "road": "stored_pair", "key": rkey,
+                        "error": "stop command failed (exit %d): %s" % (rc_stop, str(out_stop or "")[-160:])}
+            clear, _pids = wait_card(w, port, stop_s, poll)
+            if not clear:
+                return {"ok": False, "road": "stored_pair", "key": rkey,
+                        "error": "previous ops server did not leave the card and port in time"}
+            rc_start, out_start = w.run(list(rrow["start"]), cmd_timeout)
+            if rc_start != 0:
+                return {"ok": False, "road": "stored_pair", "key": rkey,
+                        "error": "start command failed (exit %d): %s" % (rc_start, str(out_start or "")[-160:])}
+            ready = _wait_endpoint(w, _base(acfg), ready_s, poll, key=str(acfg.get("key") or "")) if probe_fn is None else bool(probe_fn(w, _base(acfg)))
+            if not ready:
+                return {"ok": False, "road": "stored_pair", "key": rkey,
+                        "error": "ops brain did not answer after stored-pair restart"}
+            res = test_fn(w, acfg) if test_fn is not None else brain_test(
+                w, acfg,
+                reasoning_first=str(acfg.get("brain") or "") == "reasoning-first",
+                old_speed=None,
+                share=float(cfg["speed_share"]),
+            )
+            ok = bool(res.get("ok"))
+            return {"ok": ok, "road": "stored_pair", "key": rkey, "checks": res.get("checks"),
+                    "error": "" if ok else str(res.get("error") or failed_checks_sentence(lane, res.get("checks") or {}))}
+
+        bp = picker()
+        unit = bp.lane_of("ops")["unit"] if bp is not None else "ops.service"
+        ok_r, note = w.restart(unit)
+        if not ok_r:
+            return {"ok": False, "road": "systemd", "unit": unit,
+                    "error": "restart of %s failed: %s" % (unit, note or "unknown error")}
+        ready = _wait_endpoint(w, _base(acfg), ready_s, poll, key=str(acfg.get("key") or "")) if probe_fn is None else bool(probe_fn(w, _base(acfg)))
+        if not ready:
+            return {"ok": False, "road": "systemd", "unit": unit,
+                    "error": "%s did not answer after restart" % unit}
+        res = test_fn(w, acfg) if test_fn is not None else brain_test(
+            w, acfg,
+            reasoning_first=str(acfg.get("brain") or "") == "reasoning-first",
+            old_speed=None,
+            share=float(cfg["speed_share"]),
+        )
+        ok = bool(res.get("ok"))
+        return {"ok": ok, "road": "systemd", "unit": unit, "checks": res.get("checks"),
+                "error": "" if ok else str(res.get("error") or failed_checks_sentence(lane, res.get("checks") or {}))}
+
+    # lane == "crew": systemd restart + Crew /models health probe (never silently skips!)
+    unit, endpoint = _crew_unit_and_endpoint()
+    ok_r, note = w.restart(unit)
+    if not ok_r:
+        return {"ok": False, "road": "systemd", "unit": unit,
+                "error": "restart of %s failed: %s" % (unit, note or "unknown error")}
+    ready = _wait_endpoint(w, endpoint, ready_s, poll) if probe_fn is None else bool(probe_fn(w, endpoint))
+    if not ready:
+        return {"ok": False, "road": "systemd", "unit": unit,
+                "error": "%s did not answer its health probe after restart" % unit}
+    return {"ok": True, "road": "systemd", "unit": unit, "probed": True}
+
+
+def _default_override_rollback(
+    lane: str,
+    home: Path,
+    env,
+    world: World | None,
+    *,
+    roads=None,
+    probe_fn=None,
+) -> dict:
+    """Deterministic supervisor rollback restart + recovery verification (never relies on an LLM).
+
+    Called AFTER prior override bytes / drop-in / roads have been restored.
+    Returns {restarted: bool, rollback_recovered: bool, ...} truthfully.
+    """
+    cfg = config()
+    poll = float(cfg["poll_s"])
+    ready_s = float(cfg["ready_timeout_s"])
+    stop_s = float(cfg["stop_wait_s"])
+    cmd_timeout = float(cfg["road_cmd_timeout_s"])
+    w = world or World(home)
+    rm = roads if roads is not None else roads_mod()
+    acfg = _agent_cfg(home)
+    port = _port_of_agent(home)
+
+    if lane == "ops":
+        rkey, rrow = _stored_pair_for_lane("ops", home, rm)
+        if rrow is not None and rrow.get("whole"):
+            rc_stop, _out_stop = w.run(list(rrow["stop"]), cmd_timeout)
+            wait_card(w, port, stop_s, poll)
+            rc_start, out_start = w.run(list(rrow["start"]), cmd_timeout)
+            if rc_start != 0:
+                return {
+                    "restarted": False,
+                    "rollback_recovered": False,
+                    "road": "stored_pair",
+                    "key": rkey,
+                    "stop_exit": rc_stop,
+                    "error": "rollback start failed (exit %d): %s" % (rc_start, str(out_start or "")[-160:]),
+                }
+            recovered = _wait_endpoint(w, _base(acfg), ready_s, poll, key=str(acfg.get("key") or "")) if probe_fn is None else bool(probe_fn(w, _base(acfg)))
+            return {
+                "restarted": True,
+                "rollback_recovered": bool(recovered),
+                "road": "stored_pair",
+                "key": rkey,
+                "stop_exit": rc_stop,
+                "note": "previous brain answered" if recovered else "previous brain did not answer after rollback restart",
+            }
+        bp = picker()
+        unit = bp.lane_of("ops")["unit"] if bp is not None else "ops.service"
+        ok_r, note = w.restart(unit)
+        if not ok_r:
+            return {"restarted": False, "rollback_recovered": False, "road": "systemd", "unit": unit, "note": note}
+        recovered = _wait_endpoint(w, _base(acfg), ready_s, poll, key=str(acfg.get("key") or "")) if probe_fn is None else bool(probe_fn(w, _base(acfg)))
+        return {
+            "restarted": True,
+            "rollback_recovered": bool(recovered),
+            "road": "systemd",
+            "unit": unit,
+            "note": note or ("previous brain answered" if recovered else "previous brain did not answer after rollback restart"),
+        }
+
+    unit, endpoint = _crew_unit_and_endpoint()
+    ok_r, note = w.restart(unit)
+    if not ok_r:
+        return {"restarted": False, "rollback_recovered": False, "road": "systemd", "unit": unit, "note": note}
+    recovered = _wait_endpoint(w, endpoint, ready_s, poll) if probe_fn is None else bool(probe_fn(w, endpoint))
+    return {
+        "restarted": True,
+        "rollback_recovered": bool(recovered),
+        "road": "systemd",
+        "unit": unit,
+        "note": note or ("crew answered" if recovered else "crew did not answer after rollback restart"),
+    }
+
+
+def _run_override_with_rollback(
+    lane: str,
+    *,
+    home=None,
+    env=None,
+    write_fn,
+    apply_fn=None,
+    rollback_fn=None,
+    world: World | None = None,
+    refresh_post=None,
+    sync_refresh: bool = False,
+    roads=None,
+    test_fn=None,
+    probe_fn=None,
+    sync_dropin: bool = False,
+    _already_locked: bool = False,
+) -> dict:
+    """Snapshot -> validate & write -> apply/test -> deterministically restore & restart previous brain on ANY failure."""
+    import contextlib  # noqa: PLC0415
+    import crissa_brain_flags as bf  # noqa: PLC0415
+    ln = bf.norm_lane(lane)
+    h = _home(home)
+    e = os.environ if env is None else env
+    guard = contextlib.nullcontext() if _already_locked else _LOCK
+    with guard:
+        dropin_snap = None
+        try:
+            saved = write_fn(ln, h, e)
+            if sync_dropin and isinstance(saved.get("new"), dict):
+                dropin_snap = _sync_easy_dropin(ln, h, e, saved["new"])
+        except ValueError as exc:
+            return {"ok": False, "rolled_back": False, "rollback_recovered": False, "lane": ln, "error": str(exc)}
+        snap = saved.get("snapshot")
+        try:
+            if apply_fn is not None:
+                res = apply_fn(ln, h, saved)
+            else:
+                res = _default_override_apply(ln, h, e, world, roads=roads, test_fn=test_fn, probe_fn=probe_fn)
+            if not isinstance(res, dict):
+                res = {"ok": bool(res)}
+            ok = bool(res.get("ok"))
+            err = "" if ok else str(res.get("error") or res.get("why") or "apply or brain test failed")
+        except Exception as exc:  # noqa: BLE001 - deterministic rollback on ANY exception
+            ok = False
+            res = {}
+            err = "%s: %s" % (type(exc).__name__, str(exc)[:200])
+        if ok:
+            _trigger_knowledge_refresh("models", force=True, env=e, post=refresh_post, sync=sync_refresh)
+            out = {
+                "ok": True,
+                "rolled_back": False,
+                "lane": ln,
+                "path": saved.get("path", ""),
+                "backup": saved.get("backup", ""),
+                "test": res,
+            }
+            for k in ("old", "new", "kind", "sha256"):
+                if k in saved:
+                    out[k] = saved[k]
+            return out
+        # Deterministic supervisor rollback: restore exact prior bytes (including synced drop-in), then restart/probe.
+        restored = bf.restore(snap) if snap is not None else False
+        if dropin_snap is not None:
+            bf.restore(dropin_snap)
+        rb_info: dict = {}
+        try:
+            if rollback_fn is not None:
+                rb_raw = rollback_fn(ln, h, saved)
+                if isinstance(rb_raw, dict):
+                    rb_info = dict(rb_raw)
+                    if "rollback_recovered" not in rb_info:
+                        rb_info["rollback_recovered"] = bool(rb_info.get("restarted"))
+                else:
+                    rb_info = {"restarted": bool(rb_raw), "rollback_recovered": bool(rb_raw)}
+            else:
+                rb_info = _default_override_rollback(ln, h, e, world, roads=roads, probe_fn=probe_fn)
+        except Exception as exc:  # noqa: BLE001
+            rb_info = {"restarted": False, "rollback_recovered": False,
+                       "error": "%s: %s" % (type(exc).__name__, str(exc)[:160])}
+        recovered = bool(rb_info.get("rollback_recovered"))
+        if not recovered and "did not answer" not in err.lower():
+            err = "%s (rollback recovery did not verify the previous brain answered)" % err
+        out = {
+            "ok": False,
+            "rolled_back": True,
+            "rollback_recovered": recovered,
+            "restored": bool(restored),
+            "rollback": rb_info,
+            "lane": ln,
+            "path": saved.get("path", ""),
+            "backup": saved.get("backup", ""),
+            "error": err,
+        }
+        for k in ("old", "new", "kind"):
+            if k in saved:
+                out[k] = saved[k]
+        return out
+
+
+def apply_lane_flags(
+    lane: str,
+    patch: dict,
+    *,
+    home=None,
+    env=None,
+    apply_fn=None,
+    rollback_fn=None,
+    world: World | None = None,
+    refresh_post=None,
+    sync_refresh: bool = False,
+    roads=None,
+    test_fn=None,
+    probe_fn=None,
+    _already_locked: bool = False,
+) -> dict:
+    """Validate & save Easy-mode lane flags, sync user drop-in when configured, run swap/test, and auto-rollback on ANY failure."""
+    import crissa_brain_flags as bf  # noqa: PLC0415
+    return _run_override_with_rollback(
+        lane,
+        home=home,
+        env=env,
+        write_fn=lambda ln, h, _e: bf.save_lane_flags(ln, patch, h),
+        apply_fn=apply_fn,
+        rollback_fn=rollback_fn,
+        world=world,
+        refresh_post=refresh_post,
+        sync_refresh=sync_refresh,
+        roads=roads,
+        test_fn=test_fn,
+        probe_fn=probe_fn,
+        sync_dropin=True,
+        _already_locked=_already_locked,
+    )
+
+
+def apply_dev_override(
+    lane: str,
+    kind: str,
+    content: str,
+    *,
+    home=None,
+    env=None,
+    apply_fn=None,
+    rollback_fn=None,
+    world: World | None = None,
+    refresh_post=None,
+    sync_refresh: bool = False,
+    roads=None,
+    test_fn=None,
+    probe_fn=None,
+) -> dict:
+    """Validate & save a user-owned Dev-mode override, run swap/test hook, and auto-rollback on ANY failure."""
+    import crissa_brain_flags as bf  # noqa: PLC0415
+    return _run_override_with_rollback(
+        lane,
+        home=home,
+        env=env,
+        write_fn=lambda ln, h, e: bf.save_dev_override(ln, kind, content, h, e),
+        apply_fn=apply_fn,
+        rollback_fn=rollback_fn,
+        world=world,
+        refresh_post=refresh_post,
+        sync_refresh=sync_refresh,
+        roads=roads,
+        test_fn=test_fn,
+        probe_fn=probe_fn,
+        sync_dropin=False,
+    )
 
 
 def panel_get(home=None) -> tuple[int, dict]:

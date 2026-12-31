@@ -363,15 +363,28 @@
    "stage": 8,
    "units": [
     "*-pocket",
-    "*-tts",
     "*-warm-voice",
-    "proc:pocket",
+    "proc:pocket"
+   ],
+   "sentence": "Speaks the reply aloud beside the drawn face, on the processor.",
+   "col": "speak"
+  },
+  {
+   "id": "tts",
+   "title": "Kokoro",
+   "full": "The resident voice (Kokoro)",
+   "shown": "Voice (Kokoro)",
+   "icon": "speaker",
+   "tab": "core",
+   "stage": 8,
+   "units": [
+    "*-tts",
     "proc:tts",
     "lane:tts",
     "proc:audio8",
     "proc:multilingual"
    ],
-   "sentence": "Speaks the reply aloud beside the drawn face, on the processor.",
+   "sentence": "Resident standby voice engine on this computer.",
    "col": "speak"
   },
   {
@@ -751,10 +764,18 @@
   ],
   [
    "brain",
+   "tts"
+  ],
+  [
+   "brain",
    "turbo"
   ],
   [
    "pocket",
+   "aligner"
+  ],
+  [
+   "tts",
    "aligner"
   ],
   [
